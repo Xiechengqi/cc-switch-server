@@ -31,7 +31,7 @@ async fn seed_copilot_inference_catalog(
         api_origin: auth.api_endpoint,
     };
     let descriptors = crate::clients::oauth::copilot_models::parse_copilot_models(&json!({"data":[
-        {"id":"opaque-model","supported_endpoints":["/responses"]},
+        {"id":"opaque-model","supported_endpoints":["/responses"],"capabilities":{"supports":{"reasoning_effort":["high","low"]}}},
         {"id":"denied-model","policy":{"state":"disabled"},"supported_endpoints":["/chat/completions"]}
     ]}));
     state
@@ -69,6 +69,32 @@ async fn copilot_inference_plan_revalidates_capabilities_and_all_token_scope_com
         .ensure_copilot_inference_plan_current(&plan)
         .await
         .is_ok());
+    let now = crate::infra::time::now_ms() as i64;
+    for dimension in ["reasoning", "vision", "non-streaming output"] {
+        let mut narrowed = plan.descriptor().clone();
+        match dimension {
+            "reasoning" => narrowed.reasoning_efforts = Some(vec!["low".into()]),
+            "vision" => narrowed.supports_vision = Some(false),
+            _ => narrowed.max_non_streaming_output_tokens = Some(8),
+        }
+        state
+            .copilot_model_catalogs
+            .insert(key.clone(), vec![narrowed], now)
+            .await
+            .unwrap();
+        assert!(
+            state
+                .ensure_copilot_inference_plan_current(&plan)
+                .await
+                .is_err(),
+            "{dimension}"
+        );
+    }
+    state
+        .copilot_model_catalogs
+        .insert(key.clone(), vec![plan.descriptor().clone()], now)
+        .await
+        .unwrap();
     for model in ["denied-model", "unknown-model"] {
         assert!(matches!(
             state

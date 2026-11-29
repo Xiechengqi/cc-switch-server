@@ -4,6 +4,13 @@ use serde_json::Value;
 
 const MAX_EVENT_BYTES: usize = 8 * 1024 * 1024;
 
+pub(super) fn incomplete_stop_reason(reason: Option<&str>) -> bool {
+    matches!(
+        reason,
+        Some("max_tokens" | "pause_turn" | "model_context_window_exceeded")
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct AnthropicError {
     pub(super) error_type: String,

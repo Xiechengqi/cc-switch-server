@@ -311,6 +311,23 @@ function hasCurrentContractAnchor(source, contractPath, anchor) {
       "attempt_context.initialize_request_memory(",
     ].every((current) => source.includes(current));
   }
+  if (contractPath === "src/proxy/stream_transforms.rs" && anchor === "retained_antigravity_bytes") {
+    // R8 also accounts for Chat bridges. Require the accounting sum and the
+    // live Antigravity reservation at admission and after transformation.
+    const forwarder = fs.readFileSync(path.join(root, "src/proxy/forwarder.rs"), "utf8");
+    return [
+      "pub(super) fn retained_bytes(&self) -> usize",
+      ".map_or(0, StreamBridgeState::retained_bytes)",
+      ".saturating_add(bridge)",
+      ".saturating_add(gemini_terminal)",
+    ].every((current) => source.includes(current)) && [
+      "if antigravity::is_provider(stored.provider_type) {",
+      "Some(RequestMemoryComponent::GroundingCitation)",
+      "budget.reserve(component, stream_transform.retained_bytes())",
+      "self.resize_stream_transform_memory()?",
+      ".resize(self.stream_transform.retained_bytes())",
+    ].every((current) => forwarder.includes(current));
+  }
   return source.includes(anchor);
 }
 for (const capability of baseline.capabilities ?? []) {

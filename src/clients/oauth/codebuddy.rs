@@ -777,9 +777,36 @@ where
         Some(&profile.enterprise_id),
         &profile.domain,
     );
-    let (status, body) = execute_bounded(request, "token refresh")
+    // A refresh POST can rotate the old token even when its response never
+    // reaches us. Only a local build/connect error proves it was not sent.
+    let mut response = request
+        .timeout(REQUEST_TIMEOUT)
+        .send()
         .await
-        .map_err(codebuddy_refresh_client_failure)?;
+        .map_err(|error| {
+            if error.is_builder() {
+                AccountRefreshFailure::bad_request("CodeBuddy refresh request is invalid")
+            } else if error.is_connect() {
+                AccountRefreshFailure::bad_gateway("CodeBuddy refresh connection failed")
+            } else {
+                AccountRefreshFailure::outcome_unknown(
+                    "CodeBuddy refresh exchange ended without a response",
+                )
+            }
+        })?;
+    let status = response.status();
+    let body =
+        crate::infra::http::read_response_body_limited(&mut response, MAX_RESPONSE_BODY_BYTES)
+            .await
+            .map_err(|_| {
+                if status.is_success() {
+                    AccountRefreshFailure::outcome_unknown(
+                        "CodeBuddy refresh receipt was incomplete or exceeded the body limit",
+                    )
+                } else {
+                    codebuddy_refresh_rejection(status, None, "")
+                }
+            })?;
     let value: Value = serde_json::from_slice(&body).map_err(|error| {
         if status.is_success() {
             AccountRefreshFailure::outcome_unknown(format!(
@@ -791,7 +818,12 @@ where
             ))
         }
     })?;
-    let business_code = recursive_business_code(&value, 0);
+    if status.is_success() && value.get("code").is_some() && i64_at(&value, &["/code"]).is_none() {
+        return Err(AccountRefreshFailure::outcome_unknown(
+            "CodeBuddy refresh receipt has an unreadable business code",
+        ));
+    }
+    let business_code = find_business_code(&value, 0, |code| code != 0);
     let business_message = string_at(
         &value,
         &["/msg", "/message", "/error/message", "/data/message"],
@@ -802,7 +834,6 @@ where
             status,
             business_code,
             &business_message,
-            &body,
         ));
     }
     let token_value = value.get("data").unwrap_or(&value);
@@ -1724,17 +1755,12 @@ async fn fetch_current_account_identity(
         .await
         .map_err(codebuddy_refresh_client_failure)?;
     if !status.is_success() {
-        return Err(codebuddy_refresh_rejection(status, None, "", &body));
+        return Err(codebuddy_refresh_rejection(status, None, ""));
     }
     let (code, message, data) = parse_envelope(&body, "refresh identity validation")
         .map_err(codebuddy_refresh_client_failure)?;
     if code != 0 {
-        return Err(codebuddy_refresh_rejection(
-            status,
-            Some(code),
-            &message,
-            &body,
-        ));
+        return Err(codebuddy_refresh_rejection(status, Some(code), &message));
     }
     let identity = identity_value(&data);
     let uid = string_at(identity, &["/uid", "/userId", "/user_id", "/sub"]).ok_or_else(|| {
@@ -1757,12 +1783,7 @@ async fn fetch_current_account_identity(
         .await
         .map_err(codebuddy_refresh_client_failure)?;
     if !config_status.is_success() {
-        return Err(codebuddy_refresh_rejection(
-            config_status,
-            None,
-            "",
-            &config_body,
-        ));
+        return Err(codebuddy_refresh_rejection(config_status, None, ""));
     }
     let config: Value = serde_json::from_slice(&config_body).map_err(|error| {
         AccountRefreshFailure::parse(format!(
@@ -1777,7 +1798,6 @@ async fn fetch_current_account_identity(
                 config_status,
                 Some(code),
                 &message,
-                &config_body,
             ));
         }
     }
@@ -1852,7 +1872,6 @@ fn codebuddy_refresh_rejection(
     status: StatusCode,
     business_code: Option<i64>,
     message: &str,
-    body: &[u8],
 ) -> crate::clients::oauth::refresh::AccountRefreshFailure {
     use crate::clients::oauth::refresh::AccountRefreshFailure;
 
@@ -1873,10 +1892,10 @@ fn codebuddy_refresh_rejection(
     } else {
         OAuthErrorKind::ProviderRejected
     };
-    let detail = if message.trim().is_empty() {
-        public_error_body(body)
-    } else {
-        sanitized_message(message)
+    let detail = match business_code {
+        Some(code) => format!("business code {code}"),
+        None if invalid_grant => "invalid_grant".to_owned(),
+        None => format!("HTTP {}", status.as_u16()),
     };
     AccountRefreshFailure {
         status_code: if invalid_grant {
@@ -1898,37 +1917,42 @@ fn codebuddy_refresh_rejection(
 }
 
 fn recursive_business_code(value: &Value, depth: usize) -> Option<i64> {
+    find_business_code(value, depth, |code| code >= 1_000)
+}
+
+fn find_business_code(value: &Value, depth: usize, is_failure: fn(i64) -> bool) -> Option<i64> {
     if depth > 6 {
         return None;
     }
-    let own_code = i64_at(value, &["/code"]);
-    if own_code.is_some_and(|code| code >= 1_000) {
-        return own_code;
+    let own = i64_at(value, &["/code"]);
+    if own.is_some_and(is_failure) {
+        return own;
     }
-    match value {
-        Value::Object(object) => {
-            for key in ["data", "error", "details", "message"] {
-                let Some(child) = object.get(key) else {
-                    continue;
-                };
-                if let Some(code) = recursive_business_code(child, depth + 1) {
-                    return Some(code);
-                }
-                if let Some(text) = child.as_str() {
-                    if let Ok(parsed) = serde_json::from_str::<Value>(text) {
-                        if let Some(code) = recursive_business_code(&parsed, depth + 1) {
-                            return Some(code);
-                        }
-                    }
-                }
-            }
-            own_code.filter(|code| *code == 0)
+    let mut success = own.filter(|code| *code == 0);
+    let mut child_code = |child: &Value| {
+        let code = find_business_code(child, depth + 1, is_failure)?;
+        if is_failure(code) {
+            Some(code)
+        } else {
+            success = Some(code);
+            None
         }
-        Value::Array(values) => values
+    };
+    let failure = match value {
+        Value::Object(object) => ["data", "error", "details", "message"]
             .iter()
-            .find_map(|value| recursive_business_code(value, depth + 1)),
-        _ => own_code.filter(|code| *code == 0),
-    }
+            .filter_map(|key| object.get(*key))
+            .find_map(&mut child_code),
+        Value::Array(values) => values.iter().find_map(&mut child_code),
+        Value::String(text) if text.trim_start().starts_with(['{', '[']) => {
+            serde_json::from_str::<Value>(text)
+                .ok()
+                .as_ref()
+                .and_then(&mut child_code)
+        }
+        _ => None,
+    };
+    failure.or(success)
 }
 
 async fn poll_token(
@@ -3199,6 +3223,121 @@ mod tests {
         assert_eq!(error.kind, OAuthErrorKind::InvalidGrant);
         assert!(error.immediate_relogin);
         assert!(!error.retryable);
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn r8_buddy_refresh_checks_product_and_site_envelopes_before_journaling() {
+        for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
+            for site in [CodeBuddySite::Cn, CodeBuddySite::Intl] {
+                let receipt = json!({"accessToken":jwt_for_subject("uid-1"),"refreshToken":"rotation-fixture"});
+                for (body, expected, unknown) in [
+                    (receipt.clone(), None, false),
+                    (json!({"code":"0","data": receipt}), None, false),
+                    (
+                        json!({"code":7,"data":receipt}),
+                        Some(OAuthErrorKind::ProviderRejected),
+                        false,
+                    ),
+                    (
+                        json!({"code":-2,"data":receipt}),
+                        Some(OAuthErrorKind::ProviderRejected),
+                        false,
+                    ),
+                    (
+                        json!({"code":200,"data":receipt}),
+                        Some(OAuthErrorKind::ProviderRejected),
+                        false,
+                    ),
+                    (
+                        json!({"code":0,"data":{"code":0},"error":{"code":12153}}),
+                        Some(OAuthErrorKind::InvalidGrant),
+                        false,
+                    ),
+                    (
+                        json!({"code":"unknown","data":receipt}),
+                        Some(OAuthErrorKind::Unknown),
+                        true,
+                    ),
+                ] {
+                    let (base, observed, server) =
+                        serve_refresh_fixture(StatusCode::OK, body, "uid-1", "enterprise-1").await;
+                    let mut account = refresh_account(&base, "uid-1");
+                    account.provider_type = product;
+                    let profile = account.profile.as_mut().unwrap();
+                    profile["site"] = json!(site.as_str());
+                    profile["domain"] = json!(site.profile().domain);
+                    profile["productPlatform"] =
+                        json!(buddy_product_policy(product, site).unwrap().auth_platform);
+                    let mut journals = 0;
+                    let result = refresh_codebuddy_account(
+                        &reqwest::Client::new(),
+                        &account,
+                        1000,
+                        &mut |_| {
+                            journals += 1;
+                            assert_eq!(observed.lock().unwrap().len(), 1);
+                            Ok(())
+                        },
+                    )
+                    .await;
+                    if let Some(kind) = expected {
+                        let error = result.unwrap_err();
+                        assert_eq!(error.kind, kind);
+                        assert_eq!(error.outcome_unknown, unknown);
+                        assert_eq!(
+                            error.immediate_relogin,
+                            unknown || kind == OAuthErrorKind::InvalidGrant
+                        );
+                        assert!(!error.message.contains("rotation-fixture"));
+                        assert!(!error.message.contains("header."));
+                        assert_eq!((journals, observed.lock().unwrap().len()), (0, 1));
+                    } else {
+                        assert_eq!(
+                            result.unwrap().refresh_token.as_deref(),
+                            Some("rotation-fixture")
+                        );
+                        assert_eq!((journals, observed.lock().unwrap().len()), (1, 3));
+                    }
+                    server.abort();
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn r8_buddy_refresh_lost_response_after_send_has_unknown_rotation() {
+        let (sent, received) = tokio::sync::oneshot::channel();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let account = refresh_account(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "uid-1",
+        );
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = [0; 2048];
+            assert!(socket.read(&mut buffer).await.unwrap() > 0);
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2048\r\n\r\n{")
+                .await
+                .unwrap();
+            sent.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        let client = reqwest::Client::builder()
+            .read_timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        let error = refresh_codebuddy_account(&client, &account, 1000, &mut |_| {
+            panic!("no complete rotation receipt")
+        })
+        .await
+        .unwrap_err();
+        received.await.unwrap();
+        assert!(error.outcome_unknown);
+        assert!(!error.retryable);
+        assert!(!error.endpoint_fallback_safe);
         server.abort();
     }
 

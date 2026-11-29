@@ -4930,11 +4930,13 @@ fn copilot_provider_models_fetch_result(
                 "limits": {
                     "maxContextWindowTokens": descriptor.max_context_window_tokens,
                     "maxOutputTokens": descriptor.max_output_tokens,
+                    "maxNonStreamingOutputTokens": descriptor.max_non_streaming_output_tokens,
                 },
                 "capabilities": {
                     "tools": descriptor.supports_tools,
                     "vision": descriptor.supports_vision,
                     "reasoning": descriptor.supports_reasoning,
+                    "reasoningEfforts": descriptor.reasoning_efforts,
                 },
                 "entitlementSource": "copilot_models_api",
                 "githubDomain": catalog.github_domain,

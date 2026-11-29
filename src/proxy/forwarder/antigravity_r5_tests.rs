@@ -169,10 +169,20 @@ async fn antigravity_r5_both_rails_and_apps_reject_eof_or_done_without_gemini_te
                             let text =
                                 String::from_utf8(collect_response_body(response).await.to_vec())
                                     .unwrap();
-                            assert!(
-                                status.is_server_error() || text.contains("cc_switch_stream_error"),
-                                "{fixture}: {text}"
-                            );
+                            if status.is_success() && surface == AppKind::Gemini {
+                                super::assert_gemini_stream_error(
+                                    &text,
+                                    502,
+                                    "UNAVAILABLE",
+                                    "CC_SWITCH_STREAM_ERROR",
+                                );
+                            } else {
+                                assert!(
+                                    status.is_server_error()
+                                        || text.contains("cc_switch_stream_error"),
+                                    "{fixture}: {text}"
+                                );
+                            }
                             assert!(!text.contains("event: message_delta"), "{fixture}: {text}");
                         }
                         Err(error) => {

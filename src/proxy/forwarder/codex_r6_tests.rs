@@ -2,6 +2,11 @@
 enum CodexR6Behavior {
     Complete,
     ToolComplete,
+    Window(CodexWindowReply),
+    Billing {
+        code: &'static str,
+        failed: bool,
+    },
     InvalidImage {
         placement: usize,
         sse: bool,
@@ -9,6 +14,101 @@ enum CodexR6Behavior {
     },
     UnauthorizedOnce,
     Fallback,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CodexWindowWire {
+    Raw429,
+    Stream,
+    Aggregate,
+    WebSocket,
+    Fallback,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum CodexWindowEnvelope {
+    Error,
+    Failed,
+    BodyError,
+    InlineError,
+}
+
+#[derive(Clone, Copy)]
+struct CodexWindowReply {
+    wire: CodexWindowWire,
+    envelope: CodexWindowEnvelope,
+    after_text: bool,
+    absolute: Option<i64>,
+    relative: Option<i64>,
+    header_seconds: Option<u64>,
+}
+
+impl CodexWindowReply {
+    fn event(self) -> Value {
+        let mut error = json!({"code":"usage_limit_reached","message":"window exhausted"});
+        if let Some(at) = self.absolute {
+            error["resets_at"] = json!(at);
+        }
+        if let Some(seconds) = self.relative {
+            error["resets_in_seconds"] = json!(seconds);
+        }
+        if let Some(seconds) = self.header_seconds {
+            error["retry_after"] = json!(seconds);
+            error["retry_after_ms"] = json!(seconds * 1000);
+            error["headers"] = json!({"Retry-After": seconds.to_string()});
+        }
+        match self.envelope {
+            CodexWindowEnvelope::Error => json!({"type":"error","error":error}),
+            CodexWindowEnvelope::Failed => {
+                json!({"type":"response.failed","response":{"id":"resp_window","status":"failed","error":error}})
+            }
+            CodexWindowEnvelope::BodyError => json!({
+                "type":"error","status":429,"headers":{"Retry-After":"2"},"retry_after_ms":2000,
+                "body":{"error":error,"headers":{"retry-after-ms":"2000"},"retry_after":2}
+            }),
+            CodexWindowEnvelope::InlineError => {
+                error["type"] = json!("error");
+                error
+            }
+        }
+    }
+
+    fn events(self) -> Vec<Value> {
+        let mut events = vec![json!({"type":"response.created","response":{"id":"resp_window"}})];
+        if self.after_text {
+            events.push(json!({"type":"response.output_text.delta","delta":"written"}));
+        }
+        events.push(self.event());
+        events
+    }
+
+    fn http_reply(self) -> Response {
+        let mut response = if matches!(self.wire, CodexWindowWire::Raw429) {
+            (StatusCode::TOO_MANY_REQUESTS, axum::Json(self.event())).into_response()
+        } else {
+            let mut events = self.events();
+            let terminal = format!("data: {}\n\n", events.pop().unwrap());
+            let (left, right) = terminal.split_at(terminal.len() / 2);
+            let mut chunks = events
+                .into_iter()
+                .map(|event| format!("data: {event}\n\n"))
+                .collect::<Vec<_>>();
+            chunks.extend([left.to_owned(), right.to_owned()]);
+            let stream = futures_util::stream::iter(chunks).then(|chunk| async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                Ok::<_, std::convert::Infallible>(chunk)
+            });
+            (
+                [(CONTENT_TYPE, "text/event-stream")],
+                Body::from_stream(stream),
+            )
+                .into_response()
+        };
+        if let Some(seconds) = self.header_seconds {
+            response.headers_mut().insert("retry-after", seconds.into());
+        }
+        response
+    }
 }
 
 fn codex_r6_invalid_image(placement: usize) -> Value {
@@ -89,6 +189,10 @@ impl CodexR6Fixture {
                 if matches!(
                     behavior,
                     CodexR6Behavior::Fallback
+                        | CodexR6Behavior::Window(CodexWindowReply {
+                            wire: CodexWindowWire::Fallback,
+                            ..
+                        })
                         | CodexR6Behavior::InvalidImage { fallback: true, .. }
                 ) {
                     return (StatusCode::SERVICE_UNAVAILABLE, "handshake unavailable")
@@ -112,13 +216,18 @@ impl CodexR6Fixture {
                         };
                         let id = format!("resp_r6_{connection}_{index}");
                         let events = match behavior {
+                            CodexR6Behavior::Window(reply) => reply.events(),
                             CodexR6Behavior::InvalidImage { placement, .. } => vec![codex_r6_invalid_image(placement)],
+                            CodexR6Behavior::Billing { code, failed } => vec![
+                                json!({"type":"response.created","response":{"id":"resp_billing"}}),
+                                codex_billing_fixture_event(code, failed),
+                            ],
                             _ => vec![json!({"type":"response.created","response":{"id":id,"status":"in_progress"}}), codex_r6_completed_for_behavior(&id, behavior)],
                         };
                         for event in events {
                             if socket.send(AxumWsMessage::Text(event.to_string())).await.is_err() { return; }
                         }
-                        if matches!(behavior, CodexR6Behavior::InvalidImage { .. }) {
+                        if matches!(behavior, CodexR6Behavior::Window(_) | CodexR6Behavior::InvalidImage { .. } | CodexR6Behavior::Billing { .. }) {
                             let _ = socket.send(AxumWsMessage::Close(None)).await;
                             return;
                         }
@@ -147,6 +256,7 @@ impl CodexR6Fixture {
                         .into_response();
                 }
                 match behavior {
+                    CodexR6Behavior::Window(reply) => reply.http_reply(),
                     CodexR6Behavior::InvalidImage {
                         placement,
                         sse: true,
@@ -868,4 +978,325 @@ async fn codex_r6_exclusion_preserves_generated_tools_and_usage_on_all_transport
         .turn_with_exclude(None, Some("tools,usage.attribution"), None, "tool-trace")
         .await;
     codex_r6_assert_tool_and_usage(&events.last().unwrap()["response"]);
+}
+
+fn codex_billing_fixture_event(code: &str, failed: bool) -> Value {
+    let mut error = json!({"code":code, "message":"fixture limit"});
+    if matches!(code, "turn_rate_limit_exceeded" | "model_at_capacity") {
+        error["retry_after"] = json!(7);
+    }
+    if code == "usage_limit_reached" {
+        error["resets_in_seconds"] = json!(9);
+    }
+
+    if failed {
+        json!({"type":"response.failed","response":{"id":"resp_billing","status":"failed","error":error}})
+    } else {
+        json!({"type":"error","error":error})
+    }
+}
+
+#[tokio::test]
+async fn codex_billing_failures_preserve_reason_and_single_send_on_http_and_ws() {
+    for (code, retry) in [
+        ("insufficient_quota", None),
+        ("credit_balance_exhausted", None),
+        ("turn_rate_limit_exceeded", Some(7)),
+        ("model_at_capacity", Some(7)),
+        ("model_is_at_capacity", Some(60)),
+        ("usage_limit_reached", Some(9)),
+    ] {
+        for failed in [false, true] {
+            for after_text in [false, true] {
+                let mut events =
+                    vec![json!({"type":"response.created","response":{"id":"resp_billing"}})];
+                if after_text {
+                    events.push(
+                        json!({"type":"response.output_text.delta","delta":"already generated"}),
+                    );
+                }
+                events.push(codex_billing_fixture_event(code, failed));
+                let wire = events
+                    .iter()
+                    .map(|event| format!("data: {event}\n\n"))
+                    .collect();
+                let upstream = spawn_test_overflow_upstream(vec![TestOverflowReply {
+                    status: StatusCode::OK,
+                    content_type: "text/event-stream",
+                    body: wire,
+                }])
+                .await;
+                let (state, execution) = codex_bridge_test_context(
+                    &format!("billing-{code}-{failed}-{after_text}"),
+                    format!("http://{}", upstream.address),
+                )
+                .await;
+                let result = forward_with_attempt(
+                    state.clone(),
+                    ProxyRoute::CodexResponses,
+                    None,
+                    HeaderMap::new(),
+                    Bytes::from_static(br#"{"model":"gpt-5.4","input":"ping","stream":true}"#),
+                    ForwardAttemptContext {
+                        execution: Some(execution),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                if after_text {
+                    let response = result.unwrap();
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let events = r8_sse_payloads(&collect_response_body(response).await);
+                    assert!(events.iter().any(|e| e["delta"] == "already generated"));
+                    assert!(
+                        events.iter().any(|e| e["type"] == "response.failed"
+                            && e["response"]["error"]["code"] == code),
+                        "{events:?}"
+                    );
+                } else {
+                    let error = result.unwrap_err();
+                    assert_eq!(error.status, StatusCode::TOO_MANY_REQUESTS);
+                    assert_eq!(error.error_code(), code);
+                    assert_eq!(error.retryable(), retry.is_some());
+                    assert_eq!(error.retry_after_seconds(), retry);
+                }
+                if after_text {
+                    assert_eq!(
+                        state
+                            .usage_snapshot()
+                            .await
+                            .logs
+                            .last()
+                            .unwrap()
+                            .status_code,
+                        429
+                    );
+                }
+                let account = state
+                    .find_account_by_id(&format!("billing-{code}-{failed}-{after_text}-account"))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    account.rate_limited_until.is_some(),
+                    code == "usage_limit_reached",
+                    "{code}"
+                );
+                assert_eq!(upstream.requests.lock().unwrap().len(), 1);
+                upstream.server.abort();
+            }
+            let fixture = CodexR6Fixture::with_behavior(
+                &format!("billing-ws-{code}-{failed}"),
+                CodexR6Behavior::Billing { code, failed },
+            )
+            .await;
+            let events = fixture.turn(None, None, "billing-test").await;
+            assert!(
+                events.iter().any(|e| e
+                    .pointer("/error/code")
+                    .or_else(|| e.pointer("/response/error/code"))
+                    == Some(&json!(code))),
+                "{events:?}"
+            );
+            if let Some(retry) = retry {
+                let e = events.iter().find_map(|e| {
+                    e.pointer("/error/retry_after")
+                        .or_else(|| e.pointer("/response/error/retry_after"))
+                });
+                assert_eq!(e.and_then(Value::as_u64), Some(retry), "{events:?}");
+            }
+            assert_eq!(fixture.observations.lock().unwrap().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn codex_window_reset_is_shared_by_client_and_account() {
+    use CodexWindowEnvelope::*;
+    use CodexWindowWire::*;
+    for (case, absolute_offset, relative, header_seconds, seconds) in [
+        ("absolute", Some(300), None, None, 300),
+        ("relative", None, Some(77), None, 77),
+        ("both", Some(300), Some(1), Some(2), 300),
+        ("expired", Some(-12), Some(77), Some(2), 77),
+        ("header", Some(-10), None, Some(14), 14),
+        ("default", None, None, None, 60),
+    ] {
+        for envelope in [Error, Failed] {
+            for wire in [Raw429, Stream, Aggregate, WebSocket, Fallback] {
+                let start = crate::infra::time::now_ms() as i64;
+                let reset_ms = absolute_offset.map(|sec| (start / 1_000 + sec) * 1_000);
+                let reply = CodexWindowReply {
+                    wire,
+                    envelope,
+                    after_text: false,
+                    relative,
+                    header_seconds,
+                    absolute: reset_ms.map(|at| {
+                        if matches!(envelope, Failed) {
+                            at
+                        } else {
+                            at / 1_000
+                        }
+                    }),
+                };
+                codex_assert_window_reply(case, reply, reset_ms.filter(|at| *at > start), seconds)
+                    .await;
+            }
+        }
+    }
+    for wire in [Stream, Aggregate, WebSocket, Fallback] {
+        let at = crate::infra::time::now_ms() as i64 + 300_000;
+        let reply = CodexWindowReply {
+            wire,
+            envelope: Failed,
+            after_text: true,
+            absolute: Some(at),
+            relative: Some(1),
+            header_seconds: Some(2),
+        };
+        codex_assert_window_reply("after-text", reply, Some(at), 300).await;
+    }
+    for wire in [WebSocket, Fallback] {
+        for envelope in [BodyError, InlineError] {
+            for after_text in [false, true] {
+                let at = crate::infra::time::now_ms() as i64 + 300_000;
+                let reply = CodexWindowReply {
+                    wire,
+                    envelope,
+                    after_text,
+                    absolute: Some(at),
+                    relative: Some(1),
+                    header_seconds: Some(2),
+                };
+                codex_assert_window_reply("wrapper", reply, Some(at), 300).await;
+            }
+        }
+    }
+}
+
+async fn codex_assert_window_reply(
+    case: &str,
+    reply: CodexWindowReply,
+    exact: Option<i64>,
+    seconds: i64,
+) {
+    let name = format!(
+        "window-{case}-{:?}-{:?}-{}",
+        reply.wire, reply.envelope, reply.after_text
+    );
+    let fixture = CodexR6Fixture::with_behavior(&name, CodexR6Behavior::Window(reply)).await;
+    let before = crate::infra::time::now_ms() as i64;
+    let wait = if matches!(
+        reply.wire,
+        CodexWindowWire::WebSocket | CodexWindowWire::Fallback
+    ) {
+        let events = fixture.turn(None, None, &name).await;
+        if reply.after_text {
+            assert!(
+                events.iter().any(|e| e["delta"] == "written"),
+                "{name}: {events:?}"
+            );
+        }
+        let event = events.last().unwrap();
+        let error = match reply.envelope {
+            CodexWindowEnvelope::Error => &event["error"],
+            CodexWindowEnvelope::Failed => &event["response"]["error"],
+            CodexWindowEnvelope::BodyError => &event["body"]["error"],
+            CodexWindowEnvelope::InlineError => event,
+        };
+        assert_eq!(error["code"], "usage_limit_reached", "{name}: {events:?}");
+        if reply.header_seconds.is_some() {
+            let advertised = error["retry_after"].as_i64().unwrap();
+            assert_eq!(
+                error["headers"]["Retry-After"],
+                advertised.to_string(),
+                "{name}"
+            );
+            assert_eq!(error["retry_after_ms"], advertised * 1000, "{name}");
+            if matches!(reply.envelope, CodexWindowEnvelope::BodyError) {
+                assert_eq!(
+                    event["headers"]["Retry-After"],
+                    advertised.to_string(),
+                    "{name}"
+                );
+                assert_eq!(event["retry_after_ms"], advertised * 1000, "{name}");
+                assert_eq!(
+                    event["body"]["headers"]["retry-after-ms"],
+                    (advertised * 1000).to_string(),
+                    "{name}"
+                );
+                assert_eq!(event["body"]["retry_after"], advertised, "{name}");
+            }
+        }
+        Some(
+            error["retry_after"]
+                .as_i64()
+                .unwrap_or_else(|| panic!("{name}: {events:?}")),
+        )
+    } else {
+        let stream = matches!(reply.wire, CodexWindowWire::Stream);
+        let result = forward_with_attempt(
+            fixture.state.clone(),
+            ProxyRoute::CodexResponses,
+            None,
+            HeaderMap::new(),
+            Bytes::from(json!({"model":"gpt-5.4","input":"hi","stream":stream}).to_string()),
+            ForwardAttemptContext {
+                execution: Some(fixture.execution.clone()),
+                ..Default::default()
+            },
+        )
+        .await;
+        if matches!(reply.wire, CodexWindowWire::Raw429) {
+            let response = result.unwrap();
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+            Some(
+                response.headers()["retry-after"]
+                    .to_str()
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap(),
+            )
+        } else if stream && reply.after_text {
+            let response = result.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let events = r8_sse_payloads(&collect_response_body(response).await);
+            assert!(events.iter().any(|e| e["delta"] == "written"));
+            assert!(events
+                .iter()
+                .any(|e| e.pointer("/response/error/code") == Some(&json!("usage_limit_reached"))));
+            None
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.error_code(),
+                "usage_limit_reached",
+                "{name}: {error:?}"
+            );
+            Some(error.retry_after_seconds().unwrap() as i64)
+        }
+    };
+    let after = crate::infra::time::now_ms() as i64;
+    let until = fixture
+        .state
+        .find_account_by_id(&format!("{name}-account"))
+        .await
+        .unwrap()
+        .rate_limited_until
+        .unwrap();
+    if let Some(at) = exact {
+        assert_eq!(until, at, "{name}");
+    } else {
+        assert!(
+            (before + seconds * 1_000..=after + seconds * 1_000).contains(&until),
+            "{name}: {until}"
+        );
+    }
+    if let Some(wait) = wait {
+        assert!(
+            until <= after + wait * 1_000 && until > before + (wait - 1) * 1_000,
+            "{name}: until={until} wait={wait}"
+        );
+    }
+    assert_eq!(fixture.observations.lock().unwrap().len(), 1, "{name}");
 }

@@ -2049,6 +2049,83 @@ impl CopilotInferencePlan {
         &self.catalog.descriptors[self.descriptor_index]
     }
 
+    pub(crate) fn non_streaming_messages_limit(&self) -> Option<u64> {
+        match self.endpoint {
+            crate::domain::accounts::copilot::CopilotEndpoint::Messages => {
+                self.descriptor().max_non_streaming_output_tokens
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn unsupported_request_field(&self, body: &serde_json::Value) -> Option<String> {
+        use crate::domain::accounts::copilot::CopilotEndpoint;
+        let descriptor = self.descriptor();
+        if descriptor.supports_vision == Some(false) {
+            if let Some(field) = self.endpoint.image_input_field(body) {
+                return Some(field);
+            }
+        }
+        if body["stream"] != true {
+            if let Some(limit) = self.non_streaming_messages_limit() {
+                if body["max_tokens"]
+                    .as_u64()
+                    .is_some_and(|requested| requested > limit)
+                {
+                    return Some(format!("/max_tokens (non-streaming limit {limit})"));
+                }
+            }
+        }
+        if descriptor.supports_tools == Some(false) {
+            for field in ["tools", "functions"] {
+                if body[field]
+                    .as_array()
+                    .is_some_and(|tools| !tools.is_empty())
+                {
+                    return Some(field.into());
+                }
+            }
+            for field in ["tool_choice", "function_call"] {
+                let choice = &body[field];
+                if matches!(choice.as_str(), Some("required" | "any"))
+                    || (choice.is_object()
+                        && !matches!(
+                            choice.get("type").and_then(serde_json::Value::as_str),
+                            Some("auto" | "none")
+                        ))
+                {
+                    return Some(field.into());
+                }
+            }
+        }
+        let effort = match self.endpoint {
+            CopilotEndpoint::Responses => "/reasoning/effort",
+            CopilotEndpoint::Messages => "/output_config/effort",
+            CopilotEndpoint::Chat => "/reasoning_effort",
+        };
+        if let Some(requested) = body.pointer(effort).and_then(serde_json::Value::as_str) {
+            if descriptor.supports_reasoning == Some(false)
+                || descriptor
+                    .reasoning_efforts
+                    .as_ref()
+                    .is_some_and(|levels| !levels.iter().any(|level| level == requested))
+            {
+                return Some(effort.into());
+            }
+        }
+        if descriptor.supports_reasoning == Some(false)
+            && self.endpoint == CopilotEndpoint::Messages
+            && matches!(
+                body.pointer("/thinking/type")
+                    .and_then(serde_json::Value::as_str),
+                Some("enabled" | "adaptive")
+            )
+        {
+            return Some("/thinking/type".into());
+        }
+        None
+    }
+
     pub(crate) fn model(&self) -> &str {
         &self.descriptor().model_id
     }

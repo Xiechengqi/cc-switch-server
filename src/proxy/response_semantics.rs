@@ -222,6 +222,7 @@ pub(super) struct SemanticFailure {
     pub(super) code: String,
     pub(super) message: String,
     pub(super) retry_after_ms: Option<u64>,
+    pub(super) account_reset_at_ms: Option<i64>,
 }
 
 impl SemanticFailure {
@@ -712,11 +713,21 @@ fn failure_from_value(value: &Value, response: &Value, status: Option<&str>) -> 
     } else {
         FailureOrigin::Provider
     };
+    let (account_reset_at_ms, quota_delay) =
+        if code.trim().eq_ignore_ascii_case("usage_limit_reached") {
+            let now = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
+            let at = super::providers::codex::window_reset_from_value(value, now);
+            (at, at.map(|at| at.saturating_sub(now) as u64))
+        } else {
+            (None, None)
+        };
     SemanticFailure {
         origin,
         code,
         message,
-        retry_after_ms: retry_after_ms_from_value(value)
+        account_reset_at_ms,
+        retry_after_ms: quota_delay
+            .or_else(|| retry_after_ms_from_value(value))
             .or_else(|| retry_after_ms_from_value(response)),
     }
 }
@@ -773,16 +784,25 @@ pub(super) fn retry_after_ms_from_headers(headers: &axum::http::HeaderMap) -> Op
         })
 }
 
+/// Protocol envelopes that can carry retry hints directly or in a header map.
+pub(super) const RETRY_HINT_ENVELOPES: &[&str] = &[
+    "",
+    "/body",
+    "/error",
+    "/body/error",
+    "/response/error",
+    "/response",
+    "/response/status_details/error",
+    "/status_details/error",
+];
+
 pub(super) fn retry_after_ms_from_value(value: &Value) -> Option<u64> {
-    for path in [
-        "/headers",
-        "/body/headers",
-        "/error/headers",
-        "/body/error/headers",
-        "/response/error/headers",
-        "/response/headers",
-    ] {
-        let Some(headers) = value.pointer(path).and_then(Value::as_object) else {
+    for path in RETRY_HINT_ENVELOPES {
+        let Some(headers) = value
+            .pointer(path)
+            .and_then(|envelope| envelope.get("headers"))
+            .and_then(Value::as_object)
+        else {
             continue;
         };
         for (name, milliseconds) in [("retry-after-ms", true), ("retry-after", false)] {
@@ -795,7 +815,7 @@ pub(super) fn retry_after_ms_from_value(value: &Value) -> Option<u64> {
             }
         }
     }
-    for path in ["", "/body", "/error", "/body/error", "/response/error"] {
+    for path in RETRY_HINT_ENVELOPES {
         let Some(envelope) = value.pointer(path) else {
             continue;
         };

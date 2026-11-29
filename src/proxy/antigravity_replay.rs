@@ -507,7 +507,11 @@ pub(crate) struct ReplayApplyResult {
     pub(crate) context_mismatch: bool,
 }
 
-pub(crate) fn apply_replay(body: &[u8], chain: &AntigravityReplayChain) -> ReplayApplyResult {
+pub(crate) fn apply_replay(
+    body: &[u8],
+    chain: &AntigravityReplayChain,
+    route: super::ProxyRoute,
+) -> ReplayApplyResult {
     let Ok(mut document) = serde_json::from_slice::<Value>(body) else {
         return unchanged(body, false);
     };
@@ -533,16 +537,21 @@ pub(crate) fn apply_replay(body: &[u8], chain: &AntigravityReplayChain) -> Repla
                     break;
                 }
             }
-            if content_has_function_responses(&contents[index])
-                && response_matches_calls(&contents[index], &turn.items)
-            {
+            if let Some(patches) = match_tool_results(
+                &contents[index..],
+                &turn.items,
+                route == super::ProxyRoute::ClaudeMessages,
+            ) {
                 let model = minimal_model_content(&turn.items);
                 if model
                     .get("parts")
                     .and_then(Value::as_array)
                     .is_some_and(|parts| !parts.is_empty())
                 {
-                    patch_function_response_ids(&mut contents[index], &turn.items);
+                    for patch in patches {
+                        contents[index + patch.message]["parts"][patch.part][patch.envelope]
+                            [patch.field] = json!(patch.value);
+                    }
                     contents.insert(index, model);
                     turn_applied = true;
                 }
@@ -966,107 +975,151 @@ fn patch_model_content(content: &Value, items: &[ReplayItem]) -> Option<Value> {
     (required_functions == 0 || matched_functions == required_functions).then_some(patched)
 }
 
-fn content_has_function_responses(content: &Value) -> bool {
-    content
-        .get("parts")
-        .and_then(Value::as_array)
-        .is_some_and(|parts| {
-            parts
-                .iter()
-                .any(|part| part.get("functionResponse").is_some())
-        })
+struct ToolResultPatch<'a> {
+    message: usize,
+    part: usize,
+    envelope: &'static str,
+    field: &'static str,
+    value: &'a str,
 }
 
-fn response_matches_calls(content: &Value, items: &[ReplayItem]) -> bool {
+// Validate the entire adjacent result group before modifying the request. A
+// result without an ID can use a name only when exactly one unmatched call
+// has that name. Explicit IDs are reserved first, independent of reply order.
+fn match_tool_results<'a>(
+    contents: &[Value],
+    items: &'a [ReplayItem],
+    from_messages: bool,
+) -> Option<Vec<ToolResultPatch<'a>>> {
     let calls = function_call_items(items);
     if calls.is_empty() {
-        return false;
-    }
-    let responses = content
-        .get("parts")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|part| part.get("functionResponse"))
-        .collect::<Vec<_>>();
-    if responses.is_empty() {
-        return false;
+        return None;
     }
     let mut used = HashSet::new();
-    for response in responses {
-        let response_id = response.get("id").and_then(Value::as_str).map(str::trim);
-        let response_name = response.get("name").and_then(Value::as_str).map(str::trim);
-        let candidates = calls
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| !used.contains(index))
-            .filter(|(_, item)| match item {
-                ReplayItem::FunctionCall { id, name, .. } => {
-                    if response_name.is_some_and(|value| !value.is_empty() && value != name) {
-                        return false;
-                    }
-                    match response_id.filter(|value| !value.is_empty()) {
-                        Some(response_id) => id.as_deref() == Some(response_id),
-                        None => response_name == Some(name.as_str()),
-                    }
-                }
-                _ => false,
-            })
-            .map(|(index, _)| index)
-            .collect::<Vec<_>>();
-        if candidates.len() != 1 {
-            return false;
+    let mut without_ids = Vec::new();
+    let mut patches = Vec::new();
+    let mut first_has_text = false;
+    let mut count = 0;
+    for (offset, content) in contents.iter().enumerate() {
+        if content.get("role").and_then(Value::as_str) != Some("user") {
+            break;
         }
-        used.insert(candidates[0]);
-    }
-    used.len() == calls.len()
-}
-
-fn patch_function_response_ids(content: &mut Value, items: &[ReplayItem]) {
-    let calls = function_call_items(items);
-    let Some(parts) = content.get_mut("parts").and_then(Value::as_array_mut) else {
-        return;
-    };
-    let mut used = HashSet::new();
-    for part in parts {
-        let Some(response) = part
-            .get_mut("functionResponse")
-            .and_then(Value::as_object_mut)
-        else {
-            continue;
+        let Some(parts) = content.get("parts").and_then(Value::as_array) else {
+            break;
         };
-        if response
-            .get("id")
-            .and_then(Value::as_str)
-            .is_some_and(|id| !id.trim().is_empty())
-        {
-            continue;
+        let has_result = |part: &Value| {
+            part.get("functionResponse").is_some() || part.get("function_response").is_some()
+        };
+        if !parts.iter().any(has_result) {
+            break;
         }
-        let name = response.get("name").and_then(Value::as_str);
-        let candidates = calls
+        let mixed = parts.iter().any(|part| !has_result(part));
+        if offset > 0 && (first_has_text || mixed) {
+            return None;
+        }
+        first_has_text |= mixed;
+        for (part_index, part) in parts
             .iter()
             .enumerate()
-            .filter(|(index, _)| !used.contains(index))
+            .filter(|(_, part)| has_result(part))
+        {
+            count += 1;
+            if count > calls.len() || part.as_object()?.len() != 1 {
+                return None;
+            }
+            let field = if part.get("functionResponse").is_some() {
+                "functionResponse"
+            } else {
+                "function_response"
+            };
+            let response = part.get(field)?.as_object()?;
+            let name = response
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|n| !n.is_empty());
+            if let Some(id) = response
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+            {
+                // Anthropic tool_result supplies only the ID. When the model
+                // turn is omitted its converter uses this ID as the wire name.
+                let name_from_id = from_messages && name == Some(id);
+                let mut candidates =
+                    calls
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, item)| match item {
+                            ReplayItem::FunctionCall {
+                                id: Some(call_id),
+                                name: call_name,
+                                ..
+                            } if call_id == id
+                                && (name_from_id || name.is_none_or(|name| name == call_name)) =>
+                            {
+                                Some((index, call_name.as_str()))
+                            }
+                            _ => None,
+                        });
+                let (index, call_name) = candidates.next()?;
+                if candidates.next().is_some() || !used.insert(index) {
+                    return None;
+                }
+                if name_from_id && call_name != id {
+                    patches.push(ToolResultPatch {
+                        message: offset,
+                        part: part_index,
+                        envelope: field,
+                        field: "name",
+                        value: call_name,
+                    });
+                }
+            } else {
+                without_ids.push((offset, part_index, field, name?));
+            }
+        }
+    }
+    if count != calls.len() {
+        return None;
+    }
+    for (offset, part, field, name) in without_ids {
+        let mut candidates = calls
+            .iter()
+            .enumerate()
             .filter_map(|(index, item)| match item {
                 ReplayItem::FunctionCall {
-                    id: Some(id),
+                    id,
                     name: call_name,
                     ..
-                } if name == Some(call_name.as_str()) => Some((index, id)),
+                } if name == call_name && !used.contains(&index) => Some((index, id.as_deref())),
                 _ => None,
-            })
-            .collect::<Vec<_>>();
-        if let [(index, id)] = candidates.as_slice() {
-            response.insert("id".to_string(), Value::String((*id).clone()));
-            used.insert(*index);
+            });
+        let (index, id) = candidates.next()?;
+        if candidates.next().is_some() {
+            return None;
+        }
+        used.insert(index);
+        if let Some(id) = id {
+            patches.push(ToolResultPatch {
+                message: offset,
+                part,
+                envelope: field,
+                field: "id",
+                value: id,
+            });
         }
     }
+    Some(patches)
 }
 
 fn minimal_model_content(items: &[ReplayItem]) -> Value {
-    let parts = items
-        .iter()
-        .map(|item| match item {
+    let mut parts = Vec::with_capacity(items.len());
+    let mut preceding_carrier = None;
+    let mut signed_call_seen = false;
+    for item in items {
+        match item {
             ReplayItem::FunctionCall {
                 id,
                 name,
@@ -1082,22 +1135,36 @@ fn minimal_model_content(items: &[ReplayItem]) -> Value {
                     call.insert("id".to_string(), Value::String(id.clone()));
                 }
                 let mut part = json!({"functionCall": Value::Object(call)});
-                if let Some(signature) = thought_signature {
-                    part["thoughtSignature"] = Value::String(signature.clone());
+                let inherited = preceding_carrier
+                    .take()
+                    .filter(|_| thought_signature.is_none() && !signed_call_seen);
+                if inherited.is_some() {
+                    // Move the immediately preceding omitted thought's signature onto
+                    // the call, as when repairing a client-supplied unsigned model turn.
+                    parts.pop();
                 }
-                part
+                if let Some(signature) = thought_signature.as_ref().or(inherited) {
+                    part["thoughtSignature"] = Value::String(signature.clone());
+                    signed_call_seen = true;
+                }
+                parts.push(part);
             }
             ReplayItem::SignedPart {
                 target_kind,
+                target_hash,
                 thought_signature,
                 ..
-            } => json!({
-                "text": "",
-                "thought": target_kind == "thought",
-                "thoughtSignature": thought_signature,
-            }),
-        })
-        .collect::<Vec<_>>();
+            } => {
+                preceding_carrier = (target_kind == "thought" || target_hash.is_none())
+                    .then_some(thought_signature);
+                parts.push(json!({
+                    "text": "",
+                    "thought": target_kind == "thought",
+                    "thoughtSignature": thought_signature,
+                }));
+            }
+        }
+    }
     json!({"role": "model", "parts": parts})
 }
 
@@ -1381,6 +1448,10 @@ mod resident_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn apply_replay(body: &[u8], chain: &AntigravityReplayChain) -> ReplayApplyResult {
+        super::apply_replay(body, chain, crate::proxy::ProxyRoute::Gemini)
+    }
 
     const SIG_A: &str = "opaque-thought-signature-a";
     const SIG_B: &str = "opaque-thought-signature-b";
@@ -1808,6 +1879,58 @@ mod tests {
             ]}
         ]));
         assert!(!apply_replay(&missing_parallel_result, &chain).applied);
+    }
+
+    #[test]
+    fn adjacent_parallel_receipts_require_a_complete_unambiguous_group() {
+        let first = json!({"role":"user","parts":[{"text":"both"}]});
+        let model = json!({"role":"model","parts":[
+            {"functionCall":{"id":"a","name":"lookup","args":{"v":1}},"thoughtSignature":SIG_A},
+            {"functionCall":{"id":"b","name":"lookup","args":{"v":2}},"thoughtSignature":SIG_B}
+        ]});
+        let chain =
+            capture_response(&request(json!([first])), &response(model.clone()), None).unwrap();
+        let a = json!({"role":"user","parts":[{"functionResponse":{"id":"a","name":"lookup","response":{"ok":1}}}]});
+        let b = json!({"role":"user","parts":[{"functionResponse":{"id":"b","name":"lookup","response":{"ok":2}}}]});
+        let text = json!({"role":"user","parts":[{"text":"a separate turn"}]});
+        for rows in [vec![b.clone(), a.clone()], vec![a.clone(), b.clone()]] {
+            let mut contents = vec![first.clone()];
+            contents.extend(rows.clone());
+            let result = apply_replay(&request(json!(contents)), &chain);
+            assert!(result.applied);
+            let body: Value = serde_json::from_slice(&result.body).unwrap();
+            assert_eq!(body["request"]["contents"][1], model);
+            assert_eq!(&body["request"]["contents"].as_array().unwrap()[2..], rows);
+            assert!(!apply_replay(&result.body, &chain).applied);
+        }
+        let mut missing_id = b.clone();
+        missing_id["parts"][0]["functionResponse"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+        let repaired = apply_replay(&request(json!([first, missing_id, a])), &chain);
+        let body: Value = serde_json::from_slice(&repaired.body).unwrap();
+        assert_eq!(body["request"]["contents"][2], b);
+        let mut mixed = b.clone();
+        mixed["parts"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"text":"user content"}));
+        for tail in [
+            vec![a.clone()],
+            vec![a.clone(), a.clone()],
+            vec![a.clone(), b.clone(), b.clone()],
+            vec![a.clone(), text, b.clone()],
+            vec![a.clone(), mixed],
+            vec![missing_id.clone(), missing_id],
+        ] {
+            let mut contents = vec![first.clone()];
+            contents.extend(tail);
+            let input = request(json!(contents));
+            let result = apply_replay(&input, &chain);
+            assert!(!result.applied);
+            assert_eq!(result.body, input);
+        }
     }
 
     #[test]

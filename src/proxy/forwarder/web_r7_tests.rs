@@ -638,3 +638,76 @@ async fn r7_web_session_perplexity_sparse_patch_and_nested_json_are_admitted_bef
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn hidden_web_sse_holds_replaceable_text_until_the_vendor_terminal() {
+    for driver in ["grok", "perplexity"] {
+        for complete in [true, false] {
+            let release = Arc::new(tokio::sync::Notify::new());
+            let gate = release.clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            let router=axum::Router::new().fallback(move || {
+                let gate=gate.clone();
+                count.fetch_add(1,Ordering::SeqCst);
+                async move {
+                    let provisional="draft-fragment".repeat(512);
+                    let (mime,prefix,terminal)=if driver=="grok" {
+                        ("application/json",format!("{}\n",json!({"result":{"response":{"token":provisional}}})),
+                         format!("{}\n",json!({"result":{"response":{"modelResponse":{"message":"revised-final-answer"}}}})))
+                    } else {
+                        ("text/event-stream",format!("data: {}\n\n",json!({"blocks":[{"intended_usage":"ask_text","markdown_block":{"chunks":[provisional]}}]})),
+                         format!("data: {}\n\nevent: end_of_stream\n\n",json!({"status":"COMPLETED","blocks":[{"intended_usage":"ask_text","markdown_block":{"chunks":["revised-final-answer"]}}]})))
+                    };
+                    let stream=async_stream::stream! {
+                        yield Ok::<Bytes,std::io::Error>(Bytes::from(prefix));
+                        gate.notified().await;
+                        if complete {yield Ok(Bytes::from(terminal));}
+                    };
+                    Response::builder().header(CONTENT_TYPE,mime).body(Body::from_stream(stream)).unwrap()
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let state = forwarder_test_state("hidden-web-snapshot");
+            let route = ProxyRoute::CodexResponses;
+            let execution = web_r7_install(&state, route.app(), driver, &origin).await;
+            let budget = RequestMemoryBudget::new(2 * 1024 * 1024);
+            let request = tokio::spawn(web_r7_forward(
+                state,
+                execution,
+                route,
+                web_r7_body(route, true, "hi"),
+                budget.clone(),
+            ));
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while budget.snapshot().used_bytes < 6000 {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("server retained the provisional response");
+            assert!(
+                !request.is_finished(),
+                "downstream response before authoritative terminal"
+            );
+            release.notify_one();
+            let response = request.await.unwrap();
+            if complete {
+                let bytes = collect_response_body(response.unwrap()).await;
+                let body = String::from_utf8_lossy(&bytes);
+                assert!(body.contains("revised-final-answer"), "{driver}");
+                assert!(!body.contains("draft-fragment"), "{driver}");
+            } else {
+                assert_eq!(
+                    response.unwrap_err().status,
+                    StatusCode::BAD_GATEWAY,
+                    "{driver}"
+                );
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            server.abort();
+        }
+    }
+}

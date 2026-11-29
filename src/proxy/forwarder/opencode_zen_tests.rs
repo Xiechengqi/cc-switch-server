@@ -1245,3 +1245,102 @@ async fn opencode_zen_multiagent_aliases_complete_tools_history_and_all_wires() 
         }
     }
 }
+
+#[tokio::test]
+async fn zen_messages_context_length_and_pause_match_client_ledger_and_timing() {
+    use super::super::opencode_zen as zen;
+    let _lock = zen::CATALOG_TEST_LOCK.lock().await;
+    let model = "union-alpha";
+    for reason in [
+        "end_turn",
+        "max_tokens",
+        "model_context_window_exceeded",
+        "pause_turn",
+    ] {
+        for stream in [true, false] {
+            let label = format!("zen-{reason}-{stream}");
+            let state = forwarder_test_state(&label);
+            let calls = Arc::new(AtomicUsize::new(0));
+            let counter = calls.clone();
+            let router=axum::Router::new().fallback(axum::routing::post(move |axum::Json(sent):axum::Json<Value>|{
+                counter.fetch_add(1,Ordering::SeqCst);
+                assert_eq!(sent["model"],model);
+                async move {
+                    let payload=json!({"id":"msg_fixture","type":"message","model":model,"role":"assistant","content":[{"type":"text","text":"prefix-r9"}],"stop_reason":reason,"usage":{"input_tokens":7,"output_tokens":3}});
+                    if sent["stream"]==true {zen_fixture_sse(payload,zen::ZenWire::Messages)}else{axum::Json(payload).into_response()}
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let mut request: Value = serde_json::from_str(zen::CODEX_CLI_FIXTURE).unwrap();
+            request["stream"] = json!(stream);
+            let mut options = zen_test_options(&state, request).await;
+            options.route = ProxyRoute::CodexResponses;
+            Arc::make_mut(&mut options.execution.plan).model_policy =
+                crate::domain::providers::runtime::RuntimeModelPolicy::Single {
+                    upstream_model: model.into(),
+                };
+            zen::store_catalog(vec![model.into()], current_time_ms() as i64);
+            let timing = options.timing.clone();
+            timing.begin_for_provider(ProviderType::OpenCodeZen, "responses", Instant::now());
+            let response = Box::pin(forward_opencode_zen_at(options, &origin))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = collect_response_body(timing.response(response)).await;
+            let value = if stream {
+                let events = r8_sse_payloads(&bytes);
+                events
+                    .iter()
+                    .rev()
+                    .find_map(|event| event.get("response"))
+                    .unwrap()
+                    .clone()
+            } else {
+                serde_json::from_slice(&bytes).unwrap()
+            };
+            let status = if reason == "end_turn" {
+                "completed"
+            } else {
+                "incomplete"
+            };
+            assert_eq!(value["status"], status, "{label}");
+            if reason == "pause_turn" {
+                assert!(value["incomplete_details"].is_null());
+            }
+            if matches!(reason, "max_tokens" | "model_context_window_exceeded") {
+                assert_eq!(value["incomplete_details"]["reason"], "max_output_tokens");
+            }
+            let usage = state.usage_snapshot().await;
+            assert_eq!(usage.logs.len(), 1, "{label}");
+            assert_eq!(
+                usage.logs[0].stream_status.as_deref(),
+                Some(status),
+                "{label}"
+            );
+            assert_eq!(
+                (usage.logs[0].input_tokens, usage.logs[0].output_tokens),
+                (Some(7), Some(3)),
+                "{label}"
+            );
+            let snapshot = timing.get().unwrap().request().snapshot();
+            assert_eq!(
+                snapshot["result"],
+                if reason == "end_turn" {
+                    "complete"
+                } else {
+                    "incomplete"
+                },
+                "{label} {snapshot}"
+            );
+
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "{label} after draining the client"
+            );
+            server.abort();
+        }
+    }
+}

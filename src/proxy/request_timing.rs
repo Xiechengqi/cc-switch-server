@@ -528,6 +528,30 @@ pub(super) struct ForwardTiming {
     attempt: Arc<Timeline>,
 }
 
+pub(super) fn chat_choice_has_output(choice: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let delta = super::transforms::openai_chat_choice_payload(choice);
+    let nonempty = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty())
+    };
+    !super::transforms::openai_chat_visible_text_fragments(delta).is_empty()
+        || super::chat_reasoning::text(delta).is_some()
+        || delta
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|calls| {
+                calls.iter().any(|call| {
+                    nonempty(call.get("id"))
+                        || nonempty(call.pointer("/function/name"))
+                        || nonempty(call.pointer("/function/arguments"))
+                })
+            })
+        || nonempty(delta.pointer("/function_call/name"))
+        || nonempty(delta.pointer("/function_call/arguments"))
+}
+
 impl ForwardTiming {
     pub(super) fn surface(&self) -> &'static str {
         self.request.0.surface
@@ -665,10 +689,7 @@ impl ForwardTiming {
             .or_else(|| value.pointer("/delta/stop_reason"))
             .or_else(|| value.pointer("/message/stop_reason"))
             .and_then(Value::as_str);
-        if matches!(
-            stop_reason,
-            Some("max_tokens" | "pause_turn" | "model_context_window_exceeded")
-        ) {
+        if super::anthropic_semantics::incomplete_stop_reason(stop_reason) {
             self.attempt
                 .state
                 .lock()
@@ -739,29 +760,7 @@ impl ForwardTiming {
                     .unwrap_or_else(|error| error.into_inner())
                     .incomplete_hint = true;
             }
-            let Some(delta) = choice.get("delta").or_else(|| choice.get("message")) else {
-                continue;
-            };
-            let nonempty = |value: Option<&Value>| {
-                value
-                    .and_then(Value::as_str)
-                    .is_some_and(|text| !text.is_empty())
-            };
-            let content = ["content", "refusal"]
-                .iter()
-                .any(|field| nonempty(delta.get(*field)))
-                || super::chat_reasoning::text(delta).is_some()
-                || delta
-                    .get("tool_calls")
-                    .and_then(Value::as_array)
-                    .is_some_and(|calls| {
-                        calls.iter().any(|call| {
-                            nonempty(call.get("id"))
-                                || nonempty(call.pointer("/function/name"))
-                                || nonempty(call.pointer("/function/arguments"))
-                        })
-                    });
-            if content {
+            if chat_choice_has_output(choice) {
                 self.mark(Milestone::FirstSemantic);
             }
         }
@@ -777,6 +776,10 @@ impl ForwardTiming {
             return;
         }
         self.observe_chat_value(value);
+        if super::transforms::chat_choice_failure(value).is_some() {
+            self.observe_terminal(TimingResult::Failed);
+            return;
+        }
         if value
             .get("choices")
             .and_then(Value::as_array)

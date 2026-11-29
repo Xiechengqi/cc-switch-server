@@ -1,8 +1,60 @@
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use axum::http::StatusCode;
+use serde_json::{json, Value};
 
 use super::ProxyError;
+use crate::domain::usage::store::{reported_usage_from_json, InputTokenSemantics, TokenUsage};
+
+pub(super) fn is_content_filter(reason: &str) -> bool {
+    matches!(
+        reason,
+        "SAFETY"
+            | "RECITATION"
+            | "BLOCKLIST"
+            | "PROHIBITED_CONTENT"
+            | "SPII"
+            | "LANGUAGE"
+            | "MODEL_ARMOR"
+            | "IMAGE_SAFETY"
+            | "IMAGE_PROHIBITED_CONTENT"
+            | "IMAGE_RECITATION"
+    )
+}
+
+pub(super) fn is_generation_error(reason: &str) -> bool {
+    matches!(
+        reason,
+        "MALFORMED_FUNCTION_CALL"
+            | "UNEXPECTED_TOOL_CALL"
+            | "MALFORMED_RESPONSE"
+            | "TOO_MANY_TOOL_CALLS"
+            | "MISSING_THOUGHT_SIGNATURE"
+            | "NO_IMAGE"
+    )
+}
+
+pub(crate) fn gemini_rpc_status(status: StatusCode) -> &'static str {
+    match status {
+        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => "INVALID_ARGUMENT",
+        StatusCode::UNAUTHORIZED => "UNAUTHENTICATED",
+        StatusCode::FORBIDDEN => "PERMISSION_DENIED",
+        StatusCode::NOT_FOUND => "NOT_FOUND",
+        StatusCode::CONFLICT => "ABORTED",
+        StatusCode::TOO_MANY_REQUESTS => "RESOURCE_EXHAUSTED",
+        StatusCode::GATEWAY_TIMEOUT => "DEADLINE_EXCEEDED",
+        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE => "UNAVAILABLE",
+        _ => "INTERNAL",
+    }
+}
+
+pub(super) fn rpc_stream_error(status: StatusCode, reason: &str, message: &str) -> Value {
+    json!({"error":{
+        "code":status.as_u16(), "status":gemini_rpc_status(status), "message":message,
+        "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo",
+            "reason":reason.to_ascii_uppercase(),"domain":"cc-switch"}]
+    }})
+}
 
 #[derive(Debug, Default)]
 struct Candidate {
@@ -17,6 +69,8 @@ struct Candidate {
 pub(super) struct GeminiTerminal {
     candidates: BTreeMap<i64, Candidate>,
     blocked: bool,
+    truncated: bool,
+    usage: TokenUsage,
 }
 
 impl GeminiTerminal {
@@ -24,7 +78,16 @@ impl GeminiTerminal {
         self.candidates.len().saturating_mul(96)
     }
 
+    pub(super) fn usage(&self) -> TokenUsage {
+        self.usage.with_derived_total()
+    }
+
     pub(super) fn observe(&mut self, response: &Value) -> Result<(), ProxyError> {
+        super::streaming::merge_usage(
+            &mut self.usage,
+            reported_usage_from_json(response, InputTokenSemantics::Inclusive),
+            InputTokenSemantics::Inclusive,
+        );
         let object = response.as_object().ok_or_else(|| {
             ProxyError::bad_gateway("Gemini v1internal response must be a JSON object")
         })?;
@@ -58,32 +121,27 @@ impl GeminiTerminal {
                 state.output |= candidate_has_output(candidate);
                 if let Some(reason) = candidate
                     .get("finishReason")
+                    .or_else(|| candidate.get("finish_reason"))
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|reason| !reason.is_empty() && *reason != "FINISH_REASON_UNSPECIFIED")
                 {
-                    if matches!(
-                        reason,
-                        "MALFORMED_FUNCTION_CALL" | "UNEXPECTED_TOOL_CALL" | "MALFORMED_RESPONSE"
-                    ) {
+                    if is_generation_error(reason) {
                         return Err(ProxyError::bad_gateway(format!(
                             "Gemini generation failed with {reason}"
                         )));
                     }
+                    self.truncated |= reason == "MAX_TOKENS";
                     state.finished = true;
-                    state.refusal |= matches!(
-                        reason,
-                        "SAFETY"
-                            | "RECITATION"
-                            | "BLOCKLIST"
-                            | "PROHIBITED_CONTENT"
-                            | "SPII"
-                            | "IMAGE_SAFETY"
-                    );
+                    state.refusal |= is_content_filter(reason);
                 }
             }
         }
         Ok(())
+    }
+
+    pub(super) fn truncated(&self) -> bool {
+        self.truncated
     }
 
     pub(super) fn ready(&self) -> bool {
@@ -104,7 +162,7 @@ impl GeminiTerminal {
         {
             return Ok(());
         }
-        Err(ProxyError::bad_gateway("Gemini v1internal stream ended without generated output and terminal candidate finishReason values or blocked prompt feedback"))
+        Err(ProxyError::bad_gateway("Gemini stream ended without generated output and terminal candidate finishReason values or blocked prompt feedback"))
     }
 }
 

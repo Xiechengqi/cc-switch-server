@@ -40,6 +40,26 @@ pub(super) struct StreamEventTransformer {
 }
 
 impl StreamEventTransformer {
+    pub(super) fn bridges_chat(&self) -> bool {
+        self.upstream == Some(UpstreamFormat::OpenAiChat) && self.bridge.is_some()
+    }
+
+    pub(super) fn chat_outcome(&self) -> ChatStreamOutcome {
+        let state = match self.bridge.as_ref() {
+            Some(StreamBridgeState::ChatResponses(state)) if state.completed => &state.stream,
+            Some(StreamBridgeState::ChatAnthropic(state)) if state.completed => &state.stream,
+            Some(StreamBridgeState::ToGemini(state)) if state.completed() => match &state.source {
+                ToAnthropicSource::Chat(chat) => &chat.stream,
+                _ => return ChatStreamOutcome::default(),
+            },
+            _ => return ChatStreamOutcome::default(),
+        };
+        ChatStreamOutcome {
+            failure: state.failure,
+            truncated: state.truncated,
+        }
+    }
+
     pub(super) fn tos_violation(&self) -> bool {
         self.tos_violation
     }
@@ -62,10 +82,6 @@ impl StreamEventTransformer {
             .saturating_add(bridge)
             .saturating_add(chat_compat)
             .saturating_add(gemini_terminal)
-    }
-
-    pub(super) fn retained_antigravity_bytes(&self) -> usize {
-        self.retained_bytes()
     }
 
     pub(super) fn new<T>(
@@ -122,18 +138,26 @@ impl StreamEventTransformer {
                 StreamBridgeState::ResponsesAnthropic(ResponsesAnthropicState::default()),
             ),
             (Some(UpstreamFormat::OpenAiChat), UpstreamFormat::AnthropicMessages) => {
-                // CodeBuddy emits finish_reason before its separate usage tail.
-                // Hold the Anthropic terminal until that tail (or [DONE]) so
-                // cache metering is not committed as zero.
-                let state = if stored.provider_type.is_buddy_oauth()
-                    || stored.provider_type == ProviderType::OllamaCloud
+                // These Chat endpoints can send usage after finish_reason. Hold tools
+                // until their terminal status is known on the unvalidated Chat paths.
+                let state = if matches!(
+                    stored.provider_type,
+                    ProviderType::OllamaCloud | ProviderType::GitHubCopilot
+                ) {
+                    ChatAnthropicState::deferred_tools_and_terminal()
+                } else if stored.provider_type.is_buddy_oauth()
                     || stored.provider_type == ProviderType::OpenCodeZen
                 {
                     ChatAnthropicState::deferred_terminal()
                 } else {
                     ChatAnthropicState::default()
                 };
-                Some(StreamBridgeState::ChatAnthropic(state))
+                Some(StreamBridgeState::ChatAnthropic(Box::new(
+                    ChatAnthropicState {
+                        tool_context: responses_tool_context.clone(),
+                        ..state
+                    },
+                )))
             }
             (Some(UpstreamFormat::GeminiNative), UpstreamFormat::AnthropicMessages) => Some(
                 StreamBridgeState::GeminiAnthropic(GeminiAnthropicState::with_web_search_expected(
@@ -161,9 +185,9 @@ impl StreamEventTransformer {
                 ))),
             ),
             (Some(UpstreamFormat::OpenAiChat), UpstreamFormat::OpenAiResponses) => {
-                Some(StreamBridgeState::ChatResponses(Box::new(
-                    ChatResponsesState::new(responses_tool_context.clone()),
-                )))
+                let mut state = ChatResponsesState::new(responses_tool_context.clone());
+                state.stream.omit_unknown_usage = stored.provider_type == ProviderType::KimiCode;
+                Some(StreamBridgeState::ChatResponses(Box::new(state)))
             }
             (Some(UpstreamFormat::AnthropicMessages), UpstreamFormat::OpenAiResponses) => {
                 Some(StreamBridgeState::AnthropicResponses(
@@ -177,7 +201,20 @@ impl StreamEventTransformer {
                 StreamBridgeState::ToGemini(Box::new(ToGeminiState::responses())),
             ),
             (Some(UpstreamFormat::OpenAiChat), UpstreamFormat::GeminiNative) => {
-                Some(StreamBridgeState::ToGemini(Box::new(ToGeminiState::chat())))
+                let mut state = ToGeminiState::chat();
+                if let ToAnthropicSource::Chat(chat) = &mut state.source {
+                    chat.tool_context = responses_tool_context.clone();
+                    chat.stream.omit_unknown_usage = stored.provider_type == ProviderType::KimiCode;
+                    if matches!(
+                        stored.provider_type,
+                        ProviderType::GitHubCopilot
+                            | ProviderType::OllamaCloud
+                            | ProviderType::KimiCode
+                    ) {
+                        chat.finish_on_usage_tail = false;
+                    }
+                }
+                Some(StreamBridgeState::ToGemini(Box::new(state)))
             }
             _ => None,
         };
@@ -431,7 +468,7 @@ fn standalone_line_is_ready(line: &[u8]) -> bool {
 enum StreamBridgeState {
     GrokResponsesTools(GrokResponsesToolsState),
     ResponsesAnthropic(ResponsesAnthropicState),
-    ChatAnthropic(ChatAnthropicState),
+    ChatAnthropic(Box<ChatAnthropicState>),
     GeminiAnthropic(GeminiAnthropicState),
     GeminiOpenAi(Box<GeminiOpenAiState>),
     ResponsesChat(ResponsesChatState),
@@ -456,15 +493,11 @@ impl StreamBridgeState {
         }
     }
 
-    fn retained_antigravity_bytes(&self) -> usize {
-        self.retained_bytes()
-    }
-
     fn transform(&mut self, input: &Value) -> Result<Vec<StreamFrame>, ProxyError> {
         Ok(match self {
             Self::GrokResponsesTools(state) => state.transform(input),
             Self::ResponsesAnthropic(state) => state.transform(input),
-            Self::ChatAnthropic(state) => state.transform(input),
+            Self::ChatAnthropic(state) => return state.transform(input),
             Self::GeminiAnthropic(state) => {
                 let frames = state.transform(input);
                 if state.invalid_tool_identity {
@@ -516,6 +549,9 @@ impl StreamBridgeState {
             }
         }
         match self {
+            Self::ChatAnthropic(state) if state.stream.failure.is_some() => {
+                return state.finish_stream()
+            }
             Self::GeminiAnthropic(state) => return state.finish_stream(),
             Self::GeminiOpenAi(state) => return state.finish_stream(),
             Self::ToGemini(state) => return state.finish_stream(),
@@ -2913,9 +2949,9 @@ impl ToGeminiState {
         let anthropic = match &mut self.source {
             ToAnthropicSource::Anthropic => vec![StreamFrame::json(input.clone())],
             ToAnthropicSource::Responses(state) => state.transform(input),
-            ToAnthropicSource::Chat(state) => state.transform(input),
+            ToAnthropicSource::Chat(state) => state.transform(input)?,
         };
-        relay_json_frames_fallible(anthropic, |event| self.target.transform(event))
+        self.relay(anthropic)
     }
 
     fn finish_stream(&mut self) -> Result<Vec<StreamFrame>, ProxyError> {
@@ -2936,7 +2972,7 @@ impl ToGeminiState {
             }
             ToAnthropicSource::Responses(_) => Vec::new(),
         };
-        let frames = relay_json_frames_fallible(anthropic, |event| self.target.transform(event))?;
+        let frames = self.relay(anthropic)?;
         if self.completed() {
             Ok(frames)
         } else {
@@ -2944,6 +2980,67 @@ impl ToGeminiState {
                 "upstream stream ended before the Gemini bridge completed",
             ))
         }
+    }
+
+    fn relay(&mut self, frames: Vec<StreamFrame>) -> Result<Vec<StreamFrame>, ProxyError> {
+        relay_json_frames_fallible(frames, |event| {
+            if let ToAnthropicSource::Chat(chat) = &self.source {
+                if let Some(code) = chat.stream.failure.filter(|_| event["type"] == "error") {
+                    self.target.completed = true;
+                    return Ok(vec![StreamFrame::json(
+                        super::gemini_semantics::rpc_stream_error(
+                            axum::http::StatusCode::BAD_GATEWAY,
+                            code,
+                            event
+                                .pointer("/error/message")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Invalid upstream Chat stream"),
+                        ),
+                    )]);
+                }
+            }
+            let mut output = self.target.transform(event)?;
+            if event["type"] == "message_stop" {
+                if let ToAnthropicSource::Chat(chat) = &self.source {
+                    if chat.stream.omit_unknown_usage {
+                        let usage = chat
+                            .usage
+                            .as_ref()
+                            .map(|value| {
+                                crate::domain::usage::store::reported_usage_from_json(
+                                    value,
+                                    crate::domain::usage::store::InputTokenSemantics::Inclusive,
+                                )
+                            })
+                            .unwrap_or_default();
+                        for frame in &mut output {
+                            let transforms::StreamPayload::Json(Value::Object(object)) =
+                                &mut frame.payload
+                            else {
+                                continue;
+                            };
+                            if !usage.has_observation() {
+                                object.remove("usageMetadata");
+                            } else if let Some(metadata) = object
+                                .get_mut("usageMetadata")
+                                .and_then(Value::as_object_mut)
+                            {
+                                metadata.retain(|key, _| match key.as_str() {
+                                    "promptTokenCount" => usage.raw_input_tokens.is_some(),
+                                    "cachedContentTokenCount" => usage.cache_read_tokens.is_some(),
+                                    "candidatesTokenCount" => usage.output_tokens.is_some(),
+                                    _ => true,
+                                });
+                                if let Some(total) = usage.with_derived_total().total_tokens {
+                                    metadata.insert("totalTokenCount".into(), json!(total));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(output)
+        })
     }
 
     fn completed(&self) -> bool {
@@ -3419,6 +3516,18 @@ fn merge_bridge_item(target: &mut Value, incoming: &Value) {
     }
 }
 
+fn merge_chat_usage(target: &mut Option<Value>, incoming: Option<&Value>) -> bool {
+    let Some(usage) = incoming.filter(|value| {
+        value
+            .as_object()
+            .is_some_and(|fields| fields.values().any(|field| !field.is_null()))
+    }) else {
+        return false;
+    };
+    merge_json_value(target.get_or_insert_with(|| json!({})), usage);
+    true
+}
+
 fn merge_json_value(target: &mut Value, incoming: &Value) {
     match (target.as_object_mut(), incoming.as_object()) {
         (Some(target), Some(incoming)) => {
@@ -3450,15 +3559,141 @@ fn attach_chat_thought_signature(tool_call: &mut Value, signature: Option<&str>)
     }
 }
 
+/// Additional outcome observed while translating a Chat terminal.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct ChatStreamOutcome {
+    pub(super) failure: Option<&'static str>,
+    pub(super) truncated: bool,
+}
+
+#[derive(Debug, Default)]
+struct ChatStreamState {
+    truncated: bool,
+    omit_unknown_usage: bool,
+    upstream_id: String,
+    failure: Option<&'static str>,
+}
+
+impl ChatStreamState {
+    fn report_usage(&self, usage: Option<&Value>) -> bool {
+        !self.omit_unknown_usage
+            || usage.is_some_and(|value| {
+                crate::domain::usage::store::usage_from_json(value).has_observation()
+            })
+    }
+
+    fn observe(&mut self, input: &Value, finish_reason: Option<&str>, slots: &ChatToolSlots) {
+        if self.failure.is_some() {
+            return;
+        }
+        if let Some(id) = input
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            if self.upstream_id.is_empty() {
+                self.upstream_id.push_str(id);
+            } else if self.upstream_id != id {
+                self.reject("chat_response_id_changed");
+                return;
+            }
+        }
+        let (Some(finish), Some(choice)) = (finish_reason, input.pointer("/choices/0")) else {
+            return;
+        };
+        let delta = transforms::openai_chat_choice_payload(choice);
+        // A signature can arrive late for an existing call. It cannot create a
+        // call, append arguments, or change a previously observed finish reason.
+        let new_tool = delta
+            .get("tool_calls")
+            .and_then(Value::as_array)
+            .is_some_and(|calls| {
+                calls.iter().any(|call| {
+                    bridge_thought_signature(call).is_none()
+                        || !slots.owns(call)
+                        || ["name", "arguments"].iter().any(|key| {
+                            call.get("function")
+                                .and_then(|f| f.get(key))
+                                .is_some_and(|v| !v.is_null() && v.as_str() != Some(""))
+                        })
+                })
+            });
+        if new_tool
+            || delta.get("function_call").is_some_and(|v| !v.is_null())
+            || !transforms::openai_chat_visible_text_fragments(delta).is_empty()
+            || chat_reasoning_delta(delta).is_some()
+            || choice
+                .get("finish_reason")
+                .and_then(Value::as_str)
+                .is_some_and(|reason| reason != finish)
+        {
+            self.reject("chat_data_after_finish");
+        }
+    }
+
+    fn reject(&mut self, code: &'static str) {
+        if self.failure.is_none() {
+            protocol_error(code);
+            self.failure = Some(code);
+        }
+    }
+}
+
+fn merge_chat_tool_name(
+    name: &mut String,
+    fragment: &str,
+    context: &transforms::ResponsesToolContext,
+    published: bool,
+) -> bool {
+    if name.is_empty() {
+        name.push_str(fragment);
+        return true;
+    }
+    if name == fragment
+        && (context.tool_kind(name).is_some() || !context.has_longer_chat_name(name))
+    {
+        return true;
+    }
+    if published {
+        return false;
+    }
+    let joined = format!("{name}{fragment}");
+    if context.tool_kind(&joined).is_some() || context.has_longer_chat_name(&joined) {
+        *name = joined;
+    } else if fragment.starts_with(name.as_str()) && context.tool_kind(fragment).is_some() {
+        *name = fragment.to_owned();
+    } else if name == fragment {
+        return true;
+    } else if context.tool_kind(name).is_some()
+        || context.has_longer_chat_name(name)
+        || context.tool_kind(fragment).is_some()
+    {
+        return false;
+    } else {
+        // Without declarations only an unpublished name can still grow.
+        name.push_str(fragment);
+    }
+    true
+}
+
+#[derive(Debug)]
+struct PublishedChatTool {
+    block: BlockState,
+    name: String,
+}
+
 #[derive(Debug, Default)]
 struct ChatAnthropicState {
+    stream: ChatStreamState,
+    tool_context: transforms::ResponsesToolContext,
     next_block_index: u64,
     message_started: bool,
     text_block: Option<BlockState>,
     reasoning_block: Option<BlockState>,
     reasoning_signature: String,
-    tools: BTreeMap<i64, ToolBlockState>,
-    deferred_tools: BTreeMap<i64, DeferredChatToolState>,
+    tool_slots: ChatToolSlots,
+    tools: BTreeMap<ChatToolSlot, PublishedChatTool>,
+    deferred_tools: BTreeMap<ChatToolSlot, DeferredChatToolState>,
     interleaved_content: Vec<InterleavedChatContent>,
     usage: Option<Value>,
     pending_finish_reason: Option<String>,
@@ -3479,6 +3714,7 @@ struct DeferredChatToolState {
 
 #[derive(Debug)]
 enum InterleavedChatContent {
+    Tool(ChatToolSlot),
     Text(String),
     Reasoning(String),
     Signature(String),
@@ -3486,24 +3722,18 @@ enum InterleavedChatContent {
 
 impl ChatAnthropicState {
     fn retained_bytes(&self) -> usize {
-        let tools = self.tools.iter().fold(0_usize, |bytes, (_, tool)| {
+        let tools = self.tools.values().fold(0_usize, |bytes, tool| {
             bytes
-                .saturating_add(std::mem::size_of::<(i64, ToolBlockState)>())
+                .saturating_add(std::mem::size_of::<(ChatToolSlot, PublishedChatTool)>())
                 .saturating_add(std::mem::size_of::<usize>() * 3)
-                .saturating_add(tool.custom_input.delta.capacity())
-                .saturating_add(
-                    tool.custom_input
-                        .done
-                        .as_ref()
-                        .map_or(0, retained_json_bytes),
-                )
+                .saturating_add(tool.name.capacity())
         });
         let deferred_tools = self
             .deferred_tools
             .iter()
             .fold(0_usize, |bytes, (_, tool)| {
                 bytes
-                    .saturating_add(std::mem::size_of::<(i64, DeferredChatToolState)>())
+                    .saturating_add(std::mem::size_of::<(ChatToolSlot, DeferredChatToolState)>())
                     .saturating_add(std::mem::size_of::<usize>() * 3)
                     .saturating_add(tool.id.capacity())
                     .saturating_add(tool.name.capacity())
@@ -3516,6 +3746,7 @@ impl ChatAnthropicState {
                 .saturating_mul(std::mem::size_of::<InterleavedChatContent>()),
             |bytes, content| {
                 bytes.saturating_add(match content {
+                    InterleavedChatContent::Tool(_) => 0,
                     InterleavedChatContent::Text(value)
                     | InterleavedChatContent::Reasoning(value)
                     | InterleavedChatContent::Signature(value) => value.capacity(),
@@ -3524,6 +3755,9 @@ impl ChatAnthropicState {
         );
         self.reasoning_signature
             .capacity()
+            .saturating_add(self.tool_context.retained_bytes())
+            .saturating_add(self.stream.upstream_id.capacity())
+            .saturating_add(self.tool_slots.retained_bytes())
             .saturating_add(tools)
             .saturating_add(deferred_tools)
             .saturating_add(interleaved)
@@ -3542,204 +3776,177 @@ impl ChatAnthropicState {
         }
     }
 
-    fn deferred_for_gemini() -> Self {
+    fn deferred_tools_and_terminal() -> Self {
         Self {
-            defer_terminal: true,
-            finish_on_usage_tail: true,
             defer_tools: true,
-            ..Self::default()
+            ..Self::deferred_terminal()
         }
     }
 
-    fn transform(&mut self, input: &Value) -> Vec<StreamFrame> {
-        if self.completed {
-            return Vec::new();
+    fn deferred_for_gemini() -> Self {
+        Self {
+            finish_on_usage_tail: true,
+            ..Self::deferred_tools_and_terminal()
         }
-        let usage_only = input.get("usage").is_some()
+    }
+
+    fn transform(&mut self, input: &Value) -> Result<Vec<StreamFrame>, ProxyError> {
+        if self.completed {
+            return Ok(Vec::new());
+        }
+        let has_usage = merge_chat_usage(&mut self.usage, input.get("usage"));
+        self.stream.observe(
+            input,
+            self.pending_finish_reason.as_deref(),
+            &self.tool_slots,
+        );
+        if self.stream.failure.is_some() {
+            return Ok(Vec::new());
+        }
+        let usage_only = has_usage
             && input
                 .get("choices")
                 .and_then(Value::as_array)
                 .is_some_and(Vec::is_empty);
-        if let Some(usage) = input.get("usage") {
-            self.usage = Some(usage.clone());
-        }
         let Some(choice) = input.pointer("/choices/0") else {
             if self.defer_terminal
                 && self.finish_on_usage_tail
+                && self
+                    .pending_finish_reason
+                    .as_deref()
+                    .and_then(transforms::chat_failure_reason)
+                    .is_none()
                 && usage_only
                 && self.pending_finish_reason.is_some()
             {
-                return self.finish_pending();
+                return Ok(self.finish_pending());
             }
-            return Vec::new();
+            return Ok(Vec::new());
         };
         let mut frames = self.ensure_message_start(input);
         let delta = transforms::openai_chat_choice_payload(choice);
         if let Some(reasoning) = chat_reasoning_delta(delta) {
-            if self.has_open_tool() {
+            if !self.deferred_tools.is_empty() || self.has_open_tool() {
                 self.buffer_interleaved(InterleavedChatContent::Reasoning(reasoning.to_string()));
             } else {
                 frames.extend(self.reasoning_delta(reasoning));
             }
         }
         if let Some(signature) = bridge_thought_signature(delta) {
-            if self.has_open_tool() {
+            if !self.deferred_tools.is_empty() || self.has_open_tool() {
                 self.buffer_interleaved(InterleavedChatContent::Signature(signature.to_string()));
             } else {
                 frames.extend(self.reasoning_signature(signature));
             }
         }
         for text in transforms::openai_chat_visible_text_fragments(delta) {
-            if self.has_open_tool() {
+            if !self.deferred_tools.is_empty() || self.has_open_tool() {
                 self.buffer_interleaved(InterleavedChatContent::Text(text.to_string()));
             } else {
                 frames.extend(self.text_delta(text));
             }
         }
         let tool_calls = delta.get("tool_calls").and_then(Value::as_array);
-        if let Some(tool_calls) = tool_calls {
-            for tool_call in tool_calls {
-                let Some(tool_index) = tool_call.get("index").and_then(Value::as_i64) else {
-                    protocol_error("missing_tool_index");
-                    continue;
-                };
-                if self.defer_tools {
-                    frames.extend(self.deferred_tool_delta(tool_index, tool_call));
-                    continue;
-                }
-                if self.deferred_tools.contains_key(&tool_index)
-                    || (!self.tools.contains_key(&tool_index) && self.has_open_tool())
-                {
-                    frames.extend(self.deferred_tool_delta(tool_index, tool_call));
-                    continue;
-                }
-                if !self.tools.contains_key(&tool_index)
-                    && (tool_call.get("id").is_some()
-                        || tool_call.pointer("/function/name").is_some())
-                {
-                    frames.extend(self.close_text_block());
-                    frames.extend(self.close_reasoning_block());
-                    let index = self.allocate_index();
-                    self.saw_tool = true;
-                    self.tools.insert(
-                        tool_index,
-                        ToolBlockState {
-                            block: BlockState { index, open: true },
-                            argument_delta_seen: false,
-                            custom: false,
-                            custom_input: CustomToolInputState::default(),
-                        },
-                    );
-                    let mut content_block = json!({
-                        "type": "tool_use",
-                        "id": tool_call.get("id").and_then(Value::as_str).unwrap_or("tool"),
-                        "name": tool_call.pointer("/function/name").and_then(Value::as_str).unwrap_or("tool"),
-                        "input": {}
-                    });
-                    if let Some(signature) = bridge_thought_signature(tool_call) {
-                        content_block["signature"] = Value::String(signature.to_string());
-                    }
-                    frames.push(StreamFrame::event(
-                        "content_block_start",
-                        json!({
-                            "type": "content_block_start",
-                            "index": index,
-                            "content_block": content_block
-                        }),
-                    ));
-                }
-                if let Some(arguments) = tool_call
-                    .pointer("/function/arguments")
-                    .and_then(Value::as_str)
-                    .filter(|arguments| !arguments.is_empty())
-                {
-                    if let Some(tool) = self
-                        .tools
-                        .get_mut(&tool_index)
-                        .filter(|tool| tool.block.open)
-                    {
-                        tool.argument_delta_seen = true;
-                        frames.push(input_json_delta(tool.block.index, arguments));
-                    } else {
-                        protocol_error("unknown_tool_index");
-                    }
+        if let Some(calls) = tool_calls.filter(|calls| !calls.is_empty()) {
+            for call in calls {
+                frames.extend(self.tool_delta(call));
+                if self.stream.failure.is_some() {
+                    return Ok(frames);
                 }
             }
+        } else if let Some(call) = transforms::openai_chat_legacy_tool_delta(delta) {
+            frames.extend(self.tool_delta(&call));
         }
-        if tool_calls.is_none_or(|tool_calls| tool_calls.is_empty()) {
-            if let Some(tool_call) = transforms::openai_chat_legacy_tool_delta(delta) {
-                let tool_index = 0;
-                if self.defer_tools {
-                    frames.extend(self.deferred_tool_delta(tool_index, &tool_call));
-                } else {
-                    if !self.tools.contains_key(&tool_index) {
-                        frames.extend(self.close_text_block());
-                        frames.extend(self.close_reasoning_block());
-                        let index = self.allocate_index();
-                        self.saw_tool = true;
-                        self.tools.insert(
-                            tool_index,
-                            ToolBlockState {
-                                block: BlockState { index, open: true },
-                                argument_delta_seen: false,
-                                custom: false,
-                                custom_input: CustomToolInputState::default(),
-                            },
-                        );
-                        let mut content_block = json!({
-                            "type": "tool_use",
-                            "id": tool_call.get("id").and_then(Value::as_str).unwrap_or("call_0"),
-                            "name": tool_call.pointer("/function/name").and_then(Value::as_str).unwrap_or("tool"),
-                            "input": {}
-                        });
-                        if let Some(signature) = bridge_thought_signature(&tool_call) {
-                            content_block["signature"] = Value::String(signature.to_string());
-                        }
-                        frames.push(StreamFrame::event(
-                            "content_block_start",
-                            json!({
-                                "type": "content_block_start",
-                                "index": index,
-                                "content_block": content_block
-                            }),
-                        ));
-                    }
-                    if let Some(arguments) = tool_call
-                        .pointer("/function/arguments")
-                        .and_then(Value::as_str)
-                        .filter(|arguments| !arguments.is_empty())
-                    {
-                        if let Some(tool) = self
-                            .tools
-                            .get_mut(&tool_index)
-                            .filter(|tool| tool.block.open)
-                        {
-                            tool.argument_delta_seen = true;
-                            frames.push(input_json_delta(tool.block.index, arguments));
-                        }
-                    }
-                }
-            }
-        }
-        if choice
-            .get("finish_reason")
-            .is_some_and(|value| !value.is_null())
+        if let Some(reason) = transforms::chat_choice_failure(input)
+            .or_else(|| choice.get("finish_reason").and_then(Value::as_str))
         {
-            self.pending_finish_reason = choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            if !self.defer_terminal {
+            self.pending_finish_reason = Some(reason.to_owned());
+            if !self.defer_terminal
+                && self
+                    .pending_finish_reason
+                    .as_deref()
+                    .and_then(transforms::chat_failure_reason)
+                    .is_none()
+            {
                 frames.extend(self.finish_pending());
             }
+        }
+        Ok(frames)
+    }
+
+    fn tool_delta(&mut self, call: &Value) -> Vec<StreamFrame> {
+        let Some(slot) = self.tool_slots.resolve(call) else {
+            self.stream.reject("tool_identity_ambiguous");
+            return Vec::new();
+        };
+        let id = call
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        let name = call
+            .pointer("/function/name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty());
+        if self.defer_tools
+            || self.deferred_tools.contains_key(&slot)
+            || (!self.tools.contains_key(&slot)
+                && (self.has_open_tool()
+                    || id.is_none()
+                    || name.is_none_or(|name| self.tool_context.has_longer_chat_name(name))))
+        {
+            return self.deferred_tool_delta(slot, call);
+        }
+        let mut frames = Vec::new();
+        if !self.tools.contains_key(&slot) {
+            frames.extend(self.close_text_block());
+            frames.extend(self.close_reasoning_block());
+            let index = self.allocate_index();
+            self.saw_tool = true;
+            self.tools.insert(
+                slot,
+                PublishedChatTool {
+                    block: BlockState { index, open: true },
+                    name: name.unwrap_or_default().to_owned(),
+                },
+            );
+            let mut block = json!({"type":"tool_use", "id":id, "name":name, "input":{}});
+            if let Some(signature) = bridge_thought_signature(call) {
+                block["signature"] = Value::String(signature.to_string());
+            }
+            frames.push(StreamFrame::event(
+                "content_block_start",
+                json!({
+                    "type":"content_block_start", "index":index, "content_block":block
+                }),
+            ));
+        }
+        if name.is_some_and(|name| name != self.tools[&slot].name) {
+            self.stream.reject("tool_name_conflict");
+            return frames;
+        }
+        if let Some(arguments) = call
+            .pointer("/function/arguments")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+        {
+            let tool = self.tools.get_mut(&slot).expect("opened Chat tool");
+            frames.push(input_json_delta(tool.block.index, arguments));
         }
         frames
     }
 
-    fn deferred_tool_delta(&mut self, tool_index: i64, tool_call: &Value) -> Vec<StreamFrame> {
+    fn deferred_tool_delta(
+        &mut self,
+        tool_index: ChatToolSlot,
+        tool_call: &Value,
+    ) -> Vec<StreamFrame> {
         let mut frames = self.close_text_block();
         frames.extend(self.close_reasoning_block());
-        let tool = self.deferred_tools.entry(tool_index).or_default();
+        let tool = self.deferred_tools.entry(tool_index).or_insert_with(|| {
+            self.interleaved_content
+                .push(InterleavedChatContent::Tool(tool_index));
+            DeferredChatToolState::default()
+        });
         if let Some(id) = tool_call
             .get("id")
             .and_then(Value::as_str)
@@ -3752,7 +3959,10 @@ impl ChatAnthropicState {
             .and_then(Value::as_str)
             .filter(|value| !value.is_empty())
         {
-            tool.name = name.to_string();
+            if !merge_chat_tool_name(&mut tool.name, name, &self.tool_context, false) {
+                self.stream.reject("tool_name_conflict");
+                return frames;
+            }
         }
         if let Some(arguments) = tool_call
             .pointer("/function/arguments")
@@ -3767,33 +3977,34 @@ impl ChatAnthropicState {
         frames
     }
 
-    fn flush_deferred_tools(&mut self) -> Vec<StreamFrame> {
-        let mut frames = Vec::new();
-        let tools = std::mem::take(&mut self.deferred_tools);
-        for (tool_index, tool) in tools {
-            let index = self.allocate_index();
-            let mut content_block = json!({
-                "type": "tool_use",
-                "id": if tool.id.is_empty() {format!("call_{tool_index}")} else {tool.id},
-                "name": if tool.name.is_empty() {"tool".to_string()} else {tool.name},
-                "input": {}
-            });
-            if let Some(signature) = tool.signature {
-                content_block["signature"] = Value::String(signature);
-            }
-            frames.push(StreamFrame::event(
-                "content_block_start",
-                json!({
-                    "type": "content_block_start",
-                    "index": index,
-                    "content_block": content_block
-                }),
-            ));
-            if !tool.arguments.is_empty() {
-                frames.push(input_json_delta(index, &tool.arguments));
-            }
-            frames.push(content_block_stop(index));
+    fn flush_deferred_tool(&mut self, slot: ChatToolSlot) -> Vec<StreamFrame> {
+        let Some(tool) = self.deferred_tools.remove(&slot) else {
+            return Vec::new();
+        };
+        let mut frames = self.close_text_block();
+        frames.extend(self.close_reasoning_block());
+        let index = self.allocate_index();
+        let mut content_block = json!({
+            "type": "tool_use",
+            "id": tool.id,
+            "name": tool.name,
+            "input": {}
+        });
+        if let Some(signature) = tool.signature {
+            content_block["signature"] = Value::String(signature);
         }
+        frames.push(StreamFrame::event(
+            "content_block_start",
+            json!({
+                "type": "content_block_start",
+                "index": index,
+                "content_block": content_block
+            }),
+        ));
+        if !tool.arguments.is_empty() {
+            frames.push(input_json_delta(index, &tool.arguments));
+        }
+        frames.push(content_block_stop(index));
         frames
     }
 
@@ -3820,6 +4031,7 @@ impl ChatAnthropicState {
         let mut frames = Vec::new();
         for content in std::mem::take(&mut self.interleaved_content) {
             match content {
+                InterleavedChatContent::Tool(slot) => frames.extend(self.flush_deferred_tool(slot)),
                 InterleavedChatContent::Text(text) => frames.extend(self.text_delta(&text)),
                 InterleavedChatContent::Reasoning(reasoning) => {
                     frames.extend(self.reasoning_delta(&reasoning));
@@ -3937,7 +4149,7 @@ impl ChatAnthropicState {
         if self.completed {
             return Ok(Vec::new());
         }
-        if self.pending_finish_reason.is_none() {
+        if self.pending_finish_reason.is_none() && self.stream.failure.is_none() {
             return Err(ProxyError::bad_gateway(
                 "OpenAI Chat stream ended before choices[0].finish_reason",
             ));
@@ -3950,6 +4162,30 @@ impl ChatAnthropicState {
             .pending_finish_reason
             .take()
             .unwrap_or_else(|| "stop".to_string());
+        if let Some(code) = transforms::chat_failure_reason(&finish_reason) {
+            self.completed = true;
+            self.stream.failure = Some(code);
+            return vec![StreamFrame::event(
+                "error",
+                json!({"type":"error","error":transforms::chat_provider_error(code)}),
+            )];
+        }
+        if !matches!(finish_reason.as_str(), "length" | "content_filter")
+            && self.deferred_tools.values().any(|tool| {
+                tool.id.is_empty() || !self.tool_context.chat_name_ready(&tool.name, true)
+            })
+        {
+            self.stream.reject("tool_identity_missing");
+        }
+        if let Some(code) = self.stream.failure {
+            self.completed = true;
+            return vec![StreamFrame::event(
+                "error",
+                json!({"type":"error","error":{
+                    "type":"api_error","code":code,"message":"Invalid upstream Chat stream","status":502
+                }}),
+            )];
+        }
         let mut frames = Vec::new();
         if self.text_block.is_none()
             && self.reasoning_block.is_none()
@@ -3969,9 +4205,7 @@ impl ChatAnthropicState {
             tool.block.open = false;
             frames.push(content_block_stop(tool.block.index));
         }
-        if !matches!(finish_reason.as_str(), "length" | "content_filter") {
-            frames.extend(self.flush_deferred_tools());
-        } else {
+        if matches!(finish_reason.as_str(), "length" | "content_filter") {
             self.deferred_tools.clear();
         }
         frames.extend(self.flush_interleaved_content());
@@ -3996,6 +4230,7 @@ impl ChatAnthropicState {
             "message_stop",
             json!({"type": "message_stop"}),
         ));
+        self.stream.truncated = finish_reason == "length";
         self.completed = true;
         frames
     }
@@ -4608,8 +4843,103 @@ impl ResponsesChatState {
     }
 }
 
+// First-declared index retains the existing publication order. The serial keeps
+// distinct calls addressable even when an upstream reuses or omits that index.
+type ChatToolSlot = (Option<i64>, usize);
+
+#[derive(Debug, Default)]
+struct ChatToolSlots {
+    // Each entry records the first wire index and whether an explicit ID owns it.
+    slots: Vec<(Option<i64>, bool)>,
+    by_id: BTreeMap<String, ChatToolSlot>,
+    by_index: BTreeMap<i64, Option<ChatToolSlot>>,
+}
+
+impl ChatToolSlots {
+    fn owns(&self, call: &Value) -> bool {
+        if let Some(id) = call
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+        {
+            return self.by_id.contains_key(id);
+        }
+        match call.get("index").and_then(Value::as_i64) {
+            Some(index) => self.by_index.get(&index).is_some_and(Option::is_some),
+            None => self.slots.len() == 1,
+        }
+    }
+
+    fn resolve(&mut self, call: &Value) -> Option<ChatToolSlot> {
+        let index = call.get("index").and_then(Value::as_i64);
+        let id = call
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty());
+        let known = id.and_then(|id| self.by_id.get(id)).copied();
+        let slot = if let Some(slot) = known {
+            slot
+        } else {
+            let only = match self.slots.as_slice() {
+                [(index, _)] => Some((*index, 0)),
+                _ => None,
+            };
+            let candidate = match index {
+                Some(index) => match self.by_index.get(&index) {
+                    Some(None) if id.is_none() => return None,
+                    Some(owner) => *owner,
+                    None => only.filter(|_| self.by_index.is_empty()),
+                },
+                None if id.is_none() && self.slots.len() > 1 => return None,
+                None => only,
+            };
+            let slot = candidate
+                .filter(|slot| id.is_none() || !self.slots[slot.1].1)
+                .unwrap_or_else(|| {
+                    let slot = (index, self.slots.len());
+                    self.slots.push((index, false));
+                    slot
+                });
+            if let Some(id) = id {
+                self.by_id.insert(id.to_owned(), slot);
+                self.slots[slot.1].1 = true;
+            }
+            slot
+        };
+        if let Some(index) = index {
+            self.by_index
+                .entry(index)
+                .and_modify(|owner| {
+                    if *owner != Some(slot) {
+                        *owner = None;
+                    }
+                })
+                .or_insert(Some(slot));
+        }
+        Some(slot)
+    }
+
+    fn retained_bytes(&self) -> usize {
+        let node = std::mem::size_of::<usize>() * 3;
+        self.slots
+            .capacity()
+            .saturating_mul(std::mem::size_of::<(Option<i64>, bool)>())
+            .saturating_add(
+                self.by_index
+                    .len()
+                    .saturating_mul(node + std::mem::size_of::<(i64, Option<ChatToolSlot>)>()),
+            )
+            .saturating_add(self.by_id.keys().fold(0usize, |bytes, id| {
+                bytes
+                    .saturating_add(node + std::mem::size_of::<(String, ChatToolSlot)>())
+                    .saturating_add(id.capacity())
+            }))
+    }
+}
+
 #[derive(Debug)]
 struct ChatResponsesState {
+    stream: ChatStreamState,
     responses_tool_context: transforms::ResponsesToolContext,
     response_id: String,
     model: String,
@@ -4618,7 +4948,8 @@ struct ChatResponsesState {
     next_output_index: u64,
     text: ChatResponsesTextState,
     reasoning: ChatResponsesReasoningState,
-    tools: BTreeMap<i64, ChatResponsesToolState>,
+    tools: BTreeMap<ChatToolSlot, ChatResponsesToolState>,
+    tool_slots: ChatToolSlots,
     output_items: Vec<(u64, Value)>,
     finish_reason: Option<String>,
     usage: Option<Value>,
@@ -4660,7 +4991,7 @@ impl ChatResponsesState {
     fn retained_bytes(&self) -> usize {
         let tools = self.tools.iter().fold(0_usize, |bytes, (_, tool)| {
             bytes
-                .saturating_add(std::mem::size_of::<(i64, ChatResponsesToolState)>())
+                .saturating_add(std::mem::size_of::<(ChatToolSlot, ChatResponsesToolState)>())
                 .saturating_add(std::mem::size_of::<usize>() * 3)
                 .saturating_add(tool.item_id.capacity())
                 .saturating_add(tool.call_id.capacity())
@@ -4683,6 +5014,8 @@ impl ChatResponsesState {
             .saturating_add(self.reasoning.item_id.capacity())
             .saturating_add(self.reasoning.text.capacity())
             .saturating_add(tools)
+            .saturating_add(self.stream.upstream_id.capacity())
+            .saturating_add(self.tool_slots.retained_bytes())
             .saturating_add(output_items)
             .saturating_add(self.finish_reason.as_ref().map_or(0, String::capacity))
             .saturating_add(self.usage.as_ref().map_or(0, retained_json_bytes))
@@ -4693,6 +5026,7 @@ impl ChatResponsesState {
         T: Into<transforms::ResponsesToolContext>,
     {
         Self {
+            stream: ChatStreamState::default(),
             responses_tool_context: responses_tool_context.into(),
             response_id: "resp_ccswitch".to_string(),
             model: String::new(),
@@ -4702,6 +5036,7 @@ impl ChatResponsesState {
             text: ChatResponsesTextState::default(),
             reasoning: ChatResponsesReasoningState::default(),
             tools: BTreeMap::new(),
+            tool_slots: ChatToolSlots::default(),
             output_items: Vec::new(),
             finish_reason: None,
             usage: None,
@@ -4713,16 +5048,19 @@ impl ChatResponsesState {
         if self.completed {
             return Vec::new();
         }
+        merge_chat_usage(&mut self.usage, input.get("usage"));
+        self.stream
+            .observe(input, self.finish_reason.as_deref(), &self.tool_slots);
+        if self.stream.failure.is_some() {
+            return Vec::new();
+        }
+        self.capture_identity(input);
         if input.get("error").is_some_and(|error| !error.is_null())
             || input.get("type").and_then(Value::as_str) == Some("error")
         {
             return self.fail(input);
         }
-        self.capture_identity(input);
         let mut frames = self.ensure_started();
-        if let Some(usage) = input.get("usage") {
-            self.usage = Some(usage.clone());
-        }
         let Some(choice) = input.pointer("/choices/0") else {
             return frames;
         };
@@ -4737,6 +5075,9 @@ impl ChatResponsesState {
         if let Some(tool_calls) = tool_calls {
             for tool_call in tool_calls {
                 frames.extend(self.tool_delta(tool_call));
+                if self.stream.failure.is_some() {
+                    return frames;
+                }
             }
         }
         if tool_calls.is_none_or(|tool_calls| tool_calls.is_empty()) {
@@ -4744,14 +5085,20 @@ impl ChatResponsesState {
                 frames.extend(self.tool_delta(&tool_call));
             }
         }
-        if let Some(reason) = choice.get("finish_reason").and_then(Value::as_str) {
+        if let Some(reason) = transforms::chat_choice_failure(input)
+            .or_else(|| choice.get("finish_reason").and_then(Value::as_str))
+        {
             self.finish_reason = Some(reason.to_string());
         }
         frames
     }
 
     fn capture_identity(&mut self, input: &Value) {
-        if let Some(id) = input.get("id").and_then(Value::as_str) {
+        if let Some(id) = input
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !self.started && !id.is_empty())
+        {
             self.response_id = if let Some(suffix) = id.strip_prefix("chatcmpl_") {
                 format!("resp_{suffix}")
             } else if id.starts_with("resp_") {
@@ -4848,22 +5195,33 @@ impl ChatResponsesState {
     }
 
     fn tool_delta(&mut self, tool_call: &Value) -> Vec<StreamFrame> {
-        let upstream_index = tool_call.get("index").and_then(Value::as_i64).unwrap_or(0);
-        let state = self.tools.entry(upstream_index).or_default();
-        if let Some(call_id) = tool_call
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
-        {
-            state.call_id = call_id.to_string();
+        let Some(slot) = self.tool_slots.resolve(tool_call) else {
+            self.stream.reject("tool_identity_ambiguous");
+            return Vec::new();
+        };
+        let state = self.tools.entry(slot).or_default();
+        if state.call_id.is_empty() {
+            if let Some(id) = tool_call.get("id").and_then(Value::as_str) {
+                state.call_id = id.to_owned();
+            }
         }
         if let Some(name) = tool_call
             .pointer("/function/name")
             .and_then(Value::as_str)
-            .filter(|value| !value.is_empty())
+            .filter(|name| !name.is_empty())
         {
-            state.name = name.to_string();
-            state.custom = self.responses_tool_context.is_custom_tool_chat_name(name);
+            if !merge_chat_tool_name(
+                &mut state.name,
+                name,
+                &self.responses_tool_context,
+                state.added,
+            ) {
+                self.stream.reject("tool_name_conflict");
+                return Vec::new();
+            }
+            state.custom = self
+                .responses_tool_context
+                .is_custom_tool_chat_name(&state.name);
         }
         if let Some(arguments) = tool_call
             .pointer("/function/arguments")
@@ -4871,8 +5229,8 @@ impl ChatResponsesState {
         {
             state.arguments.push_str(arguments);
         }
-        let mut frames = self.flush_ready_tools();
-        if let Some(state) = self.tools.get_mut(&upstream_index) {
+        let mut frames = self.flush_ready_tools(false);
+        if let Some(state) = self.tools.get_mut(&slot) {
             if !state.custom && state.added && state.emitted_arguments < state.arguments.len() {
                 let delta = state.arguments[state.emitted_arguments..].to_string();
                 state.emitted_arguments = state.arguments.len();
@@ -4882,7 +5240,7 @@ impl ChatResponsesState {
         frames
     }
 
-    fn flush_ready_tools(&mut self) -> Vec<StreamFrame> {
+    fn flush_ready_tools(&mut self, terminal: bool) -> Vec<StreamFrame> {
         let mut frames = Vec::new();
         loop {
             let next = self
@@ -4890,7 +5248,13 @@ impl ChatResponsesState {
                 .iter()
                 .find(|(_, state)| !state.added && !state.done)
                 .map(|(index, state)| {
-                    (*index, !state.call_id.is_empty() && !state.name.is_empty())
+                    (
+                        *index,
+                        !state.call_id.is_empty()
+                            && self
+                                .responses_tool_context
+                                .chat_name_ready(&state.name, terminal),
+                    )
                 });
             let Some((upstream_index, true)) = next else {
                 break;
@@ -4933,61 +5297,51 @@ impl ChatResponsesState {
                 "error": {"type": "upstream_error", "message": "chat stream ended without output"}
             }));
         }
-        let mut frames = self.flush_ready_tools();
+        if let Some(code) = self.stream.failure {
+            return self.fail(&json!({"error":{"type":"upstream_error","code":code,"message":"Invalid upstream Chat stream"}}));
+        }
+        match self.finish_reason.as_deref() {
+            None => self.fail(&json!({"error":{"type":"upstream_error","code":"stream_incomplete","message":"chat stream ended before finish_reason"}})),
+            Some("content_filter") => self.fail(&json!({"error":{"type":"content_filter_error","code":"content_filter","message":"upstream response was blocked by content filtering"}})),
+            Some("length") => self.finish_response("incomplete", None),
+            Some(reason) if transforms::chat_failure_reason(reason).is_some() => {
+                self.stream.failure = transforms::chat_failure_reason(reason);
+                self.finish_response("failed", Some(transforms::chat_provider_error(reason)))
+            }
+            Some(_) if self.tools.values().any(|tool| tool.call_id.is_empty() || !self.responses_tool_context.chat_name_ready(&tool.name, true)) => {
+                self.tool_identity_failure("tool_identity_missing")
+            }
+            Some(_) => self.finish_response("completed", None),
+        }
+    }
+
+    fn tool_identity_failure(&mut self, code: &'static str) -> Vec<StreamFrame> {
+        self.stream.reject(code);
+        self.fail(&json!({"error":{"type":"upstream_error","code":code,"message":"Chat tool fragment cannot be assigned to one tool call"}}))
+    }
+
+    fn finish_response(&mut self, status: &str, error: Option<Value>) -> Vec<StreamFrame> {
+        self.stream.truncated = status == "incomplete";
+        let resolve_prefix = status != "failed";
+        let mut frames = self.flush_ready_tools(resolve_prefix);
         frames.extend(self.finalize_reasoning());
         frames.extend(self.finalize_text());
-        frames.extend(self.finalize_tools());
-        if self.finish_reason.is_none() {
-            let mut response = self.response_snapshot("failed");
-            response["output"] = Value::Array(self.completed_output_items());
-            response["usage"] =
-                transforms::openai_responses_usage_from_chat_usage(self.usage.as_ref());
-            response["error"] = json!({
-                "type": "upstream_error",
-                "code": "stream_incomplete",
-                "message": "chat stream ended before finish_reason"
-            });
-            frames.push(StreamFrame::json(json!({
-                "type": "response.failed",
-                "response": response
-            })));
-            frames.push(StreamFrame::done());
-            self.completed = true;
-            return frames;
-        }
-        if self.finish_reason.as_deref() == Some("content_filter") {
-            let mut response = self.response_snapshot("failed");
-            response["output"] = Value::Array(self.completed_output_items());
-            response["usage"] =
-                transforms::openai_responses_usage_from_chat_usage(self.usage.as_ref());
-            response["error"] = json!({
-                "type": "content_filter_error",
-                "code": "content_filter",
-                "message": "upstream response was blocked by content filtering"
-            });
-            frames.push(StreamFrame::json(json!({
-                "type": "response.failed",
-                "response": response
-            })));
-            frames.push(StreamFrame::done());
-            self.completed = true;
-            return frames;
-        }
-        let status = if self.finish_reason.as_deref() == Some("length") {
-            "incomplete"
-        } else {
-            "completed"
-        };
+        frames.extend(self.finalize_tools(status == "completed", resolve_prefix));
         let mut response = self.response_snapshot(status);
         response["output"] = Value::Array(self.completed_output_items());
-        response["usage"] = transforms::openai_responses_usage_from_chat_usage(self.usage.as_ref());
-        if status == "incomplete" {
-            response["incomplete_details"] = json!({"reason": "max_output_tokens"});
+        if self.stream.report_usage(self.usage.as_ref()) {
+            response["usage"] =
+                transforms::openai_responses_usage_from_chat_usage(self.usage.as_ref());
         }
-        frames.push(StreamFrame::json(json!({
-            "type": if status == "incomplete" {"response.incomplete"} else {"response.completed"},
-            "response": response
-        })));
+        if status == "incomplete" {
+            response["incomplete_details"] = json!({"reason":"max_output_tokens"});
+        }
+        if let Some(error) = error {
+            response["error"] = error;
+        }
+        frames.push(StreamFrame::json(
+            json!({"type":format!("response.{status}"),"response":response}),
+        ));
         frames.push(StreamFrame::done());
         self.completed = true;
         frames
@@ -5067,12 +5421,16 @@ impl ChatResponsesState {
         ]
     }
 
-    fn finalize_tools(&mut self) -> Vec<StreamFrame> {
+    fn finalize_tools(&mut self, complete: bool, resolve_prefix: bool) -> Vec<StreamFrame> {
         let mut frames = Vec::new();
         let indexes = self.tools.keys().copied().collect::<Vec<_>>();
         for index in indexes {
             let missing_identity = self.tools.get(&index).is_some_and(|state| {
-                !state.added && (state.call_id.is_empty() || state.name.is_empty())
+                !state.added
+                    && (state.call_id.is_empty()
+                        || !self
+                            .responses_tool_context
+                            .chat_name_ready(&state.name, resolve_prefix))
             });
             if missing_identity {
                 if let Some(state) = self.tools.get_mut(&index) {
@@ -5081,11 +5439,25 @@ impl ChatResponsesState {
                 protocol_error("tool_identity_missing");
                 continue;
             }
-            frames.extend(self.flush_ready_tools());
+            frames.extend(self.flush_ready_tools(resolve_prefix));
             let Some(state) = self.tools.get_mut(&index) else {
                 continue;
             };
             if state.done || !state.added {
+                continue;
+            }
+            let output_index = state
+                .output_index
+                .expect("announced tool has an output index");
+            if !complete {
+                let item = tool_response_item(
+                    state,
+                    "incomplete",
+                    &state.arguments,
+                    &self.responses_tool_context,
+                );
+                self.output_items.push((output_index, item));
+                state.done = true;
                 continue;
             }
             let arguments = if state.custom {
@@ -5112,7 +5484,6 @@ impl ChatResponsesState {
                 wire_arguments,
                 &self.responses_tool_context,
             );
-            let output_index = state.output_index.unwrap_or(0);
             frames.push(tool_arguments_done_frame(state, &arguments));
             frames.push(StreamFrame::json(json!({
                 "type": "response.output_item.done",
@@ -5127,13 +5498,8 @@ impl ChatResponsesState {
 
     fn fail(&mut self, input: &Value) -> Vec<StreamFrame> {
         let error = input.get("error").cloned().unwrap_or_else(|| input.clone());
-        let mut response = self.response_snapshot("failed");
-        response["error"] = error.clone();
-        self.completed = true;
-        vec![
-            StreamFrame::json(json!({"type": "response.failed", "response": response})),
-            StreamFrame::done(),
-        ]
+        self.stream.failure.get_or_insert("chat_upstream_failed");
+        self.finish_response("failed", Some(error))
     }
 
     fn response_snapshot(&self, status: &str) -> Value {
@@ -6532,7 +6898,7 @@ mod tests {
         );
 
         assert!(transformer.push(chunk).unwrap().is_empty());
-        assert!(transformer.retained_antigravity_bytes() > 0);
+        assert!(transformer.retained_bytes() > 0);
     }
 
     #[test]
@@ -8175,7 +8541,7 @@ mod tests {
 
         let mut claude = ChatAnthropicState::default();
         let claude_before = claude.retained_bytes();
-        let _ = claude.transform(&event);
+        let _ = claude.transform(&event).unwrap();
         assert!(claude.retained_bytes() > claude_before);
 
         let mut responses = ChatResponsesState::new(BTreeSet::new());
@@ -9147,11 +9513,13 @@ mod tests {
         );
 
         let mut chat = ChatAnthropicState::default();
-        let frames = chat.transform(&json!({
-            "id": "chatcmpl-empty",
-            "model": "empty-model",
-            "choices": [{"delta": {}, "finish_reason": "stop"}]
-        }));
+        let frames = chat
+            .transform(&json!({
+                "id": "chatcmpl-empty",
+                "model": "empty-model",
+                "choices": [{"delta": {}, "finish_reason": "stop"}]
+            }))
+            .unwrap();
         assert_eq!(
             frames[0].payload_json()["message"]["stop_reason"],
             Value::Null
@@ -9183,7 +9551,7 @@ mod tests {
             }]
         });
 
-        let anthropic = ChatAnthropicState::default().transform(&event);
+        let anthropic = ChatAnthropicState::default().transform(&event).unwrap();
         assert!(anthropic.iter().any(|frame| {
             frame.payload_json()["content_block"]["type"] == "tool_use"
                 && frame.payload_json()["content_block"]["name"] == "get_weather"
@@ -9225,7 +9593,7 @@ mod tests {
             }]
         });
 
-        let anthropic = ChatAnthropicState::default().transform(&event);
+        let anthropic = ChatAnthropicState::default().transform(&event).unwrap();
         let anthropic_text = anthropic
             .iter()
             .filter_map(|frame| frame.payload_json()["delta"]["text"].as_str())
@@ -9353,6 +9721,221 @@ mod tests {
             completed.payload_json()["response"]["output"][1]["name"],
             "second"
         );
+    }
+
+    fn completes_chat_tool(frame: &StreamFrame) -> bool {
+        let transforms::StreamPayload::Json(value) = &frame.payload else {
+            return false;
+        };
+        matches!(
+            value["type"].as_str(),
+            Some("response.function_call_arguments.done" | "response.custom_tool_call_input.done")
+        ) || (value["type"] == "response.output_item.done"
+            && matches!(
+                value["item"]["type"].as_str(),
+                Some("function_call" | "custom_tool_call")
+            ))
+    }
+
+    #[test]
+    fn r8_chat_parallel_fragments_follow_ids_and_reject_ambiguous_indexes() {
+        for indexes in [[Some(7), Some(7)], [None, None], [Some(7), Some(2)]] {
+            let mut state = ChatResponsesState::new(BTreeSet::new());
+            let frame = |id: Option<&str>, index: Option<i64>, name: Option<&str>, args: &str| json!({"choices":[{"delta":{"tool_calls":[{"index":index,"id":id,"function":{"name":name,"arguments":args}}]}}]});
+            state.transform(&frame(Some("a"), indexes[0], Some("first"), "{"));
+            state.transform(&frame(Some("b"), indexes[1], Some("second"), "{"));
+            state.transform(&frame(Some("b"), None, None, r#""y":2}"#));
+            let by_explicit_id = indexes[0] == indexes[1];
+            state.transform(&frame(
+                by_explicit_id.then_some("a"),
+                indexes[0],
+                None,
+                r#""x":1}"#,
+            ));
+            if by_explicit_id {
+                let invalid = state.transform(&frame(None, indexes[0], None, "misattributed"));
+                assert!(invalid.is_empty());
+                let failed = state.finish_stream();
+                let error = failed
+                    .iter()
+                    .find(|f| f.payload_json()["type"] == "response.failed")
+                    .unwrap()
+                    .payload_json();
+                assert_eq!(
+                    error["response"]["error"]["code"],
+                    "tool_identity_ambiguous"
+                );
+                assert!(!failed.iter().any(completes_chat_tool));
+                let items = error["response"]["output"].as_array().unwrap();
+                assert!(items.iter().all(|v| v["status"] == "incomplete"));
+                assert_eq!(
+                    (
+                        items[0]["arguments"].as_str(),
+                        items[1]["arguments"].as_str()
+                    ),
+                    (Some(r#"{"x":1}"#), Some(r#"{"y":2}"#))
+                );
+            } else {
+                state.transform(&json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}));
+                let done = state.finish_stream();
+                let response = done
+                    .iter()
+                    .find(|f| f.payload_json()["type"] == "response.completed")
+                    .unwrap()
+                    .payload_json();
+                assert_eq!(response["response"]["output"][0]["arguments"], r#"{"x":1}"#);
+                assert_eq!(response["response"]["output"][1]["arguments"], r#"{"y":2}"#);
+            }
+            assert!(state.finish_stream().is_empty());
+        }
+    }
+
+    #[test]
+    fn r8_chat_failed_and_filtered_tools_keep_partial_output_without_done() {
+        for reason in [None, Some("content_filter"), Some("length")] {
+            let mut state = ChatResponsesState::new(BTreeSet::new());
+            state.transform(&json!({"choices":[{"delta":{"content":"kept","tool_calls":[{"index":1,"id":"a","function":{"name":"lookup","arguments":"{"}}]},"finish_reason":reason}],"usage":{"prompt_tokens":8}}));
+            let frames = state.finish_stream();
+            let response = frames
+                .iter()
+                .find_map(|f| f.payload_json().get("response"))
+                .unwrap();
+            assert_eq!(
+                response["status"],
+                if reason == Some("length") {
+                    "incomplete"
+                } else {
+                    "failed"
+                }
+            );
+            assert_eq!(response["output"][0]["content"][0]["text"], "kept");
+            assert_eq!(response["output"][1]["status"], "incomplete");
+            assert_eq!(response["output"][1]["arguments"], "{");
+            assert_eq!(response["usage"]["input_tokens"], 8);
+            assert!(!frames.iter().any(completes_chat_tool));
+        }
+    }
+
+    #[test]
+    fn r8_chat_json_uses_the_finish_reason_of_each_tool_choice() {
+        for (finish, status) in [("length", "incomplete"), ("content_filter", "failed")] {
+            let body = json!({"choices":[
+                {"message":{"tool_calls":[{"id":"a","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"},
+                {"message":{"function_call":{"name":"legacy","arguments":"{"},"tool_calls":[{"id":"b","function":{"name":"custom","arguments":"{"}}]},"finish_reason":finish}
+            ]});
+            let result = transforms::openai_chat_response_to_responses_with_custom_tools(
+                &body,
+                &BTreeSet::from(["custom".to_owned()]),
+            )
+            .unwrap();
+            assert_eq!(result["status"], status);
+            assert_eq!(result["output"][0]["status"], "completed");
+            assert_eq!(result["output"][1]["status"], "incomplete");
+            assert_eq!(result["output"][1]["input"], "");
+            assert_eq!(result["output"][2]["status"], "incomplete");
+            assert_eq!(result["output"][2]["arguments"], "{");
+        }
+    }
+
+    #[test]
+    fn chat_response_id_stays_fixed_when_first_wire_id_arrives_after_text() {
+        let mut state = ChatResponsesState::new(BTreeSet::new());
+        let first = state.transform(&json!({"choices":[{"delta":{"content":"prefix"}}]}));
+        let id = first[0].payload_json()["response"]["id"].clone();
+        state.transform(
+            &json!({"id":"chatcmpl_late","choices":[{"delta":{},"finish_reason":"stop"}]}),
+        );
+        // The two raw IDs project to the same downstream spelling.
+        state.transform(&json!({"id":"resp_late","choices":[]}));
+        state.transform(&json!({"choices":[],"usage":{"completion_tokens":2}}));
+        let events = state.finish_stream();
+        let failed = events
+            .iter()
+            .find(|f| f.payload_json()["type"] == "response.failed")
+            .unwrap()
+            .payload_json();
+        assert_eq!(failed["response"]["id"], id);
+        assert_eq!(
+            failed["response"]["error"]["code"],
+            "chat_response_id_changed"
+        );
+        assert_eq!(failed["response"]["usage"]["output_tokens"], 2);
+        assert!(state.finish_stream().is_empty());
+    }
+
+    #[test]
+    fn gemini_chat_accepts_only_signature_metadata_for_a_known_finished_call() {
+        for late_id in ["original", "other"] {
+            let mut state = ToGeminiState::chat();
+            state
+                .transform(
+                    &json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"original",
+                "function":{"name":"read","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}),
+                )
+                .unwrap();
+            state
+                .transform(
+                    &json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":late_id,
+                "extra_content":{"google":{"thought_signature":"late-signature"}}}]}}]}),
+                )
+                .unwrap();
+            let frames = state.finish_stream().unwrap();
+            if late_id == "original" {
+                let part = frames
+                    .iter()
+                    .find_map(|f| f.payload_json().pointer("/candidates/0/content/parts/0"))
+                    .unwrap();
+                assert_eq!(part["functionCall"]["id"], "original");
+                assert_eq!(part["thoughtSignature"], "late-signature");
+            } else {
+                assert_eq!(frames.len(), 1);
+                assert_eq!(
+                    frames[0].payload_json()["error"]["details"][0]["reason"],
+                    "CHAT_DATA_AFTER_FINISH"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn r8_chat_sparse_usage_preserves_nested_fields_and_explicit_zero() {
+        let mut responses = ChatResponsesState::new(BTreeSet::new());
+        let mut messages = ChatAnthropicState::deferred_terminal();
+        let chunks = [
+            json!({"choices":[{"delta":{"content":"ok"}}],"usage":{"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens_details":{"reasoning_tokens":4,"accepted_prediction_tokens":1}}}),
+            json!({"choices":[{"delta":{},"finish_reason":"stop"}],"usage":null}),
+            json!({"choices":[],"usage":{"completion_tokens":3,"total_tokens":11,"prompt_tokens_details":{"cached_tokens":null},"completion_tokens_details":{"reasoning_tokens":0}}}),
+            json!({"choices":[],"usage":{}}),
+        ];
+        for chunk in &chunks {
+            responses.transform(chunk);
+            messages.transform(chunk).unwrap();
+        }
+        let terminal = responses.finish_stream();
+        let usage = terminal
+            .iter()
+            .find_map(|f| f.payload_json().pointer("/response/usage"))
+            .unwrap();
+        assert_eq!(usage["input_tokens"], 8);
+        assert_eq!(usage["input_tokens_details"]["cached_tokens"], 2);
+        assert_eq!(
+            usage["output_tokens_details"],
+            json!({"reasoning_tokens":0,"accepted_prediction_tokens":1})
+        );
+        let terminal = messages.finish_stream().unwrap();
+        let usage = terminal
+            .iter()
+            .find_map(|f| f.payload_json().get("usage"))
+            .unwrap();
+        assert_eq!(
+            (
+                usage["input_tokens"].as_u64(),
+                usage["cache_read_input_tokens"].as_u64(),
+                usage["output_tokens"].as_u64()
+            ),
+            (Some(6), Some(2), Some(3))
+        );
+        assert!(messages.finish_stream().unwrap().is_empty());
     }
 
     #[test]
@@ -10335,11 +10918,13 @@ mod tests {
     #[test]
     fn chat_reasoning_closes_before_text_and_maps_length_terminal() {
         let mut state = ChatAnthropicState::default();
-        let reasoning = state.transform(&json!({
-            "id": "chatcmpl_reasoning",
-            "model": "reasoner",
-            "choices": [{"delta": {"reasoning_content": "think"}, "finish_reason": null}]
-        }));
+        let reasoning = state
+            .transform(&json!({
+                "id": "chatcmpl_reasoning",
+                "model": "reasoner",
+                "choices": [{"delta": {"reasoning_content": "think"}, "finish_reason": null}]
+            }))
+            .unwrap();
         assert!(reasoning.iter().any(|frame| {
             frame
                 .payload_json()
@@ -10348,9 +10933,11 @@ mod tests {
                 == Some("thinking_delta")
         }));
 
-        let text = state.transform(&json!({
-            "choices": [{"delta": {"content": "answer"}, "finish_reason": "length"}]
-        }));
+        let text = state
+            .transform(&json!({
+                "choices": [{"delta": {"content": "answer"}, "finish_reason": "length"}]
+            }))
+            .unwrap();
         let reasoning_stop = text
             .iter()
             .position(|frame| frame.payload_json()["type"] == "content_block_stop")
@@ -10375,18 +10962,20 @@ mod tests {
     #[test]
     fn codebuddy_deferred_terminal_keeps_tool_deltas_incremental() {
         let mut state = ChatAnthropicState::deferred_terminal();
-        let tool = state.transform(&json!({
-            "id": "chatcmpl_codebuddy_tool",
-            "model": "default-model",
-            "choices": [{
-                "delta": {"tool_calls": [{
-                    "index": 0,
-                    "id": "call_lookup",
-                    "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"}
-                }]},
-                "finish_reason": null
-            }]
-        }));
+        let tool = state
+            .transform(&json!({
+                "id": "chatcmpl_codebuddy_tool",
+                "model": "default-model",
+                "choices": [{
+                    "delta": {"tool_calls": [{
+                        "index": 0,
+                        "id": "call_lookup",
+                        "function": {"name": "lookup", "arguments": "{\"q\":\"x\"}"}
+                    }]},
+                    "finish_reason": null
+                }]
+            }))
+            .unwrap();
         assert!(tool.iter().any(|frame| {
             frame.payload_json()["type"] == "content_block_start"
                 && frame.payload_json()["content_block"]["type"] == "tool_use"
@@ -10402,22 +10991,26 @@ mod tests {
             .iter()
             .any(|frame| frame.payload_json()["type"] == "message_stop"));
 
-        let finish = state.transform(&json!({
-            "choices": [{"delta": {}, "finish_reason": "tool_calls"}]
-        }));
+        let finish = state
+            .transform(&json!({
+                "choices": [{"delta": {}, "finish_reason": "tool_calls"}]
+            }))
+            .unwrap();
         assert!(!finish
             .iter()
             .any(|frame| frame.payload_json()["type"] == "message_stop"));
 
-        let usage_tail = state.transform(&json!({
-            "choices": [],
-            "usage": {
-                "prompt_tokens": 10,
-                "completion_tokens": 3,
-                "cache_read_tokens": 3,
-                "cache_write_tokens": 2
-            }
-        }));
+        let usage_tail = state
+            .transform(&json!({
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 10,
+                    "completion_tokens": 3,
+                    "cache_read_tokens": 3,
+                    "cache_write_tokens": 2
+                }
+            }))
+            .unwrap();
         assert!(!usage_tail
             .iter()
             .any(|frame| frame.payload_json()["type"] == "message_stop"));
@@ -10457,7 +11050,7 @@ mod tests {
         ];
         let mut frames = Vec::new();
         for event in events {
-            frames.extend(state.transform(&event));
+            frames.extend(state.transform(&event).unwrap());
         }
 
         let mut open = None;
@@ -10522,27 +11115,74 @@ mod tests {
     }
 
     #[test]
+    fn chat_messages_fences_ambiguous_tool_continuations_and_preserves_content_order() {
+        fn tool(id: Option<&str>, arguments: &str) -> Value {
+            json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":id,
+                "function":{"name":"lookup","arguments":arguments}}]}}]})
+        }
+        for mut state in [
+            ChatAnthropicState::default(),
+            ChatAnthropicState::deferred_tools_and_terminal(),
+        ] {
+            let mut frames = state.transform(&tool(Some("a"), "{}")).unwrap();
+            frames.extend(
+                state
+                    .transform(&json!({"choices":[{"delta":{"content":"between"}}]}))
+                    .unwrap(),
+            );
+            frames.extend(state.transform(&tool(Some("b"), "{}")).unwrap());
+            assert!(state.transform(&tool(None, "trailing")).unwrap().is_empty());
+            let failed = state.finish_stream().unwrap();
+            assert_eq!(
+                failed[0].payload_json()["error"]["code"],
+                "tool_identity_ambiguous"
+            );
+        }
+        let mut state = ChatAnthropicState::deferred_tools_and_terminal();
+        let _ = state.transform(&tool(Some("a"), "{")).unwrap();
+        let _ = state
+            .transform(&json!({"choices":[{"delta":{"content":"between"}}]}))
+            .unwrap();
+        let _ = state.transform(&tool(Some("b"), "{}")).unwrap();
+        let _ = state.transform(&tool(Some("a"), "}")).unwrap();
+        let _ = state
+            .transform(&json!({"choices":[{"delta":{},"finish_reason":"tool_calls"}]}))
+            .unwrap();
+        let frames = state.finish_stream().unwrap();
+        let blocks: Vec<_> = frames
+            .iter()
+            .filter_map(|frame| frame.payload_json().get("content_block"))
+            .map(|block| block.get("id").unwrap_or(&block["type"]).clone())
+            .collect();
+        assert_eq!(blocks, vec![json!("a"), json!("text"), json!("b")]);
+    }
+
+    #[test]
     fn chat_truncation_reason_wins_over_partial_tool_output() {
         for (finish_reason, expected_stop) in
             [("content_filter", "refusal"), ("length", "max_tokens")]
         {
             let mut state = ChatAnthropicState::default();
-            state.transform(&json!({
-                "id": "chatcmpl_partial_tool",
-                "model": "chat",
-                "choices": [{
-                    "delta": {"tool_calls": [{
-                        "index": 0,
-                        "id": "call_partial",
-                        "function": {"name": "lookup", "arguments": "{"}
-                    }]},
-                    "finish_reason": null
-                }]
-            }));
+            state
+                .transform(&json!({
+                    "id": "chatcmpl_partial_tool",
+                    "model": "chat",
+                    "choices": [{
+                        "delta": {"tool_calls": [{
+                            "index": 0,
+                            "id": "call_partial",
+                            "function": {"name": "lookup", "arguments": "{"}
+                        }]},
+                        "finish_reason": null
+                    }]
+                }))
+                .unwrap();
 
-            let terminal = state.transform(&json!({
-                "choices": [{"delta": {}, "finish_reason": finish_reason}]
-            }));
+            let terminal = state
+                .transform(&json!({
+                    "choices": [{"delta": {}, "finish_reason": finish_reason}]
+                }))
+                .unwrap();
             assert!(terminal.iter().any(|frame| {
                 frame
                     .payload_json()

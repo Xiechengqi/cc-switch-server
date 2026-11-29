@@ -212,6 +212,8 @@ pub struct QoderSseDecoder {
     saw_terminal: bool,
     saw_meaningful: bool,
     saw_finish_reason: bool,
+    prompt_tokens: Option<u64>,
+    cached_tokens: Option<u64>,
     saw_tool_calls: bool,
     complete: bool,
     failed: bool,
@@ -546,6 +548,22 @@ impl QoderSseDecoder {
             ));
         }
         for mut canonical in projected {
+            if let Some(usage) = canonical.get_mut("usage") {
+                self.prompt_tokens = usage["prompt_tokens"].as_u64().or(self.prompt_tokens);
+                self.cached_tokens = usage
+                    .pointer("/prompt_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64)
+                    .or(self.cached_tokens);
+                if let Some(cached) = self.cached_tokens {
+                    if self.prompt_tokens.is_some_and(|prompt| cached > prompt) {
+                        return Err(ProxyError::bad_gateway(
+                            "Qoder cached tokens exceed prompt tokens",
+                        )
+                        .into());
+                    }
+                    usage["prompt_tokens_details"]["cached_tokens"] = json!(cached);
+                }
+            }
             let (meaningful, finish_reason, tool_calls) = qoder_canonical_semantics(&canonical);
             if !meaningful {
                 continue;
@@ -1131,24 +1149,50 @@ fn canonical_qoder_usage(value: Option<&Value>) -> Result<Option<Value>, ProxyEr
     let object = value
         .as_object()
         .ok_or_else(|| ProxyError::bad_gateway("Qoder Chat usage must be an object"))?;
-    let prompt = qoder_token_value(object, &["prompt_tokens", "input_tokens"])?.unwrap_or(0);
-    let completion =
-        qoder_token_value(object, &["completion_tokens", "output_tokens"])?.unwrap_or(0);
-    let minimum_total = qoder_usage_sum(prompt, completion)?;
-    let total = qoder_token_value(object, &["total_tokens"])?.unwrap_or(minimum_total);
-    if total < minimum_total {
+    let prompt = qoder_token_value(object, &["prompt_tokens", "input_tokens"])?;
+    let completion = qoder_token_value(object, &["completion_tokens", "output_tokens"])?;
+    let minimum_total = qoder_usage_sum(prompt.unwrap_or(0), completion.unwrap_or(0))?;
+    let total = qoder_token_value(object, &["total_tokens"])?;
+    if total.is_some_and(|total| total < minimum_total) {
         return Err(ProxyError::bad_gateway(
             "Qoder Chat usage total is smaller than input plus output",
         ));
     }
-    let mut usage = json!({
-        "prompt_tokens": prompt,
-        "completion_tokens": completion,
-        "total_tokens": total
-    });
+    let mut usage = json!({});
+    for (key, value) in [
+        ("prompt_tokens", prompt),
+        ("completion_tokens", completion),
+        (
+            "total_tokens",
+            total.or(prompt.zip(completion).map(|_| minimum_total)),
+        ),
+    ] {
+        if let Some(value) = value {
+            usage[key] = json!(value);
+        }
+    }
     for key in ["prompt_tokens_details", "completion_tokens_details"] {
         if let Some(details) = object.get(key).filter(|value| value.is_object()) {
             usage[key] = details.clone();
+        }
+    }
+    // The standard field is authoritative, including an explicit zero.
+    for (container, key) in [
+        (value.get("prompt_tokens_details"), "cached_tokens"),
+        (Some(value), "cached_tokens"),
+        (Some(value), "prompt_cache_hit_tokens"),
+        (value.get("completion_tokens_details"), "cached_tokens"),
+    ] {
+        if let Some(fields) = container.and_then(Value::as_object) {
+            if let Some(cached) = qoder_token_value(fields, &[key])? {
+                if prompt.is_some_and(|prompt| cached > prompt) {
+                    return Err(ProxyError::bad_gateway(
+                        "Qoder cached tokens exceed prompt tokens",
+                    ));
+                }
+                usage["prompt_tokens_details"]["cached_tokens"] = json!(cached);
+                break;
+            }
         }
     }
     Ok(Some(usage))
@@ -1195,7 +1239,17 @@ fn merge_qoder_usage(current: Option<Value>, incoming: &Value) -> Result<Value, 
                 .unwrap_or(0),
         )
         .max(qoder_usage_sum(prompt, completion)?);
-    let mut merged = incoming.as_object().cloned().unwrap_or_default();
+    let mut merged = current.as_object().cloned().unwrap_or_default();
+    for key in ["prompt_tokens_details", "completion_tokens_details"] {
+        if let Some(fields) = incoming.get(key).and_then(Value::as_object) {
+            let details = merged.entry(key).or_insert_with(|| json!({}));
+            for (field, value) in fields {
+                if !value.is_null() {
+                    details[field] = value.clone();
+                }
+            }
+        }
+    }
     merged.insert("prompt_tokens".to_string(), Value::Number(prompt.into()));
     merged.insert(
         "completion_tokens".to_string(),
@@ -3084,6 +3138,30 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(zero["total_tokens"], 0);
+    }
+
+    #[test]
+    fn qoder_cache_precedence_bounds_and_sparse_snapshots() {
+        let usage = |v: Value| canonical_qoder_usage(Some(&v)).unwrap().unwrap();
+        let first = usage(
+            json!({"prompt_tokens":8, "cached_tokens":3, "prompt_cache_hit_tokens":7,
+            "prompt_tokens_details":{"cached_tokens":0}, "completion_tokens_details":{"reasoning_tokens":1}}),
+        );
+        assert_eq!(first["prompt_tokens_details"]["cached_tokens"], 0);
+        let second = usage(
+            json!({"completion_tokens":3,"total_tokens":11,"cached_tokens":2,"prompt_cache_hit_tokens":7}),
+        );
+        let merged = merge_qoder_usage(Some(first), &second).unwrap();
+        assert_eq!(merged["prompt_tokens_details"]["cached_tokens"], 2);
+        assert_eq!(merged["completion_tokens_details"]["reasoning_tokens"], 1);
+        assert_eq!(merged["total_tokens"], 11);
+        assert_eq!(
+            merge_qoder_usage(Some(merged.clone()), &second).unwrap(),
+            merged
+        );
+        assert!(
+            canonical_qoder_usage(Some(&json!({"prompt_tokens":8,"cached_tokens":9}))).is_err()
+        );
     }
 
     #[test]

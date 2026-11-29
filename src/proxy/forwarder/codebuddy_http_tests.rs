@@ -30,7 +30,12 @@ enum CodeBuddyGenerationReply {
     Success,
     SuccessZeroCache,
     EchoCustomTool,
-    BashArguments { valid: bool, prefix: bool },
+    ParallelTools(BuddyToolEnding),
+    ToolFragments(BuddyToolFragments),
+    BashArguments {
+        valid: bool,
+        prefix: bool,
+    },
     HttpUnauthorized,
     HttpUnauthorizedWithLimitCode,
     HttpUnauthorizedWithTerminalCode(i64),
@@ -42,6 +47,12 @@ enum CodeBuddyGenerationReply {
     LargeToolStream,
     MixedSseLineEndings,
     UsageTailWithoutChoices,
+    CapturedIntlUsage {
+        prompt: u64,
+        cached: u64,
+        completion: u64,
+        reasoning: u64,
+    },
     WhitespaceFragments,
     DuplicateDone,
     DataAfterDone,
@@ -213,14 +224,91 @@ async fn codebuddy_refresh(
         .unwrap()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BuddyToolEnding {
+    Complete,
+    Length,
+    PartialArguments,
+    ChangedResponseId,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BuddyToolFragments {
+    Complete,
+    Split,
+    Repeated,
+    Conflict,
+    MissingName,
+    CumulativeArguments,
+}
+
+impl BuddyToolFragments {
+    fn response(self) -> Response {
+        let parts: &[(Option<&str>, &str)] = match self {
+            Self::Complete => &[(Some("lookup"), r#"{"q":"one"}"#)],
+            Self::Split => &[(Some("look"), "{"), (Some("up"), r#""q":"one"}"#)],
+            Self::Repeated => &[(Some("lookup"), "{"), (Some("lookup"), r#""q":"one"}"#)],
+            Self::Conflict => &[(Some("lookup"), "{"), (Some("write"), r#""q":"one"}"#)],
+            Self::MissingName => &[(None, r#"{"q":"one"}"#)],
+            Self::CumulativeArguments => &[(Some("lookup"), r#"{"q":"#), (None, r#"{"q":"one"}"#)],
+        };
+        let mut chunks = vec![chat_chunk("prefix", None)];
+        for &(name, args) in parts {
+            let mut function = json!({"arguments":args});
+            if let Some(name) = name {
+                function["name"] = json!(name);
+            }
+            let call = json!({"index":0,"id":"call_a","type":"function","function":function});
+            let frame =
+                json!({"id":BUDDY_CHAT_ID,"choices":[{"index":0,"delta":{"tool_calls":[call]}}]});
+            chunks.push(Bytes::from(format!("data: {frame}\n\n")));
+        }
+        chunks.push(chat_chunk("", Some("tool_calls")));
+        chunks.push(Bytes::from_static(b"data: [DONE]\n\n"));
+        sse_response(chunks)
+    }
+}
+
+const BUDDY_CHAT_ID: &str = "chatcmpl-codebuddy-fixture";
+
+fn buddy_parallel_tool_stream(ending: BuddyToolEnding) -> Response {
+    let first_id = match ending {
+        BuddyToolEnding::ChangedResponseId => "chatcmpl-before-change",
+        _ => BUDDY_CHAT_ID,
+    };
+    let mut chunks = Vec::new();
+    for (call_id, value) in [("call_a", "one"), ("call_b", "two")] {
+        let arguments = if matches!(ending, BuddyToolEnding::PartialArguments) {
+            "{".to_string()
+        } else {
+            json!({"q": value}).to_string()
+        };
+        let call = json!({"index":0, "id":call_id, "type":"function",
+            "function":{"name":"lookup", "arguments":arguments}});
+        let frame = json!({"id":first_id, "choices":[{"index":0,"delta":{"tool_calls":[call]}}]});
+        chunks.push(Bytes::from(format!("data: {frame}\n\n")));
+    }
+    let reason = match ending {
+        BuddyToolEnding::Length | BuddyToolEnding::PartialArguments => "length",
+        _ => "tool_calls",
+    };
+    chunks.push(chat_chunk("", Some(reason)));
+    chunks.push(Bytes::from_static(b"data: [DONE]\n\n"));
+    sse_response(chunks)
+}
+
 fn chat_chunk(content: &str, finish_reason: Option<&str>) -> Bytes {
+    chat_chunk_for_model("fixture-model", content, finish_reason)
+}
+
+fn chat_chunk_for_model(model: &str, content: &str, finish_reason: Option<&str>) -> Bytes {
     Bytes::from(format!(
         "data: {}\n\n",
         json!({
-            "id": "chatcmpl-codebuddy-fixture",
+            "id": BUDDY_CHAT_ID,
             "object": "chat.completion.chunk",
             "created": 1,
-            "model": "fixture-model",
+            "model": model,
             "choices": [{
                 "index": 0,
                 "delta": {"content": content, "reasoning_content": if content.is_empty() { "" } else { "think" }},
@@ -482,6 +570,8 @@ async fn codebuddy_generation(
             chunks.push(Bytes::from_static(b"data: [DONE]\n\n"));
             sse_response(chunks)
         },
+        CodeBuddyGenerationReply::ToolFragments(kind) => kind.response(),
+        CodeBuddyGenerationReply::ParallelTools(ending) => buddy_parallel_tool_stream(ending),
         CodeBuddyGenerationReply::EchoCustomTool => sse_response(vec![
             Bytes::from(format!("data: {}\n\n", json!({"id":"chatcmpl-custom", "choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-custom","type":"function","function":{"name":first_tool_name,"arguments":"{\"input\":\"pwd\"}"}}]},"finish_reason":"tool_calls"}]}))),
             Bytes::from_static(b"data: [DONE]\n\n")
@@ -527,6 +617,30 @@ async fn codebuddy_generation(
         CodeBuddyGenerationReply::LargeAggregate => large_memory_response(true),
         CodeBuddyGenerationReply::LargeToolStream => large_memory_response(false),
         CodeBuddyGenerationReply::MixedSseLineEndings => mixed_line_ending_stream(),
+        CodeBuddyGenerationReply::CapturedIntlUsage { prompt, cached, completion, reasoning } => {
+            // Numeric projections of the archived CodeBuddy CLI 2.142.0 usage frames.
+            let usage = json!({
+                "prompt_tokens": prompt,
+                "completion_tokens": completion,
+                "total_tokens": prompt + completion,
+                "completion_thinking_tokens": reasoning,
+                "completion_tokens_details": {"cached_tokens": 0, "reasoning_tokens": reasoning},
+                "prompt_tokens_details": {"cached_tokens": cached},
+                "cached_tokens": 0,
+                "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0,
+                "prompt_cache_hit_tokens": cached,
+                "prompt_cache_miss_tokens": prompt - cached,
+                "prompt_cache_write_tokens": 0
+            });
+            let tail = json!({"id": BUDDY_CHAT_ID, "model": "default-model", "choices": [], "usage": usage});
+            sse_response(vec![
+                chat_chunk_for_model("default-model", "answer", None),
+                chat_chunk_for_model("default-model", "", Some("stop")),
+                Bytes::from(format!("data: {tail}\n\n")),
+                Bytes::from_static(b"data: [DONE]\n\n"),
+            ])
+        }
         CodeBuddyGenerationReply::UsageTailWithoutChoices => {
             let mut chunks = tool_chunks();
             chunks.pop();
@@ -994,6 +1108,8 @@ fn assert_codebuddy_cache_usage(
     app: AppKind,
     stream_requested: bool,
     body: &str,
+    (prompt, completion): (u64, u64),
+    reasoning: u64,
     cache_read_tokens: u64,
     cache_write_tokens: u64,
 ) {
@@ -1014,10 +1130,10 @@ fn assert_codebuddy_cache_usage(
             };
             assert_eq!(
                 usage["input_tokens"],
-                10_u64.saturating_sub(cache_read_tokens + cache_write_tokens),
+                prompt.saturating_sub(cache_read_tokens + cache_write_tokens),
                 "{body}"
             );
-            assert_eq!(usage["output_tokens"], 3);
+            assert_eq!(usage["output_tokens"], completion);
             assert_eq!(usage["cache_read_input_tokens"], cache_read_tokens);
             assert_eq!(usage["cache_creation_input_tokens"], cache_write_tokens);
         }
@@ -1036,9 +1152,9 @@ fn assert_codebuddy_cache_usage(
             } else {
                 payloads[0].get("usage").unwrap()
             };
-            assert_eq!(usage["input_tokens"], 10);
-            assert_eq!(usage["output_tokens"], 3);
-            assert_eq!(usage["total_tokens"], 13);
+            assert_eq!(usage["input_tokens"], prompt);
+            assert_eq!(usage["output_tokens"], completion);
+            assert_eq!(usage["total_tokens"], prompt + completion);
             assert_eq!(
                 usage["input_tokens_details"]["cached_tokens"],
                 cache_read_tokens
@@ -1053,9 +1169,18 @@ fn assert_codebuddy_cache_usage(
                 .iter()
                 .find_map(|payload| payload.get("usageMetadata"))
                 .unwrap();
-            assert_eq!(usage["promptTokenCount"], 10);
-            assert_eq!(usage["candidatesTokenCount"], 3);
-            assert_eq!(usage["totalTokenCount"], 13);
+            assert_eq!(usage["promptTokenCount"], prompt);
+            assert_eq!(
+                usage["candidatesTokenCount"],
+                completion - reasoning,
+                "{body}"
+            );
+            assert_eq!(
+                usage["thoughtsTokenCount"].as_u64().unwrap_or(0),
+                reasoning,
+                "{body}"
+            );
+            assert_eq!(usage["totalTokenCount"], prompt + completion);
             assert_eq!(usage["cachedContentTokenCount"], cache_read_tokens);
         }
     }
@@ -1350,6 +1475,8 @@ fn codebuddy_http_fixture_covers_both_sites_all_surfaces_and_response_modes() {
                             app,
                             stream_requested,
                             &body,
+                            (10, 3),
+                            0,
                             cache_read_tokens,
                             cache_write_tokens,
                         );
@@ -1478,7 +1605,7 @@ fn codebuddy_mixed_sse_line_endings_reach_all_surfaces_without_losing_usage() {
                     let body = String::from_utf8(collect(response).await).unwrap();
                     assert!(body.contains("ready"), "{name}: {body}");
                     assert!(body.contains("lookup"), "{name}: {body}");
-                    assert_codebuddy_cache_usage(app, stream_requested, &body, 3, 2);
+                    assert_codebuddy_cache_usage(app, stream_requested, &body, (10, 3), 0, 3, 2);
                     assert_eq!(fixture.count(&fixture.generation_requests), 1, "{name}");
                     assert_eq!(fixture.count(&fixture.refresh_requests), 0, "{name}");
                     server.abort();
@@ -1529,7 +1656,7 @@ fn codebuddy_usage_tail_without_choices_reaches_both_sites_all_surfaces() {
                     assert_eq!(response.status(), StatusCode::OK, "{name}");
                     let body = String::from_utf8(collect(response).await).unwrap();
                     assert!(body.contains("ready"), "{name}: {body}");
-                    assert_codebuddy_cache_usage(app, streaming, &body, 3, 2);
+                    assert_codebuddy_cache_usage(app, streaming, &body, (10, 3), 0, 3, 2);
                     assert_eq!(fixture.count(&fixture.generation_requests), 1, "{name}");
                     assert_eq!(fixture.count(&fixture.refresh_requests), 0, "{name}");
                     server.abort();
@@ -1746,17 +1873,24 @@ fn codebuddy_stream_bridge_memory_exhaustion_emits_one_redacted_terminal() {
                     .unwrap();
             assert_eq!(response.status(), StatusCode::OK, "{app:?}");
             let body = String::from_utf8(collect(response).await).unwrap();
-            assert_eq!(
-                body.matches("cc_switch_request_memory_exhausted").count(),
-                1,
-                "{app:?}: {body}"
-            );
+            if app != AppKind::Gemini {
+                assert_eq!(
+                    body.matches("cc_switch_request_memory_exhausted").count(),
+                    1,
+                    "{app:?}: {body}"
+                );
+            }
             match app {
                 AppKind::Claude => assert_eq!(body.matches("event: error").count(), 1, "{body}"),
                 AppKind::Codex => {
                     assert_eq!(body.matches("event: response.failed").count(), 1, "{body}")
                 }
-                AppKind::Gemini => assert_eq!(body.matches("\"error\"").count(), 1, "{body}"),
+                AppKind::Gemini => super::assert_gemini_stream_error(
+                    &body,
+                    503,
+                    "UNAVAILABLE",
+                    "CC_SWITCH_REQUEST_MEMORY_EXHAUSTED",
+                ),
             }
             assert!(
                 !body.contains("resident-memory budget exhausted for"),
@@ -3418,6 +3552,121 @@ fn buddy_claude_bash_required_command_is_checked_before_tool_delivery() {
                     }
                     assert_eq!(fixture.count(&fixture.generation_requests), 1);
                     assert_eq!(fixture.count(&fixture.refresh_requests), 0);
+                    server.abort();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn codebuddy_intl_cli_cache_and_reasoning_match_captured_usage() {
+    run_codebuddy_async_test(async {
+        let site = CodeBuddySite::Intl;
+        // Each request used www.codebuddy.ai, CLI/2.142.0 CodeBuddy/2.142.0 and default-model.
+        for (sample, prompt, cached, completion, reasoning) in [
+            ("0005", 22799, 3840, 4, 0),
+            ("0010", 22824, 3840, 43, 25),
+            ("0012", 22882, 22784, 49, 13),
+        ] {
+            for route in [
+                ProxyRoute::ClaudeMessages,
+                ProxyRoute::CodexResponses,
+                ProxyRoute::Gemini,
+                ProxyRoute::CodexChatCompletions,
+            ] {
+                for stream in [false, true] {
+                    let app = route.app();
+                    let name = format!("buddy-usage-{sample}-{route:?}-{stream}");
+                    let reply = CodeBuddyGenerationReply::CapturedIntlUsage {
+                        prompt,
+                        cached,
+                        completion,
+                        reasoning,
+                    };
+                    let (address, fixture, server) =
+                        spawn_codebuddy_upstream(site, vec![reply]).await;
+                    let state = codebuddy_test_state(&name);
+                    let (provider, _) = install_codebuddy_provider(
+                        &state,
+                        &name,
+                        app,
+                        site,
+                        &format!("http://{address}"),
+                    )
+                    .await;
+                    let share = format!("{name}-share");
+                    install_codebuddy_share(&state, &share, app, &provider, "owner@example.com")
+                        .await;
+                    let native = route == ProxyRoute::CodexChatCompletions;
+                    let response = if native {
+                        let body = json!({
+                            "model": "default-model", "stream": stream,
+                            "stream_options": {"include_usage": true},
+                            "messages": [{"role": "user", "content": "hi"}]
+                        });
+                        super::forward_for_test_surface(
+                            state.clone(),
+                            route,
+                            provider,
+                            None,
+                            codebuddy_headers(&share, "owner@example.com", "sample"),
+                            Bytes::from(body.to_string()),
+                        )
+                        .await
+                    } else {
+                        forward_codebuddy_surface(state.clone(), app, provider, &share, stream)
+                            .await
+                    }
+                    .unwrap();
+                    assert_eq!(response.status(), StatusCode::OK, "{name}");
+                    let bytes = String::from_utf8(collect(response).await).unwrap();
+                    if native {
+                        let payloads = codebuddy_response_payloads(&bytes, stream);
+                        let usage = payloads
+                            .iter()
+                            .find_map(|p| p["usage"].as_object())
+                            .unwrap();
+                        assert_eq!(usage["prompt_tokens"], prompt);
+                        assert_eq!(usage["prompt_tokens_details"]["cached_tokens"], cached);
+                        assert_eq!(usage["completion_tokens"], completion);
+                        assert_eq!(
+                            usage["completion_tokens_details"]["reasoning_tokens"],
+                            reasoning
+                        );
+                        assert_eq!(usage["total_tokens"], prompt + completion);
+                    } else {
+                        assert_codebuddy_cache_usage(
+                            app,
+                            stream,
+                            &bytes,
+                            (prompt, completion),
+                            reasoning,
+                            cached,
+                            0,
+                        );
+                    }
+                    let usage = state.usage_snapshot().await;
+                    assert_eq!(usage.logs.len(), 1, "{name}");
+                    let log = &usage.logs[0];
+                    assert_eq!(
+                        (
+                            log.raw_input_tokens,
+                            log.input_tokens,
+                            log.cache_read_tokens,
+                            log.output_tokens,
+                            log.total_tokens
+                        ),
+                        (
+                            Some(prompt),
+                            Some(prompt - cached),
+                            Some(cached),
+                            Some(completion),
+                            Some(prompt + completion)
+                        ),
+                        "{name}"
+                    );
+                    assert_eq!(fixture.count(&fixture.generation_requests), 1, "{name}");
                     server.abort();
                 }
             }

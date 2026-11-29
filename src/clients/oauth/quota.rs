@@ -318,9 +318,14 @@ pub async fn refresh_account_quota(
         )));
     }
 
+    let message = if account.provider_type == ProviderType::KimiCode && update.quota.is_none() {
+        "quota queried from upstream provider; no recognized Kimi usage windows"
+    } else {
+        "quota refreshed from upstream provider"
+    };
     Ok(QuotaRefreshResult::Updated {
         update,
-        message: "quota refreshed from upstream provider".to_string(),
+        message: message.to_owned(),
     })
 }
 
@@ -1905,8 +1910,16 @@ async fn refresh_kimi_quota(
     let quota = parse_kimi_usage_quota(&body, now_ms)?;
     let subscription_level = quota.credential_message.clone();
     let has_quota = !quota.tiers.is_empty();
-    let mut update =
-        update_from_quota(quota, subscription_level, None, now_ms, success_cooldown_ms);
+    let mut update = if has_quota {
+        update_from_quota(quota, subscription_level, None, now_ms, success_cooldown_ms)
+    } else {
+        // Schedule the next query and persist the unknown observation. Omitted
+        // quota fields keep the last interpretable reading and its timestamp.
+        AccountRefreshUpdate {
+            quota_next_refresh_at: Some(now_ms.saturating_add(success_cooldown_ms)),
+            ..Default::default()
+        }
+    };
     update
         .capability_observations
         .push(AccountCapabilityObservationDraft::kimi_feature(
@@ -1985,13 +1998,14 @@ fn push_kimi_count_tier(tiers: &mut Vec<AccountQuotaTier>, name: &str, label: &s
     let Some(limit) = number_at(value, &["/limit", "/Limit"]).filter(|value| *value > 0.0) else {
         return;
     };
-    let used = number_at(value, &["/used", "/Used"])
+    let Some(used) = number_at(value, &["/used", "/Used"])
         .or_else(|| {
-            number_at(value, &["/remaining", "/Remaining"])
-                .map(|remaining| (limit - remaining).max(0.0))
+            number_at(value, &["/remaining", "/Remaining"]).map(|remaining| limit - remaining)
         })
-        .unwrap_or(0.0)
-        .clamp(0.0, limit);
+        .filter(|used| (0.0..=limit).contains(used))
+    else {
+        return;
+    };
     tiers.push(AccountQuotaTier {
         name: name.to_string(),
         label: Some(label.to_string()),
@@ -2010,7 +2024,8 @@ fn push_kimi_utilization_tier(
     label: &str,
     value: &Value,
 ) {
-    let Some(raw) = number_at(value, &["/utilization"]) else {
+    let Some(raw) = number_at(value, &["/utilization"]).filter(|raw| (0.0..=100.0).contains(raw))
+    else {
         return;
     };
     let utilization = if raw > 1.0 {

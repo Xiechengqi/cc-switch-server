@@ -363,11 +363,19 @@ impl GenericForwardingAdapter {
 
     pub(super) fn transform_prepared_copilot_for_route(
         &self,
-        prepared: CopilotPreparedRequest,
+        mut prepared: CopilotPreparedRequest,
         stored: &StoredProvider,
         route: ProxyRoute,
         gemini_path: Option<&str>,
+        non_streaming_messages_limit: Option<u64>,
     ) -> Result<AdapterRequest, ProxyError> {
+        if let Some(limit) = non_streaming_messages_limit
+            .filter(|limit| *limit < transforms::DEFAULT_OPENAI_TO_ANTHROPIC_MAX_TOKENS)
+        {
+            if !route_implies_stream(route, gemini_path) && !is_stream_requested(&prepared.body) {
+                prepared.bound_messages_bridge_default(route, limit)?;
+            }
+        }
         let mut request = self.transform_request_inner(
             prepared.body.clone(),
             stored,
@@ -1598,8 +1606,16 @@ fn transform_response_for_downstream(
                 .and_then(|value| transforms::anthropic_response_to_gemini(&value))
         }
         (UpstreamFormat::OpenAiChat, UpstreamFormat::GeminiNative) => {
-            transforms::openai_chat_response_to_anthropic(&input)
-                .and_then(|value| transforms::anthropic_response_to_gemini(&value))
+            if let Some(code) = transforms::chat_choice_failure(&input) {
+                Ok(super::gemini_semantics::rpc_stream_error(
+                    axum::http::StatusCode::BAD_GATEWAY,
+                    code,
+                    &format!("Upstream Chat generation failed with {code}"),
+                ))
+            } else {
+                transforms::openai_chat_response_to_anthropic(&input)
+                    .and_then(|value| transforms::anthropic_response_to_gemini(&value))
+            }
         }
         _ => Ok(input),
     };
@@ -4246,6 +4262,59 @@ pub(super) struct CopilotPreparedRequest {
 }
 
 impl CopilotPreparedRequest {
+    /// Chat, Responses and Gemini bridges supply a Messages budget when omitted.
+    /// Apply the catalog cap only to that default before request policies run.
+    fn bound_messages_bridge_default(
+        &mut self,
+        route: ProxyRoute,
+        limit: u64,
+    ) -> Result<(), ProxyError> {
+        if matches!(
+            route,
+            ProxyRoute::ClaudeMessages | ProxyRoute::ClaudeCountTokens
+        ) {
+            return Ok(());
+        }
+        let mut body: Value = serde_json::from_slice(&self.body)
+            .map_err(|_| ProxyError::bad_request("invalid prepared Copilot body"))?;
+        let target = if route == ProxyRoute::Gemini {
+            let key = if body.get("generationConfig").is_some() {
+                "generationConfig"
+            } else if body.get("generation_config").is_some() {
+                "generation_config"
+            } else {
+                "generationConfig"
+            };
+            if !body.is_object() || body.get(key).is_some_and(|cfg| !cfg.is_object()) {
+                return Ok(());
+            }
+            if body[key].get("maxOutputTokens").is_some()
+                || body[key].get("max_output_tokens").is_some()
+            {
+                return Ok(());
+            }
+            &mut body[key]["maxOutputTokens"]
+        } else {
+            if !body.is_object()
+                || ["max_tokens", "max_completion_tokens", "max_output_tokens"]
+                    .iter()
+                    .any(|key| body.get(key).is_some())
+            {
+                return Ok(());
+            }
+            if route == ProxyRoute::CodexChatCompletions {
+                &mut body["max_tokens"]
+            } else {
+                &mut body["max_output_tokens"]
+            }
+        };
+        *target = Value::from(limit);
+        self.body = serde_json::to_vec(&body)
+            .map(Bytes::from)
+            .map_err(|error| ProxyError::bad_request(format!("encode Copilot budget: {error}")))?;
+        Ok(())
+    }
+
     pub(super) fn model(&self) -> Result<&str, ProxyError> {
         self.model
             .actual_model

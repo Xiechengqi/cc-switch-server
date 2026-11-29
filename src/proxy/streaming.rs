@@ -4,7 +4,7 @@ use axum::http::StatusCode;
 use serde_json::Value;
 
 use crate::domain::usage::store::{
-    usage_from_json_with_semantics, InputTokenSemantics, ResponseModelEvidence, TokenUsage,
+    reported_usage_from_json, InputTokenSemantics, ResponseModelEvidence, TokenUsage,
 };
 
 use super::responses_transport::{ResponsesTransportDecoder, ResponsesTransportItem};
@@ -185,6 +185,10 @@ pub(super) struct GeminiPreludeInspector {
 }
 
 impl GeminiPreludeInspector {
+    pub(super) fn usage(&self) -> TokenUsage {
+        self.terminal.usage()
+    }
+
     pub(super) fn new() -> Self {
         Self {
             decoder: JsonStreamEventDecoder::new(1024 * 1024),
@@ -575,7 +579,7 @@ impl StreamUsageAccumulator {
                 tracing::debug!(error, "stream usage event parse failed");
             }
         }
-        self.usage
+        self.usage.with_derived_total()
     }
 
     pub fn retained_bytes(&self) -> usize {
@@ -604,6 +608,12 @@ impl StreamUsageAccumulator {
         self.parse_error = true;
     }
     pub fn snapshot(&self) -> StreamUsageResult {
+        let mut observed = self.reported_snapshot();
+        observed.usage = observed.usage.with_derived_total();
+        observed
+    }
+
+    pub(super) fn reported_snapshot(&self) -> StreamUsageResult {
         StreamUsageResult {
             usage: self.usage,
             parse_error: self.parse_error,
@@ -647,7 +657,7 @@ impl StreamUsageAccumulator {
         self.response_model.observe(value);
         merge_usage(
             &mut self.usage,
-            usage_from_json_with_semantics(value, self.input_semantics),
+            reported_usage_from_json(value, self.input_semantics),
             self.input_semantics,
         );
     }
@@ -661,7 +671,7 @@ impl StreamUsageAccumulator {
             }
         }
         StreamUsageResult {
-            usage: self.usage,
+            usage: self.usage.with_derived_total(),
             parse_error: self.parse_error,
             usage_estimated: self.usage_estimated,
             response_model: self.response_model,
@@ -902,6 +912,10 @@ impl ResponsesSseAggregator {
 }
 
 impl GeminiV1InternalSseAggregator {
+    pub(super) fn usage(&self) -> TokenUsage {
+        self.terminal.usage()
+    }
+
     pub(super) fn tos_violation(&self) -> bool {
         self.tos_violation
     }
@@ -1217,11 +1231,14 @@ fn generated_text_bytes(event: &Value) -> u64 {
     total
 }
 
-fn merge_usage(target: &mut TokenUsage, next: TokenUsage, input_semantics: InputTokenSemantics) {
+pub(super) fn merge_usage(
+    target: &mut TokenUsage,
+    next: TokenUsage,
+    input_semantics: InputTokenSemantics,
+) {
     let next_has_raw_input = next.raw_input_tokens.is_some();
     let next_has_input = next.input_tokens.is_some();
     let next_has_cache = next.cache_read_tokens.is_some() || next.cache_creation_tokens.is_some();
-    let next_has_output = next.output_tokens.is_some();
     if next.raw_input_tokens.is_some() {
         target.raw_input_tokens = next.raw_input_tokens;
     }
@@ -1245,46 +1262,11 @@ fn merge_usage(target: &mut TokenUsage, next: TokenUsage, input_semantics: Input
     if next.credit_usage.is_some() {
         target.credit_usage = next.credit_usage;
     }
-    if input_semantics != InputTokenSemantics::Exclusive && !next_has_raw_input && next_has_cache {
-        if let Some(raw_input_tokens) = target.raw_input_tokens {
-            target.input_tokens = Some(
-                raw_input_tokens
-                    .saturating_sub(target.cache_read_tokens.unwrap_or(0))
-                    .saturating_sub(target.cache_creation_tokens.unwrap_or(0)),
-            );
-        }
+    if let Some(total) = next.total_tokens {
+        target.total_tokens = Some(total);
     }
-    if next.total_tokens.is_some()
-        && (next_has_raw_input || next_has_output || target.total_tokens.is_none())
-    {
-        target.total_tokens = next.total_tokens;
-    }
-    if next_has_output
-        && !next_has_raw_input
-        && !next_has_input
-        && !next_has_cache
-        && (target.input_tokens.is_some() || target.output_tokens.is_some())
-    {
-        target.total_tokens = Some(
-            target
-                .raw_input_tokens
-                .unwrap_or_else(|| {
-                    target
-                        .input_tokens
-                        .unwrap_or(0)
-                        .saturating_add(target.cache_read_tokens.unwrap_or(0))
-                        .saturating_add(target.cache_creation_tokens.unwrap_or(0))
-                })
-                .saturating_add(target.output_tokens.unwrap_or(0)),
-        );
-    }
-    if input_semantics == InputTokenSemantics::Exclusive
-        && (next_has_input || next_has_cache || next_has_output)
-    {
-        if target.input_tokens.is_some()
-            || target.cache_read_tokens.is_some()
-            || target.cache_creation_tokens.is_some()
-        {
+    if input_semantics == InputTokenSemantics::Exclusive {
+        if next_has_input || next_has_cache {
             target.raw_input_tokens = Some(
                 target
                     .input_tokens
@@ -1293,12 +1275,14 @@ fn merge_usage(target: &mut TokenUsage, next: TokenUsage, input_semantics: Input
                     .saturating_add(target.cache_creation_tokens.unwrap_or(0)),
             );
         }
-        if target.raw_input_tokens.is_some() || target.output_tokens.is_some() {
-            target.total_tokens = Some(
-                target
-                    .raw_input_tokens
-                    .unwrap_or(0)
-                    .saturating_add(target.output_tokens.unwrap_or(0)),
+    } else if (input_semantics == InputTokenSemantics::Inclusive && next_has_raw_input)
+        || (!next_has_raw_input && next_has_cache)
+    {
+        if let Some(raw_input_tokens) = target.raw_input_tokens {
+            target.input_tokens = Some(
+                raw_input_tokens
+                    .saturating_sub(target.cache_read_tokens.unwrap_or(0))
+                    .saturating_sub(target.cache_creation_tokens.unwrap_or(0)),
             );
         }
     }

@@ -35,6 +35,11 @@ pub(super) struct UpstreamTerminalDetector {
     format: UpstreamFormat,
     pending: Vec<u8>,
     terminal: Option<UpstreamTerminal>,
+    chat_failure: Option<&'static str>,
+    chat_length: bool,
+    chat_has_output: bool,
+    public_gemini: Option<super::gemini_semantics::GeminiTerminal>,
+    gemini_failure: Option<String>,
     max_event_bytes: usize,
     responses: Option<ResponsesTransportDecoder>,
     timing: Option<super::request_timing::ForwardTiming>,
@@ -51,6 +56,11 @@ impl UpstreamTerminalDetector {
             timing: None,
             pending: Vec::new(),
             terminal: None,
+            chat_failure: None,
+            chat_length: false,
+            chat_has_output: false,
+            public_gemini: None,
+            gemini_failure: None,
             max_event_bytes,
             responses: (format == UpstreamFormat::OpenAiResponses).then(|| {
                 ResponsesTransportDecoder::new(
@@ -77,12 +87,59 @@ impl UpstreamTerminalDetector {
         self.terminal
     }
 
-    pub(super) fn retained_bytes(&self) -> usize {
-        self.pending.capacity().saturating_add(
-            self.responses
+    pub(super) fn observe_public_gemini(&mut self) {
+        self.public_gemini = Some(Default::default());
+    }
+
+    pub(super) fn generation_failure(&self) -> Option<&str> {
+        self.chat_failure.or(self.gemini_failure.as_deref())
+    }
+
+    pub(super) fn generation_prelude_ready(&self) -> bool {
+        self.chat_has_output
+            || self.generation_failure().is_some()
+            || self
+                .public_gemini
                 .as_ref()
-                .map_or(0, ResponsesTransportDecoder::retained_bytes),
-        )
+                .is_some_and(|state| state.ready())
+    }
+
+    pub(super) fn finish_public_gemini(&mut self) -> Result<(), super::ProxyError> {
+        if self.public_gemini.is_none() || self.terminal.is_some() {
+            return Ok(());
+        }
+        let tail = std::mem::take(&mut self.pending);
+        if !tail.is_empty() {
+            self.terminal = event_terminal(self, &tail);
+        }
+        let state = self.public_gemini.as_ref().expect("public Gemini observer");
+        if self.gemini_failure.is_some() {
+            self.terminal = Some(UpstreamTerminal::Failed);
+        } else if self.terminal.is_none() {
+            state.validate()?;
+            self.terminal = Some(if state.truncated() {
+                UpstreamTerminal::Incomplete
+            } else {
+                UpstreamTerminal::Completed
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.pending
+            .capacity()
+            .saturating_add(
+                self.public_gemini
+                    .as_ref()
+                    .map_or(0, |state| state.retained_bytes()),
+            )
+            .saturating_add(self.gemini_failure.as_ref().map_or(0, String::capacity))
+            .saturating_add(
+                self.responses
+                    .as_ref()
+                    .map_or(0, ResponsesTransportDecoder::retained_bytes),
+            )
     }
 
     pub(super) fn push(&mut self, chunk: &[u8]) -> Result<(), TerminalDetectorError> {
@@ -130,7 +187,7 @@ impl UpstreamTerminalDetector {
             }
             let event = self.pending[..event_end].to_vec();
             self.pending.drain(..event_end + delimiter_len);
-            if let Some(terminal) = event_terminal(self.format, &event, self.timing.as_ref()) {
+            if let Some(terminal) = event_terminal(self, &event) {
                 self.terminal = Some(terminal);
                 self.pending.clear();
                 return Ok(());
@@ -181,10 +238,10 @@ fn value_terminal(format: UpstreamFormat, value: &Value) -> Option<UpstreamTermi
 }
 
 fn event_terminal(
-    format: UpstreamFormat,
+    detector: &mut UpstreamTerminalDetector,
     event: &[u8],
-    timing: Option<&super::request_timing::ForwardTiming>,
 ) -> Option<UpstreamTerminal> {
+    let format = detector.format;
     let Ok(text) = std::str::from_utf8(event) else {
         return None;
     };
@@ -213,7 +270,7 @@ fn event_terminal(
     }
     payload
         .as_deref()
-        .and_then(|payload| payload_terminal(format, payload, timing))
+        .and_then(|payload| payload_terminal(detector, payload))
 }
 
 fn declared_event_terminal(format: UpstreamFormat, event: &str) -> Option<UpstreamTerminal> {
@@ -237,23 +294,56 @@ fn declared_event_terminal(format: UpstreamFormat, event: &str) -> Option<Upstre
 }
 
 fn payload_terminal(
-    format: UpstreamFormat,
+    detector: &mut UpstreamTerminalDetector,
     payload: &str,
-    timing: Option<&super::request_timing::ForwardTiming>,
 ) -> Option<UpstreamTerminal> {
+    let format = detector.format;
     if payload == "[DONE]" {
-        return (format == UpstreamFormat::OpenAiChat).then_some(UpstreamTerminal::Completed);
+        return (format == UpstreamFormat::OpenAiChat).then_some(
+            if detector.chat_failure.is_some() {
+                UpstreamTerminal::Failed
+            } else if detector.chat_length {
+                UpstreamTerminal::Incomplete
+            } else {
+                UpstreamTerminal::Completed
+            },
+        );
     }
     let Ok(value) = serde_json::from_str::<Value>(payload) else {
         return None;
     };
-    if let Some(timing) = timing {
+    if format == UpstreamFormat::OpenAiChat {
+        detector.chat_failure = detector
+            .chat_failure
+            .or_else(|| super::transforms::chat_choice_failure(&value));
+        if let Some(choices) = value.get("choices").and_then(Value::as_array) {
+            detector.chat_has_output |= choices
+                .iter()
+                .any(super::request_timing::chat_choice_has_output);
+            detector.chat_length |= choices
+                .iter()
+                .any(|choice| choice["finish_reason"] == "length");
+        }
+    }
+    if let Some(timing) = &detector.timing {
         match format {
             UpstreamFormat::AnthropicMessages => timing.observe_anthropic_value(&value),
             UpstreamFormat::GeminiNative => timing.observe_gemini_value(&value),
             UpstreamFormat::OpenAiChat => timing.observe_chat_value(&value),
             _ => {}
         }
+    }
+    if let Some(state) = detector.public_gemini.as_mut() {
+        if value_terminal(format, &value) == Some(UpstreamTerminal::Failed) {
+            return Some(UpstreamTerminal::Failed);
+        }
+        if detector.gemini_failure.is_none() {
+            if let Err(error) = state.observe(&value) {
+                detector.gemini_failure = Some(error.message);
+            }
+        }
+        // Candidates and usage can arrive in separate events. EOF closes the set.
+        return None;
     }
     value_terminal(format, &value)
 }

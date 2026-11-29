@@ -387,3 +387,272 @@ async fn r7_kimi_non_k3_efforts_do_not_borrow_k3_alias_equivalence() {
     assert_eq!(tokens.load(Ordering::SeqCst), 0);
     server.abort();
 }
+
+#[tokio::test]
+async fn kimi_quota_unknown_preserves_persisted_reading_until_next_valid_observation() {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let observed = requests.clone();
+    let app = axum::Router::new().route(
+        "/usages",
+        axum::routing::get(move || {
+            let index = observed.fetch_add(1, Ordering::SeqCst);
+            async move {
+                axum::Json(match index {
+                    0 => json!({"usage":{"limit":100,"used":25}}),
+                    1 => json!({"usages":{"limit_5h":{"used_ratio":0.4}}}),
+                    2 => json!({"usage":{"limit":100}}),
+                    3 => json!({"usage":{"limit":100,"used":42}}),
+                    _ => panic!("unexpected Kimi quota request"),
+                })
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = forwarder_test_state("kimi-quota-history");
+    let (_, id) =
+        install_kimi_replay_test_provider(&state, "kimi-quota-history", endpoint.clone()).await;
+    state
+        .mutate_accounts_immediate(|accounts| {
+            let account = accounts.accounts.iter_mut().find(|a| a.id == id).unwrap();
+            account.raw = Some(json!({"testKimiUsagesUrl":format!("{endpoint}/usages")}));
+        })
+        .await
+        .unwrap();
+    let provider = ProviderType::KimiCode;
+    let generation = state
+        .find_account_for_provider(provider, &id)
+        .await
+        .unwrap()
+        .auth_identity_generation;
+    let first = state
+        .refresh_bound_account_quota_for_generation(provider, &id, generation, true)
+        .await
+        .unwrap();
+    assert_eq!(first.quota_percent, Some(25.0));
+    assert_eq!(first.quota.as_ref().unwrap().tiers.len(), 1);
+    for _ in 0..2 {
+        let next = state
+            .refresh_bound_account_quota_for_generation(provider, &id, generation, true)
+            .await
+            .unwrap();
+        assert_eq!(next.quota, first.quota);
+        assert_eq!(next.quota_percent, first.quota_percent);
+        assert_eq!(next.quota_refreshed_at, first.quota_refreshed_at);
+    }
+    let dir = state.config_dir.clone();
+    drop(state);
+    let state = crate::state::ServerStateInner::load(
+        crate::cli::Cli {
+            host: std::net::Ipv4Addr::LOCALHOST.into(),
+            port: 0,
+            config_dir: Some(dir),
+            web_dist_dir: None,
+            log_level: "warn".into(),
+            command: None,
+        },
+        Arc::new(crate::logging::LogCapture::new(
+            crate::logging::RING_BUFFER_CAPACITY,
+        )),
+    )
+    .unwrap();
+    let reopened = state
+        .find_account_for_provider(provider, &id)
+        .await
+        .unwrap();
+    assert_eq!(reopened.quota, first.quota);
+    assert_eq!(reopened.quota_refreshed_at, first.quota_refreshed_at);
+    let valid = state
+        .refresh_bound_account_quota_for_generation(provider, &id, generation, true)
+        .await
+        .unwrap();
+    assert_eq!(valid.quota_percent, Some(42.0));
+    assert!(valid.quota_refreshed_at > first.quota_refreshed_at);
+    assert!(state
+        .commit_account_quota_refresh_update(&reopened, Default::default())
+        .await
+        .unwrap()
+        .is_err());
+    assert_eq!(requests.load(Ordering::SeqCst), 4);
+    server.abort();
+}
+
+#[tokio::test]
+async fn kimi_k3_chat_sends_equivalent_typed_and_untyped_tool_declarations() {
+    let (endpoint, seen, refreshes, server) = kimi_r7_fixture(false).await;
+    let state = forwarder_test_state("kimi-enum-wire");
+    let id = kimi_r7_profiles(&state, "kimi-enum-wire", &endpoint).await;
+    for explicit in [false, true] {
+        let mut items = json!({"enum":["text","icon"]});
+        if explicit {
+            items["type"] = json!("string");
+        }
+        let body = json!({"model":"k3","messages":[{"role":"user","content":"hello"}],
+        "tools":[{"type":"function","function":{"name":"inspect","parameters":{
+            "type":"object","properties":{"kinds":{"type":"array","items":items}}
+        }}}]});
+        let response = forward_for_test_surface(
+            state.clone(),
+            ProxyRoute::CodexChatCompletions,
+            id.clone(),
+            None,
+            HeaderMap::new(),
+            Bytes::from(body.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(String::from_utf8(collect_response_body(response).await)
+            .unwrap()
+            .contains("hello"));
+    }
+    let sent = seen.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].1["tools"], sent[1].1["tools"]);
+    assert_eq!(
+        sent[0]
+            .1
+            .pointer("/tools/0/function/parameters/properties/kinds/items/type"),
+        Some(&json!("string"))
+    );
+    assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+    server.abort();
+}
+
+#[tokio::test]
+async fn kimi_k3_chat_metering_preserves_unknown_zero_and_authoritative_root() {
+    let full = json!({"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":3,"total_tokens":11});
+    let zero = json!({"prompt_tokens":0,"prompt_tokens_details":{"cached_tokens":0},"completion_tokens":0,"total_tokens":0});
+    let input = json!({"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2}});
+    let output = json!({"completion_tokens":3,"total_tokens":11});
+    let unknown = json!({"unrelated":1});
+    let counted = [Some(8), Some(2), Some(3), Some(11)];
+    for (case, tails, choice, counts) in [
+        ("root", vec![&full], None, counted),
+        ("duplicate", vec![&full], Some(&full), counted),
+        ("conflict", vec![&full], Some(&zero), counted),
+        ("explicit-zero", vec![&zero], Some(&full), [Some(0); 4]),
+        ("absent", vec![], None, [None; 4]),
+        ("choice-only", vec![], Some(&full), [None; 4]),
+        ("unrecognized", vec![&unknown], None, [None; 4]),
+        ("split-input-first", vec![&input, &output], None, counted),
+        ("split-total-first", vec![&output, &input], None, counted),
+        (
+            "repeated",
+            vec![&output, &output, &input, &input],
+            None,
+            counted,
+        ),
+    ] {
+        for route in [
+            ProxyRoute::CodexResponses,
+            ProxyRoute::Gemini,
+            ProxyRoute::CodexChatCompletions,
+        ] {
+            let first = json!({"id":"chatcmpl_kimi","model":"k3","choices":[{"index":0,"delta":{"content":"prefix"}}]});
+            let mut finish = json!({"id":"chatcmpl_kimi","model":"k3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
+            if let Some(usage) = choice {
+                finish["choices"][0]["usage"] = usage.clone();
+            }
+            let mut wire = format!("data: {first}\n\ndata: {finish}\n\n");
+            for usage in &tails {
+                let tail = json!({"choices":[],"usage":usage});
+                wire.push_str(&format!("data: {tail}\n\n"));
+            }
+            wire.push_str("data: [DONE]\n\n");
+            let sends = Arc::new(AtomicUsize::new(0));
+            let counter = sends.clone();
+            let upstream = axum::Router::new().fallback(axum::routing::post(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
+                let wire = wire.clone();
+                async move { ([(CONTENT_TYPE, "text/event-stream")], wire) }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server =
+                tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+            let label = format!("kimi-k3-usage-{case}-{route:?}");
+            let state = forwarder_test_state(&label);
+            let id = kimi_r7_profiles(&state, &label, &endpoint).await;
+            let (path, body) = kimi_r7_input(route, true, &json!({}));
+            let response = Box::pin(forward_for_test_surface(
+                state.clone(),
+                route,
+                id,
+                path,
+                HeaderMap::new(),
+                body,
+            ))
+            .await
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let events = r8_sse_payloads(&collect_response_body(response).await);
+
+            let final_usage = match route {
+                ProxyRoute::CodexResponses => &events.last().unwrap()["response"]["usage"],
+                ProxyRoute::Gemini => &events.last().unwrap()["usageMetadata"],
+                _ => {
+                    if let Some(usage) = choice {
+                        assert!(events
+                            .iter()
+                            .any(|e| e.pointer("/choices/0/usage") == Some(usage)));
+                    }
+                    let native: Vec<_> = events
+                        .iter()
+                        .filter_map(|event| event.get("usage"))
+                        .filter(|usage| !usage.is_null())
+                        .collect();
+                    assert_eq!(native, tails, "{label}");
+                    &Value::Null
+                }
+            };
+            let observed = match route {
+                ProxyRoute::CodexResponses => [
+                    "/input_tokens",
+                    "/input_tokens_details/cached_tokens",
+                    "/output_tokens",
+                    "/total_tokens",
+                ],
+                ProxyRoute::Gemini => [
+                    "/promptTokenCount",
+                    "/cachedContentTokenCount",
+                    "/candidatesTokenCount",
+                    "/totalTokenCount",
+                ],
+                _ => [
+                    "/prompt_tokens",
+                    "/prompt_tokens_details/cached_tokens",
+                    "/completion_tokens",
+                    "/total_tokens",
+                ],
+            }
+            .map(|path| final_usage.pointer(path).and_then(Value::as_u64));
+            if route != ProxyRoute::CodexChatCompletions {
+                assert_eq!(observed, counts, "{label}: {events:?}");
+                let terminals = events
+                    .iter()
+                    .filter(|event| {
+                        event["type"] == "response.completed"
+                            || event.pointer("/candidates/0/finishReason").is_some()
+                    })
+                    .count();
+                assert_eq!(terminals, 1, "{label}");
+            }
+            let usage = state.usage_snapshot().await;
+            let log = usage.logs.last().unwrap();
+            assert_eq!(
+                [
+                    log.raw_input_tokens,
+                    log.cache_read_tokens,
+                    log.output_tokens,
+                    log.total_tokens
+                ],
+                counts,
+                "{label}"
+            );
+            assert_eq!(sends.load(Ordering::SeqCst), 1);
+            server.abort();
+        }
+    }
+}

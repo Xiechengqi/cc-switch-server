@@ -11,6 +11,7 @@ struct ToolContractGuard {
 
 #[derive(Debug, Default)]
 struct GuardedToolCall {
+    wire_index: Option<usize>,
     id: String,
     name: String,
     arguments: String,
@@ -49,36 +50,28 @@ impl ToolContractGuard {
                 .get("id")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty());
-            let by_id =
-                id.and_then(|id| self.calls.iter().find(|(_, c)| c.id == id).map(|(i, _)| *i));
-            let explicit = validate_codebuddy_tool_call_index(call)?;
-            let index = match (explicit, by_id) {
-                (Some(index), Some(bound)) if index != bound => {
-                    return Err(Self::error("conflicting_tool_identity"))
-                }
-                (Some(index), _) => index,
-                (None, Some(index)) => index,
-                (None, None) if self.calls.is_empty() => 0,
-                (None, None) if id.is_none() && self.calls.len() == 1 => {
-                    *self.calls.keys().next().unwrap()
-                }
-                _ => return Err(Self::error("ambiguous_tool_identity")),
-            };
-            if let Some(existing) = self.calls.get(&index) {
-                if id.is_some_and(|id| !existing.id.is_empty() && id != existing.id) {
-                    return Err(Self::error("conflicting_tool_identity"));
-                }
-            }
-            if !self.calls.contains_key(&index) && self.calls.len() >= MAX_TOOL_CALLS {
-                return Err(Self::error("too_many_tool_calls"));
-            }
+            let wire_index = validate_codebuddy_tool_call_index(call)?;
+            let index = self.resolve_index(wire_index, id)?;
             let state = self.calls.entry(index).or_default();
+            state.wire_index = state.wire_index.or(wire_index);
             if let Some(id) = id {
                 state.id = id.to_owned();
             }
-            if let Some(function) = call.get("function") {
-                if !function.is_object() {
-                    return Err(Self::error("invalid_tool_function"));
+            if let Some(function) = call.get_mut("function") {
+                let function = function
+                    .as_object_mut()
+                    .ok_or_else(|| Self::error("invalid_tool_function"))?;
+                // A repeated declared name addresses the same call. Omit that
+                // redundant fragment from the canonical wire used by both readers.
+                if function.get("name").and_then(Value::as_str) == Some(&state.name)
+                    && self.schemas.as_array().is_some_and(|tools| {
+                        tools.iter().any(|tool| {
+                            tool.pointer("/function/name").and_then(Value::as_str)
+                                == Some(&state.name)
+                        })
+                    })
+                {
+                    function.remove("name");
                 }
                 for (field, target) in [
                     ("name", &mut state.name),
@@ -98,6 +91,41 @@ impl ToolContractGuard {
             call["index"] = json!(index);
         }
         Ok(())
+    }
+
+    fn resolve_index(&self, wire: Option<usize>, id: Option<&str>) -> Result<usize, ProxyError> {
+        if let Some((slot, call)) =
+            id.and_then(|id| self.calls.iter().find(|(_, call)| call.id == id))
+        {
+            if wire
+                .zip(call.wire_index)
+                .is_some_and(|(index, bound)| index != bound)
+            {
+                return Err(Self::error("conflicting_tool_identity"));
+            }
+            return Ok(*slot);
+        }
+
+        let mut candidates = self.calls.iter().filter(|(_, call)| {
+            wire.is_none()
+                || call.wire_index == wire
+                || (self.calls.len() == 1 && call.wire_index.is_none())
+        });
+        if let Some((slot, call)) = candidates.next() {
+            if candidates.next().is_none() {
+                if id.is_none() || call.id.is_empty() {
+                    return Ok(*slot);
+                }
+            } else if id.is_none() {
+                return Err(Self::error("ambiguous_tool_identity"));
+            }
+        }
+
+        // Keep the original index for ordinary streams. Remap a reused wire
+        // index before the strict aggregator and all downstream translators.
+        wire.filter(|slot| !self.calls.contains_key(slot))
+            .or_else(|| (0..MAX_TOOL_CALLS).find(|slot| !self.calls.contains_key(slot)))
+            .ok_or_else(|| Self::error("too_many_tool_calls"))
     }
 
     fn error(kind: &'static str) -> ProxyError {

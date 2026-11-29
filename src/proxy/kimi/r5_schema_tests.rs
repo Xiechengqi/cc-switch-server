@@ -158,3 +158,45 @@ fn r5_kimi_schema_runs_after_real_chat_responses_and_gemini_bridges() {
         }
     }
 }
+
+#[test]
+fn kimi_chat_enum_and_const_only_gain_entailed_scalar_types_in_schema_positions() {
+    let literal = json!({"enum":["x"], "properties":{"nested":{"const":true}}});
+    let parameters = json!({"type":"object","properties":{
+        "kinds":{"type":"array","items":{"enum":["text","icon"]}},
+        "n":{"enum":[1,2]}, "mixed_number":{"enum":[1.3,4]}, "flag":{"const":true},
+        "empty":{"enum":[]}, "nullable":{"enum":[null,"x"]}, "mixed":{"enum":[1,"x"]},
+        "explicit":{"type":["string","null"],"enum":["x"]}, "object":{"const":literal}
+    },"examples":[literal],"default":literal});
+    for explicit in [false, true] {
+        let mut schema = parameters.clone();
+        if explicit {
+            schema["properties"]["kinds"]["items"]["type"] = json!("string");
+        }
+        let body = json!({"model":"k3","messages":[{"role":"user","content":"hello"}],
+            "tools":[{"type":"function","function":{"name":"read","parameters":schema}}]});
+        let out: Value = serde_json::from_slice(
+            &normalize_request(&Bytes::from(body.to_string()), "k3", AppKind::Codex).unwrap(),
+        )
+        .unwrap();
+        let params = &out["tools"][0]["function"]["parameters"];
+        let props = &params["properties"];
+        assert_eq!(
+            props["kinds"]["items"],
+            json!({"enum":["text","icon"],"type":"string"})
+        );
+        for (key, kind) in [
+            ("n", "integer"),
+            ("mixed_number", "number"),
+            ("flag", "boolean"),
+        ] {
+            assert_eq!(props[key]["type"], kind);
+        }
+        for key in ["empty", "nullable", "mixed", "explicit", "object"] {
+            assert_eq!(props[key], parameters["properties"][key]);
+        }
+        for key in ["default", "examples"] {
+            assert_eq!(params[key], parameters[key]);
+        }
+    }
+}

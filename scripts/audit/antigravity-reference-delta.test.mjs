@@ -91,3 +91,12 @@ test("Antigravity current request admission remains required after exact Driver 
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /missing local anchor request_memory_provider_type_for_request/);
 });
+
+test("Antigravity shared bridge memory remains charged after transforming a chunk", () => {
+  const result = auditFixture((root) => {
+    const file = path.join(root, "src/proxy/forwarder.rs");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(".resize(self.stream_transform.retained_bytes())", ".resize(0)"));
+  });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /missing local anchor retained_antigravity_bytes/);
+});

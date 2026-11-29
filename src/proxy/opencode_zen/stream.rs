@@ -112,6 +112,12 @@ impl ZenStream {
         self
     }
 
+    pub(in crate::proxy) fn chat_outcome(
+        &self,
+    ) -> crate::proxy::stream_transforms::ChatStreamOutcome {
+        self.transformer.chat_outcome()
+    }
+
     pub(in crate::proxy) fn finish_document(mut self) -> Result<Value, ProxyError> {
         self.finish()?;
         self.aggregation
@@ -388,10 +394,9 @@ impl ZenStream {
                     timing.observe_anthropic_value(&value);
                 }
                 self.terminal_candidate = self.anthropic.terminal().is_some();
-                self.incomplete |= value
-                    .pointer("/delta/stop_reason")
-                    .and_then(Value::as_str)
-                    .is_some_and(|s| matches!(s, "max_tokens" | "pause_turn"));
+                self.incomplete |= crate::proxy::anthropic_semantics::incomplete_stop_reason(
+                    value.pointer("/delta/stop_reason").and_then(Value::as_str),
+                );
             }
         }
         if let Some(names) = &self.client_tools {

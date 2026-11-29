@@ -21,7 +21,7 @@ use super::tool_media::{
 };
 use super::tool_schema::{normalize_function_parameters, normalize_gemini_function_parameters};
 
-const DEFAULT_OPENAI_TO_ANTHROPIC_MAX_TOKENS: u64 = 8192;
+pub(super) const DEFAULT_OPENAI_TO_ANTHROPIC_MAX_TOKENS: u64 = 8192;
 const DEFAULT_UPSTREAM_REFUSAL_MESSAGE: &str = "The upstream model refused to provide a response.";
 const ANTHROPIC_BILLING_HEADER_PREFIX: &str = "x-anthropic-billing-header:";
 #[derive(Debug, Clone, Default)]
@@ -100,6 +100,19 @@ impl ResponsesToolContext {
 
     pub(super) fn tool_kind(&self, name: &str) -> Option<ResponsesToolKind> {
         self.chat_name_to_spec.get(name).map(|spec| spec.kind)
+    }
+
+    pub(super) fn has_longer_chat_name(&self, prefix: &str) -> bool {
+        use std::ops::Bound::{Excluded, Unbounded};
+        self.chat_name_to_spec
+            .range::<str, _>((Excluded(prefix), Unbounded))
+            .next()
+            .is_some_and(|(name, _)| name.starts_with(prefix))
+    }
+
+    pub(super) fn chat_name_ready(&self, name: &str, terminal: bool) -> bool {
+        !name.is_empty()
+            && (!self.has_longer_chat_name(name) || (terminal && self.tool_kind(name).is_some()))
     }
 
     pub(super) fn requires_grok_emulation(&self) -> bool {
@@ -239,7 +252,11 @@ impl ResponsesToolContext {
                 let mut item = json!({
                     "id": item_id, "type": "custom_tool_call", "status": status,
                     "call_id": call_id, "name": spec.name,
-                    "input": unwrap_custom_tool_input(arguments)
+                    "input": if status == "incomplete" {
+                        decoded_custom_tool_input(arguments).unwrap_or_default()
+                    } else {
+                        unwrap_custom_tool_input(arguments)
+                    }
                 });
                 if let Some(namespace) = &spec.namespace {
                     item["namespace"] = json!(namespace);
@@ -430,6 +447,18 @@ pub(crate) fn responses_tool_context(input: &Value) -> ResponsesToolContext {
         ..Default::default()
     };
     for tool in response_tools_from_request(input) {
+        if input.get("contents").is_some() {
+            if let Some(declarations) = tool
+                .get("functionDeclarations")
+                .or_else(|| tool.get("function_declarations"))
+                .and_then(Value::as_array)
+            {
+                for declaration in declarations {
+                    context.add_response_tool(declaration);
+                }
+                continue;
+            }
+        }
         context.add_response_tool(tool);
     }
     match HistoricalToolNames::build(
@@ -1287,7 +1316,7 @@ fn openai_chat_to_anthropic_with_policy(
         ));
     }
     ensure_leading_anthropic_user_message(&mut output_messages);
-    let thinking_history_is_valid = trailing_turn_supports_thinking(&output_messages);
+    let thinking_history_is_valid = trailing_turn_supports_thinking(&output_messages, false);
 
     let mut output = Map::new();
     copy_string(input, &mut output, "model");
@@ -1394,6 +1423,13 @@ fn openai_responses_to_anthropic_with_policy(
         );
     }
 
+    let fable_52 = !preserve_tool_turns
+        && input
+            .get("model")
+            .and_then(Value::as_str)
+            .and_then(crate::domain::claude_models::claude_model_capability)
+            .is_some_and(|capability| capability.id == "claude-fable-5-2");
+    let mut lost_turn_thinking = false;
     let mut messages = Vec::new();
     match input.get("input") {
         Some(Value::String(text)) => messages.push(json!({
@@ -1419,7 +1455,26 @@ fn openai_responses_to_anthropic_with_policy(
                     continue;
                 }
                 leading_system = false;
-                messages.extend(openai_response_item_to_anthropic(item, &tool_context)?);
+                let converted = openai_response_item_to_anthropic(item, &tool_context)?;
+                if fable_52 {
+                    if item["role"] == "user" {
+                        lost_turn_thinking = false;
+                    }
+                    if (item["type"] == "reasoning" && converted.is_empty())
+                        || (item["role"] == "assistant"
+                            && item["content"].as_array().is_some_and(|blocks| {
+                                blocks.iter().any(|block| {
+                                    matches!(
+                                        block["type"].as_str(),
+                                        Some("thinking" | "redacted_thinking")
+                                    ) && !anthropic_history_thinking_is_signed(block)
+                                })
+                            }))
+                    {
+                        lost_turn_thinking = true;
+                    }
+                }
+                messages.extend(converted);
                 emit_pending_claude_system(&mut messages, &mut pending_system);
             }
             if !pending_system.is_empty() {
@@ -1432,6 +1487,22 @@ fn openai_responses_to_anthropic_with_policy(
     }
     merge_adjacent_anthropic_messages(&mut messages);
     drop_empty_anthropic_messages(&mut messages);
+    // Check the original pairing before generic history cleanup can demote an
+    // unmatched tool result to text. Missing opaque reasoning is not a skipped turn.
+    let fable_tool_turn = fable_52
+        && messages
+            .iter()
+            .rev()
+            .find(|message| message["role"] != "system")
+            .is_some_and(|message| {
+                !anthropic_message_block_ids(message, "tool_result", "tool_use_id").is_empty()
+            });
+    if fable_tool_turn && (lost_turn_thinking || !trailing_turn_supports_thinking(&messages, true))
+    {
+        return Err(TransformError::new(
+            "Claude Fable 5.2 tool continuation requires paired calls and intact thinking history",
+        ));
+    }
     if !preserve_tool_turns {
         drop_incomplete_anthropic_tool_turns(&mut messages);
     }
@@ -1444,7 +1515,7 @@ fn openai_responses_to_anthropic_with_policy(
         ));
     }
     ensure_leading_anthropic_user_message(&mut messages);
-    let thinking_history_is_valid = trailing_turn_supports_thinking(&messages);
+    let thinking_history_is_valid = trailing_turn_supports_thinking(&messages, fable_tool_turn);
     output.insert("messages".to_string(), Value::Array(messages));
     apply_openai_reasoning_to_anthropic(
         input,
@@ -1886,6 +1957,9 @@ pub fn gemini_native_to_anthropic(input: &Value) -> Result<Value, TransformError
 }
 
 pub fn openai_chat_response_to_anthropic(input: &Value) -> Result<Value, TransformError> {
+    if let Some(code) = chat_choice_failure(input) {
+        return Ok(json!({"type":"error","error":chat_provider_error(code)}));
+    }
     let choices = input
         .get("choices")
         .and_then(Value::as_array)
@@ -1918,6 +1992,13 @@ pub fn openai_chat_response_to_anthropic(input: &Value) -> Result<Value, Transfo
             .filter(|refusal| !refusal.is_empty())
         {
             content.push(json!({"type": "text", "text": refusal}));
+        }
+        // Messages has no representation for an incomplete tool input.
+        if matches!(
+            choice.get("finish_reason").and_then(Value::as_str),
+            Some("length" | "content_filter")
+        ) {
+            continue;
         }
         let mut has_modern_tool_calls = false;
         if let Some(tool_calls) = message.get("tool_calls").and_then(Value::as_array) {
@@ -2117,12 +2198,20 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
         .ok_or_else(|| TransformError::new("openai chat choices must be an array"))?;
     let mut output = Vec::new();
     let mut output_text = Vec::new();
-    let mut finish_reason = None;
+    let mut status = "completed";
 
     for choice in choices {
-        if finish_reason.is_none() {
-            finish_reason = choice.get("finish_reason").and_then(Value::as_str);
+        let choice_status = openai_chat_finish_reason_to_response_status(
+            choice.get("finish_reason").and_then(Value::as_str),
+        );
+        if choice_status == "failed" || status == "completed" {
+            status = choice_status;
         }
+        let tool_status = if choice_status == "completed" {
+            "completed"
+        } else {
+            "incomplete"
+        };
         let message = choice.get("message").or_else(|| choice.get("delta"));
         let Some(message) = message else {
             continue;
@@ -2162,6 +2251,7 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
                     tool_call,
                     index,
                     tool_context,
+                    tool_status,
                 ) {
                     output.push(item);
                 }
@@ -2171,17 +2261,17 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
             if let Some(item) = openai_chat_legacy_function_call_to_response_item_with_context(
                 function_call,
                 tool_context,
+                tool_status,
             ) {
                 output.push(item);
             }
         }
     }
 
-    if output.is_empty() {
+    if output.is_empty() && chat_choice_failure(input).is_none() {
         return Err(TransformError::new("openai chat response content is empty"));
     }
 
-    let status = openai_chat_finish_reason_to_response_status(finish_reason);
     let mut response = json!({
         "id": response_id_from_chat_id(input.get("id").and_then(Value::as_str)),
         "object": "response",
@@ -2193,6 +2283,10 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
     });
     if status == "incomplete" {
         response["incomplete_details"] = json!({"reason": "max_output_tokens"});
+    } else if let Some(code) = chat_choice_failure(input) {
+        response["error"] = chat_provider_error(code);
+    } else if status == "failed" {
+        response["error"] = json!({"type":"content_filter_error","code":"content_filter","message":"upstream response was blocked by content filtering"});
     }
     Ok(response)
 }
@@ -4137,6 +4231,7 @@ fn openai_chat_tool_call_to_response_item(tool_call: &Value, index: usize) -> Op
         tool_call,
         index,
         &ResponsesToolContext::default(),
+        "completed",
     )
 }
 
@@ -4146,13 +4241,19 @@ fn openai_chat_tool_call_to_response_item_with_custom_tools(
     custom_tool_names: &BTreeSet<String>,
 ) -> Option<Value> {
     let tool_context = ResponsesToolContext::from_custom_tool_names(custom_tool_names);
-    openai_chat_tool_call_to_response_item_with_tool_context(tool_call, index, &tool_context)
+    openai_chat_tool_call_to_response_item_with_tool_context(
+        tool_call,
+        index,
+        &tool_context,
+        "completed",
+    )
 }
 
 fn openai_chat_tool_call_to_response_item_with_tool_context(
     tool_call: &Value,
     index: usize,
     tool_context: &ResponsesToolContext,
+    status: &str,
 ) -> Option<Value> {
     let function = tool_call.get("function")?;
     let name = function
@@ -4167,10 +4268,10 @@ fn openai_chat_tool_call_to_response_item_with_tool_context(
         .unwrap_or_else(|| format!("call_{index}"));
     let arguments = openai_tool_arguments_to_string(function.get("arguments"));
     let item_id = tool_context.response_item_id(&call_id, name);
-    Some(tool_context.response_item(&item_id, "completed", &call_id, name, &arguments))
+    Some(tool_context.response_item(&item_id, status, &call_id, name, &arguments))
 }
 
-pub(super) fn unwrap_custom_tool_input(arguments: &str) -> String {
+fn decoded_custom_tool_input(arguments: &str) -> Option<String> {
     serde_json::from_str::<Value>(arguments)
         .ok()
         .and_then(|value| {
@@ -4179,19 +4280,24 @@ pub(super) fn unwrap_custom_tool_input(arguments: &str) -> String {
                 .and_then(Value::as_str)
                 .map(str::to_string)
         })
-        .unwrap_or_else(|| arguments.to_string())
+}
+
+pub(super) fn unwrap_custom_tool_input(arguments: &str) -> String {
+    decoded_custom_tool_input(arguments).unwrap_or_else(|| arguments.to_string())
 }
 
 fn openai_chat_legacy_function_call_to_response_item(function_call: &Value) -> Option<Value> {
     openai_chat_legacy_function_call_to_response_item_with_context(
         function_call,
         &ResponsesToolContext::default(),
+        "completed",
     )
 }
 
 fn openai_chat_legacy_function_call_to_response_item_with_context(
     function_call: &Value,
     tool_context: &ResponsesToolContext,
+    status: &str,
 ) -> Option<Value> {
     let name = function_call
         .get("name")
@@ -4204,7 +4310,7 @@ fn openai_chat_legacy_function_call_to_response_item_with_context(
         .unwrap_or(name);
     let arguments = openai_tool_arguments_to_string(function_call.get("arguments"));
     let item_id = tool_context.response_item_id(call_id, name);
-    Some(tool_context.response_item(&item_id, "completed", call_id, name, &arguments))
+    Some(tool_context.response_item(&item_id, status, call_id, name, &arguments))
 }
 
 fn openai_tool_arguments_to_string(arguments: Option<&Value>) -> String {
@@ -5003,10 +5109,31 @@ fn response_output_has_refusal(response: &Value) -> bool {
             })
 }
 
+pub(super) fn chat_failure_reason(reason: &str) -> Option<&'static str> {
+    match reason {
+        "error" => Some("error"),
+        "network_error" => Some("network_error"),
+        _ => None,
+    }
+}
+
+pub(super) fn chat_choice_failure(input: &Value) -> Option<&'static str> {
+    input
+        .get("choices")?
+        .as_array()?
+        .iter()
+        .find_map(|choice| chat_failure_reason(choice.get("finish_reason")?.as_str()?))
+}
+
+pub(super) fn chat_provider_error(code: &str) -> Value {
+    json!({"type":"api_error","code":code,"message":format!("Upstream Chat generation failed with {code}")})
+}
+
 fn openai_chat_finish_reason_to_response_status(finish_reason: Option<&str>) -> &'static str {
     match finish_reason {
         Some("length") => "incomplete",
         Some("content_filter") => "failed",
+        Some(reason) if chat_failure_reason(reason).is_some() => "failed",
         _ => "completed",
     }
 }
@@ -5446,7 +5573,7 @@ fn anthropic_message_has_content(message: &Value) -> bool {
         .is_none_or(|content| !content.is_empty())
 }
 
-fn trailing_turn_supports_thinking(messages: &[Value]) -> bool {
+fn trailing_turn_supports_thinking(messages: &[Value], allow_absent_thinking: bool) -> bool {
     // Reviewed Claude OAuth models allow system instructions after a user
     // turn. They do not change the underlying user/tool replay boundary.
     let Some(last_dialogue) = messages
@@ -5479,7 +5606,14 @@ fn trailing_turn_supports_thinking(messages: &[Value]) -> bool {
     let Some(blocks) = paired_assistant.get("content").and_then(Value::as_array) else {
         return false;
     };
-    if !blocks.iter().any(anthropic_history_thinking_is_signed) {
+    let requires_signature = !allow_absent_thinking
+        || blocks.iter().any(|block| {
+            matches!(
+                block["type"].as_str(),
+                Some("thinking" | "redacted_thinking")
+            )
+        });
+    if requires_signature && !blocks.iter().any(anthropic_history_thinking_is_signed) {
         return false;
     }
 
@@ -7519,17 +7653,7 @@ fn openai_response_finish_reason_to_gemini(response: &Value) -> &'static str {
 pub(super) fn gemini_finish_reason_to_anthropic(reason: Option<&str>) -> &'static str {
     match reason {
         Some("MAX_TOKENS") => "max_tokens",
-        Some(
-            "SAFETY"
-            | "RECITATION"
-            | "BLOCKLIST"
-            | "PROHIBITED_CONTENT"
-            | "SPII"
-            | "LANGUAGE"
-            | "IMAGE_SAFETY"
-            | "IMAGE_PROHIBITED_CONTENT"
-            | "IMAGE_RECITATION",
-        ) => "refusal",
+        Some(reason) if super::gemini_semantics::is_content_filter(reason) => "refusal",
         Some("STOP") | None => "end_turn",
         _ => "stop_sequence",
     }
@@ -8416,6 +8540,42 @@ mod tests {
         }))
         .expect_err("required thinking cannot continue unsigned tool history");
         assert!(error.to_string().contains("no signed thinking block"));
+    }
+
+    #[test]
+    fn fable_52_responses_tool_continuation_distinguishes_skipped_and_lost_thinking() {
+        let mut source = json!({"model":"claude-fable-5-2","input":[
+            {"role":"user","content":"lookup"},
+            {"type":"function_call","call_id":"id","name":"lookup","arguments":"{}"},
+            {"type":"function_call_output","call_id":"id","output":"ok"}]});
+        let body = openai_responses_to_anthropic(&source).unwrap();
+        assert_eq!(body["thinking"]["type"], "adaptive");
+        assert_eq!(body["messages"][1]["content"][0]["id"], "id");
+        assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], "id");
+        for model in ["claude-fable-5-1", "claude-fable-5-20260609"] {
+            source["model"] = json!(model);
+            assert!(openai_responses_to_anthropic(&source).is_err());
+        }
+        source["model"] = json!("claude-fable-5-2[1m]");
+        source["input"][2]["call_id"] = json!("wrong");
+        assert!(openai_responses_to_anthropic(&source).is_err());
+        source["input"][2]["call_id"] = json!("id");
+        source["input"]
+            .as_array_mut()
+            .unwrap()
+            .insert(1, json!({"type":"reasoning","summary":[]}));
+        assert!(openai_responses_to_anthropic(&source).is_err());
+        let block =
+            json!({"type":"thinking","thinking":"consider","signature":"original-signature"});
+        source["input"][1] =
+            crate::proxy::reasoning_bridge::responses_reasoning_item_from_anthropic_block(
+                "reason", &block,
+            )
+            .unwrap();
+        assert_eq!(
+            openai_responses_to_anthropic(&source).unwrap()["messages"][1]["content"][0],
+            block
+        );
     }
 
     #[test]

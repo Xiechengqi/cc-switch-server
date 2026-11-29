@@ -1674,6 +1674,23 @@ pub struct CacheCreationDetails {
 }
 
 impl TokenUsage {
+    pub(crate) fn with_derived_total(mut self) -> Self {
+        if self.total_tokens.is_none() {
+            self.total_tokens = match (self.raw_input_tokens, self.output_tokens) {
+                (None, None) => self
+                    .cache_read_tokens
+                    .or(self.cache_creation_tokens)
+                    .map(|_| {
+                        self.cache_read_tokens
+                            .unwrap_or(0)
+                            .saturating_add(self.cache_creation_tokens.unwrap_or(0))
+                    }),
+                (input, output) => Some(input.unwrap_or(0).saturating_add(output.unwrap_or(0))),
+            };
+        }
+        self
+    }
+
     pub fn has_observation(self) -> bool {
         self.raw_input_tokens.is_some()
             || self.input_tokens.is_some()
@@ -1703,6 +1720,14 @@ pub fn usage_from_json(value: &serde_json::Value) -> TokenUsage {
 }
 
 pub fn usage_from_json_with_semantics(
+    value: &serde_json::Value,
+    semantics: InputTokenSemantics,
+) -> TokenUsage {
+    reported_usage_from_json(value, semantics).with_derived_total()
+}
+
+/// Keep an upstream total distinguishable from a total derived from a partial frame.
+pub(crate) fn reported_usage_from_json(
     value: &serde_json::Value,
     semantics: InputTokenSemantics,
 ) -> TokenUsage {
@@ -1835,16 +1860,7 @@ pub fn usage_from_json_with_semantics(
             (input_tokens, raw)
         }
     };
-    let total_tokens = first_u64(usage, &["total_tokens", "totalTokens", "totalTokenCount"])
-        .or_else(|| {
-            if raw_input_tokens.is_some() || output_tokens.is_some() {
-                Some(raw_input_tokens.unwrap_or(0) + output_tokens.unwrap_or(0))
-            } else if cache_read_tokens.is_some() || cache_creation_tokens.is_some() {
-                Some(cache_read_tokens.unwrap_or(0) + cache_creation_tokens.unwrap_or(0))
-            } else {
-                None
-            }
-        });
+    let total_tokens = first_u64(usage, &["total_tokens", "totalTokens", "totalTokenCount"]);
     let credit_usage = usage
         .get("credit_usage")
         .or_else(|| usage.get("creditUsage"))

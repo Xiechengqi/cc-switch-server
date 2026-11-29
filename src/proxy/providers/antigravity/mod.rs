@@ -432,7 +432,7 @@ pub(crate) async fn prepare_reasoning_replay(
     );
     let mut replay_applied = false;
     if let Some(chain) = previous_chain.as_ref() {
-        let result = antigravity_replay::apply_replay(body, chain);
+        let result = antigravity_replay::apply_replay(body, chain, route);
         if result.applied {
             let mut replayed = serde_json::from_slice::<Value>(&result.body).map_err(|error| {
                 ProxyError::bad_request(format!(

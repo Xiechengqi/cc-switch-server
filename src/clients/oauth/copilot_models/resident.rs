@@ -23,6 +23,12 @@ pub(super) fn descriptors_bytes(descriptors: &Vec<CopilotModelDescriptor>) -> us
         |bytes, descriptor| {
             bytes
                 .saturating_add(descriptor.model_id.capacity())
+                .saturating_add(descriptor.reasoning_efforts.as_ref().map_or(0, |levels| {
+                    levels
+                        .capacity()
+                        .saturating_mul(std::mem::size_of::<String>())
+                        .saturating_add(levels.iter().map(String::capacity).sum::<usize>())
+                }))
                 .saturating_add(descriptor.display_name.as_ref().map_or(0, String::capacity))
                 .saturating_add(descriptor.vendor.as_ref().map_or(0, String::capacity))
                 .saturating_add(descriptor.policy_state.as_ref().map_or(0, String::capacity))

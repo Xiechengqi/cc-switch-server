@@ -70,9 +70,11 @@ pub struct CopilotModelDescriptor {
     pub supported_endpoints: Vec<String>,
     pub max_context_window_tokens: Option<u64>,
     pub max_output_tokens: Option<u64>,
+    pub max_non_streaming_output_tokens: Option<u64>,
     pub supports_tools: Option<bool>,
     pub supports_vision: Option<bool>,
     pub supports_reasoning: Option<bool>,
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -306,8 +308,10 @@ fn copilot_legacy_descriptor(descriptor: &CopilotModelDescriptor) -> bool {
         && descriptor.supports_tools.is_none()
         && descriptor.supports_vision.is_none()
         && descriptor.supports_reasoning.is_none()
+        && descriptor.reasoning_efforts.is_none()
         && descriptor.max_context_window_tokens.is_none()
         && descriptor.max_output_tokens.is_none()
+        && descriptor.max_non_streaming_output_tokens.is_none()
 }
 
 fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor> {
@@ -373,6 +377,21 @@ fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor
                 .as_deref()
                 .map(|state| state.eq_ignore_ascii_case("preview"))
         });
+    let reasoning_efforts = item
+        .pointer("/capabilities/supports/reasoning_effort")
+        .and_then(Value::as_array)
+        .map(|levels| {
+            let mut levels = levels
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|level| !level.is_empty())
+                .map(str::to_owned)
+                .collect::<Vec<_>>();
+            levels.sort_unstable();
+            levels.dedup();
+            levels
+        });
     Some(CopilotModelDescriptor {
         display_name: first_non_empty_string(item, &["name", "display_name", "label"])
             .filter(|name| name != &model_id),
@@ -396,6 +415,10 @@ fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor
                 "/capabilities/limits/max_completion_tokens",
             ],
         ),
+        max_non_streaming_output_tokens: item
+            .pointer("/capabilities/limits/max_non_streaming_output_tokens")
+            .and_then(Value::as_u64)
+            .filter(|limit| *limit > 0),
         supports_tools: first_bool(
             item,
             &[
@@ -415,11 +438,14 @@ fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor
         supports_reasoning: first_bool(
             item,
             &[
+                "/capabilities/supports/reasoning_effort",
                 "/capabilities/supports/reasoning",
                 "/capabilities/supports/thinking",
                 "/capabilities/supports_reasoning",
             ],
-        ),
+        )
+        .or_else(|| reasoning_efforts.as_ref().map(|levels| !levels.is_empty())),
+        reasoning_efforts,
         model_id,
     })
 }
@@ -493,9 +519,11 @@ pub fn public_static_catalog() -> CopilotModelCatalog {
             supported_endpoints: Vec::new(),
             max_context_window_tokens: None,
             max_output_tokens: None,
+            max_non_streaming_output_tokens: None,
             supports_tools: None,
             supports_vision: None,
             supports_reasoning: None,
+            reasoning_efforts: None,
         })
         .collect::<Vec<_>>();
     CopilotModelCatalog {
@@ -559,7 +587,8 @@ mod tests {
                         "type": "chat",
                         "limits": {
                             "max_context_window_tokens": 128000,
-                            "max_output_tokens": 16384
+                            "max_output_tokens": 16384,
+                            "max_non_streaming_output_tokens": 2048
                         },
                         "supports": {"tool_calls": true, "vision": false, "reasoning": true}
                     }
@@ -585,6 +614,7 @@ mod tests {
         assert_eq!(model.max_output_tokens, Some(16_384));
         assert_eq!(model.supports_tools, Some(true));
         assert_eq!(model.supports_vision, Some(false));
+        assert_eq!(model.max_non_streaming_output_tokens, Some(2048));
         assert_eq!(model.supports_reasoning, Some(true));
     }
 

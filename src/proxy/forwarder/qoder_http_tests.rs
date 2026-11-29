@@ -64,6 +64,7 @@ impl QoderFixtureRail {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QoderGenerationReply {
+    CacheUsage(&'static str),
     Success,
     ToolCall,
     WriteToolCall,
@@ -507,6 +508,25 @@ async fn qoder_generation(
         .or_else(|| state.replies.last().copied())
         .unwrap_or(QoderGenerationReply::Success);
     match reply {
+        QoderGenerationReply::CacheUsage(case) => {
+            let mut prefix=inner_success_chunk(Some("ready"),false);
+            let mut finish=inner_success_chunk(None,true);
+            let mut usage=json!({"prompt_tokens":8,"completion_tokens":3,"total_tokens":11});
+            match case {
+                "standard" => usage["prompt_tokens_details"]=json!({"cached_tokens":2}),
+                "flat" => usage["cached_tokens"]=json!(2),
+                "prompt_alias" => usage["prompt_cache_hit_tokens"]=json!(2),
+                "completion_alias" => usage["completion_tokens_details"]=json!({"cached_tokens":2,"reasoning_tokens":1}),
+                "sparse" => {prefix["usage"]=json!({"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2}});},
+                "explicit-zero" => usage["prompt_tokens_details"]=json!({"cached_tokens":0}),
+                "absent" => (),
+                _ => unreachable!()
+            }
+            finish["usage"]=usage;
+            let mut wire=qoder_wrapper(json!("OK"),prefix).to_vec();
+            wire.extend_from_slice(&qoder_wrapper(json!("OK"),finish));
+            Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from(wire)).unwrap()
+        }
         QoderGenerationReply::Success => success_stream(),
         QoderGenerationReply::ToolCall => tool_call_stream("lookup"),
         QoderGenerationReply::WriteToolCall => tool_call_stream("write"),
@@ -4136,6 +4156,103 @@ fn qoder_core03_headers_cancel_and_committed_abort_keep_real_owner_and_no_replay
             }
             assert_eq!(calls.load(Ordering::SeqCst), 1);
             server.abort();
+        }
+    });
+}
+
+#[test]
+fn qoder_cache_usage_across_credentials_and_client_protocols() {
+    run_qoder_async_test(async {
+        for rail in [
+            QoderFixtureRail::GlobalOauth,
+            QoderFixtureRail::CnOauth,
+            QoderFixtureRail::Pat,
+        ] {
+            for route in [
+                ProxyRoute::CodexResponses,
+                ProxyRoute::CodexChatCompletions,
+                ProxyRoute::ClaudeMessages,
+                ProxyRoute::Gemini,
+            ] {
+                for stream in [false, true] {
+                    for (case, cache) in [
+                        ("standard", Some(2)),
+                        ("flat", Some(2)),
+                        ("prompt_alias", Some(2)),
+                        ("completion_alias", Some(2)),
+                        ("sparse", Some(2)),
+                        ("explicit-zero", Some(0)),
+                        ("absent", None),
+                    ] {
+                        let label =
+                            format!("qoder-cache-{}-{route:?}-{stream}-{case}", rail.label());
+                        let (addr, fixture, server) = spawn_qoder_upstream(
+                            rail,
+                            vec![QoderGenerationReply::CacheUsage(case)],
+                        )
+                        .await;
+                        let state = qoder_test_state(&label);
+                        let (id, _) = install_qoder_provider(
+                            &state,
+                            &label,
+                            route.app(),
+                            rail,
+                            &format!("http://{addr}"),
+                        )
+                        .await;
+                        let share = format!("{label}-share");
+                        install_qoder_share(&state, &share, route.app(), &id, "owner@example.com")
+                            .await;
+                        let (_, path, mut body) = surface_request(route.app(), stream);
+                        if route == ProxyRoute::CodexChatCompletions {
+                            body = Bytes::from(json!({"model":MODEL_KEY,"messages":[{"role":"user","content":"hi"}],"stream":stream,"stream_options":{"include_usage":true}}).to_string());
+                        }
+                        let response = super::forward_for_test_surface(
+                            state.clone(),
+                            route,
+                            id,
+                            path,
+                            qoder_headers(&share, "owner@example.com", "cache"),
+                            body,
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(response.status(), StatusCode::OK, "{label}");
+                        let bytes = collect(response).await;
+                        let wire = String::from_utf8_lossy(&bytes);
+                        if let Some(2) = cache {
+                            let marker = match route {
+                                ProxyRoute::ClaudeMessages => r#""cache_read_input_tokens":2"#,
+                                ProxyRoute::Gemini => r#""cachedContentTokenCount":2"#,
+                                _ => r#""cached_tokens":2"#,
+                            };
+                            assert!(wire.contains(marker), "{label} {wire}");
+                        }
+                        let usage = state.usage_snapshot().await;
+                        assert_eq!(usage.logs.len(), 1, "{label}");
+                        let log = &usage.logs[0];
+                        assert_eq!(
+                            (
+                                log.raw_input_tokens,
+                                log.input_tokens,
+                                log.cache_read_tokens,
+                                log.output_tokens,
+                                log.total_tokens
+                            ),
+                            (
+                                Some(8),
+                                Some(8 - cache.unwrap_or(0)),
+                                cache,
+                                Some(3),
+                                Some(11)
+                            ),
+                            "{label}"
+                        );
+                        assert_eq!(fixture.count(&fixture.generation_requests), 1);
+                        server.abort();
+                    }
+                }
+            }
         }
     });
 }

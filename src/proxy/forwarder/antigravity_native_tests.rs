@@ -108,11 +108,20 @@ async fn antigravity_native_tos_is_scoped_redacted_and_blocks_without_auth_inval
                             let text =
                                 String::from_utf8(collect_response_body(response).await.to_vec())
                                     .unwrap();
-                            assert!(
-                                status == StatusCode::FORBIDDEN
-                                    || text.contains("cc_switch_stream_error"),
-                                "{fixture}: {text}"
-                            );
+                            if status.is_success() && app == AppKind::Gemini {
+                                super::assert_gemini_stream_error(
+                                    &text,
+                                    403,
+                                    "PERMISSION_DENIED",
+                                    "CC_SWITCH_STREAM_ERROR",
+                                );
+                            } else {
+                                assert!(
+                                    status == StatusCode::FORBIDDEN
+                                        || text.contains("cc_switch_stream_error"),
+                                    "{fixture}: {text}"
+                                );
+                            }
                             if scenario == "http" || scenario == "http_200" {
                                 assert_eq!(status, StatusCode::FORBIDDEN, "{fixture}");
                             }
@@ -394,5 +403,224 @@ async fn antigravity_native_count_tokens_tos_does_not_block_inference() {
         assert!(service_blocked(&account, Service::CountTokens));
         assert!(!service_blocked(&account, Service::Inference));
         server.abort();
+    }
+}
+
+#[tokio::test]
+async fn antigravity_candidate_errors_after_client_reads_the_prefix() {
+    for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+        for app in [AppKind::Claude, AppKind::Gemini] {
+            for reason in [
+                "STOP",
+                "MALFORMED_FUNCTION_CALL",
+                "TOO_MANY_TOOL_CALLS",
+                "MISSING_THOUGHT_SIGNATURE",
+                "NO_IMAGE",
+            ] {
+                let label = format!("barrier-{rail:?}-{app:?}-{reason}");
+                let state = forwarder_test_state(&label);
+                let release = Arc::new(tokio::sync::Notify::new());
+                let gate = release.clone();
+                let calls = Arc::new(AtomicUsize::new(0));
+                let count = calls.clone();
+                let router=axum::Router::new().fallback(axum::routing::post(move ||{
+                    count.fetch_add(1,Ordering::SeqCst);
+                    let gate=gate.clone();
+                    async move {
+                        let body=Body::from_stream(async_stream::stream!{
+                            let prefix=json!({"response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"prefix-r9-gated"}]}}],"usageMetadata":{"promptTokenCount":7}}});
+                            yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {prefix}\n\n")));
+                            gate.notified().await;
+                            let end=json!({"response":{"candidates":[{"index":0,"finishReason":reason}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}});
+                            yield Ok(Bytes::from(format!("data: {end}\n\ndata: [DONE]\n\n")));
+                        });
+                        Response::builder().header(CONTENT_TYPE,"text/event-stream").body(body).unwrap()
+                    }
+                }));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let origin = format!("http://{}", listener.local_addr().unwrap());
+                let server =
+                    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+                let (id, _) =
+                    install_antigravity_r5_provider(&state, &label, app, rail, origin).await;
+                let (route, path, body) = antigravity_timing_input(app, true);
+                let resp = tokio::time::timeout(
+                    Duration::from_secs(4),
+                    Box::pin(forward_for_test_surface(
+                        state.clone(),
+                        route,
+                        id,
+                        path,
+                        HeaderMap::new(),
+                        body,
+                    )),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let status = resp.status().as_u16();
+                let mut stream = resp.into_body().into_data_stream();
+                let mut before = Vec::new();
+                tokio::time::timeout(Duration::from_secs(4), async {
+                    while !String::from_utf8_lossy(&before).contains("prefix-r9-gated") {
+                        before.extend_from_slice(
+                            &stream.next().await.expect("open before terminal").unwrap(),
+                        );
+                    }
+                })
+                .await
+                .expect("visible text before release");
+                release.notify_one();
+                let mut after = Vec::new();
+                while let Some(part) = stream.next().await {
+                    after.extend_from_slice(&part.unwrap());
+                }
+                let usage = state.usage_snapshot().await;
+                let log = usage.logs.last().unwrap();
+                assert_eq!(status, 200, "{label}");
+                assert_eq!(
+                    (log.raw_input_tokens, log.output_tokens, log.total_tokens),
+                    (Some(7), Some(3), Some(10)),
+                    "{label}"
+                );
+                let tail = String::from_utf8_lossy(&after);
+                if reason == "STOP" {
+                    assert_eq!(log.stream_status.as_deref(), Some("completed"));
+                } else {
+                    assert_eq!(log.status_code, 502, "{label}");
+                    assert_eq!(log.stream_status.as_deref(), Some("transform_error"));
+                    let marker = if app == AppKind::Gemini {
+                        r#""status":"UNAVAILABLE""#
+                    } else {
+                        "event: error"
+                    };
+                    assert_eq!(tail.matches(marker).count(), 1, "{label} {tail}");
+                    assert!(
+                        !tail.contains("message_stop")
+                            && !tail.contains(r#""finishReason":"STOP""#)
+                    );
+                }
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                server.abort();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn antigravity_candidate_finish_reasons_on_both_rails_and_surfaces() {
+    for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+        for app in [AppKind::Gemini, AppKind::Claude] {
+            for streaming in [true, false] {
+                for reason in [
+                    "STOP",
+                    "MAX_TOKENS",
+                    "SAFETY",
+                    "LANGUAGE",
+                    "IMAGE_PROHIBITED_CONTENT",
+                    "IMAGE_RECITATION",
+                    "MODEL_ARMOR",
+                    "IMAGE_OTHER",
+                    "MALFORMED_FUNCTION_CALL",
+                    "TOO_MANY_TOOL_CALLS",
+                    "MISSING_THOUGHT_SIGNATURE",
+                    "NO_IMAGE",
+                ] {
+                    for prefix in [true, false] {
+                        let mut wire = String::new();
+                        if prefix {
+                            let v = json!({"response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"prefix-r9"}]}}]}});
+                            wire.push_str(&format!("data: {v}\n\n"));
+                        }
+                        let end = json!({"response":{"candidates":[{"index":0,"finishReason":reason}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}});
+                        wire.push_str(&format!("data: {end}\n\ndata: [DONE]\n\n"));
+                        let (origin, calls, server) =
+                            antigravity_r5_probe(Bytes::from(wire), StatusCode::OK).await;
+                        let label = format!("ag-{rail:?}-{app:?}-{reason}-{streaming}-{prefix}");
+                        let state = forwarder_test_state(&label);
+                        let (id, _) =
+                            install_antigravity_r5_provider(&state, &label, app, rail, origin)
+                                .await;
+                        let (route, path, body) = antigravity_timing_input(app, streaming);
+                        let result = Box::pin(forward_for_test_surface(
+                            state.clone(),
+                            route,
+                            id,
+                            path,
+                            HeaderMap::new(),
+                            body,
+                        ))
+                        .await;
+                        let filtered = matches!(
+                            reason,
+                            "SAFETY"
+                                | "LANGUAGE"
+                                | "IMAGE_PROHIBITED_CONTENT"
+                                | "IMAGE_RECITATION"
+                                | "MODEL_ARMOR"
+                        );
+                        let failed = matches!(
+                            reason,
+                            "MALFORMED_FUNCTION_CALL"
+                                | "TOO_MANY_TOOL_CALLS"
+                                | "MISSING_THOUGHT_SIGNATURE"
+                                | "NO_IMAGE"
+                        ) || (!prefix && !filtered);
+                        match result {
+                            Err(error) => {
+                                assert!(failed, "{label}: {error:?}");
+                                assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+                            }
+                            Ok(response) => {
+                                assert!(!failed, "{label}");
+                                assert_eq!(response.status(), StatusCode::OK);
+                                let bytes = collect_response_body(response).await;
+                                let events = if streaming {
+                                    r8_sse_payloads(&bytes)
+                                } else {
+                                    vec![serde_json::from_slice(&bytes).unwrap()]
+                                };
+                                if filtered || reason == "IMAGE_OTHER" {
+                                    let (pointer, expected) = match app {
+                                        AppKind::Gemini => ("/candidates/0/finishReason", reason),
+                                        _ => (
+                                            if streaming {
+                                                "/delta/stop_reason"
+                                            } else {
+                                                "/stop_reason"
+                                            },
+                                            if filtered { "refusal" } else { "stop_sequence" },
+                                        ),
+                                    };
+                                    assert_eq!(
+                                        events
+                                            .iter()
+                                            .filter(|v| v.pointer(pointer).and_then(Value::as_str)
+                                                == Some(expected))
+                                            .count(),
+                                        1,
+                                        "{label} {events:?}"
+                                    );
+                                }
+                            }
+                        }
+                        let usage = state.usage_snapshot().await;
+                        assert_eq!(usage.logs.len(), 1, "{label}");
+                        assert_eq!(usage.logs[0].total_tokens, Some(10), "{label}");
+                        assert_eq!(
+                            usage.logs[0].status_code,
+                            if failed { 502 } else { 200 },
+                            "{label}"
+                        );
+                        assert_eq!(
+                            calls.lock().unwrap().len(),
+                            1,
+                            "{label} after draining the client"
+                        );
+                        server.abort();
+                    }
+                }
+            }
+        }
     }
 }

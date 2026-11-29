@@ -324,12 +324,16 @@ async fn ollama_r5_terminal_probe(
             observed.fetch_add(1, Ordering::SeqCst);
             let message = if finish == "tool_calls" {
                 json!({"role":"assistant","content":null,"tool_calls":[{"id":"call_fixture","type":"function","function":{"name":"lookup","arguments":"{}"}}]})
+            } else if matches!(finish,"error"|"network_error") {
+                json!({"role":"assistant"})
             } else { json!({"role":"assistant","content":"hello"}) };
             let usage = json!({"prompt_tokens":7,"completion_tokens":3,"total_tokens":10,"prompt_tokens_details":{"cached_tokens":2}});
             if body["stream"] == true {
                 let delta = if finish == "tool_calls" {
                     json!({"role":"assistant","tool_calls":[{"index":0,"id":"call_fixture","type":"function","function":{"name":"lookup","arguments":"{}"}}]})
-                } else { json!({"role":"assistant","content":"hello"}) };
+                } else if matches!(finish,"error"|"network_error") {
+                json!({"role":"assistant"})
+            } else { json!({"role":"assistant","content":"hello"}) };
                 let mut wire = format!("data: {}\n\n", json!({"id":"ollama_fixture","object":"chat.completion.chunk","model":"gpt-oss:20b","choices":[{"index":0,"delta":delta,"finish_reason":null}]}));
                 if !truncated {
                     for frame in [json!({"id":"ollama_fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":finish}]}), json!({"choices":[],"usage":usage})] {
@@ -695,6 +699,749 @@ async fn ollama_r5_done_without_finish_or_finish_without_done_is_not_success() {
                 "{route:?}: {log:?}"
             );
             assert!(log.status_code >= 400);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            server.abort();
+        }
+    }
+}
+
+fn chat_parallel_tool_reply(
+    model: &str,
+    stream: bool,
+    with_text: bool,
+    truncated: bool,
+) -> Response {
+    let tool = |id: &str, arguments: &str| {
+        json!({
+            "index": 0, "id": id, "type": "function",
+            "function": {"name": "lookup", "arguments": arguments}
+        })
+    };
+    let tools = if truncated {
+        vec![tool("call_a", "{")]
+    } else {
+        vec![tool("call_a", r#"{"v":1}"#), tool("call_b", r#"{"v":2}"#)]
+    };
+    let finish = if truncated { "length" } else { "tool_calls" };
+    let prefix = with_text.then_some("lead");
+    if !stream {
+        return axum::Json(json!({
+            "id":"chatcmpl_r8", "model":model,
+            "choices":[{"index":0,"message":{"role":"assistant","content":prefix,"tool_calls":tools},"finish_reason":finish}],
+            "usage":{"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":3,"total_tokens":11}
+        })).into_response();
+    }
+    let deltas = prefix
+        .into_iter()
+        .map(|text| json!({"content":text}))
+        .chain(tools.into_iter().map(|tool| json!({"tool_calls":[tool]})));
+    let mut wire = String::new();
+    for (index, delta) in deltas.enumerate() {
+        let mut chunk =
+            json!({"id":"chatcmpl_r8","model":model,"choices":[{"index":0,"delta":delta}]});
+        if index == 0 {
+            chunk["usage"] = json!({"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2}});
+        }
+        wire.push_str(&format!("data: {chunk}\n\n"));
+    }
+    let end = json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]});
+    let tail = json!({"choices":[],"usage":{"completion_tokens":3,"total_tokens":11}});
+    wire.push_str(&format!("data: {end}\n\ndata: {tail}\n\ndata: [DONE]\n\n"));
+    ([(CONTENT_TYPE, "text/event-stream")], wire).into_response()
+}
+
+async fn ollama_r8_forward(route: ProxyRoute, stream: bool, truncated: bool) -> Vec<u8> {
+    let sends = Arc::new(AtomicUsize::new(0));
+    let count = sends.clone();
+    let app = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move |axum::Json(request): axum::Json<Value>| {
+            count.fetch_add(1, Ordering::SeqCst);
+            async move {
+                assert_eq!(request["model"], "gpt-oss:20b");
+                chat_parallel_tool_reply(
+                    "gpt-oss:20b",
+                    request["stream"] == true,
+                    route == ProxyRoute::ClaudeMessages,
+                    truncated,
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let state = forwarder_test_state(&format!("ollama-r8-{route:?}-{stream}-{truncated}"));
+    let id = install_ollama_r5_provider(&state, route.app(), &endpoint).await;
+    let mut request = ollama_r5_request(route, json!("low"));
+    request["stream"] = json!(stream);
+    request["tools"] = if route == ProxyRoute::ClaudeMessages {
+        json!([{"name":"lookup","input_schema":{"type":"object"}}])
+    } else {
+        json!([{"type":"function","name":"lookup","parameters":{"type":"object"}}])
+    };
+    let (response, _) = r5_timing_forward(
+        state.clone(),
+        route,
+        id,
+        None,
+        HeaderMap::new(),
+        Bytes::from(request.to_string()),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = collect_response_body(response).await;
+    let usage = state.usage_snapshot().await;
+    let log = usage.logs.last().unwrap();
+    assert_eq!(
+        (
+            log.raw_input_tokens,
+            log.cache_read_tokens,
+            log.input_tokens,
+            log.output_tokens,
+            log.total_tokens
+        ),
+        (Some(8), Some(2), Some(6), Some(3), Some(11)),
+        "{route:?} {stream}: {log:?}"
+    );
+    if stream {
+        assert_eq!(
+            log.stream_status.as_deref(),
+            Some(if truncated { "incomplete" } else { "completed" })
+        );
+    }
+    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    server.abort();
+    bytes
+}
+
+fn r8_sse_payloads(bytes: &[u8]) -> Vec<Value> {
+    std::str::from_utf8(bytes)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix("data: "))
+        .filter(|data| *data != "[DONE]")
+        .map(|data| serde_json::from_str(data).unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn ollama_r8_responses_preserves_call_identity_and_partial_terminal() {
+    for truncated in [false, true] {
+        let events =
+            r8_sse_payloads(&ollama_r8_forward(ProxyRoute::CodexResponses, true, truncated).await);
+        let terminal = &events.last().unwrap()["response"];
+        let added: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "response.output_item.added")
+            .collect();
+        let done: Vec<_> = events
+            .iter()
+            .filter(|e| e["type"] == "response.output_item.done")
+            .collect();
+        let arg_done = events
+            .iter()
+            .filter(|e| e["type"] == "response.function_call_arguments.done")
+            .count();
+        let plain: Value = serde_json::from_slice(
+            &ollama_r8_forward(ProxyRoute::CodexResponses, false, truncated).await,
+        )
+        .unwrap();
+        assert_eq!(plain["output"], terminal["output"]);
+        assert_eq!(plain["status"], terminal["status"]);
+        if truncated {
+            assert_eq!(terminal["status"], "incomplete");
+            assert_eq!(
+                terminal["incomplete_details"]["reason"],
+                "max_output_tokens"
+            );
+            assert_eq!(added.len(), 1);
+            assert!(done.is_empty());
+            assert_eq!(arg_done, 0);
+            assert_eq!(terminal["output"][0]["status"], "incomplete");
+            assert_eq!(terminal["output"][0]["arguments"], "{");
+        } else {
+            assert_eq!(terminal["status"], "completed");
+            assert_eq!((added.len(), done.len(), arg_done), (2, 2, 2));
+            for (i, (id, args)) in [("call_a", r#"{"v":1}"#), ("call_b", r#"{"v":2}"#)]
+                .into_iter()
+                .enumerate()
+            {
+                let item = &terminal["output"][i];
+                assert_eq!(item["id"], format!("fc_{id}"));
+                assert_eq!(item["call_id"], id);
+                assert_eq!(item["arguments"], args);
+                assert_eq!(added[i]["item"]["id"], item["id"]);
+                assert_eq!(added[i]["output_index"], i);
+                assert_eq!(done[i]["item"], *item);
+                let deltas: String = events
+                    .iter()
+                    .filter(|e| {
+                        e["type"] == "response.function_call_arguments.delta"
+                            && e["item_id"] == item["id"]
+                            && e["output_index"] == i
+                    })
+                    .map(|e| e["delta"].as_str().unwrap())
+                    .collect();
+                assert_eq!(deltas, args);
+            }
+        }
+        assert_eq!(terminal["usage"]["input_tokens"], 8);
+        assert_eq!(
+            terminal["usage"]["input_tokens_details"]["cached_tokens"],
+            2
+        );
+        assert_eq!(terminal["usage"]["output_tokens"], 3);
+        assert_eq!(terminal["usage"]["total_tokens"], 11);
+    }
+}
+
+#[tokio::test]
+async fn ollama_r8_messages_reports_sparse_usage_before_its_only_terminal() {
+    let events = r8_sse_payloads(&ollama_r8_forward(ProxyRoute::ClaudeMessages, true, false).await);
+    let terminal: Vec<_> = events
+        .iter()
+        .filter(|e| e["type"] == "message_delta")
+        .collect();
+    assert_eq!(terminal.len(), 1);
+    let usage = &terminal[0]["usage"];
+    assert_eq!(
+        (
+            usage["input_tokens"].as_u64(),
+            usage["cache_read_input_tokens"].as_u64(),
+            usage["output_tokens"].as_u64()
+        ),
+        (Some(6), Some(2), Some(3))
+    );
+    assert_eq!(events.last().unwrap()["type"], "message_stop");
+}
+
+#[tokio::test]
+async fn ollama_r8_messages_preserves_two_call_ids_and_suppresses_truncated_tools() {
+    for truncated in [false, true] {
+        let route = ProxyRoute::ClaudeMessages;
+        let events = r8_sse_payloads(&ollama_r8_forward(route, true, truncated).await);
+        let plain: Value =
+            serde_json::from_slice(&ollama_r8_forward(route, false, truncated).await).unwrap();
+        let expected_stop = if truncated { "max_tokens" } else { "tool_use" };
+        assert_eq!(plain["stop_reason"], expected_stop);
+        assert_eq!(plain["content"][0], json!({"type":"text","text":"lead"}));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["delta"]["text"] == "lead")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e["delta"]["stop_reason"] == expected_stop)
+                .count(),
+            1
+        );
+        let opened: Vec<_> = events
+            .iter()
+            .filter(|e| e["content_block"]["type"] == "tool_use")
+            .collect();
+        let json_tools: Vec<_> = plain["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "tool_use")
+            .collect();
+        let expected = if truncated { 0 } else { 2 };
+        assert_eq!(opened.len(), expected);
+        assert_eq!(json_tools.len(), expected);
+        for (i, (start, item)) in opened.into_iter().zip(json_tools).enumerate() {
+            let id = ["call_a", "call_b"][i];
+            let input = json!({"v":i+1});
+            assert_eq!(start["content_block"]["id"], id);
+            assert_eq!(item["id"], id);
+            assert_eq!(item["input"], input);
+            let args: String = events
+                .iter()
+                .filter(|e| e["index"] == start["index"])
+                .filter_map(|e| e["delta"]["partial_json"].as_str())
+                .collect();
+            assert_eq!(serde_json::from_str::<Value>(&args).unwrap(), input);
+        }
+        assert_eq!(events.last().unwrap()["type"], "message_stop");
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChatToolCase {
+    Complete,
+    Prefix,
+    Split,
+    Repeated,
+    Missing,
+    Conflict,
+    AfterStop,
+    ChangedId,
+}
+
+impl ChatToolCase {
+    fn error_code(self) -> Option<&'static str> {
+        match self {
+            Self::Missing => Some("tool_identity_missing"),
+            Self::Conflict => Some("tool_name_conflict"),
+            Self::AfterStop => Some("chat_data_after_finish"),
+            Self::ChangedId => Some("chat_response_id_changed"),
+            _ => None,
+        }
+    }
+
+    fn response(self, model: &str, fragmented: bool) -> Response {
+        let chunk = |id: &str, delta: Value, finish: Option<&str>| json!({"id":id,"model":model,"choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+        let tool = |name: Option<&str>, args: &str| json!({"tool_calls":[{"index":0,"id":"call_a","type":"function","function":{"name":name,"arguments":args}}]});
+        let id = "chatcmpl_one";
+        let mut events = vec![chunk(id, json!({"content":"prefix"}), None)];
+        if self == Self::AfterStop {
+            events.push(chunk(id, json!({}), Some("stop")));
+        }
+        let fragments: &[(Option<&str>, &str)] = match self {
+            Self::Split => &[(Some("read"), "{"), (Some("_file"), r#""x":1}"#)],
+            Self::Repeated => &[(Some("read_file"), "{"), (Some("read_file"), r#""x":1}"#)],
+            Self::Conflict => &[(Some("read"), "{"), (Some("write"), r#""x":1}"#)],
+            Self::Missing => &[(None, r#"{"x":1}"#)],
+            Self::Prefix => &[(Some("read"), r#"{"x":1}"#)],
+            _ => &[(Some("read_file"), r#"{"x":1}"#)],
+        };
+        for &(name, args) in fragments {
+            events.push(chunk(id, tool(name, args), None));
+        }
+        if self != Self::AfterStop {
+            let last_id = if self == Self::ChangedId {
+                "chatcmpl_two"
+            } else {
+                id
+            };
+            events.push(chunk(last_id, json!({}), Some("tool_calls")));
+        }
+        events.push(json!({"choices":[],"usage":{"prompt_tokens":8,"prompt_tokens_details":{"cached_tokens":2},"completion_tokens":3,"total_tokens":11}}));
+        let mut frames: Vec<String> = events
+            .iter()
+            .map(|event| format!("data: {event}\n\n"))
+            .collect();
+        frames.push("data: [DONE]\n\n".to_string());
+        if !fragmented {
+            return ([(CONTENT_TYPE, "text/event-stream")], frames.concat()).into_response();
+        }
+        let body = async_stream::stream! {
+            for frame in frames {
+                yield Ok::<_, std::convert::Infallible>(Bytes::from(frame));
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        Response::builder()
+            .header(CONTENT_TYPE, "text/event-stream")
+            .body(Body::from_stream(body))
+            .unwrap()
+    }
+}
+
+fn chat_contract_tools(route: ProxyRoute) -> Value {
+    let declarations = ["read", "read_file", "write"].map(|name| match route {
+        ProxyRoute::ClaudeMessages => json!({"name":name,"input_schema":{"type":"object"}}),
+        ProxyRoute::Gemini => json!({"name":name,"parameters":{"type":"object"}}),
+        _ => json!({"type":"function","name":name,"parameters":{"type":"object"}}),
+    });
+    if route == ProxyRoute::Gemini {
+        json!([{"functionDeclarations":declarations}])
+    } else {
+        json!(declarations)
+    }
+}
+
+async fn assert_chat_contract(
+    state: &ServerState,
+    response: Response,
+    route: ProxyRoute,
+    case: ChatToolCase,
+) {
+    assert_eq!(response.status(), StatusCode::OK);
+    let events = r8_sse_payloads(&collect_response_body(response).await);
+    assert!(
+        events.iter().any(|e| e["delta"] == "prefix"
+            || e["delta"]["text"] == "prefix"
+            || e.pointer("/candidates/0/content/parts/0/text") == Some(&json!("prefix"))),
+        "{route:?} {case:?}: {events:?}"
+    );
+    let terminal = events.last().unwrap();
+    let terminals = events
+        .iter()
+        .filter(|e| {
+            e.get("error").is_some()
+                || e.pointer("/candidates/0/finishReason").is_some()
+                || matches!(
+                    e["type"].as_str(),
+                    Some(
+                        "response.failed"
+                            | "response.completed"
+                            | "response.incomplete"
+                            | "message_stop"
+                    )
+                )
+        })
+        .count();
+    assert_eq!(terminals, 1, "{route:?} {case:?}: {events:?}");
+    let usage = state.usage_snapshot().await;
+    let log = usage.logs.last().unwrap();
+    assert_eq!(
+        (
+            log.raw_input_tokens,
+            log.cache_read_tokens,
+            log.output_tokens,
+            log.total_tokens
+        ),
+        (Some(8), Some(2), Some(3), Some(11)),
+        "{route:?} {case:?}: {log:?}"
+    );
+    if let Some(code) = case.error_code() {
+        assert_eq!(
+            (log.status_code, log.stream_status.as_deref()),
+            (502, Some("protocol_error")),
+            "{log:?}"
+        );
+        assert!(!events
+            .iter()
+            .any(|e| e["type"] == "response.function_call_arguments.done"
+                || e["content_block"]["type"] == "tool_use"
+                || e.pointer("/candidates/0/content/parts/0/functionCall")
+                    .is_some()));
+        let error = match route {
+            ProxyRoute::CodexResponses => {
+                assert_eq!(terminal["response"]["id"], "resp_one");
+                assert_eq!(terminal["response"]["usage"]["total_tokens"], 11);
+                &terminal["response"]["error"]["code"]
+            }
+            ProxyRoute::Gemini => {
+                assert_eq!(terminal["error"]["code"], 502);
+                assert_eq!(
+                    terminal["error"]["details"][0]["reason"],
+                    code.to_ascii_uppercase()
+                );
+                return;
+            }
+            _ => &terminal["error"]["code"],
+        };
+        assert_eq!(error, code);
+    } else {
+        assert_eq!(
+            (log.status_code, log.stream_status.as_deref()),
+            (200, Some("completed"))
+        );
+        let name = if case == ChatToolCase::Prefix {
+            "read"
+        } else {
+            "read_file"
+        };
+        match route {
+            ProxyRoute::CodexResponses => {
+                let item = &terminal["response"]["output"][1];
+                assert_eq!(
+                    (&item["name"], &item["call_id"]),
+                    (&json!(name), &json!("call_a"))
+                );
+                assert_eq!(
+                    serde_json::from_str::<Value>(item["arguments"].as_str().unwrap()).unwrap(),
+                    json!({"x":1})
+                );
+                let added: Vec<_> = events
+                    .iter()
+                    .filter(|e| {
+                        e["type"] == "response.output_item.added"
+                            && e["item"]["type"] == "function_call"
+                    })
+                    .collect();
+                assert_eq!(added.len(), 1);
+                assert_eq!(added[0]["item"]["name"], name);
+                assert_eq!(added[0]["item"]["id"], item["id"]);
+                assert_eq!(terminal["response"]["usage"]["total_tokens"], 11);
+            }
+            ProxyRoute::ClaudeMessages => {
+                let tools: Vec<_> = events
+                    .iter()
+                    .filter(|e| e["content_block"]["type"] == "tool_use")
+                    .collect();
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["content_block"]["name"], name);
+                assert_eq!(tools[0]["content_block"]["id"], "call_a");
+                let args: String = events
+                    .iter()
+                    .filter(|e| e["index"] == tools[0]["index"])
+                    .filter_map(|e| e["delta"]["partial_json"].as_str())
+                    .collect();
+                assert_eq!(
+                    serde_json::from_str::<Value>(&args).unwrap(),
+                    json!({"x":1})
+                );
+            }
+            ProxyRoute::Gemini => {
+                let calls: Vec<_> = events
+                    .iter()
+                    .filter_map(|e| e.pointer("/candidates/0/content/parts/0/functionCall"))
+                    .collect();
+                assert_eq!(calls.len(), 1);
+                assert_eq!(calls[0], &json!({"id":"call_a","name":name,"args":{"x":1}}));
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[tokio::test]
+async fn ollama_chat_terminal_tool_names_and_usage_agree_across_chunk_boundaries() {
+    use ChatToolCase::*;
+    for case in [
+        Complete, Prefix, Split, Repeated, Missing, Conflict, AfterStop, ChangedId,
+    ] {
+        for route in [ProxyRoute::CodexResponses, ProxyRoute::ClaudeMessages] {
+            for fragmented in [false, true] {
+                let sends = Arc::new(AtomicUsize::new(0));
+                let counter = sends.clone();
+                let app = axum::Router::new().route(
+                    "/v1/chat/completions",
+                    axum::routing::post(move || {
+                        counter.fetch_add(1, Ordering::SeqCst);
+                        async move { case.response("gpt-oss:20b", fragmented) }
+                    }),
+                );
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint = format!("http://{}", listener.local_addr().unwrap());
+                let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+                let state =
+                    forwarder_test_state(&format!("ollama-{case:?}-{route:?}-{fragmented}"));
+                let id = install_ollama_r5_provider(&state, route.app(), &endpoint).await;
+                let mut input = ollama_r5_request(route, json!("low"));
+                input["stream"] = json!(true);
+                input["tools"] = chat_contract_tools(route);
+                let response = Box::pin(forward_for_test_surface(
+                    state.clone(),
+                    route,
+                    id,
+                    None,
+                    HeaderMap::new(),
+                    Bytes::from(input.to_string()),
+                ))
+                .await
+                .unwrap();
+                assert_chat_contract(&state, response, route, case).await;
+                assert_eq!(sends.load(Ordering::SeqCst), 1);
+                server.abort();
+            }
+        }
+    }
+}
+
+async fn install_chat_terminal_provider(
+    state: &ServerState,
+    route: ProxyRoute,
+    endpoint: &str,
+) -> String {
+    if route != ProxyRoute::Gemini {
+        return install_ollama_r5_provider(state, route.app(), endpoint).await;
+    }
+    let app = AppKind::Gemini;
+    let mut stored = stored_provider(
+        app,
+        ProviderType::OpenRouter,
+        json!({
+            "env":{"OPENAI_API_KEY":"test-key"},"apiKey":"test-key",
+            "modelMapping":{"mode":"single","upstreamModel":"fixture-model"}
+        }),
+        None,
+    );
+    stored.resource.profile_id =
+        Some(crate::domain::providers::registry::ProfileId::parse("gemini.openrouter").unwrap());
+    stored.resource.profile_schema_revision = Some(1);
+    let id = stored.provider.id.clone();
+    let mut providers = ProviderStore {
+        providers: vec![stored],
+        ..Default::default()
+    };
+    providers
+        .rebuild_runtime_index(&state.accounts_snapshot().await)
+        .unwrap();
+    state.replace_provider_store_for_test(providers).await;
+    state
+        .override_provider_runtime_endpoint_for_test(app, &id, endpoint.to_owned())
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn chat_choice_finish_errors_and_controls_reach_four_client_surfaces() {
+    for route in [
+        ProxyRoute::ClaudeMessages,
+        ProxyRoute::CodexResponses,
+        ProxyRoute::CodexChatCompletions,
+        ProxyRoute::Gemini,
+    ] {
+        for reason in [
+            "stop",
+            "length",
+            "content_filter",
+            "future_reason",
+            "error",
+            "network_error",
+        ] {
+            for streaming in [false, true] {
+                let label = format!("chat-choice-{route:?}-{reason}-{streaming}");
+                let state = forwarder_test_state(&label);
+                let (origin, calls, server) = ollama_r5_terminal_probe(reason, false).await;
+                let id = install_chat_terminal_provider(&state, route, &origin).await;
+                let (path, input) = r5_timing_input(route, "gpt-oss:20b", streaming);
+                let response = Box::pin(forward_for_test_surface(
+                    state.clone(),
+                    route,
+                    id,
+                    path,
+                    HeaderMap::new(),
+                    input,
+                ))
+                .await
+                .unwrap();
+                let failed = matches!(reason, "error" | "network_error");
+                assert_eq!(
+                    response.status(),
+                    if failed {
+                        StatusCode::BAD_GATEWAY
+                    } else {
+                        StatusCode::OK
+                    },
+                    "{label}"
+                );
+                let bytes = collect_response_body(response).await;
+                let body = String::from_utf8_lossy(&bytes);
+                if failed {
+                    match route {
+                        ProxyRoute::CodexResponses => assert!(
+                            body.contains(r#""status":"failed""#)
+                                && !body.contains("response.completed"),
+                            "{label} {body}"
+                        ),
+                        ProxyRoute::ClaudeMessages => assert!(
+                            body.contains(r#""type":"error""#) && !body.contains("message_stop"),
+                            "{label} {body}"
+                        ),
+                        ProxyRoute::Gemini => assert!(
+                            body.contains("UNAVAILABLE")
+                                && !body.contains(r#""finishReason":"STOP""#),
+                            "{label} {body}"
+                        ),
+                        _ => assert!(
+                            body.contains(&format!(r#""finish_reason":"{reason}""#)),
+                            "{label} {body}"
+                        ),
+                    }
+                }
+                let usage = state.usage_snapshot().await;
+                assert_eq!(usage.logs.len(), 1, "{label}");
+                let log = &usage.logs[0];
+                assert_eq!(log.total_tokens, Some(10), "{label}");
+                if failed {
+                    assert_eq!(log.status_code, 502, "{label}");
+                    if streaming {
+                        assert_eq!(
+                            log.stream_status.as_deref(),
+                            Some("provider_failed"),
+                            "{label}"
+                        );
+                    }
+                }
+                assert_eq!(calls.load(Ordering::SeqCst), 1, "{label}");
+                server.abort();
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn chat_choice_errors_after_delivery_keep_one_terminal_and_late_usage() {
+    for route in [
+        ProxyRoute::ClaudeMessages,
+        ProxyRoute::CodexResponses,
+        ProxyRoute::CodexChatCompletions,
+        ProxyRoute::Gemini,
+    ] {
+        for reason in ["error", "network_error"] {
+            let state = forwarder_test_state(&format!("chat-choice-delivered-{route:?}-{reason}"));
+            let release = Arc::new(tokio::sync::Notify::new());
+            let gate = release.clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let count = calls.clone();
+            let router = axum::Router::new().fallback(axum::routing::post(move || {
+                count.fetch_add(1,Ordering::SeqCst);
+                let gate = gate.clone();
+                async move {
+                    let stream = async_stream::stream! {
+                        let text = json!({"choices":[{"index":0,"delta":{"content":"delivered-prefix"},"finish_reason":null}]});
+                        yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {text}\n\n")));
+                        gate.notified().await;
+                        let end = json!({"choices":[{"index":0,"delta":{},"finish_reason":reason}]});
+                        yield Ok(Bytes::from(format!("data: {end}\n\n")));
+                        let usage = json!({"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}});
+                        yield Ok(Bytes::from(format!("data: {usage}\n\ndata: [DONE]\n\n")));
+                    };
+                    Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from_stream(stream)).unwrap()
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let endpoint = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let id = install_chat_terminal_provider(&state, route, &endpoint).await;
+            let (path, input) = r5_timing_input(route, "gpt-oss:20b", true);
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                Box::pin(forward_for_test_surface(
+                    state.clone(),
+                    route,
+                    id,
+                    path,
+                    HeaderMap::new(),
+                    input,
+                )),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let mut stream = response.into_body().into_data_stream();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                let mut prefix = Vec::new();
+                while !String::from_utf8_lossy(&prefix).contains("delivered-prefix") {
+                    prefix.extend_from_slice(&stream.next().await.unwrap().unwrap());
+                }
+            })
+            .await
+            .unwrap();
+            release.notify_one();
+            let mut tail = Vec::new();
+            while let Some(bytes) = stream.next().await {
+                tail.extend_from_slice(&bytes.unwrap());
+            }
+            let tail = String::from_utf8_lossy(&tail);
+            let marker = match route {
+                ProxyRoute::CodexResponses => r#""type":"response.failed""#.to_owned(),
+                ProxyRoute::ClaudeMessages => r#""type":"error""#.to_owned(),
+                ProxyRoute::Gemini => r#""status":"UNAVAILABLE""#.to_owned(),
+                _ => format!(r#""finish_reason":"{reason}""#),
+            };
+            assert_eq!(tail.matches(&marker).count(), 1, "{route:?} {tail}");
+            let usage = state.usage_snapshot().await;
+            assert_eq!(usage.logs.len(), 1);
+            assert_eq!(usage.logs[0].status_code, 502);
+            assert_eq!(
+                usage.logs[0].stream_status.as_deref(),
+                Some("provider_failed")
+            );
+            assert_eq!(usage.logs[0].total_tokens, Some(10));
             assert_eq!(calls.load(Ordering::SeqCst), 1);
             server.abort();
         }

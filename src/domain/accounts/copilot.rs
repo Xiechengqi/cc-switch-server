@@ -24,6 +24,47 @@ impl CopilotEndpoint {
         }
     }
 
+    /// Return the protocol location of the first image in the final request.
+    pub(crate) fn image_input_field(self, body: &serde_json::Value) -> Option<String> {
+        use serde_json::Value;
+        let (collection, image_type) = match self {
+            Self::Responses => ("input", "input_image"),
+            Self::Chat => ("messages", "image_url"),
+            Self::Messages => ("messages", "image"),
+        };
+        for (index, item) in body[collection].as_array()?.iter().enumerate() {
+            let field = if self == Self::Responses {
+                match item.get("type").and_then(Value::as_str) {
+                    Some("function_call_output" | "custom_tool_call_output") => "output",
+                    Some("message") => "content",
+                    None if item["role"].is_string() => "content",
+                    _ => continue,
+                }
+            } else {
+                "content"
+            };
+            let Some(parts) = item[field].as_array() else {
+                continue;
+            };
+            for (part_index, part) in parts.iter().enumerate() {
+                if part["type"] == image_type {
+                    return Some(format!("/{collection}/{index}/{field}/{part_index}"));
+                }
+                if self == Self::Messages && part["type"] == "tool_result" {
+                    if let Some(image_index) = part["content"]
+                        .as_array()
+                        .and_then(|blocks| blocks.iter().position(|block| block["type"] == "image"))
+                    {
+                        return Some(format!(
+                            "/{collection}/{index}/{field}/{part_index}/content/{image_index}"
+                        ));
+                    }
+                }
+            }
+        }
+        None
+    }
+
     pub fn select(advertised: &[String], preferred: Self) -> Result<Self, &'static str> {
         // Older authenticated catalogs omitted endpoint metadata and used Chat.
         // This compatibility applies only to a model present in a fresh catalog.

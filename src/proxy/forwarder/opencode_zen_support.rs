@@ -575,7 +575,7 @@ async fn forward_opencode_zen_inner(
         }
     };
     if let Some(json) = json {
-        finish_qoder_stream_success(&mut guard).await;
+        finish_translated_stream(&mut guard, Default::default()).await;
         if incomplete {
             state
                 .update_usage_log(&request_id, |log| {
@@ -686,11 +686,13 @@ async fn forward_opencode_zen_inner(
                 }
                 Ok((bytes, done)) => {
                     if done {
-                        finish_qoder_stream_success(&mut guard).await;
-                        if decoder.incomplete {
+                        let outcome = decoder.chat_outcome();
+                        let failure = outcome.failure;
+                        finish_translated_stream(&mut guard, outcome).await;
+                        if decoder.incomplete && failure.is_none() {
                             state.update_usage_log(&request_id, |log| { log.stream_status = Some("incomplete".to_string()); log.reset_router_sync_state(); }).await.ok();
                         }
-                        if let Some(t) = timing.get() { t.observe_terminal(if decoder.incomplete { TimingResult::Incomplete } else { TimingResult::Complete }); }
+                        if let Some(t) = timing.get() { t.observe_terminal(if failure.is_some() { TimingResult::Failed } else if decoder.incomplete { TimingResult::Incomplete } else { TimingResult::Complete }); }
                     }
                     if !bytes.is_empty() {
                         let handoff = tokio::time::Instant::now();
@@ -921,10 +923,11 @@ fn zen_json_incomplete(payload: &Value, wire: super::opencode_zen::ZenWire) -> b
             .and_then(Value::as_str)
             .is_some_and(|s| matches!(s, "length" | "content_filter")),
         super::opencode_zen::ZenWire::Responses => payload["status"] == "incomplete",
-        super::opencode_zen::ZenWire::Messages => payload
-            .get("stop_reason")
-            .and_then(Value::as_str)
-            .is_some_and(|s| matches!(s, "max_tokens" | "pause_turn")),
+        super::opencode_zen::ZenWire::Messages => {
+            super::anthropic_semantics::incomplete_stop_reason(
+                payload.get("stop_reason").and_then(Value::as_str),
+            )
+        }
     }
 }
 

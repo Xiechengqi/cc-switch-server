@@ -329,3 +329,77 @@ async fn claude_unsigned_blank_thinking_repair_does_not_change_kimi_history() {
     assert_eq!(captured[0].1["messages"], input["messages"]);
     server.abort();
 }
+
+#[tokio::test]
+async fn fable_52_custom_anthropic_endpoint_receives_paired_tool_turn_once() {
+    use crate::domain::providers::registry::{
+        AuthScheme, CustomBindingInput, ProfileId, UpstreamProtocol,
+    };
+    let (endpoint, observed, server) = claude_thinking_history_probe(
+        ClaudeThinkingHistoryProbeMode::AcceptForeignHistory,
+        json!({"id":"msg_fixture","type":"message","role":"assistant","model":"claude-fable-5-2",
+            "content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":2}}),
+    ).await;
+    let state = forwarder_test_state("fable-custom-tool");
+    let mut stored = stored_provider(
+        AppKind::Codex,
+        ProviderType::Codex,
+        json!({"apiKey":"fixture-key","baseUrl":endpoint,"apiFormat":"anthropic",
+            "env":{"ANTHROPIC_BASE_URL":endpoint,"ANTHROPIC_AUTH_TOKEN":"fixture-key"},
+            "modelMapping":{"mode":"passthrough"}}),
+        None,
+    );
+    stored.resource.profile_id = Some(ProfileId::parse("codex.custom_http").unwrap());
+    stored.resource.profile_schema_revision = Some(1);
+    stored.resource.custom_binding = Some(CustomBindingInput {
+        upstream_protocol: UpstreamProtocol::AnthropicMessages,
+        auth_scheme: AuthScheme::Bearer,
+    });
+    let id = stored.provider.id.clone();
+    let mut providers = ProviderStore {
+        providers: vec![stored],
+        ..Default::default()
+    };
+    providers
+        .rebuild_runtime_index(&state.accounts_snapshot().await)
+        .unwrap();
+    state.replace_provider_store_for_test(providers).await;
+    state
+        .override_provider_runtime_endpoint_for_test(AppKind::Codex, &id, endpoint)
+        .await
+        .unwrap();
+    let route = ProxyRoute::CodexResponses;
+    for (model, result_id, accepted) in [
+        ("claude-fable-5-1", "a", false),
+        ("claude-fable-5-20260609", "a", false),
+        ("claude-fable-5-2", "wrong", false),
+        ("claude-fable-5-2", "a", true),
+    ] {
+        let body = json!({"model":model,"input":[{"role":"user","content":"lookup"},
+            {"type":"function_call","call_id":"a","name":"lookup","arguments":"{}"},
+            {"type":"function_call_output","call_id":result_id,"output":"ok"}]});
+        let attempt = claude_timing_attempt(&state, route, &id).await;
+        let result = forward_with_attempt(
+            state.clone(),
+            route,
+            None,
+            HeaderMap::new(),
+            Bytes::from(body.to_string()),
+            attempt,
+        )
+        .await;
+        if accepted {
+            let response = result.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            collect_response_body(response).await;
+        } else {
+            assert_eq!(result.unwrap_err().status, StatusCode::BAD_REQUEST);
+        }
+    }
+    let sent = observed.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1["thinking"]["type"], "adaptive");
+    assert_eq!(sent[0].1["messages"][1]["content"][0]["id"], "a");
+    assert_eq!(sent[0].1["messages"][2]["content"][0]["tool_use_id"], "a");
+    server.abort();
+}

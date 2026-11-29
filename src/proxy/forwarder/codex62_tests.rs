@@ -92,6 +92,7 @@ fn codex62_capacity_hint_never_retries_before_the_upstream_delay() {
     let delay = codex::capacity_retry_delay_with_hint(10_000, 0, Some(2_500)).unwrap();
     assert!(delay >= Duration::from_millis(2500));
     let failure = SemanticFailure {
+        account_reset_at_ms: None,
         origin: FailureOrigin::Provider,
         code: "server_is_overloaded".into(),
         message: "wait".into(),

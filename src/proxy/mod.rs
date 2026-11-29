@@ -39,6 +39,7 @@ mod forwarder;
 mod gemini_grounding;
 mod gemini_response_identity;
 mod gemini_semantics;
+pub(crate) use gemini_semantics::gemini_rpc_status;
 mod grok;
 pub(crate) mod grok_replay;
 mod grok_timing;
@@ -200,6 +201,7 @@ impl ProxyError {
     const CURSOR_CONTINUATION_CLAIM_CAPACITY_PREFIX: &'static str =
         "[CURSOR_CONTINUATION_CLAIM_CAPACITY] ";
     const RETRY_AFTER_PREFIX: &'static str = "[CC_RETRY_AFTER_SECONDS=";
+    const CODEX_LIMIT_PREFIX: &'static str = "[CC_CODEX_LIMIT] ";
     const CAPACITY_SHED_PREFIX: &'static str = "[CC_UPSTREAM_CAPACITY_SHED] ";
     const CONCURRENCY_PREFIX: &'static str = "[CC_CONCURRENCY:";
     const USER_IDENTITY_REQUIRED_PREFIX: &'static str = "[CC_USER_IDENTITY_REQUIRED] ";
@@ -411,6 +413,13 @@ impl ProxyError {
         }
     }
 
+    fn codex_billing_exhausted(code: &str, message: &str) -> Self {
+        Self {
+            status: axum::http::StatusCode::TOO_MANY_REQUESTS,
+            message: format!("{}{code}: {message}", Self::CODEX_LIMIT_PREFIX),
+        }
+    }
+
     pub(super) fn rate_limited(message: impl Into<String>, retry_after_seconds: u64) -> Self {
         Self {
             status: axum::http::StatusCode::TOO_MANY_REQUESTS,
@@ -457,6 +466,7 @@ impl ProxyError {
             .or_else(|| message.strip_prefix(Self::PROTOCOL_INCOMPATIBLE_PREFIX))
             .or_else(|| message.strip_prefix(Self::RESPONSE_CONTEXT_UNAVAILABLE_PREFIX))
             .or_else(|| message.strip_prefix(Self::CAPACITY_SHED_PREFIX))
+            .or_else(|| message.strip_prefix(Self::CODEX_LIMIT_PREFIX))
             .or_else(|| message.strip_prefix(Self::REQUEST_MEMORY_EXHAUSTED_PREFIX))
             .unwrap_or(message)
     }
@@ -521,6 +531,13 @@ impl ProxyError {
 
     pub fn error_code(&self) -> &'static str {
         let message = self.message_without_retry_metadata();
+        if let Some(code) = message
+            .strip_prefix(Self::CODEX_LIMIT_PREFIX)
+            .and_then(|m| m.split_once(": "))
+            .and_then(|(code, _)| providers::codex::limit_code(code))
+        {
+            return code;
+        }
         if let Some(rejection) =
             crate::domain::sharing::capabilities::CapabilityRejection::from_message(message)
         {
@@ -634,7 +651,9 @@ impl ProxyError {
         let message = self.message_without_retry_metadata();
         if matches!(
             self.error_code(),
-            "value_quota_exhausted"
+            "insufficient_quota"
+                | "credit_balance_exhausted"
+                | "value_quota_exhausted"
                 | "value_quota_busy"
                 | "price_unavailable"
                 | "resource_policy_required"
@@ -692,9 +711,11 @@ impl ProxyError {
             "value_quota_busy" => return true,
             // Only transient storage contention (with Retry-After) retries.
             "quota_unavailable" => return self.retry_after_seconds().is_some(),
-            "value_quota_exhausted" | "price_unavailable" | "resource_policy_required" => {
-                return false
-            }
+            "insufficient_quota"
+            | "credit_balance_exhausted"
+            | "value_quota_exhausted"
+            | "price_unavailable"
+            | "resource_policy_required" => return false,
             _ => {}
         }
         if message.starts_with(Self::CURSOR_CONTINUATION_IN_PROGRESS_PREFIX) {

@@ -761,6 +761,50 @@ pub fn parse_kimi_quota(body: &Value, observed_at_ms: i64) -> anyhow::Result<Cod
         )?;
     }
 
+    if let Some(usages) = object.get("usages") {
+        for (field, kind, scope) in [
+            ("limit_5h", CodingPlanQuotaWindowKind::FiveHour, None),
+            ("limit_7d", CodingPlanQuotaWindowKind::Weekly, None),
+            (
+                "limit_month_total",
+                CodingPlanQuotaWindowKind::Monthly,
+                Some("total"),
+            ),
+            (
+                "limit_month_code",
+                CodingPlanQuotaWindowKind::Monthly,
+                Some("code"),
+            ),
+        ] {
+            let Some(entry) = usages.get(field) else {
+                continue;
+            };
+            if windows
+                .iter()
+                .any(|w| w.kind == kind && w.scope.as_deref() == scope)
+            {
+                continue;
+            }
+            let ratio = strict_number(
+                entry
+                    .get("used_ratio")
+                    .context("Kimi usage window is missing used_ratio")?,
+            )?;
+            if !(0.0..=1.0).contains(&ratio) {
+                bail!("Kimi used_ratio must be between zero and one");
+            }
+            windows.push(CodingPlanQuotaWindow {
+                kind,
+                scope: scope.map(str::to_owned),
+                utilization: ratio * 100.0,
+                resets_at_ms: optional_reset_ms(entry.get("reset_time"), observed_at_ms)?,
+                used: None,
+                limit: None,
+                unit: Some("percent".to_owned()),
+            });
+        }
+    }
+
     let mut view = finish_quota_view(body, windows, observed_at_ms)?;
     view.plan = kimi_membership_plan(body);
     view.account_reset_window =
@@ -1575,6 +1619,51 @@ mod tests {
         assert_eq!(view.windows[0].utilization, 80.0);
         assert_eq!(view.windows[1].kind, CodingPlanQuotaWindowKind::Weekly);
         assert_eq!(view.windows[1].utilization, 20.0);
+    }
+
+    #[test]
+    fn kimi_static_ratio_windows_keep_scopes_resets_and_authoritative_counts() {
+        let body = json!({
+            "usage":{"limit":100,"remaining":75},
+            "usages":{"limit_5h":{"used_ratio":"0.4","reset_time":1_800_003_600},
+                      "limit_7d":{"used_ratio":0},
+                      "limit_month_total":{"used_ratio":0.25,"reset_time":NOW+1000},
+                      "limit_month_code":{"used_ratio":"0","reset_time":NOW+2000}}
+        });
+        let view = parse_kimi_quota(&body, NOW).unwrap();
+        let windows: Vec<_> = view
+            .windows
+            .iter()
+            .map(|w| {
+                (
+                    w.kind,
+                    w.scope.as_deref(),
+                    w.utilization,
+                    w.resets_at_ms,
+                    w.limit,
+                )
+            })
+            .collect();
+        use CodingPlanQuotaWindowKind::{FiveHour, Monthly, Weekly};
+        assert_eq!(
+            windows,
+            vec![
+                (FiveHour, None, 40.0, Some(NOW + 3_600_000), None),
+                (Weekly, None, 25.0, None, Some(100.0)),
+                (Monthly, Some("code"), 0.0, Some(NOW + 2000), None),
+                (Monthly, Some("total"), 25.0, Some(NOW + 1000), None)
+            ]
+        );
+        for invalid in [
+            json!({"used_ratio":"NaN"}),
+            json!({"used_ratio":-0.1}),
+            json!({"used_ratio":2}),
+            json!({"used_ratio":0.5,"reset_time":"invalid"}),
+            json!({}),
+        ] {
+            assert!(parse_kimi_quota(&json!({"usages":{"limit_5h":invalid}}), NOW).is_err());
+        }
+        assert!(parse_kimi_quota(&json!({"usages":{}}), NOW).is_err());
     }
 
     #[test]

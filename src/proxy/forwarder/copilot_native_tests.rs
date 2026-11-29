@@ -5,6 +5,7 @@ struct CopilotNativeProbe {
     reject_first: bool,
     revoke_on_refresh: bool,
     reject_first_model: bool,
+    capabilities: Arc<StdMutex<Value>>,
     stream_fault: Arc<std::sync::Mutex<Option<&'static str>>>,
     stream_dropped: Arc<std::sync::atomic::AtomicBool>,
     model_requests: Arc<std::sync::atomic::AtomicUsize>,
@@ -30,7 +31,11 @@ fn copilot_native_response(endpoint: crate::domain::accounts::copilot::CopilotEn
                 {"type":"function_call","id":"fc_native","call_id":"call_native","name":"Read","arguments":"{\"path\":\"a\"}","status":"completed"}],
             "usage":{"input_tokens":4,"output_tokens":2,"total_tokens":6}
         }),
-        CopilotEndpoint::Chat => unreachable!(),
+        CopilotEndpoint::Chat => {
+            json!({"id":"chat_native","object":"chat.completion","model":"opaque-model",
+            "choices":[{"index":0,"message":{"role":"assistant","content":"answer"},"finish_reason":"stop"}],
+            "usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}})
+        }
     }
 }
 
@@ -61,7 +66,7 @@ async fn spawn_copilot_native_upstream(
             probe.revoke_on_refresh && probe.requests.load(std::sync::atomic::Ordering::SeqCst) > 0;
         axum::Json(
             json!({"data":[{"id":"opaque-model", "policy":{"state":if denied {"disabled"} else {"enabled"}},
-            "supported_endpoints":[probe.endpoint.path()]}]}),
+            "supported_endpoints":[probe.endpoint.path()], "capabilities":probe.capabilities.lock().unwrap().clone()}]}),
         ).into_response()
     }
     async fn inference(
@@ -217,6 +222,7 @@ async fn spawn_copilot_native_upstream(
         reject_first,
         revoke_on_refresh,
         reject_first_model,
+        capabilities: Default::default(),
         stream_fault: Default::default(),
         stream_dropped: Default::default(),
         model_requests: Default::default(),
@@ -690,6 +696,343 @@ async fn copilot_native_endpoints_bridge_all_declared_downstream_routes_and_tool
                 r5_timing_assert_delivery(&timing, "github_copilot", "complete").await;
                 server.abort();
             }
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_catalog_limits_apply_to_each_final_protocol_before_generation() {
+    use crate::domain::accounts::copilot::CopilotEndpoint;
+    for (endpoint, route) in [
+        (CopilotEndpoint::Chat, ProxyRoute::CodexChatCompletions),
+        (CopilotEndpoint::Responses, ProxyRoute::CodexResponses),
+        (CopilotEndpoint::Messages, ProxyRoute::ClaudeMessages),
+    ] {
+        for (case, levels, effort, tool_support, request_tool, allowed) in [
+            ("low", json!(["low"]), Some("low"), true, false, true),
+            ("high", json!(["low"]), Some("high"), true, false, false),
+            ("disabled", json!(false), Some("high"), true, false, false),
+            ("omitted", json!(false), None, true, false, true),
+            ("legacy", Value::Null, Some("high"), true, false, true),
+            ("tools", Value::Null, None, true, true, true),
+            ("no-tools", Value::Null, None, false, true, false),
+        ] {
+            let label = format!("copilot-final-{endpoint:?}-{case}");
+            let mut descriptor = json!({"id":"opaque-model","capabilities":{"type":"chat","supports":{"tool_calls":tool_support}},"supported_endpoints":[endpoint.path()],"policy":{"state":"enabled"}});
+            if !levels.is_null() {
+                descriptor["capabilities"]["supports"]["reasoning_effort"] = levels;
+            }
+            let seen = Arc::new(StdMutex::new(Vec::<Value>::new()));
+            let received = seen.clone();
+            let router = axum::Router::new()
+                .route(
+                    "/models",
+                    axum::routing::get(move || {
+                        let descriptor = descriptor.clone();
+                        async move { axum::Json(json!({"data":[descriptor]})) }
+                    }),
+                )
+                .route(
+                    endpoint.path(),
+                    axum::routing::post(move |axum::Json(body): axum::Json<Value>| {
+                        received.lock().unwrap().push(body);
+                        async move { axum::Json(copilot_native_response(endpoint)) }
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let state = forwarder_test_state(&label);
+            let (id, _) = install_copilot_test_provider(
+                &state,
+                &label,
+                route.app(),
+                origin.clone(),
+                format!("{origin}/token"),
+            )
+            .await;
+            let (_, body) = r5_timing_input(route, "opaque-model", false);
+            let mut input: Value = serde_json::from_slice(&body).unwrap();
+            let ptr = match endpoint {
+                CopilotEndpoint::Chat => {
+                    if let Some(level) = effort {
+                        input["reasoning_effort"] = json!(level);
+                    }
+                    "/reasoning_effort"
+                }
+                CopilotEndpoint::Responses => {
+                    if let Some(level) = effort {
+                        input["reasoning"] = json!({"effort":level});
+                    }
+                    "/reasoning/effort"
+                }
+                CopilotEndpoint::Messages => {
+                    if let Some(level) = effort {
+                        input["output_config"] = json!({"effort":level});
+                    }
+                    "/output_config/effort"
+                }
+            };
+            if request_tool {
+                input["tools"] = match endpoint {
+                    CopilotEndpoint::Chat => {
+                        json!([{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}])
+                    }
+                    CopilotEndpoint::Responses => {
+                        json!([{"type":"function","name":"lookup","parameters":{"type":"object"}}])
+                    }
+                    CopilotEndpoint::Messages => {
+                        json!([{"name":"lookup","input_schema":{"type":"object"}}])
+                    }
+                };
+            }
+            let result = Box::pin(forward_for_test_surface(
+                state,
+                route,
+                id,
+                None,
+                HeaderMap::new(),
+                Bytes::from(input.to_string()),
+            ))
+            .await;
+            if allowed {
+                let response = result.unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{label}");
+                collect_response_body(response).await;
+                let bodies = seen.lock().unwrap();
+                assert_eq!(bodies.len(), 1, "{label}");
+                assert_eq!(
+                    bodies[0].pointer(ptr).and_then(Value::as_str),
+                    effort,
+                    "{label}"
+                );
+                if request_tool {
+                    assert_eq!(bodies[0]["tools"].as_array().unwrap().len(), 1);
+                }
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(
+                    error.error_code(),
+                    "cc_switch_protocol_incompatible",
+                    "{label} {error:?}"
+                );
+                assert!(error
+                    .client_message()
+                    .contains(if request_tool { "tools" } else { ptr }));
+                assert!(seen.lock().unwrap().is_empty(), "{label}");
+            }
+            server.abort();
+        }
+    }
+}
+
+async fn copilot_send_with_catalog(
+    name: &str,
+    endpoint: crate::domain::accounts::copilot::CopilotEndpoint,
+    route: ProxyRoute,
+    capabilities: Value,
+    body: Value,
+    stream: bool,
+) -> (Result<(), ProxyError>, Vec<Value>) {
+    let (address, probe, server) =
+        spawn_copilot_native_upstream(endpoint, stream, false, false, false).await;
+    *probe.capabilities.lock().unwrap() = capabilities;
+    let state = forwarder_test_state(name);
+    let (id, _) = install_copilot_test_provider(
+        &state,
+        name,
+        route.app(),
+        format!("http://{address}"),
+        format!("http://{address}/token"),
+    )
+    .await;
+    let (path, _) = r5_timing_input(route, "opaque-model", stream);
+    let result = Box::pin(forward_for_test_surface(
+        state,
+        route,
+        id,
+        path,
+        HeaderMap::new(),
+        Bytes::from(body.to_string()),
+    ))
+    .await;
+    let outcome = match result {
+        Ok(response) => {
+            assert_eq!(response.status(), StatusCode::OK, "{name}");
+            collect_response_body(response).await;
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    let requests = probe
+        .observations
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, _, body)| body.clone())
+        .collect();
+    server.abort();
+    (outcome, requests)
+}
+
+#[tokio::test]
+async fn copilot_vision_checks_input_parts_and_tool_receipts_on_the_selected_endpoint() {
+    use crate::domain::accounts::copilot::CopilotEndpoint::*;
+    let data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9U1Ne+AAAAAASUVORK5CYII=";
+    for (endpoint, route) in [
+        (Chat, ProxyRoute::CodexChatCompletions),
+        (Responses, ProxyRoute::CodexResponses),
+        (Messages, ProxyRoute::ClaudeMessages),
+    ] {
+        let image = match endpoint {
+            Chat => {
+                json!({"type":"image_url","image_url":{"url":format!("data:image/png;base64,{data}")}})
+            }
+            Responses => {
+                json!({"type":"input_image","image_url":format!("data:image/png;base64,{data}")})
+            }
+            Messages => {
+                json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":data}})
+            }
+        };
+        for (case, vision, tool, has_image) in [
+            ("denied", Some(false), false, true),
+            ("allowed", Some(true), false, true),
+            ("unknown", None, false, true),
+            ("text", Some(false), false, false),
+            ("tool-denied", Some(false), true, true),
+            ("tool-allowed", Some(true), true, true),
+        ] {
+            let label = format!("copilot-vision-{endpoint:?}-{case}");
+            let mut capabilities = json!({"type":"chat"});
+            if let Some(vision) = vision {
+                capabilities["supports"] = json!({"vision":vision});
+            }
+            let text = json!({"type":if endpoint==Responses {"input_text"} else {"text"},"text":"image and image_url are field names"});
+            let part = if has_image { &image } else { &text };
+            let (array, pointer) = match (endpoint, tool) {
+                (Responses, true) => (
+                    json!([{"type":"function_call","name":"lookup","call_id":"call_1","arguments":"{}"},
+                    {"type":"function_call_output","call_id":"call_1","output":[part]}]),
+                    "/input/1/output/0",
+                ),
+                (Chat, true) => (
+                    json!([{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"lookup","arguments":"{}"}}]},
+                    {"role":"tool","tool_call_id":"call_1","content":[part]}]),
+                    "/messages/1/content/0",
+                ),
+                (Messages, true) => (
+                    json!([{"role":"assistant","content":[{"type":"tool_use","id":"call_1","name":"lookup","input":{}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":[part]}]}]),
+                    "/messages/1/content/0/content/0",
+                ),
+                (Responses, false) => (
+                    json!([{"role":"user","content":[part]}]),
+                    "/input/0/content/0",
+                ),
+                (_, false) => (
+                    json!([{"role":"user","content":[part]}]),
+                    "/messages/0/content/0",
+                ),
+            };
+            let mut body = json!({"model":"opaque-model","stream":false});
+            body[if endpoint == Responses {
+                "input"
+            } else {
+                "messages"
+            }] = array;
+            if endpoint == Messages {
+                body["max_tokens"] = json!(8);
+            }
+            if !has_image {
+                let schema = json!({"type":"object","properties":{"content":{"type":"array","examples":[[image.clone()]]}}});
+                body["tools"] = match endpoint {
+                    Messages => json!([{"name":"image","input_schema":schema}]),
+                    Responses => json!([{"name":"image","type":"function","parameters":schema}]),
+                    Chat => {
+                        json!([{"type":"function","function":{"name":"image","parameters":schema}}])
+                    }
+                };
+            }
+            let (outcome, wire) =
+                copilot_send_with_catalog(&label, endpoint, route, capabilities, body, false).await;
+            if has_image && vision == Some(false) {
+                let error = outcome.unwrap_err();
+                assert_eq!(
+                    error.error_code(),
+                    "cc_switch_protocol_incompatible",
+                    "{label}: {error:?}"
+                );
+                assert!(
+                    error.client_message().contains(pointer),
+                    "{label}: {error:?}"
+                );
+                assert!(wire.is_empty(), "{label}");
+            } else {
+                outcome.unwrap();
+                assert_eq!(wire.len(), 1, "{label}");
+                assert_eq!(wire[0].pointer(pointer), Some(part), "{label}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_messages_non_streaming_limit_applies_to_final_budget_and_bridge_default() {
+    use crate::domain::accounts::copilot::CopilotEndpoint::Messages;
+    for (route, budget, limit, stream, expected) in [
+        (ProxyRoute::ClaudeMessages, Some(7), Some(8), false, Some(7)),
+        (ProxyRoute::ClaudeMessages, Some(8), Some(8), false, Some(8)),
+        (ProxyRoute::ClaudeMessages, Some(9), Some(8), false, None),
+        (ProxyRoute::ClaudeMessages, Some(9), Some(8), true, Some(9)),
+        (ProxyRoute::ClaudeMessages, Some(9), None, false, Some(9)),
+        (ProxyRoute::CodexResponses, None, Some(8), false, Some(8)),
+        (
+            ProxyRoute::CodexChatCompletions,
+            None,
+            Some(8),
+            false,
+            Some(8),
+        ),
+        (ProxyRoute::Gemini, None, Some(8), false, Some(8)),
+        (ProxyRoute::CodexResponses, Some(9), Some(8), false, None),
+        (ProxyRoute::Gemini, Some(9), Some(8), true, Some(9)),
+    ] {
+        let name = format!("copilot-budget-{route:?}-{budget:?}-{limit:?}-{stream}");
+        let mut caps = json!({"type":"chat","limits":{"max_output_tokens":32}});
+        if let Some(limit) = limit {
+            caps["limits"]["max_non_streaming_output_tokens"] = json!(limit);
+        }
+        let (_, raw) = r5_timing_input(route, "opaque-model", stream);
+        let mut input: Value = serde_json::from_slice(&raw).unwrap();
+        if let Some(n) = budget {
+            match route {
+                ProxyRoute::Gemini => input["generationConfig"] = json!({"maxOutputTokens":n}),
+                ProxyRoute::CodexResponses => input["max_output_tokens"] = json!(n),
+                _ => input["max_tokens"] = json!(n),
+            }
+        }
+        let (outcome, wire) =
+            copilot_send_with_catalog(&name, Messages, route, caps, input, stream).await;
+        if let Some(expected) = expected {
+            outcome.unwrap();
+            assert_eq!(wire.len(), 1, "{name}");
+            assert_eq!(wire[0]["max_tokens"], expected, "{name}");
+            assert_eq!(
+                wire[0]["stream"].as_bool().unwrap_or(false),
+                stream,
+                "{name}"
+            );
+        } else {
+            let error = outcome.unwrap_err();
+            assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+            assert!(
+                error
+                    .client_message()
+                    .contains("/max_tokens (non-streaming limit 8)"),
+                "{name}: {error:?}"
+            );
+            assert!(wire.is_empty(), "{name}");
         }
     }
 }

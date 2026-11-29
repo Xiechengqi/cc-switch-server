@@ -317,7 +317,7 @@ impl CodeBuddySseDecoder {
     }
     pub(crate) fn sync_value_usage(&self, usage: &mut super::streaming::StreamUsageAccumulator) {
         if let Some(observed) = &self.value_usage {
-            usage.replace_observation(observed.snapshot());
+            usage.replace_observation(observed.reported_snapshot());
         }
     }
     pub(crate) fn with_request_memory(

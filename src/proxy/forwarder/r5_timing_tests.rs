@@ -784,3 +784,407 @@ async fn r5_timing_web_local_count_has_semantic_delivery_and_no_upstream_send() 
         }
     }
 }
+
+#[tokio::test]
+async fn copilot_chat_tool_ids_and_late_usage_reach_messages_and_gemini() {
+    for route in [ProxyRoute::ClaudeMessages, ProxyRoute::Gemini] {
+        for truncated in [false, true] {
+            let (address, probe, server) =
+                spawn_copilot_upstream(CopilotInferenceFixture::ParallelTools { truncated }, 0)
+                    .await;
+            let state = forwarder_test_state(&format!("copilot-parallel-{route:?}-{truncated}"));
+            let (id, _) = install_copilot_test_provider(
+                &state,
+                "copilot-parallel",
+                route.app(),
+                format!("http://{address}"),
+                format!("http://{address}/token"),
+            )
+            .await;
+            let (path, bytes) = r5_timing_input(route, "gpt-5.5", true);
+            let mut input: Value = serde_json::from_slice(&bytes).unwrap();
+            input["tools"] = if route == ProxyRoute::ClaudeMessages {
+                json!([{"name":"lookup","input_schema":{"type":"object"}}])
+            } else {
+                json!([{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object"}}]}])
+            };
+            let (response, _) = r5_timing_forward(
+                state.clone(),
+                route,
+                id,
+                path,
+                HeaderMap::new(),
+                Bytes::from(input.to_string()),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let events = r8_sse_payloads(&collect_response_body(response).await);
+            assert!(
+                events.iter().all(|event| event.get("error").is_none()),
+                "{events:?}"
+            );
+            let mut calls = Vec::new();
+            if route == ProxyRoute::ClaudeMessages {
+                for block in events
+                    .iter()
+                    .filter(|event| event["content_block"]["type"] == "tool_use")
+                {
+                    let fragments: String = events
+                        .iter()
+                        .filter(|e| e["index"] == block["index"])
+                        .filter_map(|e| e["delta"]["partial_json"].as_str())
+                        .collect();
+                    calls.push((
+                        block["content_block"]["id"].clone(),
+                        serde_json::from_str::<Value>(&fragments).unwrap(),
+                    ));
+                }
+                let terminal: Vec<_> = events
+                    .iter()
+                    .filter(|e| e["type"] == "message_delta")
+                    .collect();
+                assert_eq!(terminal.len(), 1);
+                assert_eq!(
+                    terminal[0]["delta"]["stop_reason"],
+                    if truncated { "max_tokens" } else { "tool_use" }
+                );
+                assert_eq!(terminal[0]["usage"]["output_tokens"], 3);
+                assert_eq!(events.last().unwrap()["type"], "message_stop");
+            } else {
+                for part in events
+                    .iter()
+                    .filter_map(|e| e.pointer("/candidates/0/content/parts")?.as_array())
+                    .flatten()
+                {
+                    if let Some(call) = part.get("functionCall") {
+                        calls.push((call["id"].clone(), call["args"].clone()));
+                    }
+                }
+                let terminal: Vec<_> = events
+                    .iter()
+                    .filter(|e| e.pointer("/candidates/0/finishReason").is_some())
+                    .collect();
+                assert_eq!(terminal.len(), 1);
+                assert_eq!(
+                    terminal[0]["candidates"][0]["finishReason"],
+                    if truncated { "MAX_TOKENS" } else { "STOP" }
+                );
+                assert_eq!(terminal[0]["usageMetadata"]["candidatesTokenCount"], 3);
+            }
+            let expected = if truncated {
+                vec![]
+            } else {
+                vec![
+                    (json!("call_a"), json!({"v":1})),
+                    (json!("call_b"), json!({"v":2})),
+                ]
+            };
+            assert_eq!(calls, expected, "{route:?}");
+            assert_eq!(probe.inference_requests.load(Ordering::SeqCst), 1);
+            let usage = state.usage_snapshot().await;
+            assert_eq!(usage.logs.last().unwrap().output_tokens, Some(3));
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_catalog_chat_terminal_and_tool_names_reach_each_bridge() {
+    use ChatToolCase::*;
+    for route in [
+        ProxyRoute::ClaudeMessages,
+        ProxyRoute::CodexResponses,
+        ProxyRoute::Gemini,
+    ] {
+        for case in [Split, Conflict, Missing, AfterStop, ChangedId] {
+            let (address, probe, server) =
+                spawn_copilot_upstream(CopilotInferenceFixture::ChatContract(case), 0).await;
+            let label = format!("copilot-catalog-{route:?}-{case:?}");
+            let state = forwarder_test_state(&label);
+            let (id, _) = install_copilot_test_provider(
+                &state,
+                &label,
+                route.app(),
+                format!("http://{address}"),
+                format!("http://{address}/token"),
+            )
+            .await;
+            let (path, body) = r5_timing_input(route, "gpt-5.5", true);
+            let mut input: Value = serde_json::from_slice(&body).unwrap();
+            input["tools"] = chat_contract_tools(route);
+            let response = Box::pin(forward_for_test_surface(
+                state.clone(),
+                route,
+                id,
+                path,
+                HeaderMap::new(),
+                Bytes::from(input.to_string()),
+            ))
+            .await
+            .unwrap();
+            assert_chat_contract(&state, response, route, case).await;
+            assert_eq!(probe.inference_requests.load(Ordering::SeqCst), 1);
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn public_gemini_observes_generation_outcomes_and_keeps_native_reasons() {
+    for reason in [
+        "STOP",
+        "MAX_TOKENS",
+        "SAFETY",
+        "LANGUAGE",
+        "IMAGE_RECITATION",
+        "IMAGE_PROHIBITED_CONTENT",
+        "MODEL_ARMOR",
+        "IMAGE_OTHER",
+        "MALFORMED_FUNCTION_CALL",
+        "TOO_MANY_TOOL_CALLS",
+        "MISSING_THOUGHT_SIGNATURE",
+        "NO_IMAGE",
+        "no_finish",
+        "unfinished_candidate",
+        "prompt_refusal",
+        "count_tokens",
+    ] {
+        let test_empty = matches!(
+            reason,
+            "SAFETY"
+                | "LANGUAGE"
+                | "IMAGE_RECITATION"
+                | "IMAGE_PROHIBITED_CONTENT"
+                | "MODEL_ARMOR"
+                | "IMAGE_OTHER"
+        );
+        for &has_text in if test_empty {
+            &[true, false][..]
+        } else {
+            &[true][..]
+        } {
+            for stream in [false, true] {
+                if stream && reason == "count_tokens" {
+                    continue;
+                }
+                let label = format!("key-{reason}-{has_text}-{stream}");
+                let state = forwarder_test_state(&label);
+                let calls = Arc::new(AtomicUsize::new(0));
+                let count = calls.clone();
+                let router=axum::Router::new().fallback(axum::routing::post(move |uri:axum::http::Uri| {
+                let path=uri.path().to_owned();
+                let calls=count.clone();
+                async move {
+                    calls.fetch_add(1,Ordering::SeqCst);
+                    assert!(!path.contains("v1internal"));
+                    let mut value=json!({"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"already visible"}]}}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}});
+                    if !has_text {
+                        value["candidates"][0]["content"]["parts"]=json!([]);
+                    }
+                    match reason {
+                        "no_finish" => (),
+                        "unfinished_candidate" => {
+                            value["candidates"][0]["finishReason"]=json!("STOP");
+                            value["candidates"].as_array_mut().unwrap().push(json!({"index":1,"content":{"parts":[{"text":"partial"}]}}));
+                        }
+                        "prompt_refusal" => { value.as_object_mut().unwrap().remove("candidates"); value["promptFeedback"]=json!({"blockReason":"SAFETY"}); }
+                        "count_tokens" => {assert!(path.ends_with(":countTokens"));value=json!({"totalTokens":7});}
+                        _ => value["candidates"][0]["finishReason"]=json!(reason),
+                    }
+                    if stream {
+                        Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from(format!("data: {value}\n\n"))).unwrap()
+                    } else { axum::Json(value).into_response() }
+                }
+            }));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint = format!("http://{}", listener.local_addr().unwrap());
+                let srv = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+                let id = install_public_gemini_fixture(&state, endpoint).await;
+                let (mut path, body) = r5_timing_input(ProxyRoute::Gemini, "fixture-model", stream);
+                if reason == "count_tokens" {
+                    path = Some("models/fixture-model:countTokens".to_owned());
+                }
+                let result = Box::pin(forward_for_test_surface(
+                    state.clone(),
+                    ProxyRoute::Gemini,
+                    id,
+                    path,
+                    HeaderMap::new(),
+                    body,
+                ))
+                .await;
+                let resp = result.unwrap();
+                let missing = matches!(reason, "no_finish" | "unfinished_candidate")
+                    || (!has_text && reason == "IMAGE_OTHER");
+                let failed = matches!(
+                    reason,
+                    "MALFORMED_FUNCTION_CALL"
+                        | "TOO_MANY_TOOL_CALLS"
+                        | "MISSING_THOUGHT_SIGNATURE"
+                        | "NO_IMAGE"
+                );
+                assert_eq!(
+                    resp.status(),
+                    if failed || (missing && !stream) {
+                        StatusCode::BAD_GATEWAY
+                    } else {
+                        StatusCode::OK
+                    },
+                    "{label}"
+                );
+                let bytes = collect_response_body(resp).await;
+                let body = String::from_utf8_lossy(&bytes);
+                if failed || test_empty || matches!(reason, "STOP" | "MAX_TOKENS") {
+                    assert!(body.contains(reason), "{label} {body}");
+                }
+                if missing && stream {
+                    assert_eq!(body.contains("already visible"), has_text, "{label}");
+                    assert_eq!(
+                        body.matches(r#""status":"UNAVAILABLE""#).count(),
+                        1,
+                        "{body}"
+                    );
+                }
+                if test_empty && !missing {
+                    assert!(!body.contains("UNAVAILABLE"), "{label} {body}");
+                }
+                if reason == "count_tokens" {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&bytes).unwrap()["totalTokens"],
+                        7
+                    );
+                } else {
+                    let usage = state.usage_snapshot().await;
+                    assert_eq!(usage.logs.len(), 1, "{label}");
+                    let log = &usage.logs[0];
+                    assert_eq!(
+                        log.status_code,
+                        if failed || missing { 502 } else { 200 },
+                        "{label}"
+                    );
+                    assert_eq!(log.total_tokens, Some(10), "{label}");
+                    assert_eq!(
+                        log.stream_status.as_deref(),
+                        Some(if missing && stream {
+                            "transform_error"
+                        } else if failed || missing {
+                            "provider_failed"
+                        } else if reason == "MAX_TOKENS" {
+                            "incomplete"
+                        } else {
+                            "completed"
+                        }),
+                        "{label}"
+                    );
+                }
+                assert_eq!(calls.load(Ordering::SeqCst), 1);
+                srv.abort();
+            }
+        }
+    }
+}
+
+async fn install_public_gemini_fixture(state: &ServerState, endpoint: String) -> String {
+    let app = AppKind::Gemini;
+    let mut stored = stored_provider(
+        app,
+        ProviderType::Gemini,
+        json!({"apiKey":"synthetic-google","env":{"GEMINI_API_KEY":"synthetic-google"},"modelMapping":{"mode":"passthrough"},"testRuntimeEndpoint":endpoint}),
+        None,
+    );
+    stored.resource.profile_id = Some(
+        crate::domain::providers::registry::ProfileId::parse("gemini.google_api_key").unwrap(),
+    );
+    stored.resource.profile_schema_revision = Some(1);
+    let id = stored.provider.id.clone();
+    let mut ps = ProviderStore {
+        providers: vec![stored],
+        ..Default::default()
+    };
+    ps.rebuild_runtime_index(&state.accounts_snapshot().await)
+        .unwrap();
+    state.replace_provider_store_for_test(ps).await;
+    state
+        .override_provider_runtime_endpoint_for_test(app, &id, endpoint)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn public_gemini_delivers_prefix_before_abnormal_finish_or_missing_terminal() {
+    for reason in [Some("NO_IMAGE"), None] {
+        let release = Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let router=axum::Router::new().fallback(axum::routing::post(move || {
+            count.fetch_add(1,Ordering::SeqCst);
+            let gate=gate.clone();
+            async move {
+                let body=async_stream::stream! {
+                    let prefix=json!({"candidates":[{"index":0,"content":{"parts":[{"text":"read-first"}]}}],"usageMetadata":{"promptTokenCount":7}});
+                    yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {prefix}\n\n")));
+                    gate.notified().await;
+                    let mut end=json!({"usageMetadata":{"candidatesTokenCount":3,"totalTokenCount":10}});
+                    if let Some(reason)=reason {end["candidates"]=json!([{"index":0,"finishReason":reason}]);}
+                    yield Ok(Bytes::from(format!("data: {end}\n\n")));
+                };
+                Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from_stream(body)).unwrap()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let state = forwarder_test_state("public-key-gated");
+        let id = install_public_gemini_fixture(&state, origin).await;
+        let (path, input) = r5_timing_input(ProxyRoute::Gemini, "fixture-model", true);
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            Box::pin(forward_for_test_surface(
+                state.clone(),
+                ProxyRoute::Gemini,
+                id,
+                path,
+                HeaderMap::new(),
+                input,
+            )),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let prefix = tokio::time::timeout(Duration::from_secs(5), stream.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&prefix).contains("read-first"));
+        release.notify_one();
+        let mut tail = Vec::new();
+        while let Some(bytes) = stream.next().await {
+            tail.extend_from_slice(&bytes.unwrap());
+        }
+        let tail = String::from_utf8_lossy(&tail);
+        assert_eq!(
+            tail.matches(reason.unwrap_or("UNAVAILABLE")).count(),
+            1,
+            "{tail}"
+        );
+        let usage = state.usage_snapshot().await;
+        assert_eq!(usage.logs.len(), 1);
+        let log = &usage.logs[0];
+        assert_eq!(
+            (
+                log.status_code,
+                log.raw_input_tokens,
+                log.output_tokens,
+                log.total_tokens
+            ),
+            (502, Some(7), Some(3), Some(10))
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+}

@@ -201,7 +201,7 @@ impl InferenceApiError {
                     "error": {
                         "code": self.status.as_u16(),
                         "message": self.message,
-                        "status": gemini_rpc_status(self.status),
+                        "status": proxy::gemini_rpc_status(self.status),
                         "details": [{
                             "@type": "type.googleapis.com/google.rpc.ErrorInfo",
                             "reason": self.code.to_ascii_uppercase(),
@@ -275,20 +275,6 @@ fn api_error_type(status: StatusCode) -> &'static str {
         StatusCode::SERVICE_UNAVAILABLE => "unavailable_error",
         _ if status.is_server_error() => "proxy_error",
         _ => "invalid_request_error",
-    }
-}
-
-fn gemini_rpc_status(status: StatusCode) -> &'static str {
-    match status {
-        StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => "INVALID_ARGUMENT",
-        StatusCode::UNAUTHORIZED => "UNAUTHENTICATED",
-        StatusCode::FORBIDDEN => "PERMISSION_DENIED",
-        StatusCode::NOT_FOUND => "NOT_FOUND",
-        StatusCode::CONFLICT => "ABORTED",
-        StatusCode::TOO_MANY_REQUESTS => "RESOURCE_EXHAUSTED",
-        StatusCode::GATEWAY_TIMEOUT => "DEADLINE_EXCEEDED",
-        StatusCode::BAD_GATEWAY | StatusCode::SERVICE_UNAVAILABLE => "UNAVAILABLE",
-        _ => "INTERNAL",
     }
 }
 

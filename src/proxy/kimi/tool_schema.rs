@@ -92,6 +92,42 @@ fn schema_single(key: &str) -> bool {
     )
 }
 
+// A homogeneous scalar enum already constrains its JSON type. Spell it out
+// for the Moonshot Chat schema reader without widening nullable or mixed enums.
+fn scalar_literal_type(value: &Value) -> Option<&'static str> {
+    match value {
+        Value::String(_) => Some("string"),
+        Value::Bool(_) => Some("boolean"),
+        Value::Number(n) if n.is_i64() || n.is_u64() => Some("integer"),
+        Value::Number(_) => Some("number"),
+        _ => None,
+    }
+}
+
+fn implied_scalar_type(schema: &Map<String, Value>) -> Option<&'static str> {
+    if schema.contains_key("type") {
+        return None;
+    }
+    if let Some(values) = schema.get("enum") {
+        let values = values.as_array()?;
+        let (first, rest) = values.split_first()?;
+        let mut kind = scalar_literal_type(first)?;
+        for value in rest {
+            let next = scalar_literal_type(value)?;
+            if kind != next {
+                if matches!((kind, next), ("integer", "number") | ("number", "integer")) {
+                    kind = "number";
+                } else {
+                    return None;
+                }
+            }
+        }
+        Some(kind)
+    } else {
+        scalar_literal_type(schema.get("const")?)
+    }
+}
+
 fn resolve(
     value: &Value,
     root: &Value,
@@ -195,6 +231,11 @@ fn resolve(
             copy_literal(value, budget, depth + 1)?
         };
         result.insert(key.clone(), value);
+    }
+    if let Some(kind) = implied_scalar_type(&result) {
+        budget.key("type", depth)?;
+        budget.consume(kind.len() + 2, depth + 1)?;
+        result.insert("type".into(), Value::String(kind.to_owned()));
     }
     let Some(target) = target else {
         return Ok(Value::Object(result));
