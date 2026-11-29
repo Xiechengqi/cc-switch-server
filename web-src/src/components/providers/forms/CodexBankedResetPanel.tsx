@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Gift, Loader2, RefreshCw, RotateCcw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { ResetBoundaryReconciliation } from "./ResetBoundaryReconciliation";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import {
   Select,
@@ -13,7 +14,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { codexBankedResetApi, subscriptionApi } from "@/lib/api";
+import { codexBankedResetApi } from "@/lib/api";
 import type {
   CodexBankedResetCredit,
   CodexBankedResetStatus,
@@ -128,20 +129,22 @@ export const CodexBankedResetPanel: React.FC<CodexBankedResetPanelProps> = ({
       consumeOperations.current.set(key, operationId);
       return codexBankedResetApi.consumeCodexBankedReset(target, creditId, operationId);
     },
-    onSuccess: async (result) => {
-      const success = result.code === "reset" || !result.code;
-      if (result.operationStatus === "unknown") toast.warning(t("codexBankedReset.needsReconcile"));
-      else toast[success ? "success" : "error"](consumeMessage(result.code));
-      await queryClient.invalidateQueries({ queryKey });
-      if (success) {
-        await subscriptionApi.refreshOauthQuota(
-          "codex_oauth",
-          accountId ?? null,
-        );
-        await queryClient.invalidateQueries({
-          queryKey: ["codex_oauth", "quota", accountId ?? "default"],
-        });
+    onSuccess: async (result, creditId) => {
+      if (result.operationStatus === "confirmed") {
+        toast.success(t(result.quotaRefreshPending ? "codexBankedReset.refreshPending" : "codexBankedReset.consumeSuccess"));
+      } else if (result.operationStatus === "rejected") {
+        toast.error(consumeMessage(result.code));
+      } else {
+        toast.warning(t("codexBankedReset.needsReconcile"));
       }
+      if (!creditId && (result.operationStatus === "confirmed" || result.operationStatus === "rejected")) {
+        consumeOperations.current.delete(JSON.stringify([accountId, workspaceId, creditId]));
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey }),
+        queryClient.invalidateQueries({ queryKey: ["codex_reset_operations", target] }),
+        queryClient.invalidateQueries({ queryKey: ["codex_oauth", "quota", accountId ?? "default"] }),
+      ]);
     },
     onError: (error) => {
       toast.error(error instanceof Error ? error.message : String(error));
@@ -181,11 +184,11 @@ export const CodexBankedResetPanel: React.FC<CodexBankedResetPanelProps> = ({
   };
 
   const consumeMessage = (code?: string | null) => {
-    if (code === "nothing_to_reset")
+    if (code === "nothing_to_reset" || code === "nothingToReset")
       return t("codexBankedReset.nothingToReset");
-    if (code === "already_redeemed")
+    if (code === "already_redeemed" || code === "alreadyRedeemed")
       return t("codexBankedReset.alreadyRedeemed");
-    if (code === "no_credit") return t("codexBankedReset.noCredit");
+    if (code === "no_credit" || code === "noCredit") return t("codexBankedReset.noCredit");
     return t("codexBankedReset.consumeSuccess");
   };
 
@@ -342,6 +345,7 @@ export const CodexBankedResetPanel: React.FC<CodexBankedResetPanelProps> = ({
           </Button>
         </div>
       )}
+      <ResetBoundaryReconciliation key={JSON.stringify(queryKey)} target={target} />
       <ConfirmDialog
         isOpen={consumeConfirmOpen}
         title={t("codexBankedReset.useReset")}

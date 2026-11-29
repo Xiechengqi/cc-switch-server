@@ -716,6 +716,11 @@ async fn web_invoke_dispatch(
                     .0;
             Ok(json!(response))
         }
+        "get_share_account_reset_details" => {
+            let id = web_arg_share_id(&args)?;
+            let revision = web_optional_u64(&args, &["expectedConfigRevision"]).ok_or_else(||ApiError::bad_request("expectedConfigRevision is required"))?;
+            state.read_share_account_reset(&id, revision, None).await.map_err(ApiError::account_quota_preview)
+        }
         "preview_share_account_reset" => {
             let id = web_arg_share_id(&args)?;
             let revision = web_optional_u64(&args, &["expectedConfigRevision"])
@@ -2232,6 +2237,25 @@ async fn web_invoke_dispatch(
             })
             .await
         }
+        "preview_codex_reset_reconciliation" | "apply_codex_reset_reconciliation" => Box::pin(async {
+            let provider = web_optional_string_any(&args, &["providerId"]);
+            let account = web_optional_string_any(&args, &["accountId"]);
+            let target = resolve_codex_control_account(state, provider.as_deref(), web_optional_u64(&args,&["expectedRevision"]),account.as_deref()).await?;
+            let id = web_optional_string_any(&args, &["operationId"]);
+            let decision = if command == "apply_codex_reset_reconciliation" {
+                Some((web_arg_string_any(&args, &["fingerprint"])?, web_arg_string_any(&args, &["evidence"])?, share_usage_operator(state, headers).await.unwrap_or_else(|| "authenticated-server-admin".into())))
+            } else { None };
+            if id.is_none() && decision.is_none() {
+                return state.reset_operations_for_account(&target.account.id).await.map_err(ApiError::bad_request);
+            }
+            let effective = args.get("effectiveAtMs").filter(|v|!v.is_null()).map(|v|v.as_i64().ok_or_else(||ApiError::bad_request("effectiveAtMs must be UTC milliseconds"))).transpose()?;
+            state.reconcile_reset_operation(&target.account.id, id.ok_or_else(|| ApiError::bad_request("operationId is required"))?,
+                effective, web_optional_u64(&args,&["offset"]).unwrap_or(0) as usize, decision)
+                .await.map_err(|error| {
+                    if error.is::<crate::state::QuotaPreviewConflict>() { ApiError::account_quota_preview(error) }
+                    else { ApiError::conflict(error.to_string()) }
+                })
+        }).await,
         "get_codex_banked_reset_operation" => {
             let id = web_optional_string_any(&args, &["operationId", "operation_id"])
                 .ok_or_else(|| ApiError::bad_request("operationId is required"))?;
@@ -2253,23 +2277,15 @@ async fn web_invoke_dispatch(
             let credit_id =
                 web_optional_string_any(&args, &["creditId", "credit_id"]).unwrap_or_default();
             let operation_id = web_optional_string_any(&args, &["operationId", "operation_id"]);
-            let target = resolve_codex_control_account(
+            let initial = resolve_codex_control_account(
                 state,
                 provider_id.as_deref(),
                 expected_revision,
                 account_id.as_deref(),
             )
             .await?;
-            state
-                .refresh_managed_account_if_needed_for_generation(
-                    ProviderType::CodexOAuth,
-                    &target.account.id,
-                    target.account.auth_identity_generation,
-                )
-                .await
-                .map_err(crate::api::providers::map_managed_account_refresh_error)?;
-            let account_id = target.account.id.clone();
-            let (result, auth_identity_generation) = {
+            let account_id = initial.account.id.clone();
+            let (outcome, auth_identity_generation) = {
                 let _process_lock = state.lock_codex_banked_reset(&account_id).await;
                 let _file_lock = state
                     .acquire_codex_banked_reset_file_lock(&account_id)
@@ -2282,24 +2298,22 @@ async fn web_invoke_dispatch(
                     Some(account_id.as_str()),
                 )
                 .await?;
+                ensure_codex_control_identity_unchanged(&initial, &target)?;
                 let http = state.http_client().await;
                 let timeout_ms = state.oauth_quota_refresh_timeout_ms().await;
                 let timeout = std::time::Duration::from_millis(timeout_ms.max(1_000) as u64);
-                let operation_id = operation_id.unwrap_or_else(||
-                    crate::clients::oauth::codex_reset_credits::stable_auto_reset_redeem_request_id(
-                        "manual", &target.account.id, &target.workspace_id, &credit_id));
-                let prepared = state.prepare_codex_reset_credit(&target.account, &credit_id, &operation_id)
-                    .await.map_err(|error| ApiError::conflict(error.to_string()))?;
+                if credit_id.is_empty() && operation_id.is_none() {
+                    return Err(ApiError::bad_request("operationId is required when the upstream selects the credit"));
+                }
+                let operation_id = operation_id.unwrap_or_else(crate::domain::sharing::quota_cycle::opaque_id);
+                let prepared = prepare_codex_control_credit(state, &mut target, provider_id.as_deref(),
+                    expected_revision, &credit_id, &operation_id).await?;
                 if !prepared.dispatch {
-                    let receipt = prepared.receipt.ok_or_else(|| ApiError::conflict(
-                        "RESET_CREDIT_NEEDS_RECONCILE: previous request outcome is unknown; no new credit was consumed"))?;
-                    return Ok(json!({ "code": receipt.code, "creditId": receipt.credit_id,
-                        "redeemRequestId": receipt.redeem_request_id, "windowsReset": receipt.windows_reset,
-                        "availableCount": receipt.available_count, "remainingCredits": receipt.remaining_credits,
-                        "sharedWeeklyConfirmed": receipt.shared_weekly_confirmed, "operationId": prepared.operation_id,
-                        "operationStatus": if receipt.shared_weekly_confirmed { "confirmed" } else if receipt.code.as_deref().is_some_and(|code|
-                            matches!(code, "alreadyRedeemed" | "nothingToReset" | "noCredit" | "already_redeemed" | "nothing_to_reset" | "no_credit")) { "rejected" } else { "unknown" },
-                        "replayed": true }));
+                    let mut response = prepared.response(true);
+                    if prepared.status == crate::domain::sharing::quota_cycle::ResetCreditStatus::Confirmed {
+                        response["quotaRefreshPending"] = json!(state.redemption_window_pending(&prepared.operation_id).await);
+                    }
+                    return Ok(response);
                 }
                 let redeem_request_id = prepared.request_id;
                 let mut result = crate::clients::oauth::codex_reset_credits::consume_reset_credit_with_request_id(
@@ -2342,32 +2356,18 @@ async fn web_invoke_dispatch(
                     )
                     .await;
                 }
-                state.finish_codex_reset_credit(&prepared.operation_id, result.as_ref().ok())
+                let outcome = state.finish_codex_reset_credit(&prepared.operation_id, result.as_ref().ok(), &account_id)
                     .await.map_err(ApiError::internal)?;
-                let result = result.map_err(|error| ApiError::bad_gateway(error.message()))?;
-                (result, target.account.auth_identity_generation)
+                if let Err(error) = result { tracing::warn!(error=%error.message(), "Codex reset outcome awaits reconciliation"); }
+                (outcome, target.account.auth_identity_generation)
             };
-            if let Err(error) = state
-                .refresh_codex_quota_for_account(&account_id, auth_identity_generation, true)
-                .await
-            {
-                tracing::warn!(
-                    account_id = %account_id,
-                    error = %error,
-                    "banked reset credit was consumed but the follow-up quota refresh failed"
-                );
+            let mut response = outcome.response(false);
+            if outcome.status == crate::domain::sharing::quota_cycle::ResetCreditStatus::Confirmed {
+                let refreshed = state.refresh_codex_quota_for_account(&account_id, auth_identity_generation, true).await;
+                response["quotaRefreshPending"] = json!(refreshed.is_err() || state.redemption_window_pending(&outcome.operation_id).await);
+                if let Err(error) = refreshed { tracing::warn!(%error, "confirmed reset awaits quota refresh"); }
             }
-            Ok(json!({
-                "code": result.code,
-                "creditId": result.credit_id,
-                "redeemRequestId": result.redeem_request_id,
-                "windowsReset": result.windows_reset,
-                "availableCount": result.available_count,
-                "remainingCredits": result.remaining_credits,
-                "sharedWeeklyConfirmed": result.shared_weekly_confirmed,
-                "operationStatus": if result.shared_weekly_confirmed { "confirmed" } else if result.code.as_deref().is_some_and(|code|
-                    matches!(code, "alreadyRedeemed" | "nothingToReset" | "noCredit" | "already_redeemed" | "nothing_to_reset" | "no_credit")) { "rejected" } else { "unknown" },
-            }))
+            Ok(response)
             })
             .await
         }
@@ -2380,8 +2380,48 @@ async fn web_invoke_dispatch(
     }
 }
 
+async fn prepare_codex_control_credit(
+    state: &ServerState,
+    target: &mut CodexControlTarget,
+    provider_id: Option<&str>,
+    expected_revision: Option<u64>,
+    credit_id: &str,
+    operation_id: &str,
+) -> Result<crate::state::PreparedResetCredit, ApiError> {
+    if let Some(previous) = state
+        .replay_codex_reset_credit(&target.account, target.incarnation, credit_id, operation_id)
+        .await
+        .map_err(|error| ApiError::conflict(error.to_string()))?
+    {
+        return Ok(previous);
+    }
+    state
+        .refresh_managed_account_if_needed_for_generation(
+            ProviderType::CodexOAuth,
+            &target.account.id,
+            target.account.auth_identity_generation,
+        )
+        .await
+        .map_err(crate::api::providers::map_managed_account_refresh_error)?;
+    let refreshed = resolve_codex_control_account(
+        state,
+        provider_id,
+        expected_revision,
+        Some(&target.account.id),
+    )
+    .await?;
+    ensure_codex_control_identity_unchanged(target, &refreshed)?;
+    refreshed.access_token()?;
+    *target = refreshed;
+    state
+        .prepare_codex_reset_credit(&target.account, target.incarnation, credit_id, operation_id)
+        .await
+        .map_err(|error| ApiError::conflict(error.to_string()))
+}
+
 #[derive(Debug, Clone)]
 struct CodexControlTarget {
+    incarnation: u64,
     account: crate::domain::accounts::store::Account,
     workspace_id: String,
     session_key: String,
@@ -2525,7 +2565,7 @@ async fn resolve_codex_provider_control_target(
     let account = resolved.ok_or_else(|| {
         ApiError::bad_request("Provider is not backed by an OpenAI OAuth account")
     })?;
-    let mut target = codex_control_target(account)?;
+    let mut target = codex_control_target(account, &accounts)?;
     target.session_key = format!(
         "{}:{provider_id}:{revision}:{}",
         state.process_instance_id, target.session_key
@@ -2586,14 +2626,15 @@ async fn resolve_codex_control_account(
             "Codex OAuth account is not active",
         ));
     }
-    codex_control_target(account.clone())
+    codex_control_target(account.clone(), &accounts)
 }
 
 fn ensure_codex_control_identity_unchanged(
     before: &CodexControlTarget,
     after: &CodexControlTarget,
 ) -> Result<(), ApiError> {
-    if before.account.id != after.account.id
+    if before.incarnation != after.incarnation
+        || before.account.id != after.account.id
         || before.account.auth_identity_generation != after.account.auth_identity_generation
         || before.workspace_id != after.workspace_id
     {
@@ -2607,6 +2648,7 @@ fn ensure_codex_control_identity_unchanged(
 
 fn codex_control_target(
     account: crate::domain::accounts::store::Account,
+    accounts: &crate::domain::accounts::store::AccountStore,
 ) -> Result<CodexControlTarget, ApiError> {
     let workspace_id = crate::domain::accounts::store::effective_codex_workspace_id(&account)
         .map(|value| value.trim().to_string())
@@ -2618,13 +2660,15 @@ fn codex_control_target(
         "{}:{}:{}",
         account.id, account.auth_identity_generation, workspace_id
     );
-    let target = CodexControlTarget {
+    let incarnation = accounts
+        .account_incarnation(&account.id)
+        .ok_or_else(|| ApiError::conflict("Codex account changed"))?;
+    Ok(CodexControlTarget {
+        incarnation,
         account,
         workspace_id,
         session_key,
-    };
-    target.access_token()?;
-    Ok(target)
+    })
 }
 
 fn grok_oauth_default_models() -> Vec<Value> {

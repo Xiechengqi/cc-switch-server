@@ -706,6 +706,24 @@
       "notes": "Server web runtime shim."
     },
     {
+      "name": "preview_codex_reset_reconciliation",
+      "workspaceAccess": "tenant",
+      "support": "native",
+      "implemented": true,
+      "feature": "settings",
+      "endpoint": "POST /web-api/invoke/preview_codex_reset_reconciliation",
+      "notes": "List account-scoped operations or preview historical quota boundaries and disputed metering records."
+    },
+    {
+      "name": "apply_codex_reset_reconciliation",
+      "workspaceAccess": "tenant",
+      "support": "native",
+      "implemented": true,
+      "feature": "settings",
+      "endpoint": "POST /web-api/invoke/apply_codex_reset_reconciliation",
+      "notes": "Commit a reviewed historical boundary against its fingerprint and durable receipt."
+    },
+    {
       "name": "get_codex_banked_reset_operation",
       "workspaceAccess": "tenant",
       "support": "shim",
@@ -1665,6 +1683,15 @@
       "feature": "shares",
       "endpoint": "GET /api/shares/:id/connect-info",
       "notes": "Server-native Web compatibility command."
+    },
+    {
+      "name": "get_share_account_reset_details",
+      "workspaceAccess": "tenant",
+      "support": "native",
+      "implemented": true,
+      "feature": "shares",
+      "endpoint": "POST /web-api/invoke/get_share_account_reset_details",
+      "notes": "Read the current quota window, collection coverage and recovery status without projecting or probing."
     },
     {
       "name": "preview_share_account_reset",

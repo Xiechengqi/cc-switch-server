@@ -1063,9 +1063,23 @@ impl ShareStore {
         let mut referenced = Vec::new();
         let mut projected = Vec::new();
         for share in self.shares.iter().filter(|share| share.enabled) {
-            if share.uses_account_reset() {
+            let awaiting_week = self
+                .quota_cycle_sources
+                .get(&share.id)
+                .and_then(|id| self.quota_cycle_ledger.source(id))
+                .is_some_and(|s| {
+                    s.redeemed_window_from_ms.is_some()
+                        && s.cycle.as_ref().is_some_and(|c| c.ends_at_ms.is_none())
+                });
+            if share.uses_account_reset() || awaiting_week {
                 referenced.push(share.id.clone());
-            } else if sweep_due && share.has_account_cycle_projection() {
+            } else if sweep_due
+                && (share.has_account_cycle_projection()
+                    || share
+                        .bindings
+                        .iter()
+                        .any(|b| b.provider_type == ProviderType::CodexOAuth))
+            {
                 projected.push(share.id.clone());
             }
         }
@@ -7067,7 +7081,7 @@ mod tests {
             .register_source(
                 "verified".into(),
                 "codex_oauth".into(),
-                "weekly".into(),
+                "shared_weekly".into(),
                 fence.clone(),
             )
             .unwrap();
@@ -7077,7 +7091,7 @@ mod tests {
                 &source,
                 &fence,
                 &QuotaWindowObservation {
-                    bucket_id: "weekly".into(),
+                    bucket_id: "shared_weekly".into(),
                     starts_at_ms: Some(1_000),
                     ends_at_ms: 10_000,
                     duration_ms: None,
@@ -7139,7 +7153,7 @@ mod tests {
         log.quota_attribution = Some(QuotaAttribution {
             source_ref: source.into(),
             source_epoch: 1,
-            bucket_id: "weekly".into(),
+            bucket_id: "shared_weekly".into(),
             started_at_ms: started,
         });
         log
@@ -7288,6 +7302,95 @@ mod tests {
         assert_eq!(
             store.account_cycle_refresh_targets(true),
             (Vec::new(), Vec::new())
+        );
+    }
+
+    #[test]
+    fn voucher_boundary_counts_each_users_original_start_and_preserves_lifetime() {
+        use super::super::quota_cycle::*;
+        let (mut store, mut usage, source, fence) = account_quota_fixture();
+        let time = 4_123;
+        let old = store
+            .quota_cycle_ledger
+            .source(&source)
+            .unwrap()
+            .cycle
+            .clone()
+            .unwrap();
+        let share = quota_share(&mut store);
+        let a = share.user_grants.get_mut("a@example.com").unwrap();
+        a.account_usage_baseline = Some(AccountQuotaBaseline {
+            source_ref: source.clone(),
+            cycle_id: old.cycle_id.clone(),
+            target_tokens: 85,
+            usage_watermark: 0,
+            applied_at_ms: 2000,
+            applied_by: None,
+        });
+        let owner = share.user_grants.get_mut("owner@example.com").unwrap();
+        owner.policy.token_period = ShareTokenPeriod::Lifetime;
+        owner.usage.lifetime.tokens_used = 51;
+        for (id, email, start, tokens) in [
+            ("late-old", "a@example.com", time - 1, 11),
+            ("on", "a@example.com", time, 7),
+            ("after", "b@example.com", time + 1, 5),
+        ] {
+            let mut log = account_quota_log(&source, id, email, start, tokens);
+            log.created_at_ms = 8_000;
+            usage.push(log);
+        }
+        let operation = ResetCreditOperation {
+            operation_id: "voucher".into(),
+            request_id: "receipt".into(),
+            source_ref: source.clone(),
+            fence,
+            status: ResetCreditStatus::Dispatched,
+            created_at_ms: time - 1,
+            confirmed_at_ms: None,
+            result: None,
+            credit_fingerprint: "credit".into(),
+        };
+        store
+            .quota_cycle_ledger
+            .apply_redemption(&operation, time, 9_000, false)
+            .unwrap();
+        store
+            .project_account_reset("quota-share", &source, &usage, 9_000)
+            .unwrap();
+        let users = &store.get("quota-share").unwrap().user_grants;
+        for (email, expected) in [("a@example.com", 7), ("b@example.com", 5)] {
+            assert_eq!(users[email].policy.token_limit, Some(100));
+            assert_eq!(
+                users[email].usage_quota.unwrap().effective_tokens_used,
+                expected
+            );
+            let cycle = users[email].account_quota_cycle.as_ref().unwrap();
+            assert_ne!(cycle.cycle_id, old.cycle_id);
+            assert_eq!(
+                (cycle.cycle_sequence, cycle.starts_at_ms, cycle.ends_at_ms),
+                (2, time, None)
+            );
+        }
+        assert_eq!(
+            effective_grant_tokens_for_policy(&users["owner@example.com"], 9_000),
+            51
+        );
+        let old = AccountQuotaCycle {
+            ends_at_ms: Some(time),
+            ..old
+        };
+        assert_eq!(
+            usage
+                .quota_ledger
+                .query(
+                    &old,
+                    "quota-share",
+                    "a@example.com",
+                    usage.quota_ledger.watermark
+                )
+                .unwrap()
+                .0,
+            11
         );
     }
 

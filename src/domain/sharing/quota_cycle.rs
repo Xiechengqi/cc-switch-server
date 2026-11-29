@@ -7,6 +7,7 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
 pub const QUOTA_CYCLE_SCHEMA: u16 = 1;
+pub const CODEX_WEEK_MS: i64 = 604_800_000;
 
 pub fn opaque_id() -> String {
     let mut bytes = [0; 16];
@@ -135,6 +136,13 @@ pub struct QuotaCycleSource {
     pub next_boundary_ms: Option<i64>,
     #[serde(default)]
     pub last_observed_at_ms: i64,
+    /// Earliest plausible start of a weekly window after the most recent voucher.
+    /// Upstream deadlines have whole-second precision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub redeemed_window_from_ms: Option<i64>,
+    /// Set only while the active redemption uses its local receipt time.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provisional_receipt_boundary: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -257,6 +265,12 @@ impl Default for QuotaCycleLedger {
     }
 }
 
+fn observed_week_matches(cycle: &AccountQuotaCycle, floor: i64) -> bool {
+    cycle
+        .ends_at_ms
+        .is_some_and(|end| end.saturating_sub(CODEX_WEEK_MS) >= floor)
+}
+
 impl QuotaCycleLedger {
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.schema_version != QUOTA_CYCLE_SCHEMA {
@@ -273,6 +287,11 @@ impl QuotaCycleLedger {
                 || source.bucket_id.is_empty()
                 || source.source_epoch == 0
                 || source.last_observed_at_ms < 0
+                || source.redeemed_window_from_ms.is_some_and(|time| {
+                    time < 0
+                        || source.provider_type != "codex_oauth"
+                        || source.bucket_id != "shared_weekly"
+                })
                 || source.next_boundary_ms.is_some_and(|time| time < 0)
                 || !refs.insert(&source.source_ref)
             {
@@ -453,6 +472,8 @@ impl QuotaCycleLedger {
                 cycle: None,
                 next_boundary_ms: None,
                 last_observed_at_ms: 0,
+                redeemed_window_from_ms: None,
+                provisional_receipt_boundary: false,
             });
         if source.provider_type != provider_type || source.bucket_id != bucket_id {
             return Err("quota_source_scope_mismatch");
@@ -496,8 +517,35 @@ impl QuotaCycleLedger {
         if source.bucket_id != observation.bucket_id {
             return Err("quota_bucket_mismatch");
         }
-        if observation.observed_at_ms < source.last_observed_at_ms {
+        if observation.observed_at_ms < source.last_observed_at_ms
+            || source
+                .cycle
+                .as_ref()
+                .is_some_and(|cycle| observation.observed_at_ms < cycle.observed_at_ms)
+            || source
+                .redeemed_window_from_ms
+                .is_some_and(|start| inferred_start.is_none_or(|seen| seen < start))
+        {
             return Ok(false);
+        }
+        if source.provisional_receipt_boundary {
+            if let (Some(start), Some(cycle)) = (observation.starts_at_ms, source.cycle.as_ref()) {
+                if cycle.basis == QuotaTimeBasis::RedeemConfirmation && start <= cycle.starts_at_ms
+                {
+                    let event = cycle.event_id.clone();
+                    source.provisional_receipt_boundary = false;
+                    // An explicit start for the just-redeemed week can refine receipt time.
+                    self.apply_reset(
+                        source_ref,
+                        fence,
+                        &event,
+                        start,
+                        observation.observed_at_ms,
+                        QuotaTimeBasis::RedeemConfirmation,
+                    )?;
+                    return self.observe(source_ref, fence, observation);
+                }
+            }
         }
         let boundary_changed = source.next_boundary_ms != Some(observation.ends_at_ms);
         let freshness_changed = source.last_observed_at_ms != observation.observed_at_ms;
@@ -542,9 +590,6 @@ impl QuotaCycleLedger {
             return Ok(true);
         }
         let cycle = source.cycle.as_mut().expect("initialized above");
-        if observation.observed_at_ms < cycle.observed_at_ms {
-            return Ok(false);
-        }
         // Once a known boundary has elapsed, advance there (not at discovery
         // time). With no recurring proof the following end remains unknown.
         let boundary = cycle
@@ -586,6 +631,106 @@ impl QuotaCycleLedger {
         }
         cycle.observed_at_ms = observation.observed_at_ms;
         Ok(changed || freshness_changed)
+    }
+
+    /// Use an old projection only when its observation already belongs to the redeemed week.
+    pub fn apply_redemption(
+        &mut self,
+        operation: &ResetCreditOperation,
+        effective: i64,
+        discovered: i64,
+        from_receipt_time: bool,
+    ) -> Result<(), &'static str> {
+        let source = self
+            .source(&operation.source_ref)
+            .ok_or("quota_source_missing")?;
+        if source.provider_type != "codex_oauth" || source.bucket_id != "shared_weekly" {
+            return Err("quota_bucket_mismatch");
+        }
+        // A reviewed historical receipt may outlive the process which dispatched it.
+        // Its durable source and identity generation were verified by reconciliation.
+        let fence = source.fence.clone();
+        if fence.identity_generation != operation.fence.identity_generation {
+            return Err("quota_source_stale");
+        }
+        let earliest = operation.created_at_ms.min(effective).div_euclid(1000) * 1000;
+        let effective = source
+            .cycle
+            .as_ref()
+            .filter(|cycle| {
+                from_receipt_time
+                    && cycle.basis == QuotaTimeBasis::UpstreamWindow
+                    && (earliest..=effective).contains(&cycle.starts_at_ms)
+                    && observed_week_matches(cycle, earliest)
+            })
+            .map_or(effective, |cycle| cycle.starts_at_ms);
+        let was_historical = source
+            .cycle
+            .as_ref()
+            .is_some_and(|c| effective < c.starts_at_ms);
+        let observed = source.last_observed_at_ms;
+        let known_end = source.next_boundary_ms.filter(|end| {
+            observed >= effective
+                && *end > observed
+                && end.saturating_sub(CODEX_WEEK_MS) >= earliest
+        });
+        self.apply_reset(
+            &operation.source_ref,
+            &fence,
+            &format!("redeem:{}", operation.request_id),
+            effective,
+            discovered,
+            QuotaTimeBasis::RedeemConfirmation,
+        )?;
+        if was_historical {
+            // A reconciled, closed window has its own identity. Never replace the newer current pointer.
+            let key = format!("{}:redeem:{}", operation.source_ref, operation.request_id);
+            let same_boundary = self
+                .events
+                .values()
+                .find(|e| {
+                    e.source_ref == operation.source_ref
+                        && e.effective_at_ms == effective
+                        && e.status == QuotaEventStatus::Committed
+                })
+                .map(|e| e.cycle_id.clone());
+            if let Some(event) = self
+                .events
+                .get_mut(&key)
+                .filter(|e| e.status == QuotaEventStatus::Historical)
+            {
+                event.status = QuotaEventStatus::Committed;
+                event.cycle_id = same_boundary.unwrap_or_else(opaque_id);
+            }
+        } else {
+            let source = self
+                .sources
+                .values_mut()
+                .find(|s| s.source_ref == operation.source_ref)
+                .ok_or("quota_source_missing")?;
+            source.redeemed_window_from_ms = Some(earliest);
+            source.provisional_receipt_boundary = from_receipt_time
+                && source
+                    .cycle
+                    .as_ref()
+                    .is_some_and(|c| c.event_id == format!("redeem:{}", operation.request_id));
+            source.next_boundary_ms = known_end;
+            let cycle = source.cycle.as_mut().ok_or("quota_cycle_missing")?;
+            if known_end != cycle.ends_at_ms
+                && cycle.event_id != format!("redeem:{}", operation.request_id)
+            {
+                cycle.cycle_revision = cycle.cycle_revision.saturating_add(1);
+            }
+            cycle.ends_at_ms = known_end;
+            // Freshness describes upstream evidence, separately from the time this event was discovered.
+            source.last_observed_at_ms = if known_end.is_some() { observed } else { 0 };
+            cycle.observed_at_ms = if known_end.is_some() {
+                observed
+            } else {
+                effective
+            };
+        }
+        Ok(())
     }
 
     pub fn apply_reset(
@@ -698,6 +843,7 @@ impl QuotaCycleLedger {
         let historical = effective_at_ms < cycle.starts_at_ms;
         let advanced = effective_at_ms > cycle.starts_at_ms;
         if advanced {
+            source.provisional_receipt_boundary = false;
             cycle.cycle_id = opaque_id();
             cycle.cycle_sequence = cycle
                 .cycle_sequence
@@ -938,6 +1084,79 @@ mod tests {
         );
         assert!(!cycle.contains(4_122));
         assert!(cycle.contains(4_123));
+    }
+
+    #[test]
+    fn redeemed_week_drops_old_deadline_corrects_receipt_time_and_survives_late_observations() {
+        let (mut ledger, source, fence) = initialized();
+        let op = ResetCreditOperation {
+            operation_id: "credit".into(),
+            request_id: "request".into(),
+            source_ref: source.clone(),
+            fence: fence.clone(),
+            status: ResetCreditStatus::Dispatched,
+            created_at_ms: 4001,
+            confirmed_at_ms: None,
+            result: None,
+            credit_fingerprint: String::new(),
+        };
+        let t = 4_123;
+        ledger.apply_redemption(&op, t, 6_000, true).unwrap();
+        let initial = ledger.source(&source).unwrap().cycle.clone().unwrap();
+        assert_eq!(
+            (
+                initial.starts_at_ms,
+                initial.cycle_sequence,
+                initial.ends_at_ms
+            ),
+            (t, 2, None)
+        );
+        let late = QuotaWindowObservation {
+            bucket_id: "shared_weekly".into(),
+            starts_at_ms: None,
+            ends_at_ms: 10_000,
+            duration_ms: Some(9_000),
+            observed_at_ms: 5_000,
+            basis: QuotaTimeBasis::DerivedFromWindow,
+        };
+        assert!(!ledger.observe(&source, &fence, &late).unwrap());
+        assert!(!ledger.advance_due(11_000).unwrap());
+        let current = QuotaWindowObservation {
+            duration_ms: Some(CODEX_WEEK_MS),
+            ends_at_ms: 4_100 + CODEX_WEEK_MS,
+            observed_at_ms: 12_000,
+            ..late
+        };
+        ledger.observe(&source, &fence, &current).unwrap();
+        let after = ledger.source(&source).unwrap().cycle.clone().unwrap();
+        assert!(after.same_cycle(&initial));
+        assert_eq!(after.starts_at_ms, t);
+        let explicit = QuotaWindowObservation {
+            starts_at_ms: Some(4_100),
+            observed_at_ms: 13_000,
+            basis: QuotaTimeBasis::UpstreamWindow,
+            ..current
+        };
+        ledger.observe(&source, &fence, &explicit).unwrap();
+        let refined = ledger.source(&source).unwrap().cycle.clone().unwrap();
+        assert_eq!(refined.starts_at_ms, 4100);
+        assert!(refined.same_cycle(&after) && refined.cycle_revision > after.cycle_revision);
+        assert!(ledger.advance_due(4_100 + CODEX_WEEK_MS).unwrap());
+        let natural = ledger.source(&source).unwrap().cycle.clone().unwrap();
+        assert_eq!(natural.cycle_sequence, 3);
+        let historical = ResetCreditOperation {
+            request_id: "historic".into(),
+            created_at_ms: 2_000,
+            ..op
+        };
+        ledger
+            .apply_redemption(&historical, 3000, 4_100 + CODEX_WEEK_MS, false)
+            .unwrap();
+        assert_eq!(
+            ledger.source(&source).unwrap().cycle.as_ref(),
+            Some(&natural)
+        );
+        ledger.validate().unwrap();
     }
 
     #[test]

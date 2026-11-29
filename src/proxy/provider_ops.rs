@@ -36,7 +36,7 @@ pub(crate) struct ProviderExecution {
     pub stored: StoredProvider,
     pub plan: Arc<ProviderRuntimePlan>,
     pub quota_source_fence: Option<crate::domain::sharing::quota_cycle::QuotaSourceFence>,
-    pub codex_quota_target: Option<crate::domain::accounts::codex_quota::CodexQuotaTarget>,
+    pub codex_quota_target: Option<(crate::domain::accounts::codex_quota::CodexQuotaTarget, i64)>,
     pub antigravity_client_identity:
         Option<crate::domain::antigravity_identity::AntigravityClientIdentity>,
 }
@@ -140,18 +140,21 @@ impl ProviderExecution {
                 let account = accounts.find_for_provider(provider_type, Some(id))?;
                 (account.auth_identity_generation == generation)
                     .then(|| {
-                        Some(crate::domain::accounts::codex_quota::CodexQuotaTarget {
-                            provider_key: crate::domain::providers::registry::ProviderKey::new(
-                                self.stored.app,
-                                &self.stored.provider.id,
-                            )
-                            .ok()?,
-                            provider_revision: self.stored.resource.revision,
-                            account_id: id.to_string(),
-                            account_incarnation: accounts.account_incarnation(id)?,
-                            auth_identity_generation: generation,
-                            token_refresh_generation: account.token_refresh_generation,
-                        })
+                        Some((
+                            crate::domain::accounts::codex_quota::CodexQuotaTarget {
+                                provider_key: crate::domain::providers::registry::ProviderKey::new(
+                                    self.stored.app,
+                                    &self.stored.provider.id,
+                                )
+                                .ok()?,
+                                provider_revision: self.stored.resource.revision,
+                                account_id: id.to_string(),
+                                account_incarnation: accounts.account_incarnation(id)?,
+                                auth_identity_generation: generation,
+                                token_refresh_generation: account.token_refresh_generation,
+                            },
+                            crate::infra::time::now_ms() as i64,
+                        ))
                     })
                     .flatten()
             });

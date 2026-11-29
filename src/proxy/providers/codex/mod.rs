@@ -509,7 +509,7 @@ pub(crate) fn record_quota_response_headers(
     if execution.stored.provider_type != ProviderType::CodexOAuth {
         return;
     }
-    let Some(target) = &execution.codex_quota_target else {
+    let Some((target, started_at_ms)) = &execution.codex_quota_target else {
         return;
     };
     let headers: serde_json::Map<_, _> = headers
@@ -530,7 +530,7 @@ pub(crate) fn record_quota_response_headers(
         &value,
         crate::infra::time::now_ms().min(i64::MAX as u128) as i64,
     ) {
-        state.observe_codex_quota(target, snapshot);
+        state.observe_codex_quota(target, snapshot.with_request_start(*started_at_ms));
     }
 }
 
@@ -542,7 +542,7 @@ pub(crate) fn record_quota_websocket_payload(
     if execution.stored.provider_type != ProviderType::CodexOAuth || body.len() > 64 * 1024 {
         return;
     }
-    let Some(target) = &execution.codex_quota_target else {
+    let Some((target, started_at_ms)) = &execution.codex_quota_target else {
         return;
     };
     // Parsing is temporary and bounded separately from the queued projection.
@@ -564,7 +564,7 @@ pub(crate) fn record_quota_websocket_payload(
         &value,
         crate::infra::time::now_ms().min(i64::MAX as u128) as i64,
     ) {
-        state.observe_codex_quota(target, snapshot);
+        state.observe_codex_quota(target, snapshot.with_request_start(*started_at_ms));
     }
 }
 

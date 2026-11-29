@@ -208,10 +208,66 @@ pub(crate) struct ConsumeResetCreditResult {
     pub(crate) windows_reset: Option<i64>,
     pub(crate) available_count: Option<i64>,
     pub(crate) remaining_credits: Vec<Value>,
-    /// Only an explicit shared long-window receipt can confirm this. A count
-    /// of reset windows (including HTTP 2xx) deliberately leaves this false.
+    /// Evidence that the response itself explicitly named the shared weekly bucket.
     #[serde(default)]
     pub(crate) shared_weekly_confirmed: bool,
+    #[serde(default, flatten)]
+    pub(crate) evidence: ResetReceiptEvidence,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ResetReceiptEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub received_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conflicting_scope: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reconciliation: Option<Value>,
+}
+
+fn rejected_reset_code(code: &str) -> bool {
+    matches!(
+        code,
+        "alreadyRedeemed"
+            | "nothingToReset"
+            | "noCredit"
+            | "already_redeemed"
+            | "nothing_to_reset"
+            | "no_credit"
+    )
+}
+
+impl ConsumeResetCreditResult {
+    pub(crate) fn status(&self) -> crate::domain::sharing::quota_cycle::ResetCreditStatus {
+        use crate::domain::sharing::quota_cycle::ResetCreditStatus::*;
+        match self.code.as_deref() {
+            _ if self.evidence.conflicting_scope => Unknown,
+            Some(code) if rejected_reset_code(code) => Rejected,
+            None | Some("reset")
+                if self.shared_weekly_confirmed && self.windows_reset != Some(0) =>
+            {
+                Confirmed
+            }
+            Some("reset") if self.windows_reset == Some(1) => Confirmed,
+            _ => Unknown,
+        }
+    }
+
+    pub(crate) fn response(
+        &self,
+        operation_id: &str,
+        status: crate::domain::sharing::quota_cycle::ResetCreditStatus,
+        replayed: bool,
+    ) -> Value {
+        serde_json::json!({
+            "operationId":operation_id, "operationStatus":status, "replayed":replayed,
+            "code":self.code, "creditId":self.credit_id, "redeemRequestId":self.redeem_request_id,
+            "windowsReset":self.windows_reset, "availableCount":self.available_count,
+            "remainingCredits":self.remaining_credits, "sharedWeeklyConfirmed":self.shared_weekly_confirmed
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,7 +346,13 @@ async fn request_upstream_json(
     }
     let value =
         serde_json::from_slice::<Value>(&body).map_err(|_| BankedResetActionError::InvalidJson)?;
-    if status.is_success() {
+    if status.is_success()
+        || (matches!(status.as_u16(), 400 | 409 | 422)
+            && value
+                .get("code")
+                .and_then(Value::as_str)
+                .is_some_and(rejected_reset_code))
+    {
         Ok(value)
     } else {
         let message = value
@@ -401,6 +463,62 @@ async fn consume_reset_credit_from_url(
         timeout,
     );
     let raw = request_upstream_json(request, &[access_token]).await?;
+    let received_at_ms = crate::infra::time::now_ms() as i64;
+    Ok(parse_consume_receipt(
+        &raw,
+        workspace_id,
+        credit_id,
+        redeem_request_id,
+        received_at_ms,
+    ))
+}
+
+fn parse_consume_receipt(
+    raw: &Value,
+    workspace_id: Option<&str>,
+    credit_id: String,
+    redeem_request_id: String,
+    received_at_ms: i64,
+) -> ConsumeResetCreditResult {
+    let explicit_week = confirmed_shared_weekly_receipt(raw);
+    let field = |a: &str, b: &str| raw.get(a).or_else(|| raw.get(b));
+    let mismatch = |a: &str, b: &str, expected: Option<&str>| {
+        field(a, b).is_some_and(|v| v.as_str().is_none() || v.as_str() != expected)
+    };
+    let effective_time = receipt_effective_time(
+        field("effective_at_ms", "effectiveAtMs"),
+        field("effective_at", "effectiveAt"),
+    );
+    let count = field("windows_reset", "windowsReset");
+    let windows_reset = count.and_then(nonnegative_integer);
+    let conflicting_alias = [
+        ("reset_windows", "resetWindows"),
+        ("workspace_id", "workspaceId"),
+        ("windows_reset", "windowsReset"),
+        ("redeem_request_id", "redeemRequestId"),
+        ("credit_id", "creditId"),
+        ("reset_type", "resetType"),
+        ("limit_window_seconds", "limitWindowSeconds"),
+        ("effective_at_ms", "effectiveAtMs"),
+        ("effective_at", "effectiveAt"),
+    ]
+    .iter()
+    .any(|(a, b)| raw.get(a).zip(raw.get(b)).is_some_and(|(a, b)| a != b));
+    let conflicts = conflicting_alias
+        || (field("reset_windows", "resetWindows").is_some() && !explicit_week)
+        || mismatch("workspace_id", "workspaceId", workspace_id)
+        || mismatch(
+            "redeem_request_id",
+            "redeemRequestId",
+            Some(&redeem_request_id),
+        )
+        || (!credit_id.is_empty() && mismatch("credit_id", "creditId", Some(&credit_id)))
+        || mismatch("reset_type", "resetType", Some("codex_rate_limits"))
+        || mismatch("scope", "scope", Some("shared"))
+        || field("limit_window_seconds", "limitWindowSeconds")
+            .is_some_and(|v| v.as_i64() != Some(604_800))
+        || (explicit_week && count.is_some() && windows_reset.is_none_or(|n| n <= 0))
+        || effective_time.is_err();
     let available_count = raw
         .get("available_count")
         .or_else(|| raw.get("availableCount"))
@@ -412,29 +530,66 @@ async fn consume_reset_credit_from_url(
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    Ok(ConsumeResetCreditResult {
+    ConsumeResetCreditResult {
         code: raw.get("code").and_then(Value::as_str).map(str::to_string),
         credit_id,
         redeem_request_id,
-        windows_reset: raw
-            .get("windows_reset")
-            .or_else(|| raw.get("windowsReset"))
-            .and_then(nonnegative_integer),
+        windows_reset,
         available_count,
         remaining_credits,
-        shared_weekly_confirmed: confirmed_shared_weekly_receipt(&raw),
-    })
+        shared_weekly_confirmed: explicit_week,
+        evidence: ResetReceiptEvidence {
+            received_at_ms: Some(received_at_ms),
+            effective_at_ms: effective_time.ok().flatten(),
+            conflicting_scope: conflicts,
+            reconciliation: None,
+        },
+    }
+}
+
+fn receipt_effective_time(
+    milliseconds: Option<&Value>,
+    timestamp: Option<&Value>,
+) -> Result<Option<i64>, ()> {
+    let exact = milliseconds
+        .map(|value| metadata_timestamp_to_millis(value).ok_or(()))
+        .transpose()?;
+    let Some(raw) = timestamp else {
+        return Ok(exact);
+    };
+    let parsed = timestamp_to_millis(raw).ok_or(())?;
+    let Some(exact) = exact else {
+        return Ok(Some(parsed));
+    };
+    if exact != parsed {
+        // A seconds-only timestamp may omit the subsecond part of the exact field.
+        let number = raw
+            .as_i64()
+            .or_else(|| raw.as_str()?.trim().parse::<i64>().ok());
+        let seconds_only = match number {
+            Some(value) => value.unsigned_abs() < 10_000_000_000,
+            None => raw.as_str().is_some_and(|s| !s.contains(['.', ','])),
+        };
+        if !seconds_only || exact.div_euclid(1000) != parsed.div_euclid(1000) {
+            return Err(());
+        }
+    }
+    Ok(Some(exact))
 }
 
 fn confirmed_shared_weekly_receipt(raw: &Value) -> bool {
     // Do not infer a bucket from array position, a localized name, a numeric
     // windows_reset, or a usage percentage. Unknown receipt schemas reconcile.
     raw.get("reset_windows")
+        .or_else(|| raw.get("resetWindows"))
         .and_then(Value::as_array)
         .is_some_and(|windows| {
             windows.iter().any(|window| {
+                let seconds = window.get("limit_window_seconds");
+                let camel_seconds = window.get("limitWindowSeconds");
                 window.get("scope").and_then(Value::as_str) == Some("shared")
-                    && window.get("limit_window_seconds").and_then(Value::as_i64) == Some(604_800)
+                    && seconds.zip(camel_seconds).is_none_or(|(a, b)| a == b)
+                    && seconds.or(camel_seconds).and_then(Value::as_i64) == Some(604_800)
                     && window.get("reset").and_then(Value::as_bool) == Some(true)
             })
         })
@@ -1081,6 +1236,60 @@ mod tests {
         assert_eq!(post.headers()["x-openai-attach-auth"], "1");
         assert_eq!(post.headers()["x-openai-attach-integrity-state"], "1");
         assert_eq!(post.headers()["chatgpt-account-id"], "workspace-a");
+    }
+
+    #[test]
+    fn voucher_receipt_requires_correlated_success_and_compatible_scope() {
+        use crate::domain::sharing::quota_cycle::ResetCreditStatus::*;
+        let parse = |raw: Value| {
+            parse_consume_receipt(&raw, Some("ws"), "credit".into(), "request".into(), 9_123)
+        };
+        for raw in [
+            json!({}),
+            json!({"windows_reset":1}),
+            json!({"code":"reset"}),
+            json!({"code":"reset","windowsReset":1,"resetWindows":[{"scope":"model"}]}),
+            json!({"code":"reset","windows_reset":1,"workspaceId":"other"}),
+            json!({"code":"reset","windows_reset":1,"redeemRequestId":"other"}),
+            json!({"code":"reset","windows_reset":1,"resetType":"short"}),
+            json!({"code":"reset","windows_reset":1,"effectiveAtMs":"invalid"}),
+            json!({"code":"reset","windows_reset":1,"effectiveAtMs":6123,"effective_at":7}),
+            json!({"code":"reset","windows_reset":1,"effectiveAtMs":"invalid","effective_at":6}),
+            json!({"code":"reset","windows_reset":1,"effectiveAtMs":6123,"effective_at":"1970-01-01T00:00:06.120Z"}),
+            json!({"code":"reset","windows_reset":0,"resetWindows":[{"scope":"shared","limitWindowSeconds":604800,"reset":true}]}),
+            json!({"code":"reset","windows_reset":1,"resetWindows":[{"scope":"shared","limit_window_seconds":604800,"limitWindowSeconds":18000,"reset":true}]}),
+            json!({"code":"reset","windows_reset":1,"windowsReset":0}),
+            json!({"code":"no_credit","workspaceId":"other"}),
+        ] {
+            assert_eq!(parse(raw).status(), Unknown);
+        }
+        for time in [
+            json!(6),
+            json!("1970-01-01T00:00:06Z"),
+            json!("1970-01-01T00:00:06.123Z"),
+        ] {
+            let receipt = parse(
+                json!({"code":"reset","windows_reset":1,"effectiveAtMs":6123,"effective_at":time}),
+            );
+            assert_eq!(receipt.status(), Confirmed);
+            assert_eq!(receipt.evidence.effective_at_ms, Some(6123));
+        }
+        for raw in [
+            json!({"code":"reset","windows_reset":1}),
+            json!({"resetWindows":[{"scope":"shared","limitWindowSeconds":604800,"reset":true}]}),
+        ] {
+            let receipt = parse(raw);
+            assert_eq!(receipt.status(), Confirmed);
+            assert_eq!(receipt.evidence.received_at_ms, Some(9_123));
+        }
+        assert_eq!(
+            parse(json!({"code":"already_redeemed","windows_reset":1})).status(),
+            Rejected
+        );
+        let old: ConsumeResetCreditResult = serde_json::from_value(json!({"code":"reset","windows_reset":1,
+            "available_count":0,"credit_id":"","redeem_request_id":"request","remaining_credits":[],"shared_weekly_confirmed":false})).unwrap();
+        assert_eq!(old.status(), Confirmed);
+        assert!(old.evidence.received_at_ms.is_none());
     }
 
     #[test]

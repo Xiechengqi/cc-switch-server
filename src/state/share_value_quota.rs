@@ -48,7 +48,7 @@ fn scope(config: &ServerConfig, share_id: &str, email: &str) -> anyhow::Result<l
     })
 }
 
-fn grant_scope(
+pub(super) fn grant_scope(
     config: &ServerConfig,
     share_id: &str,
     email: &str,

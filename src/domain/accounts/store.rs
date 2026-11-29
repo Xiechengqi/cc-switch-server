@@ -55,6 +55,9 @@ pub struct AccountStore {
     // Durable protocol namespace; rotation preserves it, delete/recreate does not.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) claude_thread_owner_ids: BTreeMap<String, String>,
+    // Pre-upgrade accounts keep their existing ledger key until an identity change.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) codex_quota_owner_ids: BTreeMap<String, String>,
     // In-flight requests do not survive a process restart. This non-persistent
     // generation distinguishes delete/recreate with the same ID and credentials.
     #[serde(skip)]
@@ -68,7 +71,7 @@ fn uses_kiro_prompt_cache_owner(provider_type: ProviderType) -> bool {
     )
 }
 
-fn new_kiro_prompt_cache_owner_id() -> String {
+fn new_protocol_owner_id() -> String {
     let mut bytes = [0u8; 16];
     rand::thread_rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
@@ -84,7 +87,7 @@ fn legacy_kiro_prompt_cache_owner_id(account: &Account) -> String {
     hex::encode(&digest.finalize()[..16])
 }
 
-fn valid_kiro_prompt_cache_owner_id(value: &str) -> bool {
+fn valid_protocol_owner_id(value: &str) -> bool {
     value.len() == 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -138,7 +141,7 @@ fn new_claude_thread_owner_record(account: &Account) -> String {
 
 fn valid_claude_thread_owner_record(value: &str) -> bool {
     value.split_once(':').is_some_and(|(owner, fingerprint)| {
-        valid_kiro_prompt_cache_owner_id(owner)
+        valid_protocol_owner_id(owner)
             && fingerprint.len() == 64
             && fingerprint.bytes().all(|byte| byte.is_ascii_hexdigit())
     })
@@ -989,6 +992,19 @@ impl AccountStore {
             .iter()
             .map(|account| (account.id.clone(), next_account_incarnation()))
             .collect();
+        anyhow::ensure!(
+            store
+                .codex_quota_owner_ids
+                .values()
+                .all(|id| valid_protocol_owner_id(id)),
+            "invalid Codex quota owner identifier"
+        );
+        store.codex_quota_owner_ids.retain(|id, _| {
+            store
+                .accounts
+                .iter()
+                .any(|a| a.id == *id && a.provider_type == ProviderType::CodexOAuth)
+        });
         store.buddy_checkins.retain(|id, record| {
             super::checkin::valid_time(&record.time)
                 && store
@@ -997,7 +1013,7 @@ impl AccountStore {
                     .any(|account| account.id == *id && record.matches(account))
         });
         store.kiro_prompt_cache_owner_ids.retain(|id, owner| {
-            valid_kiro_prompt_cache_owner_id(owner)
+            valid_protocol_owner_id(owner)
                 && store.accounts.iter().any(|account| {
                     account.id == *id && uses_kiro_prompt_cache_owner(account.provider_type)
                 })
@@ -1112,7 +1128,7 @@ impl AccountStore {
                         .or_insert_with(|| legacy_kiro_prompt_cache_owner_id(&previous));
                 } else {
                     self.kiro_prompt_cache_owner_ids
-                        .insert(account.id.clone(), new_kiro_prompt_cache_owner_id());
+                        .insert(account.id.clone(), new_protocol_owner_id());
                 }
             } else {
                 self.kiro_prompt_cache_owner_ids.remove(&account.id);
@@ -1150,10 +1166,14 @@ impl AccountStore {
                     preserve_grok_profile_state(existing.profile.as_ref(), profile);
                 }
             }
-            advance_account_generations(&previous, &mut account);
+            advance_account_generations(&previous, &mut account, &mut self.codex_quota_owner_ids);
             *existing = account.clone();
         } else {
             initialize_account_generations(&mut account);
+            if account.provider_type == ProviderType::CodexOAuth {
+                self.codex_quota_owner_ids
+                    .insert(account.id.clone(), new_protocol_owner_id());
+            }
             self.account_incarnations
                 .insert(account.id.clone(), next_account_incarnation());
             if account.provider_type == ProviderType::ClaudeOAuth {
@@ -1162,7 +1182,7 @@ impl AccountStore {
             }
             if uses_kiro_prompt_cache_owner(account.provider_type) {
                 self.kiro_prompt_cache_owner_ids
-                    .insert(account.id.clone(), new_kiro_prompt_cache_owner_id());
+                    .insert(account.id.clone(), new_protocol_owner_id());
             }
             self.accounts.push(account.clone());
         }
@@ -1406,7 +1426,7 @@ impl AccountStore {
                 }
             }
         }
-        advance_account_generations(&previous, account);
+        advance_account_generations(&previous, account, &mut self.codex_quota_owner_ids);
         Ok(account.clone())
     }
 
@@ -1416,6 +1436,7 @@ impl AccountStore {
         let deleted = self.accounts.len() != before;
         if deleted {
             self.account_incarnations.remove(account_id);
+            self.codex_quota_owner_ids.remove(account_id);
             self.claude_thread_owner_ids.remove(account_id);
             self.kiro_prompt_cache_owner_ids.remove(account_id);
             self.buddy_checkins.remove(account_id);
@@ -1469,7 +1490,7 @@ impl AccountStore {
                 .to_string(),
             );
         }
-        advance_account_generations(&previous, account);
+        advance_account_generations(&previous, account, &mut self.codex_quota_owner_ids);
         Some(account.clone())
     }
 
@@ -1552,7 +1573,7 @@ impl AccountStore {
             account.rate_limited_until = Some(value);
         }
         account.last_refresh_error = update.last_refresh_error;
-        advance_account_generations(&previous, account);
+        advance_account_generations(&previous, account, &mut self.codex_quota_owner_ids);
         record_observation_drafts(account, update.capability_observations);
         let account = account.clone();
         if account.provider_type == ProviderType::ClaudeOAuth {
@@ -2034,7 +2055,11 @@ fn initialize_account_generations(account: &mut Account) {
     account.token_refresh_generation = u64::from(account_token_snapshot(account).has_material());
 }
 
-fn advance_account_generations(previous: &Account, current: &mut Account) {
+fn advance_account_generations(
+    previous: &Account,
+    current: &mut Account,
+    codex_quota_owners: &mut BTreeMap<String, String>,
+) {
     let previous_identity = account_auth_identity_snapshot(previous);
     let current_identity = account_auth_identity_snapshot(current);
     let previous_token = account_token_snapshot(previous);
@@ -2044,6 +2069,11 @@ fn advance_account_generations(previous: &Account, current: &mut Account) {
     current.token_refresh_generation = previous.token_refresh_generation;
     if account_auth_identity_changed(&previous_identity, &current_identity) {
         current.auth_identity_generation = current.auth_identity_generation.saturating_add(1);
+        if current.provider_type == ProviderType::CodexOAuth {
+            codex_quota_owners.insert(current.id.clone(), new_protocol_owner_id());
+        } else if previous.provider_type == ProviderType::CodexOAuth {
+            codex_quota_owners.remove(&current.id);
+        }
         current.capacity_pool_limits.clear();
         current.quota_window_observations.clear();
         current.codex_passive_quota = None;

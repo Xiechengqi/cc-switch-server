@@ -13,6 +13,26 @@ type HmacSha256 = Hmac<Sha256>;
 
 const CONTROL_SIGNATURE_WINDOW_MS: i64 = 5 * 60 * 1000;
 
+pub(crate) async fn control_account_reset_details(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    verify_control_request(&state, "/_ctl/account_reset_details", &headers, &body).await?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Input {
+        share_id: String,
+        expected_config_revision: u64,
+    }
+    let input: Input = serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
+    state
+        .read_share_account_reset(&input.share_id, input.expected_config_revision, None)
+        .await
+        .map(Json)
+        .map_err(ApiError::account_quota_preview)
+}
+
 pub(crate) async fn control_preview_account_reset(
     State(state): State<ServerState>,
     headers: HeaderMap,

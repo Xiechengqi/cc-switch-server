@@ -547,6 +547,7 @@ pub(super) async fn authorize(
             path,
             "/_ctl/apply_share_settings"
                 | "/_ctl/refresh_share_usage"
+                | "/_ctl/account_reset_details"
                 | "/_ctl/preview_account_reset"
                 | "/_ctl/preview_value_quota"
                 | "/_ctl/quota_conversion_receipt"

@@ -465,6 +465,8 @@ function serverEvidenceNotes(qoderVerification) {
     "",
     "### `codex_oauth` (OpenAI OAuth)",
     "",
+    "- A correlated rate-limit voucher receipt (`code=reset` and one reset window, or explicit shared weekly evidence) opens a durable account cycle. Metering uses original UTC request-start milliseconds per Share and user. Ambiguous counts remain pending. Historical receipts missing the effective time require a reviewed boundary. See `docs/share/account-reset.md`.",
+    "",
     "Codex/OpenAI OAuth protocol evidence review through 2026-09-28, implemented independently in Server. External references are protocol evidence only, not Share account-pool architecture templates:",
     "- Anthropic cache metadata: Responses conversion omits cache_control; the shared OAuth sanitizer removes legacy cache flags only at known message/tool-output protocol positions across HTTP, Compact, WebSocket and fallback. Nested business JSON, tool schemas/arguments and native Anthropic caching remain opaque or unchanged. Live pre-fix A/B requests reproduced input[1].content[0].cache_control; patched deployment acceptance remains pending. See PROTOCOL_EVIDENCE.md.",
     "- Claude tool-result failures: Responses conversion omits top-level is_error and preserves strict boolean true as an explicit output text marker. The OAuth final sanitizer also repairs legacy function/custom tool outputs on HTTP, Compact, WebSocket and HTTP fallback without rewriting nested business JSON or native Anthropic flags. Synthetic regressions cover false/missing flags, rich outputs, paired history and idempotence; live OAuth acceptance remains unverified. See PROTOCOL_EVIDENCE.md.",

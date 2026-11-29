@@ -4,14 +4,58 @@ use super::*;
 use crate::clients::oauth::codex_reset_credits::ConsumeResetCreditResult;
 use crate::clients::public_resets::{self, Fetch};
 use crate::domain::accounts::store::verified_openai_subject;
-use crate::domain::sharing::{quota_cycle::*, router_contract::ShareTokenPeriod};
+use crate::domain::sharing::{
+    quota_cycle::*,
+    router_contract::{ShareTokenPeriod, ShareUserGrant},
+    shares::effective_grant_tokens_for_policy,
+};
 use serde_json::json;
+mod reconciliation;
 
 pub(crate) struct PreparedResetCredit {
     pub operation_id: String,
     pub request_id: String,
     pub receipt: Option<ConsumeResetCreditResult>,
     pub dispatch: bool,
+    pub status: ResetCreditStatus,
+}
+
+impl PreparedResetCredit {
+    pub(crate) fn response(&self, replayed: bool) -> Value {
+        self.receipt.as_ref().map(|r|r.response(&self.operation_id, self.status, replayed)).unwrap_or_else(|| json!({
+            "operationId":self.operation_id, "redeemRequestId":self.request_id, "operationStatus":"unknown", "replayed":replayed,
+            "creditId":"", "remainingCredits":[]
+        }))
+    }
+}
+
+impl From<&ResetCreditOperation> for PreparedResetCredit {
+    fn from(op: &ResetCreditOperation) -> Self {
+        Self {
+            operation_id: op.operation_id.clone(),
+            request_id: op.request_id.clone(),
+            receipt: op
+                .result
+                .as_deref()
+                .and_then(|result| serde_json::from_str(result).ok()),
+            dispatch: false,
+            status: op.status,
+        }
+    }
+}
+
+fn redemption_enabled(source: &str) -> bool {
+    match std::env::var("CC_SWITCH_CODEX_RESET_CREDIT_SOURCES") {
+        Err(_) => true,
+        Ok(mode) => mode == "all" || mode.split(',').any(|item| item.trim() == source),
+    }
+}
+
+fn current_grant_tokens(grant: &ShareUserGrant, now_ms: i64) -> Option<u64> {
+    match grant.policy.token_period {
+        ShareTokenPeriod::AccountReset => grant.usage_quota.map(|view| view.effective_tokens_used),
+        _ => Some(effective_grant_tokens_for_policy(grant, now_ms)),
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -240,7 +284,150 @@ fn preview_account_reset_status(facts: PreviewCycleFacts) -> (Option<&'static st
     (reason, status)
 }
 
+fn codex_credit_identity(account: &Account, accounts: &AccountStore) -> Option<String> {
+    use crate::domain::sharing::subscription_identity::SubscriptionIdentityKey;
+    let identity = SubscriptionIdentityKey::CodexOAuth {
+        subject: verified_openai_subject(account)?,
+        workspace_id: effective_codex_workspace_id(account)?,
+    };
+    Some(
+        crate::domain::sharing::quota_cycle_source::managed_quota_source_identity(
+            account,
+            accounts,
+            &identity.fingerprint(),
+            "shared_weekly",
+        ),
+    )
+}
+
+fn reset_credit_owner(
+    accounts: &AccountStore,
+    expected: &Account,
+    incarnation: u64,
+    credit_id: &str,
+) -> anyhow::Result<Option<(String, String)>> {
+    let current = accounts
+        .find_for_provider(ProviderType::CodexOAuth, Some(&expected.id))
+        .context("Codex account disappeared")?;
+    anyhow::ensure!(
+        accounts.account_incarnation(&expected.id) == Some(incarnation)
+            && current.auth_identity_generation == expected.auth_identity_generation
+            && verified_openai_subject(current) == verified_openai_subject(expected)
+            && effective_codex_workspace_id(current) == effective_codex_workspace_id(expected),
+        "reset identity changed"
+    );
+    let Some(identity) = codex_credit_identity(current, accounts) else {
+        return Ok(None);
+    };
+    let fingerprint = hex::encode(Sha256::digest(format!("{identity}\0{}", credit_id.trim())));
+    Ok(Some((identity, fingerprint)))
+}
+
+fn previous_reset_operation<'a>(
+    ledger: &'a QuotaCycleLedger,
+    source_ref: Option<&str>,
+    generation: u64,
+    fingerprint: &str,
+    named_credit: bool,
+    operation_id: &str,
+) -> Result<Option<&'a ResetCreditOperation>, &'static str> {
+    let same_credit = |op: &ResetCreditOperation| {
+        Some(op.source_ref.as_str()) == source_ref
+            && op.fence.identity_generation == generation
+            && op.credit_fingerprint == fingerprint
+    };
+    if let Some(op) = ledger.operations.get(operation_id) {
+        return if same_credit(op) {
+            Ok(Some(op))
+        } else {
+            Err("reset_operation_conflict")
+        };
+    }
+    Ok(if named_credit {
+        ledger.operations.values().find(|op| same_credit(op))
+    } else {
+        None
+    })
+}
+
+fn persist_credit_outcome(
+    shares: &mut ShareStore,
+    usage: &UsageStore,
+    op: &ResetCreditOperation,
+    status: ResetCreditStatus,
+    receipt: Option<&ConsumeResetCreditResult>,
+    boundary: Option<i64>,
+    now: i64,
+) -> Result<PreparedResetCredit, &'static str> {
+    let ledger = &mut shares.quota_cycle_ledger;
+    if let Some(effective) = boundary {
+        let from_receipt_time = receipt.is_some_and(|r| {
+            r.evidence.reconciliation.is_none()
+                && r.evidence.effective_at_ms.is_none()
+                && r.evidence.received_at_ms == Some(effective)
+        });
+        ledger.apply_redemption(op, effective, now, from_receipt_time)?;
+    }
+    let stored = ledger
+        .operations
+        .get_mut(&op.operation_id)
+        .ok_or("reset_operation_missing")?;
+    stored.status = status;
+    stored.confirmed_at_ms = boundary.map(|_| now);
+    if let Some(receipt) = receipt {
+        stored.result = Some(serde_json::to_string(receipt).map_err(|_| "reset_receipt_invalid")?);
+    }
+    let outcome = PreparedResetCredit::from(&*stored);
+    ledger.revision = ledger.revision.saturating_add(1);
+    if boundary.is_some() {
+        let ids: Vec<_> = shares
+            .quota_cycle_sources
+            .iter()
+            .filter(|(_, source)| **source == op.source_ref)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            shares
+                .project_account_reset(&id, &op.source_ref, usage, now)
+                .map_err(|_| "quota_projection_failed")?;
+        }
+    }
+    Ok(outcome)
+}
+
 impl ServerStateInner {
+    async fn verify_reset_restore_fence(&self) -> anyhow::Result<()> {
+        // A restore may have stopped after writing its independent fence but
+        // before publishing the reloaded ShareStore. Such an in-process retry
+        // must be as conservative as the next startup.
+        let restore_path = self.config_dir.join("account-reset-restore-fence.json");
+        if restore_path.exists() {
+            let restore: RestoreQuotaFence = serde_json::from_slice(&std::fs::read(restore_path)?)?;
+            anyhow::ensure!(
+                restore.stream_incarnation
+                    == self
+                        .shares
+                        .read()
+                        .await
+                        .quota_cycle_ledger
+                        .stream_incarnation,
+                "RESET_CREDIT_NEEDS_RECONCILE"
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn redemption_window_pending(&self, operation_id: &str) -> bool {
+        let shares = self.shares.read().await;
+        let ledger = &shares.quota_cycle_ledger;
+        ledger
+            .operations
+            .get(operation_id)
+            .and_then(|op| ledger.source(&op.source_ref))
+            .and_then(|source| source.cycle.as_ref())
+            .is_none_or(|c| c.ends_at_ms.is_none())
+    }
+
     pub(crate) async fn record_passive_quota_window(
         self: &Arc<Self>,
         key: &ProviderKey,
@@ -305,12 +492,63 @@ impl ServerStateInner {
         else {
             return Ok(false);
         };
-        let source_identity = format!(
-            "{}:{}:{}",
-            account.provider_type.as_str(),
-            identity.fingerprint(),
-            observation.bucket_id
-        );
+        let source_identity =
+            crate::domain::sharing::quota_cycle_source::managed_quota_source_identity(
+                account,
+                &accounts,
+                &identity.fingerprint(),
+                &observation.bucket_id,
+            );
+        drop(accounts);
+        drop(providers);
+        self.apply_scoped_quota_observation(source_identity, fence, observation)
+            .await
+    }
+
+    pub(super) async fn project_refreshed_codex_window(
+        self: &Arc<Self>,
+        updated: &Account,
+        incarnation: u64,
+    ) -> anyhow::Result<()> {
+        let _workspace = self.codex_workspace_rebind_transactions.lock().await;
+        let _quota = self.share_quota_mutations.lock().await;
+        let accounts = self.accounts.read().await;
+        let Some(current) = accounts
+            .find_for_provider(ProviderType::CodexOAuth, Some(&updated.id))
+            .filter(|a| {
+                accounts.account_incarnation(&a.id) == Some(incarnation)
+                    && a.auth_identity_generation == updated.auth_identity_generation
+                    && a.quota_refreshed_at == updated.quota_refreshed_at
+            })
+        else {
+            return Ok(());
+        };
+        let Some(identity) = codex_credit_identity(current, &accounts) else {
+            return Ok(());
+        };
+        let Some(observation) =
+            crate::domain::sharing::quota_cycle_source::account_observation(current)
+        else {
+            return Ok(());
+        };
+        let fence = QuotaSourceFence {
+            account_incarnation: incarnation,
+            identity_generation: current.auth_identity_generation,
+            ..Default::default()
+        };
+        drop(accounts);
+        self.apply_scoped_quota_observation(identity, &fence, &observation)
+            .await?;
+        Ok(())
+    }
+
+    // Caller holds the workspace and quota-mutation gates, without any store read guard.
+    async fn apply_scoped_quota_observation(
+        self: &Arc<Self>,
+        source_identity: String,
+        fence: &QuotaSourceFence,
+        observation: &QuotaWindowObservation,
+    ) -> anyhow::Result<bool> {
         let _commit = self.usage_persistence.gate.lock().await;
         let fence = fence.clone();
         let observation = observation.clone();
@@ -359,7 +597,20 @@ impl ServerStateInner {
         policies: BTreeMap<String, crate::domain::sharing::router_contract::ShareUserPolicy>,
     ) -> anyhow::Result<Value> {
         self.refresh_share_account_quota(share_id).await?;
+        self.read_share_account_reset(share_id, expected_revision, Some(policies))
+            .await
+    }
+
+    pub async fn read_share_account_reset(
+        &self,
+        share_id: &str,
+        expected_revision: u64,
+        policies: Option<
+            BTreeMap<String, crate::domain::sharing::router_contract::ShareUserPolicy>,
+        >,
+    ) -> anyhow::Result<Value> {
         let negotiated = self.router_supports_account_reset().await;
+        let degraded = self.quota_usage_is_degraded();
         let _quota = self.share_quota_mutations.lock().await;
         let _commit = self.usage_persistence.gate.lock().await;
         let shares = self.shares.read().await.clone();
@@ -391,7 +642,7 @@ impl ServerStateInner {
                             && cycle.ends_at_ms.is_some()
                     })
             });
-        let (reason, sync_status) = preview_account_reset_status(PreviewCycleFacts {
+        let (mut reason, mut sync_status) = preview_account_reset_status(PreviewCycleFacts {
             negotiated,
             has_source: source.is_some(),
             has_cycle: cycle.is_some(),
@@ -400,6 +651,11 @@ impl ServerStateInner {
             expired,
             fresh,
         });
+        let ledger_error = degraded || usage.quota_ledger.integrity_error.is_some();
+        if ledger_error && negotiated && source.is_some() {
+            reason = Some("QUOTA_LEDGER_UNAVAILABLE");
+            sync_status = "error";
+        }
         let capability = crate::domain::sharing::quota_cycle_source::AccountResetCapability {
             support: if source.is_some() {
                 "supported".into()
@@ -424,7 +680,9 @@ impl ServerStateInner {
             },
             minimum_contract_version: 8,
         };
-        let policies = if policies.is_empty() {
+        let details_only = policies.is_none();
+        let policies = policies.unwrap_or_default();
+        let policies = if !details_only && policies.is_empty() {
             share
                 .user_grants
                 .iter()
@@ -437,20 +695,34 @@ impl ServerStateInner {
         let rows: Vec<_> = policies.into_iter().map(|(email, policy)| {
             let email = email.trim().to_ascii_lowercase();
             let current = share.user_grants.get(&email);
-            let observed = cycle.filter(|_| complete).and_then(|cycle| usage.quota_ledger.query(cycle, &share_id, &email, usage.quota_ledger.watermark).ok()).map(|value| value.0);
+            let observed = cycle.filter(|_| complete).map(|cycle| usage.quota_ledger.query(cycle, &share_id, &email, usage.quota_ledger.watermark))
+                .transpose().map_err(|_|anyhow::anyhow!("QUOTA_LEDGER_UNAVAILABLE"))?.map(|value|value.0);
             let baseline = current.and_then(|grant| grant.account_usage_baseline.as_ref()).filter(|baseline|
                 cycle.is_some_and(|cycle| baseline.source_ref == cycle.source_ref && baseline.cycle_id == cycle.cycle_id));
-            let effective = observed.map(|observed| baseline.and_then(|baseline| cycle.and_then(|cycle|
-                usage.quota_ledger.query(cycle, &share_id, &email, baseline.usage_watermark).ok())
-                .map(|at_edit| crate::domain::usage::quota_ledger::QuotaUsageLedger::effective_with_baseline(observed, baseline.target_tokens, at_edit.0))).unwrap_or(observed));
+            let effective = match (observed, baseline, cycle) {
+                (Some(observed),Some(baseline),Some(cycle)) => {
+                    let (at_edit,_) = usage.quota_ledger.query(cycle,&share_id,&email,baseline.usage_watermark)
+                        .map_err(|_|anyhow::anyhow!("QUOTA_LEDGER_UNAVAILABLE"))?;
+                    Some(crate::domain::usage::quota_ledger::QuotaUsageLedger::effective_with_baseline(observed,baseline.target_tokens,at_edit))
+                }
+                _ => observed,
+            };
             let locked = current.is_some_and(|grant| grant.manager == crate::domain::sharing::router_contract::ShareGrantManager::RouterShareMarket);
-            json!({ "email": email, "currentTokens": current.and_then(|grant| grant.usage_quota.as_ref()).map(|quota| quota.effective_tokens_used),
+            Ok(json!({ "email": email, "currentTokens": current.and_then(|grant| current_grant_tokens(grant, now)),
                 "expectedTokens": effective, "tokenLimit": policy.token_limit,
                 "wouldExceed": effective.zip(policy.token_limit).map(|(used, limit)| used >= limit),
-                "reason": if locked { Some("market_contract_read_only") } else { reason } })
-        }).collect();
+                "reason": if locked { Some("market_contract_read_only") } else { reason } }))
+        }).collect::<anyhow::Result<_>>()?;
+        let coverage = source.and_then(|s| usage.quota_ledger.coverage_from_ms.get(&s.source_ref));
+        let pending = cycle.map(|c| usage.quota_ledger.recovery_required.values().filter(|a|
+            a.source_ref == c.source_ref && a.source_epoch == c.source_epoch && a.bucket_id == c.bucket_id && c.contains(a.started_at_ms)).count());
+        let reconcile = source.is_some_and(|s| shares.quota_cycle_ledger.operations.values().any(|op|
+            op.source_ref == s.source_ref && op.fence.identity_generation == s.fence.identity_generation && matches!(op.status, ResetCreditStatus::Unknown | ResetCreditStatus::Dispatched)));
         Ok(
-            json!({"shareId":share_id,"configRevision":share.config_revision,"accountQuotaCycle":cycle,
+            json!({"diagnostics":{"sourceRef":source.map(|s| &s.source_ref), "coverageFromMs":coverage, "lastObservedAtMs":source.map(|s|s.last_observed_at_ms).filter(|at|*at>0),
+                "pendingRequests":pending,"ledgerError":ledger_error,"boundaryNeedsReconcile":reconcile,
+                "capacityLimited":usage.quota_ledger.capacity_limited(), "readAtMs":now},
+                "shareId":share_id,"configRevision":share.config_revision,"accountQuotaCycle":cycle,
             "accountResetCapability":capability,
             "usageWatermark":usage.quota_ledger.watermark,"complete":complete,"rows":rows,
             "ledgerHealth":{"revisionCount":usage.quota_ledger.watermark,"capacityWarning":usage.quota_ledger.capacity_warning(),
@@ -461,16 +733,54 @@ impl ServerStateInner {
         }).await
     }
 
+    /// Read the outcome before attempting OAuth refresh. An outage cannot prevent
+    /// replaying a stored receipt or turn an uncertain dispatch into a new spend.
+    pub(crate) async fn replay_codex_reset_credit(
+        &self,
+        account: &Account,
+        incarnation: u64,
+        credit_id: &str,
+        operation_id: &str,
+    ) -> anyhow::Result<Option<PreparedResetCredit>> {
+        let _workspace = self.codex_workspace_rebind_transactions.lock().await;
+        self.recover_pending_codex_workspace_rebind_transaction("Reset credit replay")?;
+        self.verify_reset_restore_fence().await?;
+        let accounts = self.accounts.read().await;
+        let Some((identity, fingerprint)) =
+            reset_credit_owner(&accounts, account, incarnation, credit_id)?
+        else {
+            // The ordinary OAuth refresh can establish missing claims before a new spend.
+            return Ok(None);
+        };
+        let shares = self.shares.read().await;
+        let ledger = &shares.quota_cycle_ledger;
+        anyhow::ensure!(
+            !ledger.redeem_recovery_required,
+            "RESET_CREDIT_NEEDS_RECONCILE"
+        );
+        let source = ledger.sources.get(&identity).map(|s| s.source_ref.as_str());
+        Ok(previous_reset_operation(
+            ledger,
+            source,
+            account.auth_identity_generation,
+            &fingerprint,
+            !credit_id.trim().is_empty(),
+            operation_id,
+        )
+        .map_err(anyhow::Error::msg)?
+        .map(PreparedResetCredit::from))
+    }
+
     /// The caller owns both existing account consume locks. Persisting intent
     /// happens before HTTP. Uncertain previous attempts are never assigned a
     /// new upstream request ID or silently re-consumed.
     pub(crate) async fn prepare_codex_reset_credit(
         self: &Arc<Self>,
         account: &Account,
+        expected_incarnation: u64,
         credit_id: &str,
         operation_id: &str,
     ) -> anyhow::Result<PreparedResetCredit> {
-        use crate::domain::sharing::subscription_identity::SubscriptionIdentityKey;
         anyhow::ensure!(
             !operation_id.is_empty()
                 && operation_id.len() <= 128
@@ -483,44 +793,16 @@ impl ServerStateInner {
         self.recover_pending_codex_workspace_rebind_transaction("Reset credit intent")?;
         let _quota = self.share_quota_mutations.lock().await;
         let accounts = self.accounts.read().await;
-        let current = accounts
-            .find_for_provider(ProviderType::CodexOAuth, Some(&account.id))
-            .context("Codex account disappeared")?;
-        anyhow::ensure!(
-            current.auth_identity_generation == account.auth_identity_generation,
-            "reset identity changed"
-        );
-        let identity = SubscriptionIdentityKey::CodexOAuth {
-            subject: verified_openai_subject(current).context("unverified Codex principal")?,
-            workspace_id: effective_codex_workspace_id(current)
-                .context("unverified Codex workspace")?,
-        };
-        let source_identity = format!("codex_oauth:{}:shared_weekly", identity.fingerprint());
-        let fingerprint = hex::encode(Sha256::digest(
-            format!("{source_identity}\0{}", credit_id.trim()).as_bytes(),
-        ));
+        let (source_identity, fingerprint) =
+            reset_credit_owner(&accounts, account, expected_incarnation, credit_id)?
+                .context("unverified Codex principal or workspace")?;
         let fence = QuotaSourceFence {
-            account_incarnation: accounts.account_incarnation(&account.id).unwrap_or(0),
+            account_incarnation: expected_incarnation,
             identity_generation: account.auth_identity_generation,
             ..Default::default()
         };
-        // A restore may have stopped after writing its independent fence but
-        // before publishing the reloaded ShareStore. Such an in-process retry
-        // must be as conservative as the next startup.
-        let restore_path = self.config_dir.join("account-reset-restore-fence.json");
-        if restore_path.exists() {
-            let restore: RestoreQuotaFence = serde_json::from_slice(&std::fs::read(restore_path)?)?;
-            anyhow::ensure!(
-                restore.stream_incarnation
-                    == self
-                        .shares
-                        .read()
-                        .await
-                        .quota_cycle_ledger
-                        .stream_incarnation,
-                "RESET_CREDIT_NEEDS_RECONCILE"
-            );
-        }
+        drop(accounts);
+        self.verify_reset_restore_fence().await?;
         self.try_mutate_shares_in_workspace_transaction(|shares| {
             let ledger = &mut shares.quota_cycle_ledger;
             if ledger.redeem_recovery_required {
@@ -532,43 +814,21 @@ impl ServerStateInner {
                 "shared_weekly".into(),
                 fence.clone(),
             )?;
-            if let Some(previous) = ledger.operations.get(operation_id) {
-                if previous.source_ref != source_ref
-                    || previous.fence != fence
-                    || previous.credit_fingerprint != fingerprint
-                {
-                    return Err("reset_operation_conflict");
-                }
-            }
-            // Repeated UI operations for a concrete credit must resolve to
-            // its existing operation, including unknown results after crash.
-            let previous = ledger
-                .operations
-                .get(operation_id)
-                .or_else(|| {
-                    ledger.operations.values().find(|operation| {
-                        operation.source_ref == source_ref
-                            && operation.credit_fingerprint == fingerprint
-                            && (!credit_id.trim().is_empty()
-                                || !matches!(operation.status, ResetCreditStatus::Rejected))
-                    })
-                })
-                .cloned();
-            if let Some(previous) = previous {
-                return Ok(PreparedResetCredit {
-                    operation_id: previous.operation_id,
-                    request_id: previous.request_id,
-                    receipt: previous
-                        .result
-                        .as_deref()
-                        .and_then(|result| serde_json::from_str(result).ok()),
-                    dispatch: false,
-                });
+            if let Some(previous) = previous_reset_operation(
+                ledger,
+                Some(&source_ref),
+                fence.identity_generation,
+                &fingerprint,
+                !credit_id.trim().is_empty(),
+                operation_id,
+            )? {
+                return Ok(PreparedResetCredit::from(previous));
             }
             // A result of unknown provenance may already have consumed the
             // next credit. It requires reconciliation before another consume.
             if ledger.operations.values().any(|operation| {
                 operation.source_ref == source_ref
+                    && operation.fence.identity_generation == fence.identity_generation
                     && matches!(
                         operation.status,
                         ResetCreditStatus::IntentDurable
@@ -603,6 +863,7 @@ impl ServerStateInner {
                 request_id,
                 receipt: None,
                 dispatch: true,
+                status: ResetCreditStatus::Dispatched,
             })
         })
         .await?
@@ -613,81 +874,75 @@ impl ServerStateInner {
         self: &Arc<Self>,
         operation_id: &str,
         result: Option<&ConsumeResetCreditResult>,
-    ) -> anyhow::Result<()> {
-        let result_json = result.map(serde_json::to_string).transpose()?;
-        let now = now_ms_i64();
-        let operation_id = operation_id.to_string();
-        let result = result.cloned();
-        self.try_mutate_share_quota_immediate(move |shares, usage, _| {
-            let ledger = &mut shares.quota_cycle_ledger;
-            let operation = ledger
-                .operations
-                .get(&operation_id)
-                .cloned()
-                .ok_or("reset_operation_missing")?;
-            if matches!(
-                operation.status,
-                ResetCreditStatus::Confirmed | ResetCreditStatus::Rejected
-            ) {
-                return Ok::<_, &'static str>(());
-            }
-            let confirmed = result
-                .as_ref()
-                .is_some_and(|receipt| receipt.shared_weekly_confirmed);
-            if confirmed {
-                ledger.apply_reset(
-                    &operation.source_ref,
-                    &operation.fence,
-                    &format!("redeem:{}", operation.request_id),
-                    now,
-                    now,
-                    QuotaTimeBasis::RedeemConfirmation,
-                )?;
-            }
-            let operation = ledger
-                .operations
-                .get_mut(&operation_id)
-                .expect("checked above");
-            operation.status = if confirmed {
-                ResetCreditStatus::Confirmed
-            } else if result
-                .as_ref()
-                .and_then(|receipt| receipt.code.as_deref())
-                .is_some_and(|code| {
-                    matches!(
-                        code,
-                        "alreadyRedeemed"
-                            | "nothingToReset"
-                            | "noCredit"
-                            | "already_redeemed"
-                            | "nothing_to_reset"
-                            | "no_credit"
-                    )
+        account_id: &str,
+    ) -> anyhow::Result<PreparedResetCredit> {
+        let _workspace = self.codex_workspace_rebind_transactions.lock().await;
+        self.recover_pending_codex_workspace_rebind_transaction("Reset credit receipt")?;
+        self.verify_reset_restore_fence().await?;
+        let _quota = self.share_quota_mutations.lock().await;
+        let live_source = {
+            let accounts = self.accounts.read().await;
+            accounts
+                .find_for_provider(ProviderType::CodexOAuth, Some(account_id))
+                .and_then(|account| {
+                    Some((
+                        codex_credit_identity(account, &accounts)?,
+                        accounts.account_incarnation(account_id)?,
+                        account.auth_identity_generation,
+                    ))
                 })
-            {
-                ResetCreditStatus::Rejected
-            } else {
-                ResetCreditStatus::Unknown
+        };
+        // Replays are reads, including when the upstream connection failed after the original commit.
+        if let Some(operation) = self
+            .shares
+            .read()
+            .await
+            .quota_cycle_ledger
+            .operations
+            .get(operation_id)
+            .filter(|op| {
+                matches!(
+                    op.status,
+                    ResetCreditStatus::Confirmed | ResetCreditStatus::Rejected
+                )
+            })
+        {
+            return Ok(PreparedResetCredit::from(operation));
+        }
+        let _usage = self.usage_persistence.gate.lock().await;
+        let result = result.cloned();
+        let operation_id = operation_id.to_owned();
+        self.try_mutate_shares_with_usage_in_workspace(None, move |shares, usage| {
+            let ledger = &shares.quota_cycle_ledger;
+            let op = ledger.operations.get(&operation_id).cloned().ok_or("reset_operation_missing")?;
+            let identity_matches = live_source.is_some_and(|(identity, incarnation, generation)| {
+                ledger.sources.get(&identity).is_some_and(|s| s.source_ref == op.source_ref && s.fence == op.fence)
+                    && generation == op.fence.identity_generation && incarnation == op.fence.account_incarnation
+            });
+            let now = now_ms_i64();
+            let (status, boundary) = match &result {
+                Some(receipt) if receipt.redeem_request_id != op.request_id => return Err("reset_request_id_mismatch"),
+                Some(receipt) if receipt.status() == ResetCreditStatus::Confirmed => {
+                    let received = receipt.evidence.received_at_ms;
+                    let effective = receipt.evidence.effective_at_ms.or(received);
+                    let valid_time = received.zip(effective).is_some_and(|(received, effective)| {
+                        effective >= op.created_at_ms.div_euclid(1000) * 1000 && effective <= received
+                            && (op.created_at_ms..=now).contains(&received)
+                    });
+                    if identity_matches && valid_time && !ledger.redeem_recovery_required
+                        && (receipt.shared_weekly_confirmed || redemption_enabled(&op.source_ref)) {
+                        (ResetCreditStatus::Confirmed, effective)
+                    } else {
+                        tracing::info!(source_ref=%op.source_ref, operation_id=%op.operation_id,
+                            ?effective, ?received, identity_matches, valid_time, "Codex reset candidate retained for reconciliation");
+                        (ResetCreditStatus::Unknown, None)
+                    }
+                }
+                Some(receipt) if identity_matches => (receipt.status(), None),
+                _ => (ResetCreditStatus::Unknown, None),
             };
-            operation.confirmed_at_ms = confirmed.then_some(now);
-            operation.result = result_json;
-            ledger.revision = ledger.revision.saturating_add(1);
-            let source = operation.source_ref.clone();
-            let ids: Vec<_> = shares
-                .quota_cycle_sources
-                .iter()
-                .filter(|(_, current)| **current == source)
-                .map(|(id, _)| id.clone())
-                .collect();
-            for id in ids {
-                shares
-                    .project_account_reset(&id, &source, usage, now)
-                    .map_err(|_| "quota_projection_failed")?;
-            }
-            Ok(())
-        })
-        .await?
-        .map_err(anyhow::Error::msg)
+            persist_credit_outcome(shares, usage, &op, status, result.as_ref(), boundary, now)
+        }).await?.map_err(anyhow::Error::msg)
     }
 
     pub(super) async fn collect_public_quota_resets(self: &Arc<Self>) -> anyhow::Result<()> {

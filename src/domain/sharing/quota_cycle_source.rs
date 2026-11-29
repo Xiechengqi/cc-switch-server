@@ -71,6 +71,23 @@ pub struct ResolvedQuotaSource {
     pub observation: Option<QuotaWindowObservation>,
 }
 
+pub(crate) fn managed_quota_source_identity(
+    account: &Account,
+    accounts: &AccountStore,
+    principal: &str,
+    bucket: &str,
+) -> String {
+    let base = format!("{}:{principal}:{bucket}", account.provider_type.as_str());
+    match accounts
+        .codex_quota_owner_ids
+        .get(&account.id)
+        .filter(|_| account.provider_type == ProviderType::CodexOAuth)
+    {
+        Some(owner) => format!("{base}:{owner}"),
+        None => base,
+    }
+}
+
 pub fn resolve_share_source(
     share: &Share,
     providers: &ProviderStore,
@@ -145,12 +162,7 @@ pub fn resolve_share_source_with_coding(
                 account_principal(account).ok_or("identity_unverified")?
             };
             ResolvedQuotaSource {
-                identity: format!(
-                    "{}:{}:{}",
-                    account.provider_type.as_str(),
-                    principal,
-                    bucket_id
-                ),
+                identity: managed_quota_source_identity(account, accounts, &principal, bucket_id),
                 provider_type: account.provider_type,
                 account_id: account.id.clone(),
                 bucket_id: bucket_id.into(),
@@ -604,13 +616,34 @@ pub fn codex_observation(raw: &Value, observed_at_ms: i64) -> Option<QuotaWindow
         .filter(|value| *value >= 0)
         .and_then(|value| value.checked_mul(1000))
         .and_then(|value| observed_at_ms.checked_add(value));
+    let ends_at_ms = absolute.or(relative)?;
+    // A declared start is evidence only for this same seven-day shared window.
+    let starts_at_ms = match window
+        .get("starts_at_ms")
+        .or_else(|| window.get("start_at"))
+    {
+        Some(value) => {
+            let start = explicit_timestamp(value, window.get("starts_at_ms").is_none())?;
+            if !(0..=observed_at_ms).contains(&start)
+                || ends_at_ms.saturating_sub(start).abs_diff(604_800_000) >= 1000
+            {
+                return None;
+            }
+            Some(start)
+        }
+        None => None,
+    };
     let observation = QuotaWindowObservation {
         bucket_id: "shared_weekly".into(),
-        starts_at_ms: None,
-        ends_at_ms: absolute.or(relative)?,
+        starts_at_ms,
+        ends_at_ms,
         duration_ms: Some(604_800_000),
         observed_at_ms,
-        basis: QuotaTimeBasis::DerivedFromWindow,
+        basis: if starts_at_ms.is_some() {
+            QuotaTimeBasis::UpstreamWindow
+        } else {
+            QuotaTimeBasis::DerivedFromWindow
+        },
     };
     observation.start().ok()?;
     Some(observation)

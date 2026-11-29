@@ -68,6 +68,14 @@ impl crate::domain::usage::quota_ledger::QuotaHistory for SqliteQuotaHistory {
         })().map_err(|error| { tracing::error!(%error,"read exact quota revision failed"); "quota_usage_history_unavailable" })
     }
 
+    fn visit_window(
+        &self,
+        cycle: &crate::domain::sharing::quota_cycle::AccountQuotaCycle,
+        watermark: u64,
+        visit: &mut dyn FnMut(&QuotaUsageEntry) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        self.visit_entries(cycle, watermark, None, visit)
+    }
     fn query(
         &self,
         cycle: &crate::domain::sharing::quota_cycle::AccountQuotaCycle,
@@ -75,24 +83,57 @@ impl crate::domain::usage::quota_ledger::QuotaHistory for SqliteQuotaHistory {
         user: &str,
         watermark: u64,
     ) -> Result<(u64, u64), &'static str> {
+        let mut total = (0_u64, 0_u64);
+        self.visit_entries(cycle, watermark, Some((share, user)), &mut |entry| {
+            total.0 = total
+                .0
+                .checked_add(entry.tokens)
+                .ok_or("quota_token_overflow")?;
+            total.1 = total
+                .1
+                .checked_add(u64::from(entry.count_request))
+                .ok_or("quota_request_overflow")?;
+            Ok(())
+        })?;
+        Ok(total)
+    }
+}
+
+impl SqliteQuotaHistory {
+    fn visit_entries(
+        &self,
+        cycle: &crate::domain::sharing::quota_cycle::AccountQuotaCycle,
+        watermark: u64,
+        user_scope: Option<(&str, &str)>,
+        visit: &mut dyn FnMut(&QuotaUsageEntry) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
         let result = (|| -> anyhow::Result<_> {
             let connection = open_database(&database_path(&self.config_dir), true)?;
-            let mut statement = connection.prepare(
-                "SELECT q.payload_json,q.payload_sha256 FROM quota_usage_entries q
-                 WHERE q.source_ref=?1 AND q.source_epoch=?2 AND q.bucket_id=?3 AND q.share_id=?4 AND q.user_email=?5
+            let scope_filter = if user_scope.is_some() {
+                "AND q.share_id=?4 AND q.user_email=?5"
+            } else {
+                ""
+            };
+            let order = if user_scope.is_none() {
+                "ORDER BY q.share_id,q.user_email,q.request_id"
+            } else {
+                ""
+            };
+            let sql = format!("SELECT q.payload_json,q.payload_sha256 FROM quota_usage_entries q
+                 WHERE q.source_ref=?1 AND q.source_epoch=?2 AND q.bucket_id=?3 {scope_filter}
                  AND q.started_at_ms>=?6 AND (?7 IS NULL OR q.started_at_ms<?7) AND q.watermark<=?8
-                 AND NOT EXISTS(SELECT 1 FROM quota_usage_entries newer WHERE newer.request_id=q.request_id AND newer.usage_revision>q.usage_revision AND newer.watermark<=?8)")?;
+                 AND NOT EXISTS(SELECT 1 FROM quota_usage_entries newer WHERE newer.request_id=q.request_id AND newer.usage_revision>q.usage_revision AND newer.watermark<=?8) {order}");
+            let mut statement = connection.prepare(&sql)?;
             let mut rows = statement.query(params![
                 cycle.source_ref,
                 to_sql_u64(cycle.source_epoch)?,
                 cycle.bucket_id,
-                share,
-                user.to_ascii_lowercase(),
+                user_scope.map(|(share, _)| share),
+                user_scope.map(|(_, user)| user.to_ascii_lowercase()),
                 cycle.starts_at_ms,
                 cycle.ends_at_ms,
                 to_sql_u64(watermark)?
             ])?;
-            let mut total = (0_u64, 0_u64);
             while let Some(row) = rows.next()? {
                 let payload = row.get_ref(0)?.as_str()?;
                 ensure!(
@@ -100,16 +141,9 @@ impl crate::domain::usage::quota_ledger::QuotaHistory for SqliteQuotaHistory {
                     "quota usage digest mismatch"
                 );
                 let entry: QuotaUsageEntry = serde_json::from_str(payload)?;
-                total.0 = total
-                    .0
-                    .checked_add(entry.tokens)
-                    .context("quota_token_overflow")?;
-                total.1 = total
-                    .1
-                    .checked_add(u64::from(entry.count_request))
-                    .context("quota_request_overflow")?;
+                visit(&entry).map_err(anyhow::Error::msg)?;
             }
-            Ok(total)
+            Ok(())
         })();
         result.map_err(|error| {
             tracing::error!(%error,"query exact quota history failed");

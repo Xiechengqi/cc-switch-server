@@ -349,8 +349,12 @@ export function ShareUserGrantsEditor({
   // projection compared against a limit read exactly, as they are entered.
   const tokens = (value: number | null | undefined) => formatShareTokens(value, i18n.language);
   const exactTokens = (value: number) => value.toLocaleString(i18n.language);
-  const [accountPreview, setAccountPreview] = useState<AccountResetPreview>();
+  const [policyPreview, setAccountPreview] = useState<AccountResetPreview>();
+  const [accountDetails, setAccountDetails] = useState<AccountResetPreview>();
   const [previewIntent, setPreviewIntent] = useState("");
+  const scoped = (snapshot: AccountResetPreview | undefined) =>
+    snapshot?.shareId === shareId && snapshot?.configRevision === configRevision ? snapshot : undefined;
+  const accountPreview = scoped(previewIntent ? policyPreview : accountDetails);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [draftCycle, setDraftCycle] = useState<ShareUserGrant["accountQuotaCycle"]>();
   const [batchCycle, setBatchCycle] = useState<ShareUserGrant["accountQuotaCycle"]>();
@@ -370,8 +374,8 @@ export function ShareUserGrantsEditor({
     if (shareId && configRevision != null) {
       const seq = ++accountRequestSeq.current;
       const current = () => !cancelled && seq === accountRequestSeq.current && !previewIntentRef.current;
-      void shareApi.previewAccountReset(shareId, configRevision).then((result) => {
-        if (current()) { setAccountPreview(result); setAccountLoadFailed(false); }
+      void shareApi.accountResetDetails(shareId, configRevision).then((result) => {
+        if (current()) { setAccountDetails(result); setAccountLoadFailed(false); }
       }).catch(() => {
         // A failed read keeps the last preview; it only says the read failed.
         if (current()) setAccountLoadFailed(true);
@@ -381,8 +385,8 @@ export function ShareUserGrantsEditor({
   }, [shareId, configRevision, accountAttempt]);
   const refreshAccountReset = () => { if (shareSaved) setAccountAttempt((n) => n + 1); };
   const accountState = effectiveAccountResetCapability(accountPreview?.accountResetCapability, accountPreview?.accountQuotaCycle);
-  const accountReady = accountState?.syncStatus === "ready";
-  const accountSelectable = accountResetSelectable(accountState);
+  const accountReady = !accountLoadFailed && accountState?.syncStatus === "ready";
+  const accountSelectable = !accountLoadFailed && accountResetSelectable(accountState);
   /** A preview or save refusal in words; the code itself is diagnostics only. */
   const accountResetError = (code?: string | null, email?: string) => {
     const reason = t(accountResetReasonKey(code) ?? "share.userLimit.accountReset.reason.notReady");
@@ -1000,9 +1004,10 @@ export function ShareUserGrantsEditor({
   /** The disabled Account reset option says why, in a few words. */
   const periodOptionLabel = (period: ShareTokenPeriod) => period === "accountReset" && !accountSelectable
     ? t("share.userLimit.accountReset.optionUnavailable", { label: periodLabels.accountReset,
-      reason: shareSaved ? t("share.userLimit.accountReset.optionNotReady") : t("share.userLimit.accountReset.optionSaveFirst") })
+      reason: !shareSaved ? t("share.userLimit.accountReset.optionSaveFirst") : accountLoadFailed ? t("share.userLimit.accountReset.loadFailed") : t(accountResetReasonKey(accountState?.reason) ?? "share.userLimit.accountReset.optionNotReady") })
     : periodLabels[period];
-  const accountResetShown = accountResetInUse(value);
+  const accountResetShown = accountResetInUse(value) || accountPreview?.accountResetCapability.support === "supported"
+    || Object.values(value).some(grant => grant.accountResetCapability?.support === "supported");
   const draftIntent = draft ? JSON.stringify(draft) : "";
   const batchIntent = batchDraft ? JSON.stringify([batchDraft, [...selectedEditableEmails].sort()]) : "";
   // The Account reset projection is on screen and the next press applies it.
@@ -1391,7 +1396,7 @@ export function ShareUserGrantsEditor({
                   </SelectContent>
                 </Select>
               </div>
-              {draft.tokenPeriod === "accountReset" ? <ShareAccountResetStatus className="sm:col-span-2" preview={accountPreview}
+              {accountResetShown || draft.tokenPeriod === "accountReset" ? <ShareAccountResetStatus className="sm:col-span-2" preview={accountPreview}
                 cycle={draftCycle} saveFirst={!shareSaved} loadFailed={accountLoadFailed} onRetry={refreshAccountReset} /> : null}
               {ANCHORED_PERIODS.has(draft.tokenPeriod) ? (
                 <div className="space-y-2 sm:col-span-2">
@@ -1553,7 +1558,7 @@ export function ShareUserGrantsEditor({
                 {!batchDraft.applyTokenLimit ? <p className="text-xs text-muted-foreground">{t("share.userLimit.batchPeriodHint", {
                   label: batchDraft.quotaUnit === "usdEquivalent" ? t("share.userLimit.valueQuota.limit") : t("share.tokenLimit") })}</p> : null}
               </div>
-              {batchDraft.applyTokenLimit && batchDraft.tokenPeriod === "accountReset" ? <ShareAccountResetStatus className="sm:col-span-2"
+              {batchDraft.applyTokenLimit && (accountResetShown || batchDraft.tokenPeriod === "accountReset") ? <ShareAccountResetStatus className="sm:col-span-2"
                 preview={accountPreview} cycle={batchCycle} saveFirst={!shareSaved} loadFailed={accountLoadFailed} onRetry={refreshAccountReset} /> : null}
               <div className="space-y-2 sm:col-span-2">
                 <div className="flex items-center gap-2">

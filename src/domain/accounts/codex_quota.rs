@@ -8,6 +8,8 @@ use serde_json::Value;
 pub struct Observed<T> {
     pub value: T,
     pub observed_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_started_at_ms: Option<i64>,
 }
 
 fn merge<T: Clone>(current: &mut Option<Observed<T>>, incoming: &Option<Observed<T>>) -> bool {
@@ -98,6 +100,18 @@ impl CodexQuotaSnapshot {
                 .map_or(0, |balance| balance.value.capacity())
     }
 
+    pub(crate) fn with_request_start(mut self, started_at_ms: i64) -> Self {
+        for end in [
+            &mut self.primary.resets_at_ms,
+            &mut self.secondary.resets_at_ms,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            end.request_started_at_ms = Some(started_at_ms);
+        }
+        self
+    }
     pub(crate) fn weekly_observation(
         &self,
     ) -> Option<crate::domain::sharing::quota_cycle::QuotaWindowObservation> {
@@ -119,7 +133,10 @@ impl CodexQuotaSnapshot {
             starts_at_ms: None,
             ends_at_ms: reset.value,
             duration_ms: Some(604_800_000),
-            observed_at_ms: reset.observed_at_ms,
+            observed_at_ms: reset
+                .request_started_at_ms
+                .unwrap_or(reset.observed_at_ms)
+                .min(reset.observed_at_ms),
             basis: QuotaTimeBasis::DerivedFromWindow,
         };
         observation.start().ok()?;
@@ -229,6 +246,7 @@ fn stamped<T>(value: T, observed_at_ms: i64) -> Observed<T> {
     Observed {
         value,
         observed_at_ms,
+        request_started_at_ms: None,
     }
 }
 

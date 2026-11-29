@@ -367,7 +367,7 @@ async fn codex_r4_quota_observation_does_not_wait_for_persistence_or_write_token
     let (state, execution) =
         codex_bridge_test_context("codex-r4-quota-off-reader", "http://127.0.0.1:9".into()).await;
     let execution = execution.with_quota_source_fence(&state.accounts_snapshot().await);
-    let target = execution.codex_quota_target.as_ref().unwrap();
+    let (target, _) = execution.codex_quota_target.as_ref().unwrap();
     state.fail_codex_quota_commits_for_test(1);
     let commit_gate = state.hold_codex_quota_persist_for_test().await;
     codex::record_quota_websocket_payload(&state, &execution, br#"{"type":"codex.rate_limits","rate_limits":{"primary":{"used_percent":0,"window_minutes":300,"reset_after_seconds":100}},"credits":{"has_credits":false,"unlimited":false}}"#);

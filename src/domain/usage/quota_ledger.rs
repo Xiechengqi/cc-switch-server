@@ -41,6 +41,12 @@ pub struct QuotaUsageEntry {
 }
 
 pub(crate) trait QuotaHistory: std::fmt::Debug + Send + Sync {
+    fn visit_window(
+        &self,
+        cycle: &AccountQuotaCycle,
+        watermark: u64,
+        visit: &mut dyn FnMut(&QuotaUsageEntry) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str>;
     fn previous(&self, request: &str) -> Result<Option<QuotaUsageEntry>, &'static str>;
     fn query(
         &self,
@@ -386,6 +392,33 @@ impl QuotaUsageLedger {
             pending: log.usage_state == super::store::UsageState::Pending,
         });
         Ok(true)
+    }
+
+    /// Stream each request's latest revision in a disputed interval, including former grants.
+    pub(crate) fn visit_window(
+        &self,
+        cycle: &AccountQuotaCycle,
+        visit: &mut dyn FnMut(&QuotaUsageEntry) -> Result<(), &'static str>,
+    ) -> Result<(), &'static str> {
+        if !self.complete_for(cycle) {
+            return Err("history_incomplete");
+        }
+        if let Some(history) = &self.history {
+            return history.visit_window(cycle, self.watermark, visit);
+        }
+        for records in self.entries.values() {
+            for versions in records.values() {
+                if let Some(e) = versions.last().filter(|e| {
+                    e.attribution.source_ref == cycle.source_ref
+                        && e.attribution.source_epoch == cycle.source_epoch
+                        && e.attribution.bucket_id == cycle.bucket_id
+                        && cycle.contains(e.attribution.started_at_ms)
+                }) {
+                    visit(e)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn query(

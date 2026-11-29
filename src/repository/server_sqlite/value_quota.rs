@@ -287,7 +287,151 @@ fn trial_available_in_tx(
     }
     Ok(remaining)
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone)]
+pub(crate) enum ReviewedWindow {
+    Balance {
+        scope: Scope,
+        window: Box<Window>,
+        expected: QuotaStatus,
+    },
+    SourceScopes {
+        window: Window,
+        expected: Vec<Scope>,
+    },
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("QUOTA_CYCLE_CONFLICT: disputed USD metering changed")]
+pub(crate) struct RedemptionUsageChanged;
+
+impl ReviewedWindow {
+    pub(super) fn verify(&self, connection: &Connection, dir: &Path) -> anyhow::Result<()> {
+        let matches = match self {
+            Self::Balance {
+                scope,
+                window,
+                expected,
+            } => {
+                !restore_fence_blocks(dir, scope, window)?
+                    && status_in_tx(connection, scope, window)? == *expected
+            }
+            Self::SourceScopes { window, expected } => {
+                redemption_scopes_in(connection, window)? == *expected
+            }
+        };
+        ensure!(matches, RedemptionUsageChanged);
+        Ok(())
+    }
+}
+
+/// The historical entitlement may have expired or changed units since the voucher.
+/// Include only scopes with monetary attempts or gaps attributed to this source.
+fn redemption_scopes_in(conn: &Connection, window: &Window) -> anyhow::Result<Vec<Scope>> {
+    let mut query = conn.prepare(
+        "SELECT DISTINCT f.scope FROM quota_metering_facts f
+         WHERE f.account_key=?1 AND f.account_started_at_ms>=?2 AND f.account_started_at_ms<?3
+           AND (EXISTS(SELECT 1 FROM value_quota_attempts a WHERE a.request_id=f.request_id AND a.attempt_id=f.attempt_id)
+             OR EXISTS(SELECT 1 FROM value_quota_gaps g WHERE g.scope=f.scope AND g.request_id=f.request_id))
+         ORDER BY f.scope",
+    )?;
+    let rows = query.query_map(
+        params![
+            window.account_key()?,
+            window.starts_at_ms,
+            window.ends_at_ms
+        ],
+        |row| row.get::<_, String>(0),
+    )?;
+    rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+}
+
+#[derive(Serialize)]
+pub(crate) struct RedemptionScopeUsage {
+    pub scope: Scope,
+    pub disputed: Option<QuotaStatus>,
+    pub selected: Option<QuotaStatus>,
+}
+
+pub(crate) fn redemption_usage(
+    dir: &Path,
+    window: &Window,
+    selected: i64,
+    required: Vec<Scope>,
+) -> anyhow::Result<(Vec<ReviewedWindow>, Vec<RedemptionScopeUsage>)> {
+    let mut conn = if is_committed(dir)? {
+        Some(open_database(&database_path(dir), true)?)
+    } else {
+        None
+    };
+    let tx = conn.as_mut().map(Connection::transaction).transpose()?;
+    let result = redemption_usage_in(tx.as_deref(), dir, window, selected, required)?;
+    if let Some(tx) = tx {
+        tx.commit()?;
+    }
+    Ok(result)
+}
+
+fn redemption_usage_in(
+    conn: Option<&Connection>,
+    dir: &Path,
+    window: &Window,
+    selected: i64,
+    required: Vec<Scope>,
+) -> anyhow::Result<(Vec<ReviewedWindow>, Vec<RedemptionScopeUsage>)> {
+    let mut checks = Vec::new();
+    let mut scopes = BTreeMap::new();
+    if let Some(conn) = conn {
+        let historical = redemption_scopes_in(conn, window)?;
+        for scope in &historical {
+            scopes.insert(scope.key()?, scope.clone());
+        }
+        checks.push(ReviewedWindow::SourceScopes {
+            window: window.clone(),
+            expected: historical,
+        });
+    }
+    for scope in required {
+        scopes.insert(scope.key()?, scope);
+    }
+    let mut rows = Vec::new();
+    for scope in scopes.into_values() {
+        let mut read = |window: &Window| {
+            let conn = conn?;
+            let mut status = status_in_tx(conn, &scope, window).ok()?;
+            if restore_fence_blocks(dir, &scope, window).ok()? {
+                status.metering_status = "blocked".into();
+            }
+            checks.push(ReviewedWindow::Balance {
+                scope: scope.clone(),
+                window: Box::new(window.clone()),
+                expected: status.clone(),
+            });
+            Some(status)
+        };
+        let disputed = read(window);
+        let selected_usage = if selected == window.starts_at_ms {
+            disputed.clone()
+        } else if Some(selected) == window.ends_at_ms {
+            None // The selected half-open interval is empty.
+        } else {
+            let mut part = window.clone();
+            part.starts_at_ms = selected;
+            part.metered_from_ms = selected;
+            if let Some(cycle) = &mut part.account {
+                cycle.starts_at_ms = selected;
+            }
+            read(&part)
+        };
+        rows.push(RedemptionScopeUsage {
+            scope,
+            disputed,
+            selected: selected_usage,
+        });
+    }
+    Ok((checks, rows))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct QuotaStatus {
     pub observed_picos: String,
@@ -3507,6 +3651,130 @@ mod tests {
         input_tokens: 1_000_000,
         output_tokens: 1_000_000,
     };
+
+    #[test]
+    fn voucher_review_rechecks_only_disputed_usd_attempts_before_commit() {
+        use crate::domain::sharing::quota_cycle::{opaque_id, AccountQuotaCycle, QuotaTimeBasis};
+        use crate::domain::usage::quota_ledger::QuotaAttribution;
+        let (mut db, scope, original, quota, revision) = setup();
+        let dir = std::env::temp_dir().join(opaque_id());
+        let window = Window {
+            id: "redeem-review:request".into(),
+            starts_at_ms: 100,
+            ends_at_ms: Some(200),
+            metered_from_ms: 100,
+            account: Some(AccountQuotaCycle {
+                stream_incarnation: "stream".into(),
+                source_ref: "source".into(),
+                source_epoch: 1,
+                bucket_id: "shared_weekly".into(),
+                cycle_id: "cycle".into(),
+                cycle_sequence: 1,
+                cycle_revision: 1,
+                starts_at_ms: 100,
+                ends_at_ms: Some(200),
+                basis: QuotaTimeBasis::RedeemConfirmation,
+                observed_at_ms: 200,
+                event_id: "event".into(),
+            }),
+        };
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .unwrap();
+        for (id, at) in [("disputed", 199), ("outside", 200)] {
+            let admission = Admission {
+                scope: &scope,
+                window: &original,
+                quota: &quota,
+                pricing_revision: &revision,
+                policy_epoch: "epoch",
+                request_id: id,
+                attempt_id: "1",
+                effective_model: "model",
+                effective_tier: "standard",
+                started_at_ms: at,
+                estimate: RiskEstimate {
+                    input_tokens: 10,
+                    output_tokens: 10,
+                },
+                parallel_limit: 4,
+                enforce: true,
+                resource_plan: None,
+                attribution: Some(QuotaAttribution {
+                    source_ref: "source".into(),
+                    source_epoch: 1,
+                    bucket_id: "shared_weekly".into(),
+                    started_at_ms: at,
+                }),
+            };
+            evidence::record_admission(&tx, &admission, true).unwrap();
+            admit_in_tx(&tx, &admission).unwrap();
+        }
+        let expected = status_in_tx(&tx, &scope, &window).unwrap();
+        assert_eq!(expected.observed_picos, "0");
+        assert_eq!(expected.pending_risk_picos, "20000000");
+        // No current USD policy is supplied. The retired grant's actual in-flight
+        // attempt still contributes to the historical user's review.
+        let (checks, balances) =
+            redemption_usage_in(Some(&tx), &dir, &window, 199, Vec::new()).unwrap();
+        assert_eq!(balances.len(), 1);
+        assert_eq!(balances[0].scope, scope);
+        assert_eq!(balances[0].disputed.as_ref(), Some(&expected));
+        assert_eq!(
+            balances[0].selected.as_ref().unwrap().pending_risk_picos,
+            "20000000"
+        );
+        settle_outcome_in_tx(&tx, "outside", "1", AttemptOutcome::Unknown, true).unwrap();
+        for check in &checks {
+            check.verify(&tx, &dir).unwrap();
+        }
+        settle_outcome_in_tx(&tx, "disputed", "1", AttemptOutcome::Unknown, true).unwrap();
+        let now = status_in_tx(&tx, &scope, &window).unwrap();
+        assert_eq!(
+            (now.observed_picos.as_str(), now.pending_risk_picos.as_str()),
+            ("20000000", "0")
+        );
+        assert!(checks.iter().any(|c| c.verify(&tx, &dir).is_err()));
+        let second = Scope {
+            entitlement_id: Some("earlier-rental".into()),
+            ..scope
+        };
+        let input = Admission {
+            scope: &second,
+            window: &original,
+            quota: &quota,
+            pricing_revision: &revision,
+            policy_epoch: "epoch",
+            request_id: "late",
+            attempt_id: "1",
+            effective_model: "model",
+            effective_tier: "standard",
+            started_at_ms: 150,
+            estimate: RiskEstimate {
+                input_tokens: 10,
+                output_tokens: 10,
+            },
+            parallel_limit: 4,
+            enforce: false,
+            resource_plan: None,
+            attribution: Some(QuotaAttribution {
+                source_ref: "source".into(),
+                source_epoch: 1,
+                bucket_id: "shared_weekly".into(),
+                started_at_ms: 150,
+            }),
+        };
+        evidence::record_admission(&tx, &input, true).unwrap();
+        admit_in_tx(&tx, &input).unwrap();
+        let source_check = checks
+            .iter()
+            .find(|c| matches!(c, ReviewedWindow::SourceScopes { .. }))
+            .unwrap();
+        assert!(source_check
+            .verify(&tx, &dir)
+            .unwrap_err()
+            .is::<RedemptionUsageChanged>());
+    }
 
     #[test]
     fn opening_usd_usage_rechecks_window_expiry_after_waiting_for_the_database() {

@@ -212,11 +212,7 @@ impl ValueUsageInitializationRequest {
 #[derive(Clone)]
 pub(crate) struct InitializedShareSnapshot {
     pub shares: ShareStore,
-    pub initializations: Vec<ledger::Initialization>,
-    pub conversions: Vec<ledger::conversion::Conversion>,
-    pub actor: String,
-    pub now: i64,
-    pub settings_receipt: Option<server_sqlite::capability_context::SettingsReceipt>,
+    pub edits: server_sqlite::ShareValueEdits,
 }
 impl PersistedStateSnapshot for InitializedShareSnapshot {
     const NAME: &'static str = "shares and initial USD usage";
@@ -224,21 +220,13 @@ impl PersistedStateSnapshot for InitializedShareSnapshot {
         server_sqlite::persist_shares_with_value_initializations(
             config_dir,
             &self.shares,
-            &self.initializations,
-            &self.conversions,
-            &self.actor,
-            self.now,
-            self.settings_receipt.as_ref(),
+            &self.edits,
         )
     }
     fn load_snapshot(config_dir: &Path) -> anyhow::Result<Self> {
         Ok(Self {
             shares: <ShareStore as PersistedStateSnapshot>::load_snapshot(config_dir)?,
-            initializations: Vec::new(),
-            conversions: Vec::new(),
-            actor: String::new(),
-            now: 0,
-            settings_receipt: None,
+            edits: Default::default(),
         })
     }
     fn reconciliation_value(&self) -> Option<Value> {

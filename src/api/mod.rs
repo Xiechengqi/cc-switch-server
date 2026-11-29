@@ -31,7 +31,8 @@ pub(in crate::api) mod usage;
 pub(in crate::api) use accounts::*;
 pub(in crate::api) use backup::*;
 pub(crate) use control::{
-    control_abort_client_subdomain_adoption, control_apply_share_settings, control_client_log_tail,
+    control_abort_client_subdomain_adoption, control_account_reset_details,
+    control_apply_share_settings, control_client_log_tail,
     control_commit_client_subdomain_adoption, control_edit_value_usage,
     control_prepare_client_subdomain_adoption, control_prepare_quota_history,
     control_preview_account_reset, control_preview_share_capabilities, control_preview_value_quota,
@@ -320,6 +321,7 @@ pub fn app_router(state: ServerState) -> Router {
             post(control_apply_share_settings),
         )
         .route(REFRESH_SHARE_USAGE_PATH, post(control_refresh_share_usage))
+        .route("/_ctl/account_reset_details", post(control_account_reset_details))
         .route(
             "/_ctl/preview_account_reset",
             post(control_preview_account_reset),

@@ -971,22 +971,28 @@ fn persist_accounts_with_hook(
 }
 
 pub(crate) fn persist_shares(config_dir: &Path, shares: &ShareStore) -> anyhow::Result<()> {
-    persist_shares_with_value_initializations(config_dir, shares, &[], &[], "", 0, None)
+    persist_shares_with_value_initializations(config_dir, shares, &ShareValueEdits::default())
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct ShareValueEdits {
+    pub initializations: Vec<value_quota::Initialization>,
+    pub conversions: Vec<value_quota::conversion::Conversion>,
+    pub actor: String,
+    pub now: i64,
+    pub settings_receipt: Option<capability_context::SettingsReceipt>,
+    pub reviewed_values: Vec<value_quota::ReviewedWindow>,
 }
 
 pub(crate) fn persist_shares_with_value_initializations(
     config_dir: &Path,
     shares: &ShareStore,
-    initializations: &[value_quota::Initialization],
-    conversions: &[value_quota::conversion::Conversion],
-    actor: &str,
-    now: i64,
-    settings_receipt: Option<&capability_context::SettingsReceipt>,
+    edits: &ShareValueEdits,
 ) -> anyhow::Result<()> {
     let mut observation = CommitObservation::start("shares");
     assert_committed(config_dir)?;
-    value_quota::ensure_initializations_unfenced(config_dir, initializations)?;
-    value_quota::conversion::ensure_unfenced(config_dir, conversions)?;
+    value_quota::ensure_initializations_unfenced(config_dir, &edits.initializations)?;
+    value_quota::conversion::ensure_unfenced(config_dir, &edits.conversions)?;
     let bytes = serde_json::to_vec_pretty(shares).context("encode Share SQLite payload")?;
     let root: Value = serde_json::from_slice(&bytes)?;
     let payloads = share_payloads(Some(&root), shares)?;
@@ -994,13 +1000,21 @@ pub(crate) fn persist_shares_with_value_initializations(
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .context("begin Share SQLite commit")?;
-    validate_share_revision_transition(&transaction, shares)?;
-    value_quota::conversion::apply_in_tx(&transaction, conversions)?;
-    if !initializations.is_empty() {
-        value_quota::initialize_in_tx(&transaction, initializations, actor, now)?;
+    for reviewed in &edits.reviewed_values {
+        reviewed.verify(&transaction, config_dir)?;
     }
-    value_quota::conversion::finalize_in_tx(&transaction, conversions, shares)?;
-    if let Some(receipt) = settings_receipt {
+    validate_share_revision_transition(&transaction, shares)?;
+    value_quota::conversion::apply_in_tx(&transaction, &edits.conversions)?;
+    if !edits.initializations.is_empty() {
+        value_quota::initialize_in_tx(
+            &transaction,
+            &edits.initializations,
+            &edits.actor,
+            edits.now,
+        )?;
+    }
+    value_quota::conversion::finalize_in_tx(&transaction, &edits.conversions, shares)?;
+    if let Some(receipt) = &edits.settings_receipt {
         capability_context::persist_settings_receipt(&transaction, receipt)?;
     }
     transaction.execute("DELETE FROM share_bindings", [])?;

@@ -16,20 +16,6 @@ pub(in crate::api) async fn list_shares(
     headers: HeaderMap,
 ) -> Result<Json<ListSharesResponse>, ApiError> {
     require_session(&state, &headers).await?;
-    let ids: Vec<_> = state
-        .shares
-        .read()
-        .await
-        .shares
-        .iter()
-        .map(|share| share.id.clone())
-        .collect();
-    for id in ids {
-        state
-            .refresh_share_account_quota(&id)
-            .await
-            .map_err(ApiError::internal)?;
-    }
     Ok(Json(ListSharesResponse {
         ok: true,
         shares: state.shares.read().await.shares.clone(),

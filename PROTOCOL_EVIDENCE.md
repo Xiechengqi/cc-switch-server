@@ -987,7 +987,7 @@ OAuth、媒体、内置收费工具、未知 tier/model 和不可归属重试不
 
 公共codex-resets.com按实施规划2026-10-26只读OpenAPI核对冻结：executed regular，observed或白名单x_post，announced_at作为publicAnnouncement业务边界，不是逐账号执行时间；scheduled/watch/banked不触发。运行时固定无auth HTTPS、禁止redirect、分页/ETag/大小/退避有界，状态变化不代替history。status只作变化探测，不声称完整schema已被证明。
 
-兑换仅2xx/windows_reset数量不足以证明主桶。预留reset_windows(scope=shared,limit_window_seconds=604800,reset=true)明确回执形状的正例只验证本地防护，没有厂商原始回执证据；现有计数回执仍unknown、不重消费。restore fence后无自动reconcile解锁。不得将自造fixture当厂商证据。
+2026-11-29 现场保留的 Server 操作含规范化的 `code=reset, windows_reset=1`，同身份的前后 WHAM 快照里，604800 秒主窗截止从 12-01 移到 12-06，新窗首次快照已用 7%。依据此券的产品语义，Server 将该组合及明确的共享周桶回执认作成功，须通过账号、workspace、请求与作用域校验。单独的 2xx 或窗口数仍为 unknown。旧操作没有上游生效时间或成功响应接收时间，两个候选边界相差一笔 338,946 Token；历史补账保留人工定界审计。预留的 reset_windows、显式起点和毫秒时间字段已用本地夹具验证，尚缺对应的厂商原始回执。备份恢复围栏继续独立生效。
 
 Grok主桶、Qoder status/稳定scope、Antigravity/AGY summary与Share模型覆盖尚未闭合，明确conditional；CodeBuddy/Trae包到期不触发；Ollama/Gemini模型桶/按量key/不可查询Plan拒绝不可靠周期。TokenRouter的project-doc会话限制继续保留，未读取其业务源码。全部25 ProviderType/20 typed Profile分类、研究时固定参考HEAD、延期开放门槛及53项离线证据见`docs/share/account-reset.md`与原实施规划。没有新增参考工作区的构建/CI/运行依赖，所有真实验收独立live_pending，未部署。
 

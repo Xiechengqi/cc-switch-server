@@ -11614,7 +11614,7 @@ async fn codex_provider_control_commands_require_expected_revision() {
 }
 
 #[tokio::test]
-async fn codex_banked_reset_and_manual_refresh_reject_non_active_accounts_without_outbound_io() {
+async fn codex_banked_reset_rejects_inactive_accounts_and_replays_before_oauth_refresh() {
     let state = test_state();
     state
         .mutate_accounts_immediate(|accounts| {
@@ -11622,10 +11622,13 @@ async fn codex_banked_reset_and_manual_refresh_reject_non_active_accounts_withou
                 "banked-reset-codex-a",
                 ProviderType::CodexOAuth,
             ));
-            accounts.upsert(test_account_input(
-                "banked-reset-codex-b",
-                ProviderType::CodexOAuth,
-            ));
+            let mut active = test_account_input("banked-reset-codex-b", ProviderType::CodexOAuth);
+            active.profile = Some(json!({
+                "verifiedOpenAiClaims": {"subject":"subject-b","chatgpt_account_id":"workspace-b"},
+                "codexWorkspaceProvenance": {"workspaceId":"workspace-b","source":"test_fixture"}
+            }));
+            active.expires_at = Some(chrono::Utc::now().timestamp_millis() + 86_400_000);
+            accounts.upsert(active);
         })
         .await
         .unwrap();
@@ -11750,6 +11753,50 @@ async fn codex_banked_reset_and_manual_refresh_reject_non_active_accounts_withou
         "observed targets: {:?}",
         request_lines.lock().unwrap()
     );
+    let consume = |body| {
+        json_request(
+            Method::POST,
+            "/web-api/invoke/codex_banked_reset_consume",
+            body,
+            Some(&token),
+        )
+    };
+    let first = app
+        .clone()
+        .oneshot(consume(json!({
+            "creditId":"credit-b","operationId":"first-credit"
+        })))
+        .await
+        .unwrap();
+    let status = first.status();
+    let receipt = json_body(first).await;
+    assert_eq!(status, StatusCode::OK, "{receipt}");
+    assert_eq!(receipt["operationStatus"], "unknown");
+    let attempted = outbound_requests.load(Ordering::SeqCst);
+    assert!(attempted > 0);
+    state
+        .mutate_accounts_immediate(|accounts| {
+            accounts
+                .accounts
+                .iter_mut()
+                .find(|a| a.id == "banked-reset-codex-b")
+                .unwrap()
+                .expires_at = Some(1);
+        })
+        .await
+        .unwrap();
+    // A named voucher also replays when an older client omits the operation id.
+    let replay = app
+        .oneshot(consume(json!({"creditId":"credit-b"})))
+        .await
+        .unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    let replay = json_body(replay).await;
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["operationId"], "first-credit");
+    assert_eq!(replay["redeemRequestId"], receipt["redeemRequestId"]);
+    assert_eq!(replay["operationStatus"], receipt["operationStatus"]);
+    assert_eq!(outbound_requests.load(Ordering::SeqCst), attempted);
     proxy_task.abort();
 }
 

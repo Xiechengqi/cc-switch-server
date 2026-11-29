@@ -184,7 +184,7 @@ mod share_value_quota;
 pub(crate) use grok_media_resident::GrokMediaMemoryCapacity;
 use grok_media_resident::GrokMediaResidentSnapshot;
 
-pub(crate) use account_reset::QuotaPreviewConflict;
+pub(crate) use account_reset::{PreparedResetCredit, QuotaPreviewConflict};
 pub(crate) use share_value_quota::ValueUsageInitializationRequest;
 pub(crate) use share_value_quota::{ValueAttemptGuard, ValueGenerationAdmission};
 
@@ -449,6 +449,7 @@ fn share_model_cooldown_key(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CodexAutoResetContext {
+    account_incarnation: u64,
     share_id: String,
     share_revision: u64,
     provider_id: String,
@@ -527,6 +528,7 @@ struct PreparedProviderIdentityChange {
 }
 
 struct ShareCommitContext {
+    reviewed_values: Vec<crate::repository::server_sqlite::value_quota::ReviewedWindow>,
     value_config: ServerConfig,
     value_capable: bool,
     value_providers: ProviderStore,
@@ -6586,22 +6588,27 @@ impl ServerStateInner {
             .context("bound Codex OAuth account disappeared before reset consume")?;
         ensure_codex_auto_reset_account_matches(&current, &account)?;
         let prepared = self
-            .prepare_codex_reset_credit(&account, &current.candidate.credit_id, &operation_id)
+            .prepare_codex_reset_credit(
+                &account,
+                current.account_incarnation,
+                &current.candidate.credit_id,
+                &operation_id,
+            )
             .await?;
         if !prepared.dispatch {
             // Never repeat an uncertain consume. A confirmed receipt can be
             // refreshed read-only without spending another credit.
-            if prepared
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| receipt.shared_weekly_confirmed)
+            if prepared.status == crate::domain::sharing::quota_cycle::ResetCreditStatus::Confirmed
             {
                 self.refresh_codex_quota_for_account(
                     &current.account_id,
                     current.auth_identity_generation,
                     true,
                 )
-                .await?;
+                .await
+                .unwrap_or_else(
+                    |error| tracing::warn!(%error, "confirmed reset replay awaits quota refresh"),
+                );
             }
             return Ok(false);
         }
@@ -6631,15 +6638,27 @@ impl ServerStateInner {
                 consume_auto_reset_credit(&http, &account, &current, &redeem_request_id, timeout)
                     .await;
         }
-        self.finish_codex_reset_credit(&prepared.operation_id, result.as_ref().ok())
+        let outcome = self
+            .finish_codex_reset_credit(
+                &prepared.operation_id,
+                result.as_ref().ok(),
+                &current.account_id,
+            )
             .await?;
         let result = result.map_err(|error| anyhow::anyhow!(error.message()))?;
-        self.refresh_codex_quota_for_account(
-            &current.account_id,
-            current.auth_identity_generation,
-            true,
-        )
-        .await?;
+        if outcome.status != crate::domain::sharing::quota_cycle::ResetCreditStatus::Confirmed {
+            return Ok(false);
+        }
+        if let Err(error) = self
+            .refresh_codex_quota_for_account(
+                &current.account_id,
+                current.auth_identity_generation,
+                true,
+            )
+            .await
+        {
+            tracing::warn!(%error, operation_id=%prepared.operation_id, "confirmed automatic reset awaits quota refresh");
+        }
         tracing::info!(
             share_id = %current.share_id,
             provider_id = %current.provider_id,
@@ -6681,12 +6700,12 @@ impl ServerStateInner {
         let (ProviderType::CodexOAuth, account_id) = managed_account_binding(&provider)? else {
             return None;
         };
-        let account = self
-            .accounts
-            .read()
-            .await
-            .find_for_provider(ProviderType::CodexOAuth, Some(account_id))
-            .cloned()?;
+        let accounts = self.accounts.read().await;
+        let account_incarnation = accounts.account_incarnation(account_id)?;
+        let account = accounts
+            .find_for_provider(ProviderType::CodexOAuth, Some(account_id))?
+            .clone();
+        drop(accounts);
         if account.needs_relogin {
             return None;
         }
@@ -6702,6 +6721,7 @@ impl ServerStateInner {
             share.banked_reset_expiry_lead_minutes,
         )?;
         Some(CodexAutoResetContext {
+            account_incarnation,
             share_id: share.id,
             share_revision: share.config_revision,
             provider_id,
@@ -7094,10 +7114,15 @@ impl ServerStateInner {
             .account_refresh_locks
             .lock(ProviderType::CodexOAuth, account_id)
             .await;
-        let account_before_refresh = self
-            .find_account_for_provider(ProviderType::CodexOAuth, account_id)
-            .await
+        let accounts = self.accounts.read().await;
+        let incarnation = accounts
+            .account_incarnation(account_id)
+            .context("Codex OAuth account disappeared")?;
+        let account_before_refresh = accounts
+            .find_for_provider(ProviderType::CodexOAuth, Some(account_id))
+            .cloned()
             .context("Codex OAuth account disappeared before quota refresh")?;
+        drop(accounts);
         if account_before_refresh.auth_identity_generation != auth_identity_generation {
             anyhow::bail!("Codex OAuth account identity changed before quota refresh");
         }
@@ -7137,7 +7162,9 @@ impl ServerStateInner {
                 .find_account_for_provider(ProviderType::CodexOAuth, account_id)
                 .await
                 .context("Codex OAuth account disappeared during quota auth recovery")?;
-            if active_account.auth_identity_generation != auth_identity_generation {
+            if active_account.auth_identity_generation != auth_identity_generation
+                || self.accounts.read().await.account_incarnation(account_id) != Some(incarnation)
+            {
                 anyhow::bail!("Codex OAuth account identity changed during quota auth recovery");
             }
             result = refresh_account_quota(
@@ -7153,12 +7180,19 @@ impl ServerStateInner {
         match result {
             Ok(QuotaRefreshResult::Updated { update, .. }) => {
                 let updated = self
-                    .commit_account_quota_refresh_update(&active_account, update)
+                    .commit_account_quota_refresh_with_incarnation(
+                        &active_account,
+                        update,
+                        Some(incarnation),
+                    )
                     .await?
                     .map_err(|_| anyhow::anyhow!("Codex quota response became stale"))?;
                 self.refresh_account_runtime_metadata_if_changed(&account_before_refresh, &updated)
                     .await?;
                 emit_oauth_quota_updated(self, &updated, true);
+                _refresh_guard.release();
+                self.project_refreshed_codex_window(&updated, incarnation)
+                    .await?;
                 Ok(())
             }
             Ok(QuotaRefreshResult::SkippedCooldown { .. }) => Ok(()),
@@ -7171,7 +7205,11 @@ impl ServerStateInner {
                 update.quota_next_refresh_at = error.next_refresh_at;
                 update.last_refresh_error = Some(message.clone());
                 let updated = self
-                    .commit_account_quota_refresh_update(&active_account, update)
+                    .commit_account_quota_refresh_with_incarnation(
+                        &active_account,
+                        update,
+                        Some(incarnation),
+                    )
                     .await?
                     .map_err(|_| anyhow::anyhow!("Codex quota failure became stale"))?;
                 emit_oauth_quota_updated(self, &updated, false);
@@ -15417,6 +15455,16 @@ impl ServerStateInner {
         expected: &Account,
         update: AccountRefreshUpdate,
     ) -> anyhow::Result<Result<Account, AccountQuotaCommitSkip>> {
+        self.commit_account_quota_refresh_with_incarnation(expected, update, None)
+            .await
+    }
+
+    async fn commit_account_quota_refresh_with_incarnation(
+        self: &Arc<Self>,
+        expected: &Account,
+        update: AccountRefreshUpdate,
+        incarnation: Option<u64>,
+    ) -> anyhow::Result<Result<Account, AccountQuotaCommitSkip>> {
         let expected = expected.clone();
         self.try_mutate_accounts_immediate(move |accounts| {
             let current = accounts
@@ -15427,7 +15475,9 @@ impl ServerStateInner {
                 })
                 .cloned()
                 .ok_or(AccountQuotaCommitSkip::NotFound)?;
-            if !quota_refresh_snapshot_matches(&current, &expected) {
+            if incarnation.is_some_and(|id| accounts.account_incarnation(&expected.id) != Some(id))
+                || !quota_refresh_snapshot_matches(&current, &expected)
+            {
                 return Err(AccountQuotaCommitSkip::Stale(Box::new(current)));
             }
             let resources_refreshed =
@@ -20050,6 +20100,7 @@ impl ServerStateInner {
 
     async fn share_commit_context(&self) -> ShareCommitContext {
         ShareCommitContext {
+            reviewed_values: Vec::new(),
             value_config: self.config_snapshot().await,
             value_capable: self.router_supports_value_quotas().await,
             value_providers: self.providers.read().await.clone(),
@@ -20069,6 +20120,7 @@ impl ServerStateInner {
         commit: Arc<tokio::sync::OwnedMutexGuard<()>>,
     ) -> anyhow::Result<()> {
         let ShareCommitContext {
+            reviewed_values,
             value_config,
             value_capable,
             value_providers,
@@ -20182,30 +20234,35 @@ impl ServerStateInner {
         candidate = candidate_next;
         #[cfg(test)]
         self.shares_persistence.apply_test_persist_delay().await;
-        if let Some(request) = initializations {
+        if initializations.is_some() || !reviewed_values.is_empty() {
             let now = now_ms_i64();
-            let initializations = prepared_initializations.unwrap_or_default();
+            let settings_receipt = initializations.as_ref().and_then(|request| {
+                let receipt = candidate
+                    .applied_settings_operations
+                    .get(&request.operation_id)?
+                    .clone();
+                let identity = value_config.registered_router_identity()?;
+                Some(
+                    crate::repository::server_sqlite::capability_context::SettingsReceipt {
+                        router_url: value_config.router_api_base().unwrap_or("").into(),
+                        installation_id: identity.installation_id.clone(),
+                        share_id: request.share_id.clone(),
+                        receipt,
+                    },
+                )
+            });
             persist_state_snapshot(
                 &self.config_dir,
                 share_value_quota::InitializedShareSnapshot {
                     shares: candidate.clone(),
-                    initializations,
-                    conversions: prepared_conversions,
-                    settings_receipt: candidate
-                        .applied_settings_operations
-                        .get(&request.operation_id)
-                        .cloned()
-                        .zip(value_config.registered_router_identity())
-                        .map(|(receipt, identity)| {
-                            crate::repository::server_sqlite::capability_context::SettingsReceipt {
-                                router_url: value_config.router_api_base().unwrap_or("").into(),
-                                installation_id: identity.installation_id.clone(),
-                                share_id: request.share_id.clone(),
-                                receipt,
-                            }
-                        }),
-                    actor: request.actor,
-                    now,
+                    edits: crate::repository::server_sqlite::ShareValueEdits {
+                        initializations: prepared_initializations.unwrap_or_default(),
+                        conversions: prepared_conversions,
+                        reviewed_values,
+                        settings_receipt,
+                        actor: initializations.map(|r| r.actor).unwrap_or_default(),
+                        now,
+                    },
                 },
             )
             .await?;
@@ -20236,16 +20293,36 @@ impl ServerStateInner {
         initializations: Option<ValueUsageInitializationRequest>,
         mutate: impl FnOnce(&mut ShareStore, &UsageStore) -> Result<R, E> + Send + 'static,
     ) -> anyhow::Result<Result<R, E>> {
-        let context = self.share_commit_context().await;
+        self.try_commit_reviewed_shares(initializations, move |shares, usage, _| {
+            mutate(shares, usage)
+        })
+        .await
+    }
+
+    async fn try_commit_reviewed_shares<R: Send + 'static, E: Send + 'static>(
+        &self,
+        initializations: Option<ValueUsageInitializationRequest>,
+        mutate: impl FnOnce(
+                &mut ShareStore,
+                &UsageStore,
+                &mut Vec<crate::repository::server_sqlite::value_quota::ReviewedWindow>,
+            ) -> Result<R, E>
+            + Send
+            + 'static,
+    ) -> anyhow::Result<Result<R, E>> {
+        let mut context = self.share_commit_context().await;
         let usage = self.usage.read().await.read_snapshot();
         let commit = Arc::new(self.shares_persistence.gate.clone().lock_owned().await);
         let mut candidate = self.shares.read().await.clone();
         let previous = candidate.clone();
-        let (candidate, result) = Self::query_usage_snapshot(usage.read_snapshot(), move |usage| {
-            let result = mutate(&mut candidate, usage);
-            Ok((candidate, result))
-        })
-        .await?;
+        let (candidate, result, reviewed_values) =
+            Self::query_usage_snapshot(usage.read_snapshot(), move |usage| {
+                let mut checks = Vec::new();
+                let result = mutate(&mut candidate, usage, &mut checks);
+                Ok((candidate, result, checks))
+            })
+            .await?;
+        context.reviewed_values = reviewed_values;
         let result = match result {
             Ok(result) => result,
             Err(error) => return Ok(Err(error)),
@@ -35220,47 +35297,43 @@ mod tests {
         use crate::clients::oauth::codex_reset_credits::ConsumeResetCreditResult;
         use crate::domain::sharing::quota_cycle::*;
         let state = test_state();
+        let account_id = "voucher-account";
+        let input = active_codex_test_account(account_id, "workspace");
+        let account = state
+            .mutate_accounts_immediate(|accounts| accounts.upsert(input))
+            .await
+            .unwrap();
+        let incarnation = state
+            .accounts
+            .read()
+            .await
+            .account_incarnation(account_id)
+            .unwrap();
+        let prepared = state
+            .prepare_codex_reset_credit(&account, incarnation, "", "operation")
+            .await
+            .unwrap();
+        assert!(prepared.dispatch);
         let source = state
             .mutate_shares_immediate(|shares| {
                 let ledger = &mut shares.quota_cycle_ledger;
-                let fence = QuotaSourceFence::default();
-                let source = ledger
-                    .register_source(
-                        "identity".into(),
-                        "codex_oauth".into(),
-                        "weekly".into(),
-                        fence.clone(),
-                    )
-                    .unwrap();
+                let op = ledger.operations["operation"].clone();
                 ledger
                     .apply_reset(
-                        &source,
-                        &fence,
+                        &op.source_ref,
+                        &op.fence,
                         "initial",
                         1_000,
                         2_000,
                         QuotaTimeBasis::UpstreamWindow,
                     )
                     .unwrap();
-                ledger
-                    .begin_redeem(ResetCreditOperation {
-                        operation_id: "operation".into(),
-                        request_id: "stable-request".into(),
-                        source_ref: source.clone(),
-                        fence,
-                        status: ResetCreditStatus::Dispatched,
-                        created_at_ms: 2_000,
-                        confirmed_at_ms: None,
-                        result: None,
-                        credit_fingerprint: "credit".into(),
-                    })
-                    .unwrap();
-                source
+                op.source_ref
             })
             .await
             .unwrap();
         state
-            .finish_codex_reset_credit("operation", None)
+            .finish_codex_reset_credit("operation", None, account_id)
             .await
             .unwrap();
         let stored = ShareStore::load_or_default(&state.config_dir).unwrap();
@@ -35281,36 +35354,58 @@ mod tests {
         );
         let receipt = ConsumeResetCreditResult {
             code: None,
-            credit_id: "credit".into(),
-            redeem_request_id: "stable-request".into(),
+            credit_id: String::new(),
+            redeem_request_id: prepared.request_id.clone(),
             windows_reset: Some(2),
             available_count: Some(0),
             remaining_credits: vec![],
+            evidence: crate::clients::oauth::codex_reset_credits::ResetReceiptEvidence {
+                received_at_ms: Some(now_ms_i64()),
+                ..Default::default()
+            },
             shared_weekly_confirmed: false,
         };
         state
-            .finish_codex_reset_credit("operation", Some(&receipt))
+            .finish_codex_reset_credit("operation", Some(&receipt), account_id)
             .await
             .unwrap();
         assert_eq!(
             state.shares.read().await.quota_cycle_ledger.operations["operation"].status,
             ResetCreditStatus::Unknown
         );
+        assert!(
+            !state
+                .prepare_codex_reset_credit(&account, incarnation, "", "operation")
+                .await
+                .unwrap()
+                .dispatch
+        );
+        assert!(state
+            .prepare_codex_reset_credit(&account, incarnation, "", "independent")
+            .await
+            .is_err());
         let confirmed = ConsumeResetCreditResult {
-            shared_weekly_confirmed: true,
+            code: Some("reset".into()),
+            windows_reset: Some(1),
             ..receipt
         };
         state
-            .finish_codex_reset_credit("operation", Some(&confirmed))
+            .finish_codex_reset_credit("operation", Some(&confirmed), account_id)
             .await
             .unwrap();
+        let replay = state
+            .prepare_codex_reset_credit(&account, incarnation, "", "operation")
+            .await
+            .unwrap();
+        assert_eq!(replay.status, ResetCreditStatus::Confirmed);
+        assert!(!replay.dispatch);
         let before = ShareStore::load_or_default(&state.config_dir).unwrap();
         state
-            .finish_codex_reset_credit("operation", Some(&confirmed))
+            .finish_codex_reset_credit("operation", Some(&confirmed), account_id)
             .await
             .unwrap();
         state
-            .finish_codex_reset_credit("operation", None)
+            .finish_codex_reset_credit("operation", None, account_id)
             .await
             .unwrap();
         let after = ShareStore::load_or_default(&state.config_dir).unwrap();
@@ -35333,6 +35428,227 @@ mod tests {
                 .cycle_sequence,
             2
         );
+        assert!(
+            state
+                .prepare_codex_reset_credit(&account, incarnation, "", "independent")
+                .await
+                .unwrap()
+                .dispatch
+        );
+    }
+
+    #[tokio::test]
+    async fn share_account_cycle_details_do_not_initialize_or_change_any_store() {
+        let state = test_state();
+        let id = "read-only";
+        let email = "reader@example.com";
+        state
+            .mutate_shares_immediate(|s| {
+                let mut input = router_sync_share_input(id, "provider");
+                input.user_grants.insert(
+                    email.into(),
+                    crate::domain::sharing::router_contract::ShareUserGrant {
+                        email: email.into(),
+                        role: "shareto".into(),
+                        active: true,
+                        ..Default::default()
+                    },
+                );
+                s.upsert(input).unwrap();
+                s.record_user_invocation_result(id, Some(email), 37, now_ms_i64())
+                    .unwrap();
+            })
+            .await
+            .unwrap();
+        let revision = state.shares.read().await.get(id).unwrap().config_revision;
+        let shares_before = serde_json::to_value(&*state.shares.read().await).unwrap();
+        let usage_before = serde_json::to_value(&state.usage.read().await.quota_ledger).unwrap();
+        let first = state
+            .read_share_account_reset(id, revision, None)
+            .await
+            .unwrap();
+        assert_eq!(first["rows"], json!([]));
+        assert_eq!(first["complete"], false);
+        assert_eq!(first["diagnostics"]["sourceRef"], Value::Null);
+        let draft = BTreeMap::from([(email.into(), Default::default())]);
+        let preview = state
+            .read_share_account_reset(id, revision, Some(draft))
+            .await
+            .unwrap();
+        assert_eq!(preview["rows"][0]["currentTokens"], 37);
+        assert_eq!(preview["rows"][0]["expectedTokens"], Value::Null);
+        state
+            .read_share_account_reset(id, revision, None)
+            .await
+            .unwrap();
+        assert!(state
+            .read_share_account_reset(id, revision + 1, None)
+            .await
+            .unwrap_err()
+            .is::<QuotaPreviewConflict>());
+        assert_eq!(
+            shares_before,
+            serde_json::to_value(&*state.shares.read().await).unwrap()
+        );
+        assert_eq!(
+            usage_before,
+            serde_json::to_value(&state.usage.read().await.quota_ledger).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn historical_codex_quota_owner_survives_restart_and_isolated_from_recreation() {
+        use crate::domain::sharing::quota_cycle::*;
+        use crate::repository::server_sqlite as sqlite;
+        for sqlite_authority in [false, true] {
+            let state = test_state();
+            let dir = state.config_dir.clone();
+            let id = "legacy-codex";
+            let account = state
+                .mutate_accounts_immediate(|store| {
+                    let account = store.upsert(active_codex_test_account(id, "workspace"));
+                    // Model an existing pre-upgrade account file with the original identity key.
+                    store.codex_quota_owner_ids.remove(id);
+                    account
+                })
+                .await
+                .unwrap();
+            let original = state.accounts.read().await.account_incarnation(id).unwrap();
+            let prepared = state
+                .prepare_codex_reset_credit(&account, original, "voucher", "legacy")
+                .await
+                .unwrap();
+            let t = now_ms_i64() - 6_000;
+            let source = state.mutate_shares_immediate(|shares| {
+                let ledger = &mut shares.quota_cycle_ledger;
+                let op = ledger.operations.get_mut("legacy").unwrap();
+                op.created_at_ms = t;
+                op.status = ResetCreditStatus::Unknown;
+                op.result = Some(json!({"code":"reset","windows_reset":1,"available_count":0,"credit_id":"voucher",
+                    "redeem_request_id":prepared.request_id,"remaining_credits":[]}).to_string());
+                let source = op.source_ref.clone();
+                let fence = op.fence.clone();
+                ledger.observe(&source, &fence, &QuotaWindowObservation {bucket_id:"shared_weekly".into(),
+                    starts_at_ms:None, ends_at_ms:t+CODEX_WEEK_MS-86400000, duration_ms:Some(CODEX_WEEK_MS), observed_at_ms:t-100, basis:QuotaTimeBasis::DerivedFromWindow }).unwrap();
+                ledger.observe(&source, &fence, &QuotaWindowObservation {bucket_id:"shared_weekly".into(),
+                    starts_at_ms:None, ends_at_ms:t+CODEX_WEEK_MS+1_000, duration_ms:Some(CODEX_WEEK_MS), observed_at_ms:t+2_000, basis:QuotaTimeBasis::DerivedFromWindow }).unwrap();
+                source
+            }).await.unwrap();
+            state
+                .usage
+                .write()
+                .await
+                .quota_ledger
+                .begin_collection(&source, t - 500);
+            state.save_usage().await.unwrap();
+            if sqlite_authority {
+                sqlite::refresh_shadow(
+                    &dir,
+                    sqlite::ShadowImportInput {
+                        providers: &*state.providers.read().await,
+                        accounts: &*state.accounts.read().await,
+                        shares: &*state.shares.read().await,
+                        usage: &*state.usage.read().await,
+                    },
+                )
+                .unwrap();
+                sqlite::activate_authority(&dir).unwrap();
+            }
+            drop(state);
+            let state = test_state_at(dir.clone());
+            let incarnation = state.accounts.read().await.account_incarnation(id).unwrap();
+            assert_ne!(incarnation, original);
+            let replay = state
+                .prepare_codex_reset_credit(&account, incarnation, "voucher", "retry")
+                .await
+                .unwrap();
+            assert!(!replay.dispatch);
+            assert_eq!(replay.request_id, prepared.request_id);
+            assert!(state
+                .prepare_codex_reset_credit(&account, incarnation, "other", "next")
+                .await
+                .is_err());
+            assert_eq!(
+                state.reset_operations_for_account(id).await.unwrap()["operations"][0]
+                    ["operationId"],
+                "legacy"
+            );
+            let review = state
+                .reconcile_reset_operation(id, "legacy".into(), Some(t + 1_000), 0, None)
+                .await
+                .unwrap();
+            assert_eq!(review["canApply"], true, "{review}");
+            let decision = || {
+                Some((
+                    review["fingerprint"].as_str().unwrap().to_owned(),
+                    "reviewed fixture".into(),
+                    "test-admin".into(),
+                ))
+            };
+            let audit = state
+                .reconcile_reset_operation(id, "legacy".into(), Some(t + 1_000), 0, decision())
+                .await
+                .unwrap();
+            assert_eq!(
+                audit,
+                state
+                    .reconcile_reset_operation(id, "legacy".into(), Some(t + 1_000), 0, decision())
+                    .await
+                    .unwrap()
+            );
+            drop(state);
+            let state = test_state_at(dir.clone());
+            let incarnation = state.accounts.read().await.account_incarnation(id).unwrap();
+            let replay = state
+                .prepare_codex_reset_credit(&account, incarnation, "voucher", "retry")
+                .await
+                .unwrap();
+            assert_eq!(replay.status, ResetCreditStatus::Confirmed);
+            assert_eq!(replay.request_id, prepared.request_id);
+            let recreated = state
+                .mutate_accounts_immediate(|store| {
+                    assert!(store.delete(id));
+                    store.upsert(active_codex_test_account(id, "workspace"))
+                })
+                .await
+                .unwrap();
+            let next = state.accounts.read().await.account_incarnation(id).unwrap();
+            assert!(state
+                .prepare_codex_reset_credit(&account, incarnation, "voucher", "stale")
+                .await
+                .is_err());
+            assert_eq!(
+                state.reset_operations_for_account(id).await.unwrap()["operations"],
+                json!([])
+            );
+            assert!(state
+                .reconcile_reset_operation(id, "legacy".into(), Some(t), 0, None)
+                .await
+                .is_err());
+            assert!(
+                state
+                    .prepare_codex_reset_credit(&recreated, next, "voucher", "new")
+                    .await
+                    .unwrap()
+                    .dispatch
+            );
+            assert_ne!(
+                state.shares.read().await.quota_cycle_ledger.operations["new"].source_ref,
+                source
+            );
+            drop(state);
+            let state = test_state_at(dir.clone());
+            let next = state.accounts.read().await.account_incarnation(id).unwrap();
+            assert!(
+                !state
+                    .prepare_codex_reset_credit(&recreated, next, "voucher", "new")
+                    .await
+                    .unwrap()
+                    .dispatch
+            );
+            drop(state);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[tokio::test]
