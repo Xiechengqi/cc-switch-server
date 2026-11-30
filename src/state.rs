@@ -36643,7 +36643,7 @@ mod tests {
         .unwrap();
         value_ledger::activate_snapshot(&state.config_dir, &scope, &revision).unwrap();
         // A managed USD seat whose trial budget is $0.00003 (30 micro-USD):
-        // one unknown-outcome attempt reserves 20 Tokens = 20 micro-USD.
+        // each completed request reports 20 Tokens worth 20 micro-USD.
         state
             .mutate_shares_immediate(|store| {
                 let mut input = router_sync_share_input("trial-usd-share", "provider");
@@ -36771,11 +36771,12 @@ mod tests {
             <ShareStore as PersistedStateSnapshot>::load_snapshot(&state.config_dir).unwrap();
         assert_eq!(entitlement(&saved).trial_value_used_picos, "20000000");
 
-        // Soft cap: an admitted request finishes; the next one is refused.
+        // The second request can reserve the remaining 10 micro-USD. Its
+        // receipt brings the soft-capped trial to 40, and the third is refused.
         attempt("trial-usd-second", started + 1).await.unwrap();
         assert_eq!(
             entitlement(&*state.shares.read().await).trial_value_used_picos,
-            "30000000"
+            "40000000"
         );
         let refused = attempt("trial-usd-third", started + 2)
             .await
@@ -36809,7 +36810,7 @@ mod tests {
         drop(state);
         let restarted = test_state_at(config_dir);
         let recovered = entitlement(&*restarted.shares.read().await);
-        assert_eq!(recovered.trial_value_used_picos, "30000000");
+        assert_eq!(recovered.trial_value_used_picos, "40000000");
         assert!(market_trials::exhausted(
             restarted
                 .shares

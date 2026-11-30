@@ -6,6 +6,8 @@ fn interrupted_attempt_keeps_only_received_tokens_through_expiry_and_late_revisi
     admission.parallel_limit = 1;
     admit_in_tx(&tx, &admission).unwrap();
     let mut log = log_for(&scope, "interrupted");
+    let interrupted_revision = 3;
+    log.usage_revision = interrupted_revision;
     log.is_streaming = true;
     log.stream_status = Some("client_cancelled".into());
     log.input_tokens = Some(4);
@@ -38,12 +40,15 @@ fn interrupted_attempt_keeps_only_received_tokens_through_expiry_and_late_revisi
         "0"
     );
     log.stream_status = Some("pending".into());
-    log.usage_revision = 2;
+    log.usage_revision = interrupted_revision + 1;
     assert!(!settle_log_in_tx(&tx, &log, false).unwrap());
     log.stream_status = Some("completed".into());
     log.input_tokens = Some(1);
     log.output_tokens = Some(1);
-    log.usage_revision = 0;
+    log.usage_revision = interrupted_revision - 1;
+    assert!(!settle_log_in_tx(&tx, &log, false).unwrap());
+    // At the same revision, a complete receipt can replace unresolved evidence.
+    log.usage_revision = interrupted_revision;
     assert!(settle_log_in_tx(&tx, &log, false).unwrap());
     assert!(!settle_log_in_tx(&tx, &log, false).unwrap());
     let done = status_in_tx(&tx, &scope, &w).unwrap();
@@ -92,7 +97,7 @@ fn audited_credit_reconciles_historical_rows_and_late_receipt_without_double_cre
         },
     )
     .unwrap();
-    activate_authority(&dir).unwrap();
+    let marker = activate_authority(&dir).unwrap();
     install_snapshot(
         &dir,
         &scope,
@@ -161,5 +166,6 @@ fn audited_credit_reconciles_historical_rows_and_late_receipt_without_double_cre
     assert!(observe_attempt_tokens(&dir, "legacy", "1", tokens, false).unwrap());
     assert!(!observe_attempt_tokens(&dir, "legacy", "1", tokens, false).unwrap());
     drop(conn);
+    set_private_directory_permissions(&dir.join(marker.legacy_backup_dir.unwrap())).unwrap();
     std::fs::remove_dir_all(dir).unwrap();
 }

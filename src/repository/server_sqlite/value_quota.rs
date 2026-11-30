@@ -4137,10 +4137,17 @@ mod tests {
             check.verify(&tx, &dir).unwrap();
         }
         settle_outcome_in_tx(&tx, "disputed", "1", AttemptOutcome::Unknown, true).unwrap();
+        let waiting = status_in_tx(&tx, &scope, &window).unwrap();
+        assert_eq!(waiting.observed_picos, "0");
+        assert_eq!(waiting.pending_risk_picos, "20000000");
+        let mut receipt = log_for(&scope, "disputed");
+        receipt.input_tokens = Some(4);
+        receipt.output_tokens = Some(5);
+        settle_usage_log(&tx, &receipt).unwrap();
         let now = status_in_tx(&tx, &scope, &window).unwrap();
         assert_eq!(
             (now.observed_picos.as_str(), now.pending_risk_picos.as_str()),
-            ("20000000", "0")
+            ("9000000", "0")
         );
         assert!(checks.iter().any(|c| c.verify(&tx, &dir).is_err()));
         let second = Scope {

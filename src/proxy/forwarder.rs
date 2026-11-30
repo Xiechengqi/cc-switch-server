@@ -26296,6 +26296,9 @@ async fn forward_claude_deepseek_metered(
         });
     }
 
+    // DeepSeek Web returns text fragments. The Claude adapter estimates both
+    // token counts locally, including the usage fields in its synthesized SSE.
+    request_context.usage_estimated = true;
     if stream_requested {
         let request_id = log_usage(
             &state,

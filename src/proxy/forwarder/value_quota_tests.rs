@@ -572,20 +572,22 @@ async fn value_quota_deepseek_cached_recovery_admits_each_real_generation() {
                 "bindings":[{"app":"claude","providerId":provider_id,
                     "providerType":ProviderType::DeepSeekAccount.as_str()}],
                 "userGrants":{"owner@example.com":{"email":"owner@example.com","role":"owner","active":true,
-                    "policy":{"tokenPeriod":"lifetime","parallelLimit":1,
+                    "policy":{"tokenPeriod":"lifetime","parallelLimit":3,
                         "valueQuota":{"limitUsdMicros":"10000000","tariffPolicyId":"api-equivalent-v1"}}}}
             })).unwrap());
         })
         .await
         .unwrap();
-    for _ in 0..2 {
+    // Two Web responses and the rejected cached session can all be awaiting
+    // usage receipts. Exercise the streaming and buffered adapters.
+    for stream in [false, true] {
         let response = forward_for_test_surface(
             state.clone(),
             ProxyRoute::ClaudeMessages,
             provider_id.clone(),
             None,
             deepseek_forwarder_headers(share_id, "value-deepseek-session"),
-            deepseek_forwarder_request(false),
+            deepseek_forwarder_request(stream),
         )
         .await
         .unwrap();
@@ -595,35 +597,62 @@ async fn value_quota_deepseek_cached_recovery_admits_each_real_generation() {
             .unwrap();
     }
     let db = rusqlite::Connection::open(server_sqlite::database_path(&state.config_dir)).unwrap();
-    let counts: (i64, i64) = db
+    let counts: (i64, i64, i64, i64) = db
         .query_row(
-            "SELECT count(*),sum(metering_status='pending') FROM value_quota_attempts",
+            "SELECT count(*), count(DISTINCT request_id),
+                    sum(metering_status='pending' AND pending_risk_picos<>'0'),
+                    sum(usage_picos<>'0') FROM value_quota_attempts",
             [],
-            |row| Ok((row.get(0)?, row.get(1)?)),
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
         )
         .unwrap();
-    assert_eq!(
-        counts,
-        (3, 0),
-        "two calls plus cached-session replay, all terminal"
-    );
-    let repeated: i64 = db
+    assert_eq!(counts, (3, 2, 3, 0));
+    let estimates: i64 = db
         .query_row(
-            "SELECT count(*) FROM value_quota_attempts WHERE attempt_id='2' AND usage_picos<>'0'",
-            [],
+            "SELECT count(*) FROM usage_records WHERE share_id=?1
+             AND json_extract(payload_json,'$.statusCode')=200
+             AND json_extract(payload_json,'$.usageEstimated')=1",
+            [share_id],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(
-        repeated, 1,
-        "the cached-session replay owns a distinct paid attempt"
-    );
+    assert_eq!(estimates, 2);
+    let blocked = forward_for_test_surface(
+        state.clone(),
+        ProxyRoute::ClaudeMessages,
+        provider_id,
+        None,
+        deepseek_forwarder_headers(share_id, "value-deepseek-session"),
+        deepseek_forwarder_request(false),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(blocked.error_code(), "value_quota_busy");
     assert_eq!(
         observations
             .completion_requests
             .load(std::sync::atomic::Ordering::SeqCst),
         3
     );
+    // Expire just the fixture's receipts and run the normal ledger sweep.
+    assert_eq!(
+        db.execute(
+            "UPDATE value_quota_attempts SET evidence_due_ms=0 WHERE evidence_due_ms IS NOT NULL",
+            [],
+        )
+        .unwrap(),
+        3
+    );
+    ledger::sweep_stale_attempts(&state.config_dir, 0).unwrap();
+    let released: i64 = db
+        .query_row(
+            "SELECT count(*) FROM value_quota_attempts WHERE metering_status='conservative'
+             AND pending_risk_picos='0' AND usage_picos='0'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(released, 3);
     server.abort();
 }
 
