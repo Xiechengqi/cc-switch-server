@@ -1,8 +1,12 @@
 # cc-switch-server 反代增强增量分析与实施计划
 
-> **本轮源码对照（2026-11-29）**　19 个本地参考仓，覆盖 23 类账号、29 个 ProviderType 和 61 个 App 组合。[逐类对照](#enhance-subscriptions-20261129-coverage) · [209 组修复前诊断](#enhance-subscriptions-20261129-findings) · [优先级与验收条件](#enhance-subscriptions-20261129-order)
+> **§36 实施与整体复核（2026-11-30）**　Qoder、公共 SSE、GitHub Copilot、Grok direct 的七项增强已实施。隔离副本 4,983 项 Rust 测试通过。实际工作树另有 5 项 Share 金额与 SQLite 失败，移除本轮改动后逐项复现。[七项落地](#enhance-subscriptions-20261130) · [继续取证的操作](#enhance-subscriptions-20261130-evidence) · [整体验证](#enhance-subscriptions-20261130-checks)
 
-> **本轮实施与验证**　修复 Gemini 过滤终态、Codex 账号冷却和 Copilot 目录约束。CodeBuddy 国际站官方 CLI 与历史用量回执支持继续按输入详情记缓存。[转发回归](#enhance-subscriptions-implementation) · [Buddy 四入口账本回放](#enhance-subscriptions-buddy-usage) · [最终验收](#enhance-subscriptions-final-review)
+> **§35 修复前对照与增强计划（2026-11-29，Server `4d8e53c`）**　19 个参考仓、23 类账号、304 组本地回环。优先处理 Qoder 的终态、续接与计量，以及多个入口的 SSE 行尾兼容。[七项计划与验收](#enhance-all-accounts-order-4d8e53c) · [全部账号与 Profile 对照](#enhance-all-accounts-matrix-4d8e53c) · [输入与实测结果](#enhance-all-accounts-probes-4d8e53c)
+
+> **§33 修复前源码对照（2026-11-29）**　19 个本地参考仓，覆盖 23 类账号、29 个 ProviderType 和 61 个 App 组合。[逐类对照](#enhance-subscriptions-20261129-coverage) · [209 组修复前诊断](#enhance-subscriptions-20261129-findings) · [优先级与验收条件](#enhance-subscriptions-20261129-order)
+
+> **§34 实施与验证**　修复 Gemini 过滤终态、Codex 账号冷却和 Copilot 目录约束。CodeBuddy 国际站官方 CLI 与历史用量回执支持继续按输入详情记缓存。[转发回归](#enhance-subscriptions-implementation) · [Buddy 四入口账本回放](#enhance-subscriptions-buddy-usage) · [最终验收](#enhance-subscriptions-final-review)
 
 > **R9 逐类实施与复核**　[逐类改动、验收入口及剩余条件](#enhance-r9-implementation)
 
@@ -6559,3 +6563,187 @@ Hub 的 `fa7ab31` 为输出详情别名提供了手工构造的单报输入。�
 离线发布检查以 `RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0` 执行，结果为 `decision=blocked`、`verificationState=blocked_inputs`、`failures=0`。脚本记录 8 项真实输入缺失、部署验收未运行，内嵌测试显式跳过。本轮验收范围为本地后端、回环和静态契约，真实订阅操作继续按供应商、账号和模型分别标为 `live_pending`。[发布检查](scripts/release-readiness.sh)
 
 Grok direct 的后续对照可采集同账号两个模型的 429 和成功回执，核对上游声明的限流范围与另一模型的实际可用性。Kimi K3 需要仅在 choice 内报告 usage 的同模型原始尾帧，才能决定是否扩展用量合并。Ollama Cloud 直连 key 的原生 Responses 支持需要该端点的订阅回执。Buddy 其余站点的取证条件见第 34.4 节。[Grok 对照](src/proxy/forwarder/grok_r6_tests.rs) · [Kimi 对照](src/proxy/forwarder/kimi_r7_tests.rs) · [Ollama 对照](src/proxy/forwarder/ollama_r5_tests.rs) · [Buddy 证据范围](#enhance-subscriptions-buddy-usage)
+
+<a id="enhance-all-accounts-review-4d8e53c"></a>
+
+## 35. 全部订阅账号的源码复核与增强计划（2026-11-29）
+
+优先处理 Qoder。同一份上游回执，经 Responses 返回时会把合法的长度截断交付成错误，经流式返回时还可能改变账本总数。其次是多个供应商对合法 SSE 行尾的处理。Copilot 有两处独立的请求准入问题，Grok direct 有一处会让已耗尽窗口过早解除冷却的问题。各项的输入、影响范围和验收条件如下。[回环结果](#enhance-all-accounts-probes-4d8e53c) · [逐类对照](#enhance-all-accounts-matrix-4d8e53c) · [实施顺序](#enhance-all-accounts-order-4d8e53c)
+
+### 35.1 基线与可追溯范围
+
+Server 取 `main@4d8e53c332bab2de10faccb726e92c854a4b5566`。复核了研究开始时已有的六个工作树文件的差异，诊断从该提交的独立副本构建，只向副本的测试模块加入合成输入。下文 Server 源码行号以该提交为准。§34 的 Gemini 空候选过滤、Codex 账号冷却、Copilot 视觉和 Messages 非流式专用上限已随 `e4e1099` 合入。`4d8e53c` 另已实现 Codex 共享周桶与 Share `accountReset` 的重置券对账，本轮复跑了含历史窗口的 JSON/SQLite 对照。这些结果分别作为回归基线。[§34 实施记录](#enhance-subscriptions-implementation) · [Codex 周桶来源](src/domain/sharing/quota_cycle_source.rs#L593) · [历史对账测试](src/state/account_reset/reconciliation.rs#L521)
+
+账号管理器登记 **23 类**，其中 16 类原生 OAuth、1 类仅导入账号、5 类静态凭据兼容账号、1 类退役账号。产品要求有 **29 个 ProviderType、61 个 App 组合**（Claude 26、Codex 20、Gemini 15）。Registry 有 **40 个 Family、93 个 Profile**（84 可见、9 隐藏）和 **29 个 Driver**。下表覆盖账号外的六个 ProviderType、静态套餐、隐藏和历史 Profile。每种客户端入口仍需服从对应 Profile 的协议和模型合同。[账号登记](src/domain/accounts/managers.rs#L1037) · [凭据归属与 App 矩阵](docs/provider/coverage.md#L11) · [产品要求](assets/contract/server-provider-requirements.json) · [Registry](assets/contract/provider-registry.json)
+
+按 Antigravity、Claude、Codex、Cursor、Grok、Kiro、Qoder、CodeBuddy、Trae、OpenCode 目录的 `AGENTS.md` 选择实现。Ollama 查该目录的官方仓。Gemini、Copilot、Kimi、Amazon Q、DeepSeek 等按其实际上游协议补查。共读取 **19 个去重仓库**的本地提交对象，软链指向的同一仓只计一次。CodeBuddy 指引另列的 `workbuddy-cliproxy` 当前未检出，该项只采用其余四个已检出推荐仓的证据。§27.2 和 §33.1 给出完整目录，以下四个仓的 HEAD 相对 §33 前移，其余 15 个沿用原提交。[18 仓目录与版本](#enhance-r8-reference-set) · [§33 的补充来源](#enhance-subscriptions-20261129) · [第 19 个仓的 Ollama 注册](https://github.com/decolua/9router/blob/eb712ca821f0ba6bc41043fbd14494c5af5daba5/open-sse/providers/registry/ollama.js)
+
+| 参考仓 | 上次 → 本次 HEAD | 本次核实的变化及适用范围 |
+| --- | --- | --- |
+| Codex/codex2api | `e2fa4a031b83` → `c54bbd946898`，7 个提交 | 新增 Claude 自动模式的 beta、请求 `safeguards` 与响应 `safeguard_results` 的 JSON/SSE 对照。Server 已按操作和正文选择协商头，可直接借用反例核对 Messages 和 count_tokens 的区别。[参考测试](https://github.com/james-6-23/codex2api/blob/c54bbd94689810a0df01678bef31eb6fd36058be/proxy/claude_auto_mode_test.go#L19) · [Server 协商](src/proxy/claude_oauth.rs#L1950) |
+| cc-switch | `9964217e6a22` → `e716d8d831e4`，22 个提交 | 收窄 Copilot 探针识别。另记录 MiMo 在结束项丢工具身份、MiniMax 在结束项之后才交付参数，两种时序对目标套餐的意义见 §35.4。[探针形状](#enhance-all-accounts-desktop-reference) · [外仓的两种 Responses 时序](#enhance-all-accounts-desktop-reference) |
+| CodeBuddy/workbuddy2api-hub | `6cca3752ecdd` → `157a16cb74b3`，16 个提交 | 检查 CodeArts、统计和推理改动后，Hub 聚合器仍以 `stop` 初始化，缓存 helper 仍允许输出详情作别名。新增内容未给出可改变 §34.4 结论的同产品、站点和身份用量回执。[当前聚合器](https://github.com/niyouqianma/workbuddy2api-hub/blob/157a16cb74b3e358ef059f47e98745f59b5de6ef/wb_proxy.py#L20530) · [缓存选择](https://github.com/niyouqianma/workbuddy2api-hub/blob/157a16cb74b3e358ef059f47e98745f59b5de6ef/wb_proxy.py#L1937) · [历史用量核对](#enhance-subscriptions-buddy-usage) |
+| magpie | `de0d0831724d` → `069cbe3421e0`，195 个提交 | Qoder 插件用有类型的错误信封表示安全拒答，可作为拒答不可静默变为成功的对照。该测试覆盖插件层 HTTP 406。Kimi 工具 schema、Copilot 的 plan/SKU 分别在自己的适配层建模。[Qoder 插件反例](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/gateway/plugin_content_filter_test.go#L14) · [Kimi schema](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/gateway/kimi_schema.go) · [Copilot 权益](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/provider/copilot_entitlement.go) |
+
+<a id="enhance-all-accounts-desktop-reference"></a>
+
+桌面 cc-switch 的研究快照可在本地 `/data/projects/proxy/cc-switch` 按提交读取。Copilot 识别见 `e716d8d831e4:src-tauri/src/proxy/copilot_optimizer.rs` 第 148 行，Kimi 地域见同一提交的 `src-tauri/src/services/kimi_oauth/mod.rs` 第 36 行。MiMo 与 MiniMax 的结束项时序见 `9c2a2b9dbfe0:src-tauri/src/proxy/providers/responses_late_arguments.rs` 第 3 行及该文件内测试。[仓库来源登记](SOURCE_PROVENANCE.json)
+
+<a id="enhance-all-accounts-probes-4d8e53c"></a>
+
+### 35.2 回环实测与原因
+
+本轮共 **304 组本地正式转发入口回环**。主矩阵 289 组，含 Qoder 192、SSE 行尾 56、Copilot 31、Grok 10。另用 8 组改变 Qoder 用量字段来定位根因，用 7 组显式指定 Copilot Profile 和模型策略来排除旧配置的影响。304 组中每组上游生成端点均只收到一次请求。检查的是客户端返回体、实际出站请求和可取得的请求日志或账号冷却。模拟上游在本机监听，只替换网络和凭据输入。下列字面量可用于在所链接的既有夹具中重建样本。
+
+另复跑 **25 个仓内定向回归**，含 Cursor h2 取消、Kiro/Amazon Q 来源隔离、Buddy 国际 CLI 历史回执、Trae 目录撤权和静态 Provider 四入口等，均通过。操作证据审计仍为 233 条夹具、9 条历史、0 条 live。[Qoder 夹具](src/proxy/forwarder/qoder_http_tests.rs) · [Copilot 夹具](src/proxy/forwarder/copilot_native_tests.rs) · [Grok 夹具](src/proxy/forwarder/grok_r6_tests.rs) · [操作证据索引](assets/contract/provider-conformance-evidence.json)
+
+#### Qoder 的 Responses 续接、结束原因和用量
+
+矩阵为全球 OAuth、国内 OAuth、PAT × Chat、Responses、Messages、Gemini × SSE、JSON × 8 种样本。每个样本在三套凭据中结果一致。上游使用 COSY 的 `statusCode="OK"` 信封，`body` 为内层 JSON 字符串。五种 Messages 形状均含开始、内容块增量和结束、`message_delta`、`message_stop`，在同一段可见正文前放一个可识别的推理片段。另外三种是 Chat 形状，显式给 `stop`、`length` 或 `content_filter`。
+
+直接运行 Hub 该提交的 `chat_to_response` 和 `stream_anthropic_events`。普通完成、长度、过滤三个输入分别得到 `completed`、`incomplete/max_output_tokens`、`incomplete/content_filter`，推理输入得到 `thinking_delta.thinking`。这四个本地转换对照独立于 Server 的回环计数。COSY 线上各形状的出现频率仍未知。[Hub 的 thinking 编码](https://github.com/shuishuipingan/qoder2api-hub/blob/2b0981c99166d681cdc8c9b38629c8c1b7306634/qoder_anthropic.py#L693) · [Hub 的 Responses 结束原因](https://github.com/shuishuipingan/qoder2api-hub/blob/2b0981c99166d681cdc8c9b38629c8c1b7306634/qoder_proxy.py#L10884) · [Server 的 COSY 解码](src/proxy/qoder.rs#L753)
+
+| 只改变的输入 | 实际客户端结果与账本 |
+| --- | --- |
+| `end_turn`，推理从 `delta.text` 移至 `delta.thinking` | 前者 24/24 能读到推理和正文，后者 24/24 只保留正文。解码器识别 `thinking_delta`，却统一从 `text` 取值。 |
+| Messages 的 `refusal` 或 `model_context_window_exceeded` | 48/48 都变为普通完成，Chat 为 `stop`、Messages 为 `end_turn`、Gemini 为 `STOP`、Responses 为 `completed`。映射表未识别二者，随后 `message_stop` 为有正文的回答补了 `stop`。Chat 输入的 `content_filter/length` 在前三种客户端则能保留各自的过滤或截断。 |
+| Messages 的 `max_tokens`，或 Chat 的 `length/content_filter`，客户端为 Responses | 三种输入共 18 次。9 次 JSON 返回 HTTP 502，账本总数缺失。长度反例的错误为 `Qoder Responses output has no matching completed identity`。9 次 SSE 的 HTTP 已为 200，结束事件为 `response.failed`，日志状态 502。SSE 的两种长度输入记 `upstream_error`，Chat 过滤记 `provider_failed`。相同输入在其他三个入口均交付过滤或长度原因。普通 `end_turn/stop` 在 Responses 可正常完成。 |
+| 同笔分段用量，首帧 `input_tokens=8, output_tokens=0`，尾帧仅 `output_tokens=3` | 仅取普通 `end_turn + delta.text` 即有 12 对同输入比较。全部 JSON 账本为 11，全部 SSE 账本为 **8**。Chat 形状一次给全 `8/3/11` 的普通完成对照，两种模式都记 11。 |
+
+全球 OAuth 的 Chat 入口另跑 8 个单变量对照。首帧给 8 输入和显式 0 输出、尾帧只给输出 3 时，SSE 日志分项确为 8 输入、3 输出，总数仍为 8。省略首帧的输出 0，或在尾帧重报输入 8，两种模式总数都变为 11。尾帧显式声明上游总数 15，两种模式都保留 15。对账应当区分“上游给出的总数”和“本地从阶段性分项推算的总数”。
+
+- **Responses 续接。** JSON 写续接别名前要求输出 `status=completed`，SSE 发布前只寻找 `response.completed`。合法长度截断已经转换出 `incomplete`，却在这一步被拒。过滤另有一层差异，共用的 Chat → Responses 转换明确将 `content_filter` 编为 `failed`，SSE 对此还有专门测试。修复应在 Qoder 出口选择其结束策略。[别名发布条件](src/proxy/forwarder.rs#L23781) · [SSE 别名准备](src/proxy/forwarder.rs#L23860) · [共用转换](src/proxy/stream_transforms.rs#L5305)
+- **字段和原因。** COSY 的 Messages 兼容投影在进入四种出口之前就已丢失标准推理字段、拒答与上下文超限原因。Chat、Messages、Gemini 收到原生 Chat 原因时可以正确表达相应结果。[结束原因回退](src/proxy/qoder.rs#L538) · [字段读取](src/proxy/qoder.rs#L782) · [原因映射](src/proxy/qoder.rs#L1076) · [参考映射](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/translator/claude/openai/chat-completions/claude_openai_response.go#L444)
+- **稀疏用量。** JSON 聚合器在合并后用输入、输出校准总数。流式路径把首帧 `8+0` 推导的 8 当作 `total_tokens` 发给观察器，只有输出数的后续帧无法替换它。`with_derived_total` 仅在总数缺失时计算。[用量归一](src/proxy/qoder.rs#L1145) · [JSON 合并](src/proxy/qoder.rs#L1207) · [流式计量合并](src/proxy/streaming.rs#L1234) · [总数推导](src/domain/usage/store.rs#L1676)
+
+#### 同一条 SSE 只更改行结束符
+
+SSE 规范允许 CR、LF、CRLF。这里用同一模型、正文、终态与用量，依次只替换为 LF、CRLF、裸 CR 或混合空行 `\n\r\n`。六条静态路径各 4 次。Antigravity IDE/Agy CLI 各经 Gemini、Messages，流式和非流式各 4 次，后者的上游仍发 SSE。三种非裸 CR 的对照共 42 次，均有正文，日志总数分别为 2（静态）和 10（订阅）。余下 14 个裸 CR 样本如下。[SSE 行结束符规范](https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream) · [OpenCode 的传输解帧](https://github.com/anomalyco/opencode/blob/cd0d037d68f389230c6452f846b3a43635cf2bf9/packages/ai/src/route/framing.ts#L38) · [静态入口夹具](src/proxy/forwarder/r5_timing_tests.rs) · [订阅入口夹具](src/proxy/forwarder/antigravity_native_tests.rs)
+
+| 裸 CR 的路径 | 实际结果 |
+| --- | --- |
+| IDE/Agy × 两个 App × 两种交付，共 8 次 | 全部返回 502，无正文。在本次入口调用结束时，8 次均未观察到请求日志行。 |
+| OpenAI API key → Chat、OpenRouter → Gemini、NVIDIA → Messages，各 1 次 | HTTP 已为 200，客户端读到错误帧，没有正文。日志 502、`transform_error`，用量未知。 |
+| 原生 Anthropic key → Messages、OpenAI key → Responses，各 1 次 | 均交付正文，客户端和日志均为 200，账本总量却从对照的 2 变为未知。 |
+| 公开 Gemini key → Gemini，1 次 | 正文、终态、日志及总量 2 均正确，可用作阴性对照。 |
+
+Server 已有支持跨网络块 CR/LF/CRLF 的有界 `SseEventDecoder`。公共转换器和终态探测器另找 `\n\n` 或 `\r\n\r\n`，原始用量解码及 v1internal 聚合又按 LF 扫描。可复用按行判定的逻辑，保留原生透传字节、各供应商对 `[DONE]`/EOF 的不同要求和事件预算。以上矩阵圈定实际失败路径，其他同 Driver 的 Profile 需另测。[已有解帧器与逐字节分片测试](src/proxy/sse_transport.rs#L215) · [转换器](src/proxy/stream_transforms.rs#L430) · [终态探测](src/proxy/terminal_detector.rs#L378) · [用量解码](src/proxy/streaming.rs#L275) · [v1internal 聚合入口](src/proxy/forwarder.rs#L30342)
+
+#### GitHub Copilot 的实际出站模型与预算
+
+`warmupDowngrade` 默认关闭。开启后，Server 只按 beta 头、非 compact 和没有工具判为预热。无固定模型覆盖时，普通提问 `Please explain the result` 在 `max_tokens=64` 和 `1` 两次均发给夹具目录中允许的预热模型。真正的单 token `.` 和带 ephemeral 标记的单块 `Hi` 也走预热。关闭开关、去 beta 或显式固定原模型的三个对照均使用原模型，7 次各生成一次。固定为可见的 `claude.github_copilot` 再跑这 7 组，六组显式 `modelMapping.mode=passthrough`，一组显式 `single`，实际出站模型逐项一致。参考实现还检查单条消息、输出量和探针的具体文本形状。[参考识别与反例](#enhance-all-accounts-desktop-reference) · [Server 识别](src/proxy/copilot_optimizer.rs#L357) · [最终模型选择](src/proxy/adapters.rs#L4335)
+
+同账号目录只声明 `capabilities.limits.max_output_tokens=8`，省略非流式专用上限。用原生 Chat 的 `max_tokens/max_completion_tokens`、Messages 的 `max_tokens`、Responses 的 `max_output_tokens`，分别请求 7、8、9，并各测流式和非流式。24 次均将原值发出，含 8 次超限。目录已保存通用上限，发送前只使用了 Messages 的非流式专用上限。CLIProxyAPI 还用通用上限约束自动补出的预算。本计划对显式超限建议本地 400，该建议来自 Server 自身的账号目录合同。[Server 目录解析](src/clients/oauth/copilot_models.rs#L411) · [发送前检查](src/state.rs#L2055) · [参考目录](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/auth/copilot/catalog.go#L266) · [参考默认预算](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/helps/copilot.go#L27)
+
+#### Grok direct 的 429 冷却
+
+10 个合成 429 经 Responses 入口各生成一次，读取**绑定账号实际保存的** `rate_limited_until`。token 已耗尽，重置时刻约为 T+300 秒时，epoch 秒、毫秒分别产生约 299–300 秒。相对 `300`、`5m`、RFC3339 三种写法均落到约 60 秒。并列给出 requests 在 T+5、tokens 在 T+300，若仅 tokens 耗尽或两项均耗尽，Server 都选约 5 秒。只耗尽 requests 时同为约 5 秒。显式 `Retry-After: 77` 得约 77 秒，无时间头回落约 60 秒。绝对秒的取整会使实测略小于整秒数。[参考按维度解析](https://github.com/Wei-Shaw/sub2api/blob/ab99d56e9626e6cd731592dae8553c9758a0efa2/backend/internal/pkg/xai/quota.go#L165) · [Server 时间解析](src/proxy/grok.rs#L4391) · [写账号前的限幅](src/proxy/forwarder.rs#L20754)
+
+Server 的 reset 解析只取能转成未来 epoch 的整数，多个窗口直接取最早时刻，未纳入相应 `remaining`。sub2api 的 requests/tokens 各存剩余量和重置时间，另有依赖明确 team 和 model 的调度逻辑。前者可改善同一账号此次 429 的期限。后者需要同一 direct 账号跨模型对照才能判断，Build 通道的行为也需单列。目前没有这几种头在生产 direct 回包中出现频率的证据。[参考时间格式](https://github.com/Wei-Shaw/sub2api/blob/ab99d56e9626e6cd731592dae8553c9758a0efa2/backend/internal/pkg/xai/quota.go#L192) · [团队限流的作用域](https://github.com/Wei-Shaw/sub2api/blob/ab99d56e9626e6cd731592dae8553c9758a0efa2/backend/internal/service/grok_team_rate_limit.go#L58)
+
+<a id="enhance-all-accounts-matrix-4d8e53c"></a>
+
+### 35.3 逐类源码对照与处置
+
+| 账号及相关 Profile | 推荐仓对照、Server 的能力与需要处理的差距 |
+| --- | --- |
+| Antigravity IDE `antigravity_oauth`、Agy CLI `agy_oauth` | CLIProxyAPI 会把分散的并发工具回执对齐前一轮调用，Antigravity-Manager 处理工具回执签名，并能在部分缺终态流上合成结束。Server 分别绑定 IDE/CLI 账号、项目和身份代次，逐候选校验结束，按作用域重放签名。两条订阅通道均实测需要修 SSE 行尾。用缺终态、并发工具回执、刷新后迟到签名复核改动。[CLIProxyAPI 的并发回执](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/translator/gemini/gemini/gemini_gemini_request.go#L161) · [Manager 流处理](https://github.com/lbjlaq/Antigravity-Manager/blob/148838519e12b2f27aec227a4e789e9bacde2f49/src-tauri/src/proxy/mappers/gemini/streaming.rs#L230) · [Server 签名回放](src/proxy/antigravity_replay.rs) |
+| Claude 订阅 `claude_oauth`，静态 key `claude`、bearer `claude_auth` | CLIProxyAPI 对缺 `message_stop` 的流报错。Server 已检查块生命周期、`message_delta` 和 `message_stop`，本轮复跑了结束后对端迟迟不关连接及缺少 delta 两个对照。API key 原生流的裸 CR 用量缺失已复现。OAuth 的协商和 count_tokens、静态 key 和自定义 bearer 各验所属操作。[参考流结束](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/claude_executor_stream.go#L465) · [Server 消息生命周期](src/proxy/anthropic_semantics.rs) · [原生时序回归](src/proxy/forwarder/claude_timing_tests.rs) |
+| OpenAI/Codex 订阅 `codex_oauth`、静态 key `codex` | CLIProxyAPI 提供账号窗口双时间字段反例，codex2api 补充跨协议流尾用量。Server 的 OAuth HTTP/WS 等待和重置券周桶已有回归。`ResponsesWebSocketPool` 特指有 session ID 时按身份及最终握手条件复用的**上游 Responses WebSocket**，本轮复跑协商变化隔离。裸 CR 问题实际命中静态 key 的 Responses 原生计量和 Responses → Chat 桥。两类身份分别验收。[窗口对照](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/codex_executor_retry_test.go#L116) · [流尾用量](https://github.com/james-6-23/codex2api/blob/c54bbd94689810a0df01678bef31eb6fd36058be/proxy/bridge_stream_usage_test.go) · [Server WS 缓存](src/proxy/forwarder.rs#L685) · [握手条件回归](src/proxy/forwarder/codex_r6_tests.rs#L507) |
+| Gemini 公开 key `gemini`、退役 `gemini_cli`、两个旧 Google OAuth Profile | OpenCode 的 Gemini 夹具区分有无 parts 的过滤候选。Server 公开 key 使用 generateContent、streamGenerateContent、countTokens，裸 CR 原生对照通过。旧 CLI 只有历史读取/删除，`claude.google_oauth`、`gemini.google_oauth` 为 existing-only。分别以原有记录验证读兼容和绑定限制。[参考候选夹具](https://github.com/anomalyco/opencode/blob/cd0d037d68f389230c6452f846b3a43635cf2bf9/packages/ai/test/provider/gemini.test.ts#L1857) · [Server 候选终态](src/proxy/gemini_semantics.rs) · [退役合同](docs/provider/gemini-cli.md) |
+| GitHub Copilot `github_copilot` | CLIProxyAPI 依当前账号目录选端点，cc-switch 精确识别启动探针，magpie 区分套餐名和权益 SKU。Server 发送前已复核短期 token、模型、端点、视觉等。新计划分别收紧探针识别和通用输出上限，同时覆盖 public/GHES 的目录隔离、旧目录撤权零生成。[账号目录](src/clients/oauth/copilot_models.rs) · [协议与撤权回环](src/proxy/forwarder/copilot_native_tests.rs) |
+| Cursor `cursor_oauth`、`cursor_apikey` | OmniRoute 合并同一 SDK key 的并发换票，按活跃 h2 会话恢复工具调用，否则开新流。Server 将挂起工具 ID 绑定到原作用域并限制领取，OAuth 与 Provider 持有的 SDK key 分别管理。本轮取消与首段超时均关闭 h2 双端。保留热续接、冷重建、同名工具并发和凭据代次切换对照。[参考 h2 续接](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/cursor.ts#L1335) · [按 key 合并换票](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/services/cursorApiKeyAuth.ts#L150) · [Server 会话](src/proxy/cursor/session.rs) · [h2 验收](src/proxy/cursor/lifecycle_tests.rs) |
+| Grok OAuth `grok_oauth` | grok2api 的 Build 通道用语义增量推进空闲计时，排除下游背压。sub2api 分开两个限流维度。Server 在 direct 绑定账号执行，现有错误用例验证单次发送及模型权限隔离。优先改 §35.2 的时间解释。Build 空闲计时若重开，分别注入仅心跳、持续增量、下游慢读。隐藏 Web 使用另一条驱动。[参考 Build 计时](https://github.com/chenyme/grok2api/blob/8535932b0783db2033657f36e2e1a84196c4e151/backend/internal/infra/provider/cli/semantic_streamidle.go#L39) · [direct 错误回环](src/proxy/forwarder/grok_r6_tests.rs) |
+| Kiro `kiro_oauth` | kiro.rs 区分 CLI/IDE origin、profileArn，从 metadata 的 stopReason 和 tokenUsage 取得结果。Server 解析 EventStream、CRC、用量与 credit。本轮两种 origin 的业务载荷均通过原用例。保留拒答、长度截断、重复累计快照、损坏 CRC 的分项验收。[参考 metadata](https://github.com/ZyphrZero/kiro.rs/blob/c37fe5afe7ee3adba836abfcee9a97aba5ea54f9/src/kiro/model/events/metadata.rs) · [Server 响应处理](src/proxy/kiro/response.rs) |
+| Amazon Q `amazon_q_oauth` | 可与 kiro.rs 对照底层帧和来源，Q 的账号目录、区域、分页和撤权以自身实现核实。Q origin 的业务载荷、权威空目录及发现边界回归通过。跨区域准入需同账号两个区域的目录和实际生成分别成立。[参考 IDE 请求](https://github.com/ZyphrZero/kiro.rs/blob/c37fe5afe7ee3adba836abfcee9a97aba5ea54f9/src/kiro/endpoint/ide.rs) · [Q 专属发现](src/clients/oauth/amazon_q_runtime.rs) |
+| Qoder `qoder_cosy` | qoder2api-hub 把长度和过滤投影为可辨认的 Responses 结束原因，magpie 插件另保留类型化拒答。Server 已具备三种凭据、目录撤权、有界续接和缓存别名。§35.2 的反例分别落在 COSY 解码、流式/非流式计量和续接发布，实施应保留原有单次使用、Share/用户隔离和成功工具回执。[参考拒答编码](https://github.com/shuishuipingan/qoder2api-hub/blob/2b0981c99166d681cdc8c9b38629c8c1b7306634/qoder_anthropic_web.py#L445) · [Server 续接](src/proxy/qoder_runtime.rs) · [多凭据回环](src/proxy/forwarder/qoder_http_tests.rs) |
+| CodeBuddy `codebuddy_oauth`、WorkBuddy `workbuddy_oauth` | Hub 分 desktop、CLI、VSCode 的出站身份，cli2api 补 CLI 推理与目录，codebuddy2openai 可核对最小 Chat，workbuddy-switch 给出双站控制面和历史用量截断/边界去重。Server 已按产品、站点验证刷新信封，轮换凭据先落入恢复记录，历史用量扫描可标不完整。本轮复跑了刷新、截断分页和国际 CodeBuddy CLI 的四入口历史回执。其余产品/站点用各自原始回单判断缓存与累积工具参数。[cli2api 推理](https://github.com/caigee-cmd/cli2api/blob/6ed548cbd182feaec892a9a1628e30ccd1cebc8a/internal/providers/workbuddy/client.go) · [最小直连](https://github.com/HanHan666666/codebuddy2openai/blob/8804ad6a774be236c32647a08980866557d9b3dd/converter.py#L357) · [官方用量扫描](https://github.com/changexbc/workbuddy-switch/blob/22b318c1f44b335c2222e444abcc2d0f74e160f7/crates/wb-switch-core/src/modules/official_usage.rs#L403) · [Server 控制面](src/clients/oauth/codebuddy.rs) · [历史回执](src/proxy/forwarder/codebuddy_http_tests.rs#L3563) |
+| Trae 国内 SOLO `trae_solo`、国内 raw `trae_raw_chat`、国际 raw `trae_raw_chat_intl` | trae2api-hub 区分 SOLO 与两站 raw，其 SOLO 图片用例依赖本机桩，聚合器可在部分缺 finish 时补 stop。Server 分开国内两个目录，国际 raw 需显式模型，严格校验终态。国内撤权与 SOLO 图片边界的现有回归通过。SOLO 图片需同账号、模型、`solo_work_lite` 的直接回执，国际 raw 保留独立鉴权和媒体验收。[Hub 图片夹具](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/test_issue_solo_images.py#L33) · [Hub 聚合](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/trae_client.py#L935) · [Server 发送前复核](src/proxy/forwarder/trae_r7_tests.rs) |
+| Ollama Cloud `ollama_cloud` | 官方 daemon 注册 Chat/Responses，对工具调用仅在特定 DoneReason 下改写终态。9router 将 `/api/chat` 和 `/api/web_fetch` 分开。Server 的两个 Cloud Profile 使用 Provider key 走 Chat 桥，既有全入口工具/长度及用量回归通过。若评估 Cloud 原生 Responses，须固定直连 Cloud origin/key/模型，核对工具续轮及终态。[官方路由](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/server/routes.go#L1920) · [官方结束块](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/openai/openai.go#L380) · [Server Cloud 回归](src/proxy/forwarder/ollama_r5_tests.rs) |
+| Kimi Code `kimi_code` | cc-switch 将 `.com`、`.ai` 的授权与 API 域成对配置，magpie 有工具 schema 对照。Server 固定 `.com` 及设备身份，Claude 用 Messages/count_tokens，Codex 和 Gemini 经 Chat。K3 的稀疏顶层用量、缺报和显式零回归通过。地域、原生 Responses、只在 choice 报 usage 分别需要同地域端点、同模型输入输出证据。静态 Kimi 套餐另走 Provider key。[参考地域配置](#enhance-all-accounts-desktop-reference) · [Server 端点与模型](docs/provider/kimi-code.md) · [K3 用量回归](src/proxy/forwarder/kimi_r7_tests.rs) |
+| DeepSeek 网页 `deepseek_account`、静态 key `deepseek_api` | OmniRoute 的 Web 解码拆分推理和正文。Server 的账号只接受导入，Web 会话缓存绑定凭据与 Share。已有会话返回 401 的回归保持单次生成。静态 key 的 Messages/Chat 分开走 Provider 绑定。验证网页会话生命周期时，另记创建、复用和生成次数。[参考 Web 解码](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/deepseek-web/stream-format.ts) · [Server Web 会话](src/proxy/deepseek_runtime.rs) · [Web 合同](docs/provider/deepseek-web.md) |
+| Bedrock `aws_bedrock`、NVIDIA `nvidia`、OpenRouter `openrouter` | OmniRoute 的 Bedrock 按 ConverseStream 的 messageStop 解码。Server 分 bearer/SigV4、CRC、guardrail 和 stop_sequence，此次复跑了上下文与停止序列用例。NVIDIA 两个 Profile 均走 Chat。OpenRouter 的 Claude/Codex/Gemini 各走 Messages/Responses/Chat，裸 CR 实际击中 NVIDIA → Messages、OpenRouter → Gemini。按实际协议回归。[参考 Bedrock](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/bedrock.ts#L584) · [Server Bedrock](src/proxy/bedrock.rs) · [静态 Profile](assets/contract/provider-registry.json) |
+| OpenCode Zen `opencode_zen` | zen-gate 按免费目录分流，并分别检查 Messages 和 Responses 的结束事件。Server 在公开免费通道使用有界目录、严格聚合及限定作用域的续接，无 OAuth 账号。本轮复跑终态等待干净 EOF 与帧容量的用例。共用传输层变动时保留免费模型选择、暂停及取消的回归。[参考目录](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/catalog.go#L52) · [参考流结束](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/stream.go#L422) · [Server 流处理](src/proxy/opencode_zen/stream.rs) |
+| 20 个静态套餐 Profile | 10 个产品/区域各有 Claude、Codex。Claude 均为 Messages。Codex 的 Kimi、智谱国内/国际、百炼国内/国际走 Chat。MiniMax 国内/国际、火山北京、小米 MiMo 默认站/新加坡走 Responses。OmniRoute、9router 用于核对 origin、目录及额度。Server 在发包前锁定 origin/模型。MiniMax 与 MiMo 的新增参考样本单列研究，其余按所在区域的协议、额度来源或 `unavailable` 验收。[产品/区域表](docs/provider/api-key-coding-plans.md#L15) · [固定来源清单](assets/contract/coding-plan-source-baseline.json) · [Server 发包检查](src/proxy/provider_ops.rs#L750) |
+| 隐藏 Web 与历史 Profile | Grok Web、Perplexity Web 各有 Claude/Codex 两个隐藏且可创建的 Profile。OmniRoute 的 Perplexity 协议允许替换已有文本，Server 先收齐并解析上游快照再渲染 SSE，首段延迟值得量测。其余五个隐藏项为上列两个旧 Google OAuth、三个 App 各自的 `legacy_compat`，限制为既有记录。分别核对创建策略和历史读取。[参考替换操作](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/perplexity-web/protocol.ts#L136) · [Server 快照读取](src/proxy/web_session.rs#L434) · [撤回文本回归](src/proxy/forwarder/web_r7_tests.rs) |
+
+<a id="enhance-all-accounts-order-4d8e53c"></a>
+
+### 35.4 建议实施顺序与验收
+
+前四项有直接的数据完整性或可用性影响，列 P1。后面三项分别依赖启用可选功能、目录声明、429 窗口组合，列 P2。表内的预期值用于将来实施后的验收。
+
+| 顺序 | 改动边界 | 验收条件 |
+| --- | --- | --- |
+| 1 · P1 Qoder Responses 交付和续接 | 在 Qoder 出口先判断合法终态，再决定是否发布 `previous_response_id`。对长度/过滤按 Qoder 合同返回 `incomplete` 和相应原因。仅完成且身份匹配的工具轮可发布续接，重复终态、错 ID、坏包沿用错误路径。 | 三种凭据 × JSON/SSE。长度/过滤分别得到 `max_output_tokens/content_filter`，保留已交付正文、已观察用量。首片即结束与正文后结束各测。用不完整响应 ID 发续轮应本地拒绝、零新增生成。完整工具轮可续一次。实际 HTTP/协议错误仍报错。 |
+| 2 · P1 Qoder 流式计量 | 让早期推导总数与上游显式总数可区分。可复用 Qoder 的累计归一逻辑，合并分项后统一产出日志和客户端用量。 | 四入口、三凭据、两种模式对齐。`8+0` 后单报输出 3 均记 11，一次性 `8/3/11` 结果相同。检查权威总数、显式零、缺报、重复累计帧、缓存读写及矛盾/溢出。按实际口径核对 Share 与请求日志各计一次。 |
+| 3 · P1 Qoder 的 Messages 兼容输入 | 对已支持的 `thinking_delta` 读取标准 `thinking` 并兼容已有 `text`，为冲突值规定可诊断的处理。明确映射拒答与上下文截断，保留显式原因直到客户端完成转换。第 1 项提供 Responses 出口。 | 重放 §35.2 的 192 组矩阵。推理与正文各交付一次，拒答到 Chat/Messages/Gemini 分别为 `content_filter/refusal/SAFETY`，上下文截断进入长度类别。未知显式原因、半个工具调用、缺终态均不得发布正常续接。 |
+| 4 · P1 SSE 行结束符 | 先修 v1internal 解包、公共协议桥，再统一原生终态和用量观察的行边界。复用有界按行解码，分别保留各路径的 terminal、EOF 与字节透传合同。 | §35.2 的 56 组全部交付原正文和唯一终态、记录总量 2 或 10。追加 CRLF 跨块、最后一个 CR、混合行尾、多行 data、UTF-8 拆包、注释、晚到用量、超预算、缺 stop、取消及下游慢读。验证原生传出字节、单次生成、日志与 Share 计量。 |
+| 5 · P2 Copilot 预热模型 | 将启用了降级的候选限于已知单条用户探针，校验 beta、无工具、非 compact、`max_tokens=1` 和内容形状。复用固定模型和同账号目录复核。 | 普通句子在 1/64/常规 token 预算均使用原模型。`.` 和单块 ephemeral `Hi` 才按配置降级。普通 `Hi`、多轮、带工具、不带 beta、禁用开关、固定模型及预热模型被撤权分别验出站模型或零发送。 |
+| 6 · P2 Copilot 通用输出上限 | 读取最终目标模型当前目录的正数上限，非流式 Messages 取通用与专用的有效较小值。显式超限本地 400。仅补出的默认预算可收窄，同时校验转换后的请求。缺失上限沿用当前合同。 | 重跑三原生端点和四个字段组合。上限 8 时 7/8 发送一次、9 发送零次。另测两上限先后变小、桥接源字段、缺省预算和已准备请求遇目录更新。核对生成计数与请求字段。 |
+| 7 · P2 Grok direct 冷却 | 优先使用有效 `Retry-After`，其余解析 requests/tokens 各自的剩余量和 reset，按已耗尽窗口的最晚恢复时刻处理。有明确耗尽维度却缺其有效期限时，优先用有效通用 reset，其次用 60 秒兜底，同时保留其他明确耗尽维度更晚的期限。没有可判定的耗尽维度时，沿用现有有效 reset/默认值的兼容逻辑。过滤过期、负数和溢出值，保留 1 秒至 8 天限幅及账号身份代次检查。 | §35.2 的 10 个输入全部保留原 429、各一次发送。单独 tokens 耗尽或双耗尽约 300 秒，单独 requests 耗尽约 5 秒，显式 77 秒优先，无有效时间约 60 秒。追加过期值、坏值、无 remaining、刷新换代和边界。新读取不得缩短同一身份更晚的已知限制。 |
+
+**留待同端点证据的事项**
+
+- **静态 MiMo 与 MiniMax。** 分别固定对应区域、模型、Codex Responses Profile，采同轮流式和非流式，记录 `output_item.added`、参数增量、`arguments.done`、`output_item.done`、`response.completed` 的顺序与 item ID。用两个同名并发工具、缺 ID、冲突非空字段、正常顺序作对照。若目标端点同样丢身份或延迟参数，只在已证实的 Profile 中按非空 item ID 关联，限制保留内存和等待时间。先核对已有参数增量保留逻辑。官方 OpenAI 原生/订阅作为字节透明的阴性对照。[参考时序与工具 ID](#enhance-all-accounts-desktop-reference) · [Server 已保留非空参数](src/proxy/stream_transforms.rs#L1214) · [套餐范围](docs/provider/api-key-coding-plans.md)
+- **隐藏 Grok/Perplexity Web。** 用“稳定文字、暂停、补充”和“临时文字、替换、终态”两条输入，测首段可见时间、峰值保留量和取消后释放。只有能证明某段已稳定，才适合提前交付。可被后续补丁替换的部分继续等待。两个 Web 协议独立量测。[Server 快照与交付](src/proxy/web_session.rs#L434) · [既有替换回归](src/proxy/forwarder/web_r7_tests.rs)
+- **权限与产品扩展。** Kimi 的地域/原生 Responses、Ollama Cloud 原生 Responses、Trae SOLO 图片、Buddy 其他站点的缓存字段、Grok team/model 限流，分别用 §35.3 指定的账号、站点、模型、操作收集脱敏回执。每项均记录实际发包与返回，不用目录可见、相邻产品成功或本地桩代替对应的真实操作。[逐类取证条件](#enhance-all-accounts-matrix-4d8e53c) · [项目操作证据](PROTOCOL_EVIDENCE.md)
+
+实施时按第 1–7 项分别运行正式转发入口及表内阴性对照，记录请求模型、实际模型、结束原因、生成次数和可观察用量。公共解析器变更再覆盖本节其余 Profile，以及取消、超限和刷新换代。Provider 覆盖和操作证据审计本轮通过。本节交付为研究与计划，真实订阅接受性仍按单项操作登记。
+
+<a id="enhance-subscriptions-20261130"></a>
+
+## 36. 七项订阅反代增强的实施与整体复核（2026-11-30）
+
+本轮从 Server `4d8e53c` 的工作树实施 §35.4，对照 §35.1 列出的 19 个本地参考提交。§35.2 的 304 组是定位问题的修复前记录。下表列出进入仓内回归的修复后输入和可检查的结果。交付时 17 个参考仓仍在同一提交，另外两个仓的新提交见 §36.1。[修复前诊断](#enhance-all-accounts-probes-4d8e53c) · [推荐仓与账号矩阵](#enhance-all-accounts-matrix-4d8e53c) · [参考仓增量](#enhance-subscriptions-20261130-reference-refresh)
+
+| 计划项 | 实现与验收 |
+| --- | --- |
+| 1 · Qoder Responses 的交付与续接 | 全球 OAuth、国内 OAuth 和 PAT 的长度、过滤结果分别交付 `incomplete/max_output_tokens` 和 `incomplete/content_filter`，保留已生成的正文和用量。首个业务帧即结束另有 12 组 JSON/SSE 回环，三种凭据的续轮均在本地返回 409，每种输入只触发一次上游生成。完成轮沿用身份、工具参数与续接的作用域检查。[正式入口](src/proxy/forwarder/qoder_http_tests.rs) |
+| 2 · Qoder 计量 | 一次请求保留累计输入、输出、缓存计数和上游显式总数。首帧 8 输入、0 输出，尾帧单报 3 输出时，日志和 Share 均为一次请求、11 tokens。重复累计帧保持总数，显式 15 可以保留，显式零、缺报和溢出分别测试。[归一与聚合](src/proxy/qoder.rs) |
+| 3 · Qoder Messages 输入 | `thinking_delta.thinking` 与旧 `text` 均可读取，两个非空值冲突或显式未知结束原因会报错。192 组矩阵覆盖三种凭据、Chat/Responses/Messages/Gemini、JSON/SSE 与八种上游形状。拒答经另外三个出口分别显示为 Chat 的 `content_filter`、Messages 的 `refusal`、Gemini 的 `SAFETY`。上下文或输出超限归入长度类别。[COSY 合同](docs/provider/qoder-cosy.md) |
+| 4 · SSE 行结束符 | 从上游字节到语义准入、v1internal 解包、协议桥、终态与计量均能辨认 LF、CRLF、CR 和混合行尾。24 组静态路径与 32 组 IDE/Agy 回环覆盖 §35.2 的全部 56 个输入。每次一次生成、一个合法终态，请求与 Share 总量分别为 2 和 10。原生 Claude 比对完整字节，按字节切分的 UTF-8、多行 data、注释和最后一个 CR 另有回归。[静态与逐字节夹具](src/proxy/forwarder/r5_timing_tests.rs) · [两条订阅通道](src/proxy/forwarder/antigravity_native_tests.rs) |
+| 5 · GitHub Copilot 预热 | 对启用降级的账号，仅已知的一条用户探针可改用预热模型。普通句子、普通 Hi、多轮、带工具、缺 beta 或较大预算沿用请求模型。旧配置与显式 Profile 各 12 组，读取实际发出的模型，含固定映射和预热模型无权调用时零发送。[探针识别](src/proxy/copilot_optimizer.rs) · [真实转发入口夹具](src/proxy/forwarder/copilot_native_tests.rs) |
+| 6 · GitHub Copilot 输出上限 | 最终模型按当前账号目录约束 Chat 的两个预算字段、Responses 与 Messages 各自的预算字段。非流式 Messages 取两个有效上限的较小值，仅桥接自动补的预算可收窄。24 组原生边界用例以 8 为上限，检查 7、8 和 9 的流式、非流式发送次数与原始字段。桥接字段、目录缺限、限额顺序和准备后目录变化单独验证。[准入合同](docs/provider/copilot.md) · [目录代次测试](src/state/copilot_inference_tests.rs) |
+| 7 · Grok direct 冷却 | 10 组上游 429 读取绑定账号的实际 `rate_limited_until`。仅 tokens 或两个窗口均耗尽选约 300 秒，仅 requests 耗尽选约 5 秒，有效 Retry-After 77 优先，缺失期限使用通用 reset 或 60 秒。检查相对秒、时长、绝对秒/毫秒、RFC3339、过期、溢出、无 remaining 和限幅。既有写入在同一账号锁内核对身份代次并保留更晚的限制。[回环与边界](src/proxy/forwarder/grok_r6_tests.rs) · [账号写入](src/domain/accounts/store.rs) |
+
+<a id="enhance-subscriptions-20261130-evidence"></a>
+
+### 36.1 有条件的能力与下一次取证
+
+| 账号或 Profile | 本轮复核与继续条件 |
+| --- | --- |
+| 隐藏 Grok Web、Perplexity Web | 同一段 7,168 字节临时正文，等待服务端已保留该段后再暂停 40 ms。分别发送保留前缀并补充的终态、完全替换的终态、截断，或在暂停中取消。两种协议的两种成功输入在暂停期间均未交付正文，Grok NDJSON 的 modelResponse 以及 Perplexity 的最终快照决定客户端文字。每种输入一次生成，取消后请求预算归零。追加/替换两次本机观测的客户端首段时间为 Grok 54/49 ms、Perplexity 52/50 ms，相应请求预算高水位为 140,271/75,804 和 196,511/116,896 字节。时间含人为暂停，内存取应用的请求预算计数。相同前缀能产生两种不同的最终文本，继续等权威终态。[量测与反例](src/proxy/forwarder/web_r7_tests.rs) · [快照读取](src/proxy/web_session.rs) |
+| MiMo 与 MiniMax 的 Codex Responses | 核对 China/Singapore 的两个 MiMo Token Plan origin 和 China/Global 的两个 MiniMax origin，路径均为 `/v1/responses`。在临时 Rust harness 中直接编译参考提交的两个源码文件，其参数修复模块 17 个原有测试全部通过，覆盖并发调用、空 item ID、保留非空身份、结束项后的参数和正常顺序。Server 已保留先前非空参数，并有并发工具回归。现有四个目标 Profile 均为 `live_pending`。取得同 region、origin、model 的流与非流回执后，按 item ID 分析时序，再决定是否在该 Profile 增加缓冲。[各 Profile 的固定来源](assets/contract/coding-plan-registry-manifest.json) · [参考提交与路径](#enhance-all-accounts-desktop-reference) · [Server 工具投影](src/proxy/stream_transforms.rs) |
+| Kimi Code、Ollama Cloud | Kimi 区域域名与设备授权必须成对取证，原生 Responses 还需同模型独立请求。Ollama 本地 daemon 的云端分支采用 challenge 签名，Cloud key 直连的 Responses 仍需要该端点回执。保留各自已验证的客户端桥接、模型与计量边界。[条件研究](assets/contract/r7-conditional-research.json) · [Cloud 账本与工具回归](src/proxy/forwarder/ollama_r5_tests.rs) |
+| Trae、CodeBuddy/WorkBuddy、Grok | Trae SOLO 图片需该通道实际接收并理解输入。Buddy 现有国际站官方 CLI 三条历史回执支持将缓存命中归于输入，其他产品、站点和出站身份需要各自回执。Grok 的 team/model 调度需同一 direct 账号跨模型的限流与成功对照，并独立确认 Build。当前均沿用原能力边界。[Trae](assets/contract/r6-trae.json) · [Buddy 历史回执](#enhance-subscriptions-buddy-usage) · [Grok 操作矩阵](assets/contract/r6-grok.json) |
+| 其余账号和公开入口 | Claude OAuth/key/bearer、Codex OAuth/key、Gemini key、Cursor 两类凭据、Kiro/Amazon Q、DeepSeek Web/API、Bedrock、Zen 及其他静态套餐继续走各自的推理、取消、终态和身份合同。退役 Gemini CLI 及旧 Profile 维持其数据可读范围。逐类源码、对照仓、保留条件见 §35.3，覆盖检查按 23 类账号、29 个 ProviderType 和 61 个 App 组合对账。[逐类对照](#enhance-all-accounts-matrix-4d8e53c) · [生成的覆盖矩阵](docs/provider/coverage.md) |
+
+<a id="enhance-subscriptions-20261130-reference-refresh"></a>
+
+**交付时的参考仓增量**
+
+- 桌面 cc-switch 从 `e716d8d831e4` 前移 23 个提交至 `f625bd493df3`。其 `src-tauri/src/live/project/agy.rs` 第 47 行起将第三方网关和模型投影到本机 CLI 配置，`src-tauri/src/services/subscription_agy.rs` 的 `get_agy_subscription_quota` 在网关启用时跳过本机 `/usage`。Server 的 Agy 按绑定账号读取 `retrieveUserQuotaSummary`，模型目录独立查询。此次增量也未修改 §35 使用的 Copilot 预热识别、工具参数时序或 Kimi OAuth 地域实现。[快照归属](SOURCE_PROVENANCE.json) · [Server 的 Agy 项目与额度](docs/provider/antigravity-oauth.md)
+- magpie 从 `069cbe3421e0` 前移 38 个提交至 `8826770d4be9`。新增的 `StreamOff` 针对中继端点只响应非流式请求的情况，发送一次整包请求，收到成功响应后再构造客户端事件。一个订阅端点若出现同类挂起，应先在同账号、模型和端点取得流与非流对照，并测首段延迟、峰值内存和取消。[参考转换](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/stream_off.go#L29) · [参考回归](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/stream_off_test.go#L116) · [Server 流式回环](src/proxy/forwarder/r5_timing_tests.rs)
+- 同一 magpie 增量区分插件报告的工具步骤估算和实际可结算用量，也区分 WorkBuddy 套餐重置与跨周期有效的附加 credits。Server 的 Cursor 已标记本地估算 `usageEstimated`，缓存读写作为未知。WorkBuddy 已分别记录官方请求 credits 和资源包失效时间。若评估某一站点的额外积分归属，应对齐该账号重置前后的套餐余量、逐批次失效时间与官方请求明细。[估算与实测混合的对照](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/estimated_usage_test.go#L50) · [跨周期额度样本](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/provider/pace_outlasts_test.go#L18) · [Cursor 用量](docs/provider/cursor.md#L93) · [WorkBuddy 额度](docs/provider/workbuddy-oauth.md#L35)
+
+<a id="enhance-subscriptions-20261130-checks"></a>
+
+### 36.2 整体 review 与验证范围
+
+已核对 Qoder 只有完整且身份匹配的响应能发布续接，其他 Driver 保留原有 Chat 过滤映射。公共解帧按完整事件处理 UTF-8，透传字节和工具补丁的暂存纳入请求内存预算。Copilot 在源字段与最终协议分别验预算，再次检查目录和认证身份。Grok 的新 reset 选择仅在 direct OAuth 429 生效。各供应商的恢复路径、已取消请求和 Share 计量与已有负例一起回归。[Qoder 续接](src/proxy/forwarder/qoder_http_tests.rs) · [传输边界](src/proxy/sse_transport.rs) · [Copilot 目录](src/state/copilot_inference_tests.rs) · [Grok 限流](src/proxy/grok.rs)
+
+复核时单独让上游保持连接。字段分别以 LF、CRLF 结束，再发送一个 CR 作为空行，修正前两种输入都要等下一块数据才交付。现在空行的 CR 即可派发事件，迟到的 LF 可按原字节转出，下一帧单独计算大小。Chat 原始帧恰好达到大小上限时须等一个字节或 EOF，以判定可选的 LF 会不会超限。Gemini 正式入口的回环等到客户端看见首段才允许上游发送尾段，另核对异常终态与实际用量。[增量解码](src/proxy/sse_transport.rs) · [Chat 原始帧](src/proxy/openai_chat_compat.rs) · [Gemini 分段回环](src/proxy/forwarder/r5_timing_tests.rs)
+
+| 验证对象 | 本地结果 |
+| --- | --- |
+| `4d8e53c` 加本轮反代改动的隔离副本 | Rust **4,983 通过、0 失败、7 忽略**。含库 4,840 项、main 1 项、API 合同 140 项、其余两个集成各 1 项。严格 Clippy 通过。一次并行构建中，内核因内存不足终止 rustc。最终结果来自错峰重跑，使用 `-j1`、关闭增量编译及 64 MiB Rust 线程栈。隔离副本的 `src/` 差分 Git blob ID 为 `06ab5679afd14bbabfb1194d50269048547d94c5`。[转发回归](src/proxy/forwarder/r5_timing_tests.rs) · [Qoder 三类凭据矩阵](src/proxy/forwarder/qoder_http_tests.rs) |
+| 含并行 Share 金额与 SQLite 修改的实际工作树 | `cargo test -j1 --offline --locked --no-fail-fast -- --test-threads=4` 共 **4,980 通过、5 失败、7 忽略**。库测试 4,837 通过，5 个失败均在库内。main 1 项、API 合同 140 项、Cursor 夹具与租约合同各 1 项通过。[API 合同](tests/api_contract.rs) · [Cursor 夹具](tests/cursor_fixtures.rs) · [租约合同](tests/us04_lease_payload_contract.rs) |
+| 实际工作树的后端审计 | 2,218 项 Node 审计、13 项 smoke 脚本单测通过。另复核 Phase 0 的 19 个 writer 并通过 6 项专项测试。`cargo clippy --all-targets -- -D warnings`、`cargo fmt --check` 及覆盖 `include!` 文件的 rustfmt 通过。§35–36 的 44 个去重外仓源码链接已按本机 Git 提交对象、文件和行号核对。[Provider 覆盖](docs/provider/coverage.md) · [写入清单](assets/contract/provider-writer-inventory.json) |
+| 实际工作树的本地服务 | 预编译服务后在独立临时配置和 127.0.0.1 端口启动。健康、版本、Web 根路径、离线初始化、密码登录、当前身份、API token 轮换及登录、创建 Provider 和创建 Share 共 **10/10** 通过。根路径返回 HTTP 200，脚本退出后确认端口关闭、配置目录清理。[本地 HTTP smoke](scripts/smoke/smoke-local.sh) |
+
+五个失败分别为 DeepSeek 缓存会话恢复的额度准入返回 `429 value_quota_busy`，历史写入夹具期望 SQLite schema 10、实际为 11，中断请求的迟到完成回执未触发结算，重置券争议账本的 2,000 万 picos 仍在待定金额中，以及试用额度的第二笔结算后镜像为 4,000 万 picos、期望 3,000 万。[DeepSeek 额度准入](src/proxy/forwarder/value_quota_tests.rs) · [历史写入](src/repository/server_sqlite/history_tests.rs) · [金额账本](src/repository/server_sqlite/value_quota.rs) · [试用额度](src/state/share_value_quota.rs)
+
+在实际工作树的临时副本中仅反向移除本轮反代 Rust 差分，保留其他并行改动。用单线程独立运行上述五个测试，**5/5 复现**，每个测试的错误消息和断言值与实际工作树一致。重新应用差分后，`src/`、`tests/` 和 Cargo 构建文件共 554 个输入逐字节还原。验证期间并行额度提交 `5a00c12` 进入本地分支，实际工作树的这批输入保持同一摘要。全仓这五项仍待额度结算与迁移工作处理。[账本回归](src/repository/server_sqlite/value_quota.rs) · [Share 准入回归](src/proxy/forwarder/value_quota_tests.rs)
+
+离线发布检查在实际仓和隔离副本均得到 `decision=blocked`、`verificationState=blocked_inputs`、`failures=0`。8 项真实输入缺失，部署检查关闭，脚本因 `RUN_TESTS=0` 将内嵌测试标为跳过。本地后端回归独立执行。操作证据索引仍为 **233 条夹具、9 条历史、0 条 live**，订阅可用性按账号、站点、模型和操作保留 `live_pending`。[发布检查](scripts/release-readiness.sh) · [操作证据](assets/contract/provider-conformance-evidence.json)

@@ -2051,12 +2051,22 @@ impl CopilotInferencePlan {
         &self.catalog.descriptors[self.descriptor_index]
     }
 
-    pub(crate) fn non_streaming_messages_limit(&self) -> Option<u64> {
-        match self.endpoint {
-            crate::domain::accounts::copilot::CopilotEndpoint::Messages => {
-                self.descriptor().max_non_streaming_output_tokens
-            }
-            _ => None,
+    pub(crate) fn output_token_limit(&self, streaming: bool) -> Option<u64> {
+        let descriptor = self.descriptor();
+        let general = descriptor.max_output_tokens.filter(|limit| *limit > 0);
+        if self.endpoint == crate::domain::accounts::copilot::CopilotEndpoint::Messages
+            && !streaming
+        {
+            general
+                .into_iter()
+                .chain(
+                    descriptor
+                        .max_non_streaming_output_tokens
+                        .filter(|limit| *limit > 0),
+                )
+                .min()
+        } else {
+            general
         }
     }
 
@@ -2066,16 +2076,6 @@ impl CopilotInferencePlan {
         if descriptor.supports_vision == Some(false) {
             if let Some(field) = self.endpoint.image_input_field(body) {
                 return Some(field);
-            }
-        }
-        if body["stream"] != true {
-            if let Some(limit) = self.non_streaming_messages_limit() {
-                if body["max_tokens"]
-                    .as_u64()
-                    .is_some_and(|requested| requested > limit)
-                {
-                    return Some(format!("/max_tokens (non-streaming limit {limit})"));
-                }
             }
         }
         if descriptor.supports_tools == Some(false) {

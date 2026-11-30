@@ -393,3 +393,284 @@ async fn grok_r6_upstream_errors_do_not_replay_or_infer_model_permissions() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn grok_direct_429_cools_the_bound_account_until_its_exhausted_windows_recover() {
+    for (name, expected_seconds) in [
+        ("relative", 300),
+        ("duration", 300),
+        ("rfc3339", 300),
+        ("epoch-s", 300),
+        ("epoch-ms", 300),
+        ("both-empty", 300),
+        ("tokens-empty", 300),
+        ("requests-empty", 5),
+        ("retry-after", 77),
+        ("no-headers", 60),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let app = axum::Router::new().fallback(axum::routing::post(move || {
+            let observed = observed.clone();
+            let tx = tx.clone();
+            async move {
+                observed.fetch_add(1, Ordering::SeqCst);
+                let now = chrono::Utc::now().timestamp_millis();
+                let end = now + 300_000;
+                let mut headers = HeaderMap::new();
+                if name != "no-headers" {
+                    headers.insert(
+                        "x-ratelimit-remaining-tokens",
+                        HeaderValue::from_static(if name == "requests-empty" { "9" } else { "0" }),
+                    );
+                    let reset = match name {
+                        "relative" => "300".to_owned(),
+                        "duration" => "5m".to_owned(),
+                        "rfc3339" => chrono::DateTime::from_timestamp_millis(end)
+                            .unwrap()
+                            .to_rfc3339(),
+                        "epoch-ms" => end.to_string(),
+                        _ => (end / 1000).to_string(),
+                    };
+                    headers.insert("x-ratelimit-reset-tokens", reset.parse().unwrap());
+                }
+                if matches!(
+                    name,
+                    "both-empty" | "tokens-empty" | "requests-empty" | "retry-after"
+                ) {
+                    headers.insert(
+                        "x-ratelimit-remaining-requests",
+                        HeaderValue::from_static(if name == "tokens-empty" { "9" } else { "0" }),
+                    );
+                    headers.insert(
+                        "x-ratelimit-reset-requests",
+                        ((now + 5000) / 1000).to_string().parse().unwrap(),
+                    );
+                }
+                if name == "retry-after" {
+                    headers.insert("retry-after", HeaderValue::from_static("77"));
+                }
+                tx.send(now).unwrap();
+                (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    headers,
+                    axum::Json(json!({"error":{"code":"rate_limit_exceeded"}})),
+                )
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = forwarder_test_state(&format!("grok-window-{name}"));
+        let execution = install_grok_test_execution(
+            &state,
+            name,
+            format!("http://{address}/v1"),
+            None,
+            "synthetic",
+            None,
+            &[],
+        )
+        .await;
+        let (_, body) = r5_timing_input(ProxyRoute::CodexResponses, "grok-4.6", false);
+        let response = Box::pin(forward_for_test_surface(
+            state.clone(),
+            ProxyRoute::CodexResponses,
+            execution.stored.provider.id.clone(),
+            None,
+            HeaderMap::new(),
+            body,
+        ))
+        .await;
+        let status = match response {
+            Ok(r) => {
+                let status = r.status();
+                collect_response_body(r).await;
+                status
+            }
+            Err(error) => error.status,
+        };
+        assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{name}");
+        let start = rx.try_recv().unwrap();
+        let account = state
+            .find_account_by_id(execution.managed_account_id().unwrap())
+            .await
+            .unwrap();
+        let until = account.rate_limited_until.unwrap();
+        assert!(
+            (start + expected_seconds * 1000 - 1000
+                ..=chrono::Utc::now().timestamp_millis() + expected_seconds * 1000)
+                .contains(&until),
+            "{name} {}",
+            until - start
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{name}");
+        server.abort();
+    }
+}
+
+#[test]
+fn grok_direct_429_handles_missing_expired_malformed_and_bounded_hints() {
+    const NOW: i64 = 1_700_000_000_000;
+    let until = |entries: &[(&'static str, &'static str)]| {
+        let mut headers = HeaderMap::new();
+        for &(name, value) in entries {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+        upstream_rate_limit_until(
+            ProviderType::GrokOAuth,
+            StatusCode::TOO_MANY_REQUESTS,
+            &headers,
+            b"{}",
+            NOW,
+        )
+        .unwrap()
+            - NOW
+    };
+    let empty_tokens = ("x-ratelimit-remaining-tokens", "0");
+    let empty_requests = ("x-ratelimit-remaining-requests", "0");
+    let reset_requests = ("x-ratelimit-reset-requests", "5");
+    let reset_tokens = ("x-ratelimit-reset-tokens", "5m");
+    assert_eq!(
+        until(&[empty_tokens, empty_requests, reset_requests]),
+        60_000
+    );
+    assert_eq!(
+        until(&[empty_tokens, empty_requests, reset_tokens]),
+        300_000
+    );
+    assert_eq!(
+        until(&[
+            empty_tokens,
+            empty_requests,
+            reset_requests,
+            ("x-ratelimit-reset", "90")
+        ]),
+        90_000
+    );
+    assert_eq!(
+        until(&[
+            empty_tokens,
+            ("x-ratelimit-reset-tokens", "1699999999"),
+            ("x-ratelimit-reset", "2m30s")
+        ]),
+        150_000
+    );
+    assert_eq!(until(&[reset_tokens, reset_requests]), 5000);
+    assert_eq!(
+        until(&[empty_tokens, reset_tokens, ("retry-after", "-1")]),
+        300_000
+    );
+    assert_eq!(
+        until(&[empty_tokens, reset_tokens, ("retry-after", "0")]),
+        1000
+    );
+    assert_eq!(
+        until(&[
+            ("x-rate-limit-remaining-tokens", "0"),
+            ("x-rate-limit-reset-tokens", "250ms")
+        ]),
+        1000
+    );
+    assert_eq!(
+        until(&[("x-ratelimit-reset-tokens", "240h")]),
+        8 * 24 * 60 * 60 * 1000
+    );
+    for bad in [
+        "-3",
+        "0",
+        "bogus",
+        "NaN",
+        "1e6m",
+        "999999999999999999999",
+        "9223372036854775807",
+        "2001-11-20T00:00:00Z",
+    ] {
+        assert_eq!(
+            until(&[empty_tokens, ("x-ratelimit-reset-tokens", bad)]),
+            60_000,
+            "{bad}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn grok_direct_429_preserves_a_later_deadline_and_ignores_an_obsolete_account_identity() {
+    let state = forwarder_test_state("grok-window-identity");
+    let execution = install_grok_test_execution(
+        &state,
+        "grok-window-identity",
+        "http://127.0.0.1:1/v1".into(),
+        None,
+        "synthetic",
+        None,
+        &[],
+    )
+    .await;
+    let (_, account_id, generation) = execution.managed_account_identity_target().unwrap();
+    let later = chrono::Utc::now().timestamp_millis() + 600_000;
+    state
+        .mark_account_rate_limited_until_if_current(
+            account_id,
+            ProviderType::GrokOAuth,
+            generation,
+            later,
+            None,
+        )
+        .await
+        .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        "x-ratelimit-remaining-tokens",
+        HeaderValue::from_static("0"),
+    );
+    headers.insert("x-ratelimit-reset-tokens", HeaderValue::from_static("5m"));
+    maybe_mark_upstream_rate_limited(
+        &state,
+        &execution,
+        StatusCode::TOO_MANY_REQUESTS,
+        &headers,
+        b"{}",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        state
+            .find_account_by_id(account_id)
+            .await
+            .unwrap()
+            .rate_limited_until,
+        Some(later)
+    );
+    let rotated_id = account_id.to_owned();
+    state
+        .mutate_accounts_immediate(move |store| {
+            let account = store
+                .accounts
+                .iter_mut()
+                .find(|account| account.id == rotated_id)
+                .unwrap();
+            account.auth_identity_generation += 1;
+            account.rate_limited_until = None;
+        })
+        .await
+        .unwrap();
+    maybe_mark_upstream_rate_limited(
+        &state,
+        &execution,
+        StatusCode::TOO_MANY_REQUESTS,
+        &headers,
+        b"{}",
+        None,
+        None,
+    )
+    .await;
+    assert!(state
+        .find_account_by_id(account_id)
+        .await
+        .unwrap()
+        .rate_limited_until
+        .is_none());
+}

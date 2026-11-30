@@ -121,6 +121,18 @@ async fn copilot_inference_plan_revalidates_capabilities_and_all_token_scope_com
         .await
         .is_err());
     plan.catalog_valid_until_ms = old_expiry;
+    // A fresh catalog can also lower the same model's output cap without changing credentials.
+    let mut changed = plan.descriptor().clone();
+    changed.max_output_tokens = Some(3);
+    state
+        .copilot_model_catalogs
+        .insert(key.clone(), vec![changed], now)
+        .await
+        .unwrap();
+    assert!(state
+        .ensure_copilot_inference_plan_current(&plan)
+        .await
+        .is_err());
     // A same-key catalog replacement may revoke this model without rotating auth.
     state
         .copilot_model_catalogs

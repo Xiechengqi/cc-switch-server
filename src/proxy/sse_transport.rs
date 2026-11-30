@@ -101,7 +101,12 @@ impl SseEventDecoder {
 
     fn drain(&mut self, finish: bool) -> Result<Vec<SseEvent>, SseDecodeError> {
         let mut events = Vec::new();
-        while let Some((line_end, delimiter_len)) = next_line_boundary(&self.pending, finish) {
+        // A CR on an empty line already dispatches the event. If an LF arrives
+        // later it has no fields to dispatch. Keep waiting on nonempty lines so
+        // a split CRLF still counts both bytes toward the event limit.
+        while let Some((line_end, delimiter_len)) =
+            next_line_boundary(&self.pending, finish || self.pending.as_slice() == b"\r")
+        {
             let line = self.pending[..line_end].to_vec();
             self.pending.drain(..line_end + delimiter_len);
             self.process_line(&line, delimiter_len, &mut events)?;
@@ -212,7 +217,7 @@ impl SseEventDecoder {
     }
 }
 
-fn next_line_boundary(buffer: &[u8], finish: bool) -> Option<(usize, usize)> {
+pub(super) fn next_line_boundary(buffer: &[u8], finish: bool) -> Option<(usize, usize)> {
     for (index, byte) in buffer.iter().copied().enumerate() {
         match byte {
             b'\n' => return Some((index, 1)),
@@ -226,6 +231,83 @@ fn next_line_boundary(buffer: &[u8], finish: bool) -> Option<(usize, usize)> {
         }
     }
     None
+}
+
+pub(super) fn delimiter_prefix_len(buffer: &[u8]) -> usize {
+    [
+        b"\r\n\r".as_slice(),
+        b"\n\r",
+        b"\r\r",
+        b"\r\n",
+        b"\r",
+        b"\n",
+    ]
+    .into_iter()
+    .find(|prefix| buffer.ends_with(prefix))
+    .map_or(0, <[u8]>::len)
+}
+
+/// Returns the body length and the number of framing bytes consumed.
+/// Once a blank line begins with CR, an optional LF cannot change the boundary.
+pub(super) fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
+    let mut offset = 0;
+    while let Some((length, first)) = next_line_boundary(&buffer[offset..], true) {
+        let end = offset + length;
+        if end == 0 {
+            // Leading empty lines, including a delayed LF after a blank CR,
+            // belong to framing, not the following event's byte budget.
+            let framing = buffer
+                .iter()
+                .take_while(|byte| matches!(byte, b'\r' | b'\n'))
+                .count();
+            return Some((0, framing));
+        }
+        offset = end + first;
+        if matches!(buffer.get(offset), Some(b'\r' | b'\n')) {
+            let (_, second) = next_line_boundary(&buffer[offset..], true)?;
+            return Some((end, first + second));
+        }
+    }
+    None
+}
+
+/// Yields complete lines and an optional unfinished suffix without copying bytes.
+/// A CR ends a logical line immediately; a following LF belongs to the same ending.
+pub(super) fn chunk_lines<'a>(
+    mut chunk: &'a [u8],
+    skip_lf: &mut bool,
+) -> impl Iterator<Item = (&'a [u8], bool)> {
+    if !chunk.is_empty() {
+        if *skip_lf {
+            chunk = chunk.strip_prefix(b"\n").unwrap_or(chunk);
+        }
+        *skip_lf = chunk.last() == Some(&b'\r');
+    }
+    std::iter::from_fn(move || {
+        if chunk.is_empty() {
+            return None;
+        }
+        if let Some((end, length)) = next_line_boundary(chunk, true) {
+            let line = &chunk[..end];
+            chunk = &chunk[end + length..];
+            Some((line, true))
+        } else {
+            Some((std::mem::take(&mut chunk), false))
+        }
+    })
+}
+
+pub(super) fn lines_with_endings(mut text: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let (end, length) = next_line_boundary(text.as_bytes(), true).unwrap_or((text.len(), 0));
+        let (line, rest) = text.split_at(end);
+        let (ending, rest) = rest.split_at(length);
+        text = rest;
+        Some((line, ending))
+    })
 }
 
 #[cfg(test)]
@@ -280,6 +362,29 @@ mod tests {
             let events = decode_in_splits(input);
             assert_eq!(events.len(), 1, "input={input:?}");
             assert_eq!(events[0].data, b"one");
+        }
+    }
+
+    #[test]
+    fn dispatches_a_blank_cr_before_eof_with_every_field_ending() {
+        for field_ending in [b"\n".as_slice(), b"\r\n", b"\r"] {
+            let field = [b"data: one".as_slice(), field_ending].concat();
+            let mut decoder = SseEventDecoder::new(64);
+            assert!(decoder.push(&field).unwrap().is_empty());
+            let events = decoder.push(b"\r").unwrap();
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].data, b"one");
+            let frame = [field.as_slice(), b"\r"].concat();
+            assert_eq!(next_event_boundary(&field), None);
+            assert_eq!(
+                next_event_boundary(&frame),
+                Some((9, field_ending.len() + 1))
+            );
+
+            let next = decoder.push(b"\ndata: two\n\n").unwrap();
+            assert_eq!(next.len(), 1);
+            assert_eq!(next[0].data, b"two");
+            assert!(decoder.finish().unwrap().is_empty());
         }
     }
 

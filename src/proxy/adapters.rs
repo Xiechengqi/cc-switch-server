@@ -367,14 +367,12 @@ impl GenericForwardingAdapter {
         stored: &StoredProvider,
         route: ProxyRoute,
         gemini_path: Option<&str>,
-        non_streaming_messages_limit: Option<u64>,
+        plan: &crate::state::CopilotInferencePlan,
     ) -> Result<AdapterRequest, ProxyError> {
-        if let Some(limit) = non_streaming_messages_limit
-            .filter(|limit| *limit < transforms::DEFAULT_OPENAI_TO_ANTHROPIC_MAX_TOKENS)
-        {
-            if !route_implies_stream(route, gemini_path) && !is_stream_requested(&prepared.body) {
-                prepared.bound_messages_bridge_default(route, limit)?;
-            }
+        let streaming =
+            route_implies_stream(route, gemini_path) || is_stream_requested(&prepared.body);
+        if let Some(limit) = plan.output_token_limit(streaming) {
+            prepared.apply_catalog_budget(plan, route, limit, streaming)?;
         }
         let mut request = self.transform_request_inner(
             prepared.body.clone(),
@@ -1578,9 +1576,10 @@ fn transform_response_for_downstream(
             transforms::openai_responses_response_to_chat(&input)
         }
         (UpstreamFormat::OpenAiChat, UpstreamFormat::OpenAiResponses) => {
-            transforms::openai_chat_response_to_responses_with_tool_context(
+            transforms::chat_response_to_responses(
                 &input,
                 responses_tool_context,
+                stored.provider_type == ProviderType::QoderCosy,
             )
         }
         (UpstreamFormat::AnthropicMessages, UpstreamFormat::GeminiNative) => {
@@ -4262,21 +4261,26 @@ pub(super) struct CopilotPreparedRequest {
 }
 
 impl CopilotPreparedRequest {
-    /// Chat, Responses and Gemini bridges supply a Messages budget when omitted.
-    /// Apply the catalog cap only to that default before request policies run.
-    fn bound_messages_bridge_default(
+    fn apply_catalog_budget(
         &mut self,
+        plan: &crate::state::CopilotInferencePlan,
         route: ProxyRoute,
         limit: u64,
+        streaming: bool,
     ) -> Result<(), ProxyError> {
-        if matches!(
-            route,
-            ProxyRoute::ClaudeMessages | ProxyRoute::ClaudeCountTokens
-        ) {
-            return Ok(());
-        }
         let mut body: Value = serde_json::from_slice(&self.body)
             .map_err(|_| ProxyError::bad_request("invalid prepared Copilot body"))?;
+        validate_copilot_output_budget(plan, &body, route, limit, streaming)?;
+        // Only the Chat/Responses/Gemini to Messages bridges insert this default.
+        if plan.endpoint != crate::domain::accounts::copilot::CopilotEndpoint::Messages
+            || matches!(
+                route,
+                ProxyRoute::ClaudeMessages | ProxyRoute::ClaudeCountTokens
+            )
+            || limit >= transforms::DEFAULT_OPENAI_TO_ANTHROPIC_MAX_TOKENS
+        {
+            return Ok(());
+        }
         let target = if route == ProxyRoute::Gemini {
             let key = if body.get("generationConfig").is_some() {
                 "generationConfig"
@@ -4288,8 +4292,7 @@ impl CopilotPreparedRequest {
             if !body.is_object() || body.get(key).is_some_and(|cfg| !cfg.is_object()) {
                 return Ok(());
             }
-            if body[key].get("maxOutputTokens").is_some()
-                || body[key].get("max_output_tokens").is_some()
+            if !body[key]["maxOutputTokens"].is_null() || !body[key]["max_output_tokens"].is_null()
             {
                 return Ok(());
             }
@@ -4298,7 +4301,7 @@ impl CopilotPreparedRequest {
             if !body.is_object()
                 || ["max_tokens", "max_completion_tokens", "max_output_tokens"]
                     .iter()
-                    .any(|key| body.get(key).is_some())
+                    .any(|key| !body[key].is_null())
             {
                 return Ok(());
             }
@@ -4322,6 +4325,53 @@ impl CopilotPreparedRequest {
             .or(self.model.requested_model.as_deref())
             .ok_or_else(|| ProxyError::bad_request("Copilot inference requires an explicit model"))
     }
+}
+
+pub(super) fn validate_copilot_output_budget(
+    plan: &crate::state::CopilotInferencePlan,
+    body: &Value,
+    route: ProxyRoute,
+    limit: u64,
+    streaming: bool,
+) -> Result<(), ProxyError> {
+    let fields: &[&str] = match route {
+        ProxyRoute::Gemini => &[
+            "/generationConfig/maxOutputTokens",
+            "/generationConfig/max_output_tokens",
+            "/generation_config/maxOutputTokens",
+            "/generation_config/max_output_tokens",
+        ],
+        ProxyRoute::ClaudeMessages => &["/max_tokens"],
+        ProxyRoute::CodexResponses
+        | ProxyRoute::CodexChatCompletions
+        | ProxyRoute::CodexResponsesCompact => &[
+            "/max_output_tokens",
+            "/max_completion_tokens",
+            "/max_tokens",
+        ],
+        _ => &[],
+    };
+    for &field in fields {
+        if let Some(value) = body.pointer(field).filter(|value| !value.is_null()) {
+            if value.as_u64().is_none_or(|n| n > limit) {
+                let context = if !streaming
+                    && plan.endpoint == crate::domain::accounts::copilot::CopilotEndpoint::Messages
+                {
+                    "non-streaming "
+                } else {
+                    ""
+                };
+                return Err(ProxyError {
+                    status: axum::http::StatusCode::BAD_REQUEST,
+                    ..ProxyError::protocol_incompatible(format!(
+                        "Copilot model {} requires an integer output budget within {field} ({context}limit {limit}) on {}",
+                        plan.model(), plan.endpoint.path()
+                    ))
+                });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn prepare_copilot_request(

@@ -195,7 +195,7 @@ impl ZenStream {
             .map_err(|_| ProxyError::bad_gateway("OpenCode Zen SSE is not UTF-8"))?;
         let mut data = Vec::new();
         let mut event = None;
-        for line in text.lines() {
+        for (line, _) in crate::proxy::sse_transport::lines_with_endings(text) {
             if let Some(value) = line.strip_prefix("data:") {
                 data.push(value.strip_prefix(' ').unwrap_or(value));
             }

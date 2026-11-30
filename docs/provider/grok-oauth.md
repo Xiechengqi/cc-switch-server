@@ -14,6 +14,9 @@ HTTP 四入口及 WebSocket 共用按协议路径的请求清理。只有请求 
 
 这两项为 `reviewed_gated_no_wire_delta`：完成当前政策复核和误触发保护，**没有启用新 Build 身份或模型级 cooldown**。若未来取得精确绑定/操作的独立真实证据，应按专项计划继续验证后启用；本地反例不能替代该证据。
 
+当前 direct OAuth 收到 429 时优先采信有效的 `Retry-After`。否则读取 requests 和 tokens 各自的 remaining 和 reset。已耗尽窗口按最晚恢复时间写入该账号。某个已耗尽窗口缺期限时用通用 reset，再回落 60 秒。没有明确耗尽维度时取观测到的最早有效 reset。支持相对秒、带单位时长、epoch 秒或毫秒、RFC3339。账号截止时间限于 1 秒到 8 天，身份换代后的旧请求不能写入，同一身份的短期限不能覆盖更长冷却。[429 回环](../../src/proxy/forwarder/grok_r6_tests.rs)
+
+
 ## 能力边界
 
 - 文本入口使用 Router Share URL 下的 `POST /v1/responses` 和 `POST /v1/chat/completions`。

@@ -642,7 +642,7 @@ async fn r7_web_session_perplexity_sparse_patch_and_nested_json_are_admitted_bef
 #[tokio::test]
 async fn hidden_web_sse_holds_replaceable_text_until_the_vendor_terminal() {
     for driver in ["grok", "perplexity"] {
-        for complete in [true, false] {
+        for case in ["append", "replace", "truncated", "cancel"] {
             let release = Arc::new(tokio::sync::Notify::new());
             let gate = release.clone();
             let calls = Arc::new(AtomicUsize::new(0));
@@ -652,17 +652,18 @@ async fn hidden_web_sse_holds_replaceable_text_until_the_vendor_terminal() {
                 count.fetch_add(1,Ordering::SeqCst);
                 async move {
                     let provisional="draft-fragment".repeat(512);
+                    let final_text = if case == "append" { format!("{provisional}-appended-final") } else { "revised-final-answer".to_owned() };
                     let (mime,prefix,terminal)=if driver=="grok" {
                         ("application/json",format!("{}\n",json!({"result":{"response":{"token":provisional}}})),
-                         format!("{}\n",json!({"result":{"response":{"modelResponse":{"message":"revised-final-answer"}}}})))
+                         format!("{}\n",json!({"result":{"response":{"modelResponse":{"message":final_text}}}})))
                     } else {
                         ("text/event-stream",format!("data: {}\n\n",json!({"blocks":[{"intended_usage":"ask_text","markdown_block":{"chunks":[provisional]}}]})),
-                         format!("data: {}\n\nevent: end_of_stream\n\n",json!({"status":"COMPLETED","blocks":[{"intended_usage":"ask_text","markdown_block":{"chunks":["revised-final-answer"]}}]})))
+                         format!("data: {}\n\nevent: end_of_stream\n\n",json!({"status":"COMPLETED","blocks":[{"intended_usage":"ask_text","markdown_block":{"chunks":[final_text]}}]})))
                     };
                     let stream=async_stream::stream! {
                         yield Ok::<Bytes,std::io::Error>(Bytes::from(prefix));
                         gate.notified().await;
-                        if complete {yield Ok(Bytes::from(terminal));}
+                        if case != "truncated" {yield Ok(Bytes::from(terminal));}
                     };
                     Response::builder().header(CONTENT_TYPE,mime).body(Body::from_stream(stream)).unwrap()
                 }
@@ -674,6 +675,7 @@ async fn hidden_web_sse_holds_replaceable_text_until_the_vendor_terminal() {
             let route = ProxyRoute::CodexResponses;
             let execution = web_r7_install(&state, route.app(), driver, &origin).await;
             let budget = RequestMemoryBudget::new(2 * 1024 * 1024);
+            let started = std::time::Instant::now();
             let request = tokio::spawn(web_r7_forward(
                 state,
                 execution,
@@ -692,20 +694,50 @@ async fn hidden_web_sse_holds_replaceable_text_until_the_vendor_terminal() {
                 !request.is_finished(),
                 "downstream response before authoritative terminal"
             );
-            release.notify_one();
-            let response = request.await.unwrap();
-            if complete {
-                let bytes = collect_response_body(response.unwrap()).await;
-                let body = String::from_utf8_lossy(&bytes);
-                assert!(body.contains("revised-final-answer"), "{driver}");
-                assert!(!body.contains("draft-fragment"), "{driver}");
+            let paused_bytes = budget.snapshot().used_bytes;
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            assert!(
+                !request.is_finished(),
+                "{driver} {case} delivered the prefix during the pause"
+            );
+            if case == "cancel" {
+                request.abort();
+                assert!(request.await.unwrap_err().is_cancelled());
             } else {
-                assert_eq!(
-                    response.unwrap_err().status,
-                    StatusCode::BAD_GATEWAY,
-                    "{driver}"
-                );
+                release.notify_one();
+                let response = request.await.unwrap();
+                if case == "truncated" {
+                    assert_eq!(
+                        response.unwrap_err().status,
+                        StatusCode::BAD_GATEWAY,
+                        "{driver}"
+                    );
+                } else {
+                    let mut frames = response.unwrap().into_body().into_data_stream();
+                    let mut body = Vec::new();
+                    let mut first_text = None;
+                    while let Some(chunk) = frames.next().await {
+                        body.extend_from_slice(&chunk.unwrap());
+                        if first_text.is_none()
+                            && String::from_utf8_lossy(&body).contains(if case == "append" {
+                                "draft-fragment"
+                            } else {
+                                "revised-final-answer"
+                            })
+                        {
+                            first_text = Some(started.elapsed());
+                        }
+                    }
+                    drop(frames);
+                    let first_text = first_text.expect("client received the final snapshot");
+                    let text = String::from_utf8(body).unwrap();
+                    assert_eq!(text.contains("draft-fragment"), case == "append");
+                    assert_eq!(text.contains("appended-final"), case == "append");
+                    assert!(first_text >= Duration::from_millis(40));
+                    println!("web-delivery driver={driver} case={case} first_text_ms={} paused_bytes={paused_bytes} peak_budget_bytes={}", first_text.as_millis(),budget.snapshot().high_water_bytes);
+                }
             }
+            assert_eq!(budget.snapshot().used_bytes, 0, "{driver} {case}");
             assert_eq!(calls.load(Ordering::SeqCst), 1);
             server.abort();
         }

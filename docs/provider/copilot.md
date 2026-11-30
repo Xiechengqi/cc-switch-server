@@ -22,6 +22,8 @@ Provider 固定绑定一个 `GitHubCopilot` ManagedAccount。GitHub OAuth token 
 
 Request plan 保留模型描述、目录有效期以及完整 auth scope，发包前再次检查。token/origin/generation 改变、模型撤权或能力变化会拒绝旧 plan；不把旧 endpoint plan 与新 token 拼在一起发送。唯一 eligible 推理 401 仍可在同账号同 identity 下恢复一次，并重新发现/验证该 token 的模型权限；目录发现的 401 恢复也占用同一请求的 Auth 预算，不能与推理 401 叠加；不增加端点轮询或输出后恢复。
 
+当前账号目录的正数 `max_output_tokens` 约束 Chat、Responses、Messages 的最终模型。非流式 Messages 再与正数 `max_non_streaming_output_tokens` 取小值。显式超限返回 HTTP 400，包含发生问题的字段，生成端点调用数为零。桥接到 Messages 时，缺省输出预算取桥接默认值与有效上限的较小值。源字段和最终出站字段均受检查。准备完成后若目录撤权或更新了模型能力，旧请求在发送前终止。
+
 Native Messages 加固定 `anthropic-version: 2023-06-01`，不经 Chat 透传签名 thinking、工具历史和 cache 正文。Native Responses 不经 Chat 透传 encrypted reasoning、previous_response_id 与原生 input。终态检测、错误和流/非流聚合按实际选中的协议运行；不以 EOF 伪造完成。
 
 ## 默认请求语义
@@ -30,7 +32,7 @@ Copilot optimizer 默认保留身份、分类与 request-id Header。以下正�
 
 - `copilotOptimizer.toolResultMerging`
 - `copilotOptimizer.stripThinking`
-- `copilotOptimizer.warmupDowngrade`（目标由 warmupModel 配置）
+- `copilotOptimizer.warmupDowngrade` 开启后，带 Anthropic beta 的单条用户消息才可能用 `warmupModel`。启动探针为 `max_tokens=1` 的字符串 `.` 或单个带 ephemeral 缓存标记的 `Hi` 文本块。compact、带工具和多轮请求使用常规模型。固定模型映射和同账号目录权限继续生效。
 
 只设置 `copilotOptimizer: true` 或 `enabled: true` 不开启这些正文选项。Header 中有 anthropic-beta 且没有 tools，不会在默认配置下将普通请求换成 gpt-5-mini。显式正文选项仍不能覆盖 Provider 权威 single-model 策略。
 

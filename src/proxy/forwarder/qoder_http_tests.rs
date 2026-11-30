@@ -65,6 +65,12 @@ impl QoderFixtureRail {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum QoderGenerationReply {
     CacheUsage(&'static str),
+    TerminalOnly(&'static str),
+    SemanticFinish {
+        reason: &'static str,
+        thinking_field: Option<&'static str>,
+        split: bool,
+    },
     Success,
     ToolCall,
     WriteToolCall,
@@ -491,6 +497,57 @@ fn business_then_unauthorized() -> Response {
         .unwrap()
 }
 
+fn semantic_finish_response(reason: &str, thinking_field: Option<&str>, split: bool) -> Response {
+    let (prefix, tail) = if let Some(field) = thinking_field {
+        let thought = json!({"type":"thinking_delta", (field): "trace-piece"});
+        (
+            vec![
+                json!({"type":"message_start","message":{"usage":{"input_tokens":8,"output_tokens":0}}}),
+                json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}),
+                json!({"type":"content_block_delta","index":0,"delta":thought}),
+                json!({"type":"content_block_stop","index":0}),
+                json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}),
+                json!({"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"visible-answer"}}),
+                json!({"type":"content_block_stop","index":1}),
+            ],
+            vec![
+                json!({"type":"message_delta","delta":{"stop_reason":reason},"usage":{"output_tokens":3}}),
+                json!({"type":"message_stop"}),
+            ],
+        )
+    } else {
+        let mut finish = inner_success_chunk(None, true);
+        finish["choices"][0]["finish_reason"] = json!(reason);
+        finish["usage"] = json!({"prompt_tokens":8,"completion_tokens":3,"total_tokens":11});
+        (
+            vec![inner_success_chunk(Some("visible-answer"), false)],
+            vec![finish],
+        )
+    };
+    let encode = |events: Vec<Value>| -> Vec<u8> {
+        events
+            .into_iter()
+            .flat_map(|event| qoder_wrapper(json!("OK"), event))
+            .collect()
+    };
+    let mut first = encode(prefix);
+    let last = encode(tail);
+    let body = if split {
+        Body::from_stream(async_stream::stream! {
+            yield Ok::<_, std::io::Error>(Bytes::from(first));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            yield Ok(Bytes::from(last));
+        })
+    } else {
+        first.extend(last);
+        Body::from(first)
+    };
+    Response::builder()
+        .header(CONTENT_TYPE, "text/event-stream")
+        .body(body)
+        .unwrap()
+}
+
 async fn qoder_generation(
     State(state): State<QoderFixtureState>,
     uri: Uri,
@@ -508,6 +565,14 @@ async fn qoder_generation(
         .or_else(|| state.replies.last().copied())
         .unwrap_or(QoderGenerationReply::Success);
     match reply {
+        QoderGenerationReply::TerminalOnly(reason) => {
+            let mut finish = inner_success_chunk(None, true);
+            finish["choices"][0]["finish_reason"] = json!(reason);
+            finish["usage"] = json!({"prompt_tokens":8,"completion_tokens":0,"total_tokens":8});
+            Response::builder().header(CONTENT_TYPE, "text/event-stream")
+                .body(Body::from(qoder_wrapper(json!("OK"),finish))).unwrap()
+        }
+        QoderGenerationReply::SemanticFinish {reason, thinking_field, split} => semantic_finish_response(reason, thinking_field, split),
         QoderGenerationReply::CacheUsage(case) => {
             let mut prefix=inner_success_chunk(Some("ready"),false);
             let mut finish=inner_success_chunk(None,true);
@@ -4251,6 +4316,342 @@ fn qoder_cache_usage_across_credentials_and_client_protocols() {
                         assert_eq!(fixture.count(&fixture.generation_requests), 1);
                         server.abort();
                     }
+                }
+            }
+        }
+    });
+}
+
+// Responses repeats the assembled output in its terminal snapshot. Count the
+// client-visible deltas (or the canonical JSON items) independently of that copy.
+fn assert_qoder_answer_parts(
+    events: &[Value],
+    route: ProxyRoute,
+    stream: bool,
+    has_thinking: bool,
+    label: &str,
+) {
+    let parts = if stream {
+        events
+            .iter()
+            .filter(|event| match route {
+                ProxyRoute::CodexResponses => matches!(
+                    event["type"].as_str(),
+                    Some("response.output_text.delta" | "response.reasoning_summary_text.delta")
+                ),
+                ProxyRoute::ClaudeMessages => matches!(
+                    event["type"].as_str(),
+                    Some("content_block_start" | "content_block_delta")
+                ),
+                _ => true,
+            })
+            .map(Value::to_string)
+            .collect::<String>()
+    } else {
+        let field = match route {
+            ProxyRoute::CodexResponses => "output",
+            ProxyRoute::CodexChatCompletions => "choices",
+            ProxyRoute::ClaudeMessages => "content",
+            ProxyRoute::Gemini => "candidates",
+            _ => unreachable!(),
+        };
+        events[0][field].to_string()
+    };
+    assert_eq!(
+        parts.matches("visible-answer").count(),
+        1,
+        "{label} {parts}"
+    );
+    assert_eq!(
+        parts.matches("trace-piece").count(),
+        usize::from(has_thinking),
+        "{label} {parts}"
+    );
+}
+
+#[test]
+fn qoder_semantic_terminals_and_sparse_usage_match_across_rails_and_surfaces() {
+    run_qoder_async_test(async {
+        for rail in [
+            QoderFixtureRail::GlobalOauth,
+            QoderFixtureRail::CnOauth,
+            QoderFixtureRail::Pat,
+        ] {
+            for route in [
+                ProxyRoute::CodexResponses,
+                ProxyRoute::CodexChatCompletions,
+                ProxyRoute::ClaudeMessages,
+                ProxyRoute::Gemini,
+            ] {
+                for stream in [false, true] {
+                    for (reason, field, finish) in [
+                        ("end_turn", Some("text"), "stop"),
+                        ("end_turn", Some("thinking"), "stop"),
+                        ("refusal", Some("text"), "content_filter"),
+                        ("model_context_window_exceeded", Some("text"), "length"),
+                        ("max_tokens", Some("text"), "length"),
+                        ("stop", None, "stop"),
+                        ("length", None, "length"),
+                        ("content_filter", None, "content_filter"),
+                    ] {
+                        let label = format!(
+                            "semantic-{}-{route:?}-{stream}-{reason}-{}",
+                            rail.label(),
+                            field.unwrap_or("chat")
+                        );
+                        let (addr, fixture, server) = spawn_qoder_upstream(
+                            rail,
+                            vec![QoderGenerationReply::SemanticFinish {
+                                reason,
+                                thinking_field: field,
+                                split: rail == QoderFixtureRail::CnOauth,
+                            }],
+                        )
+                        .await;
+                        let state = qoder_test_state(&label);
+                        let (provider, _) = install_qoder_provider(
+                            &state,
+                            &label,
+                            route.app(),
+                            rail,
+                            &format!("http://{addr}"),
+                        )
+                        .await;
+                        let share = format!("{label}-share");
+                        let user = "owner@example.com";
+                        install_qoder_share(&state, &share, route.app(), &provider, user).await;
+                        let (_, path, mut body) = surface_request(route.app(), stream);
+                        if route == ProxyRoute::CodexChatCompletions {
+                            body = Bytes::from(json!({"model":MODEL_KEY,"messages":[{"role":"user","content":"hi"}],"stream":stream,"stream_options":{"include_usage":true}}).to_string());
+                        }
+                        let headers = qoder_headers(&share, user, "session");
+                        let response = super::forward_for_test_surface(
+                            state.clone(),
+                            route,
+                            provider.clone(),
+                            path,
+                            headers.clone(),
+                            body,
+                        )
+                        .await
+                        .unwrap();
+                        assert_eq!(response.status(), StatusCode::OK, "{label}");
+                        let wire = String::from_utf8(collect(response).await).unwrap();
+                        let events: Vec<Value> = if stream {
+                            wire.lines()
+                                .filter_map(|line| line.strip_prefix("data: "))
+                                .filter(|data| *data != "[DONE]")
+                                .map(|data| serde_json::from_str(data).unwrap())
+                                .collect()
+                        } else {
+                            vec![serde_json::from_str(&wire).unwrap()]
+                        };
+                        assert_qoder_answer_parts(&events, route, stream, field.is_some(), &label);
+                        let (pointer, expected) = match route {
+                            ProxyRoute::CodexResponses => (
+                                if stream {
+                                    "/response/status"
+                                } else {
+                                    "/status"
+                                },
+                                if finish == "stop" {
+                                    "completed"
+                                } else {
+                                    "incomplete"
+                                },
+                            ),
+                            ProxyRoute::CodexChatCompletions => {
+                                ("/choices/0/finish_reason", finish)
+                            }
+                            ProxyRoute::ClaudeMessages => (
+                                if stream {
+                                    "/delta/stop_reason"
+                                } else {
+                                    "/stop_reason"
+                                },
+                                match finish {
+                                    "length" => "max_tokens",
+                                    "content_filter" => "refusal",
+                                    _ => "end_turn",
+                                },
+                            ),
+                            ProxyRoute::Gemini => (
+                                "/candidates/0/finishReason",
+                                match finish {
+                                    "length" => "MAX_TOKENS",
+                                    "content_filter" => "SAFETY",
+                                    _ => "STOP",
+                                },
+                            ),
+                            _ => unreachable!(),
+                        };
+                        let terminal: Vec<_> = events
+                            .iter()
+                            .filter(|v| {
+                                v.pointer(pointer).and_then(Value::as_str) == Some(expected)
+                            })
+                            .collect();
+                        assert_eq!(terminal.len(), 1, "{label} {wire}");
+                        let log = state.usage_snapshot().await;
+                        assert_eq!(log.logs.len(), 1, "{label}");
+                        assert_eq!(
+                            (
+                                log.logs[0].status_code,
+                                log.logs[0].raw_input_tokens,
+                                log.logs[0].output_tokens,
+                                log.logs[0].total_tokens
+                            ),
+                            (200, Some(8), Some(3), Some(11)),
+                            "{label}"
+                        );
+                        {
+                            let shares = state.shares.read().await;
+                            let used = shares
+                                .shares
+                                .iter()
+                                .find(|value| value.id == share)
+                                .unwrap();
+                            assert_eq!((used.requests_count, used.tokens_used), (1, 11), "{label}");
+                        }
+                        if route == ProxyRoute::CodexResponses {
+                            let snapshot = if stream {
+                                &terminal[0]["response"]
+                            } else {
+                                terminal[0]
+                            };
+                            assert_eq!(snapshot["usage"]["total_tokens"], 11, "{label}");
+                            if finish != "stop" {
+                                assert_eq!(
+                                    snapshot["incomplete_details"]["reason"],
+                                    if finish == "length" {
+                                        "max_output_tokens"
+                                    } else {
+                                        "content_filter"
+                                    }
+                                );
+                                let follow=Bytes::from(json!({"model":MODEL_KEY,"input":"continue","previous_response_id":snapshot["id"],"stream":stream}).to_string());
+                                let err = super::forward_for_test_surface(
+                                    state, route, provider, None, headers, follow,
+                                )
+                                .await
+                                .unwrap_err();
+                                assert_eq!(err.status, StatusCode::CONFLICT, "{label}");
+                            }
+                        }
+                        assert_eq!(fixture.count(&fixture.generation_requests), 1, "{label}");
+                        server.abort();
+                    }
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn qoder_alias_snapshot_requires_one_terminal_with_matching_kind_and_identity() {
+    let event = |kind: &str, status: &str, id: &str| {
+        format!(
+            "data: {}\n\n",
+            json!({"type":kind,"response":{"status":status,"id":id,"output":[]}})
+        )
+    };
+    let incomplete = event("response.incomplete", "incomplete", "resp_1");
+    let complete = event("response.completed", "completed", "resp_1");
+    for invalid in [
+        format!("{incomplete}{complete}"),
+        format!("{complete}{complete}"),
+        format!("{complete}{}", event("response.failed", "failed", "resp_1")),
+        format!("{incomplete}{}", event("error", "failed", "resp_1")),
+        event("response.completed", "incomplete", "resp_1"),
+        event("response.incomplete", "incomplete", "resp_2"),
+        event("response.failed", "failed", "resp_1"),
+        "data: {bad}\n\n".to_owned(),
+        "data: [DONE]\n\n".to_owned(),
+    ] {
+        assert!(qoder_terminal_response_from_sse(invalid.as_bytes(), "resp_1").is_err());
+    }
+    assert_eq!(
+        qoder_terminal_response_from_sse(incomplete.as_bytes(), "resp_1").unwrap()["status"],
+        "incomplete"
+    );
+}
+
+#[test]
+fn qoder_responses_delivers_a_first_frame_incomplete_without_registering_an_alias() {
+    run_qoder_async_test(async {
+        for rail in [
+            QoderFixtureRail::GlobalOauth,
+            QoderFixtureRail::CnOauth,
+            QoderFixtureRail::Pat,
+        ] {
+            for stream in [false, true] {
+                for reason in ["length", "content_filter"] {
+                    let label = format!("qoder-immediate-{}-{stream}-{reason}", rail.label());
+                    let (addr, fixture, server) = spawn_qoder_upstream(
+                        rail,
+                        vec![QoderGenerationReply::TerminalOnly(reason)],
+                    )
+                    .await;
+                    let state = qoder_test_state(&label);
+                    let (id, _) = install_qoder_provider(
+                        &state,
+                        &label,
+                        AppKind::Codex,
+                        rail,
+                        &format!("http://{addr}"),
+                    )
+                    .await;
+                    install_qoder_share(
+                        &state,
+                        "immediate",
+                        AppKind::Codex,
+                        &id,
+                        "owner@example.com",
+                    )
+                    .await;
+                    let (route, path, body) = surface_request(AppKind::Codex, stream);
+                    let headers = qoder_headers("immediate", "owner@example.com", "session");
+                    let response = super::forward_for_test_surface(
+                        state.clone(),
+                        route,
+                        id.clone(),
+                        path,
+                        headers.clone(),
+                        body,
+                    )
+                    .await
+                    .unwrap();
+                    let wire = String::from_utf8(collect(response).await).unwrap();
+                    let snapshot: Value = if stream {
+                        let terminals: Vec<Value> = wire
+                            .lines()
+                            .filter_map(|l| l.strip_prefix("data: "))
+                            .filter_map(|d| serde_json::from_str::<Value>(d).ok())
+                            .filter(|v| v["type"] == "response.incomplete")
+                            .collect();
+                        assert_eq!(terminals.len(), 1, "{label} {wire}");
+                        terminals[0]["response"].clone()
+                    } else {
+                        serde_json::from_str(&wire).unwrap()
+                    };
+                    assert_eq!(snapshot["status"], "incomplete", "{label}");
+                    assert_eq!(
+                        snapshot["incomplete_details"]["reason"],
+                        if reason == "length" {
+                            "max_output_tokens"
+                        } else {
+                            reason
+                        }
+                    );
+                    assert_eq!(snapshot["usage"]["total_tokens"], 8);
+                    let follow=Bytes::from(json!({"model":MODEL_KEY,"input":"continue","previous_response_id":snapshot["id"]}).to_string());
+                    let err =
+                        super::forward_for_test_surface(state, route, id, None, headers, follow)
+                            .await
+                            .unwrap_err();
+                    assert_eq!(err.status, StatusCode::CONFLICT);
+                    assert_eq!(fixture.count(&fixture.generation_requests), 1);
+                    server.abort();
                 }
             }
         }

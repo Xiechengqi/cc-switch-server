@@ -1,5 +1,15 @@
 # Protocol evidence policy
 
+## 2026-11-30 Subscription terminals, SSE framing, Copilot admission and Grok rate limits
+
+Qoder's COSY decoder accepts the standard Messages thinking field and its existing text alias. It preserves refusal and context-limit reasons and reconciles sparse cumulative token counts before logging or delivery. Its Responses projection returns a filtered or truncated generation as incomplete. Only a validated completed response can publish a scoped continuation ID. The local matrix covers global OAuth, CN OAuth and PAT across Chat, Responses, Messages and Gemini. [COSY contract](docs/provider/qoder-cosy.md) · [Forwarding fixtures](src/proxy/forwarder/qoder_http_tests.rs)
+
+Public protocol bridges, Gemini v1internal decoding and usage observation recognize LF, CRLF and CR on network reads. A blank CR can dispatch an event while the connection stays open, including after an LF- or CRLF-terminated field. A delayed LF preserves the native bytes of an unmodified event. The raw Chat decoder waits at its exact wire-size limit to determine whether that LF would exceed the bound. Each protocol retains its terminal and EOF rules. Local forwarding fixtures check first delivery, terminal count, upstream calls and both request and Share token accounting. [Static routes](src/proxy/forwarder/r5_timing_tests.rs) · [IDE and Agy CLI](src/proxy/forwarder/antigravity_native_tests.rs) · [Raw Chat boundary](src/proxy/openai_chat_compat.rs)
+
+Copilot warmup requires a recognized single-user probe at a one-token budget. Authenticated model limits apply before and after conversion, including both output ceilings on non-streaming Messages. Grok direct OAuth uses exhausted request/token windows and a valid Retry-After to determine the bound account's deadline. The tests inspect observed outbound models, rejected generation counts and persisted account deadlines. [Copilot tests](src/proxy/forwarder/copilot_native_tests.rs) · [Grok tests](src/proxy/forwarder/grok_r6_tests.rs)
+
+Reference revisions, operation boundaries and the local fixture inputs are recorded in the enhancement plan. Subscription acceptance and new endpoint capabilities still require independent operation-specific receipts. [Research and acceptance criteria](cc-switch-server-enhance.md#enhance-all-accounts-order-4d8e53c)
+
 ## 2026-11-29 Gemini completion, Codex reset times, Copilot capabilities and Buddy usage
 
 Local forwarding fixtures exercise Gemini content-filter terminals on the public key, Antigravity IDE and Agy CLI paths. Across 72 local operations, Codex fixtures compare the account deadline and client retry interval on HTTP 429, fragmented SSE, aggregated responses, native WebSocket and WebSocket-to-HTTP fallback. The WebSocket cases include a nested `body.error` with conflicting retry hints both before and after text delivery. Copilot fixtures exercise image inputs in messages and tool receipts, per-account catalog changes, and the separate non-streaming Messages output limit. [Implementation and tests](cc-switch-server-enhance.md#enhance-subscriptions-implementation)

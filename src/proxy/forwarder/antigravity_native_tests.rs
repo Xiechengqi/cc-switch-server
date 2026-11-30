@@ -624,3 +624,44 @@ async fn antigravity_candidate_finish_reasons_on_both_rails_and_surfaces() {
         }
     }
 }
+
+#[tokio::test]
+async fn sse_line_endings_preserve_antigravity_and_agy_output_and_usage() {
+    let content = json!({"response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"订阅正文"}]}}]}});
+    let terminal = json!({"response":{"candidates":[{"index":0,"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}});
+    for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+        for app in [AppKind::Gemini, AppKind::Claude] {
+            for stream in [true, false] {
+                for ending in SseTestEnding::ALL {
+                    let wire = ending.encode(format!(
+                        ": comment\n\ndata: {content}\n\ndata: {terminal}\n\ndata: [DONE]\n\n"
+                    ));
+                    let (origin, calls, server) =
+                        antigravity_r5_probe(Bytes::from(wire), StatusCode::OK).await;
+                    let name = format!("google-lines-{rail:?}-{app:?}-{stream}-{ending:?}");
+                    let state = forwarder_test_state(&name);
+                    let (id, _) =
+                        install_antigravity_r5_provider(&state, &name, app, rail, origin).await;
+                    install_antigravity_test_share(&state, "lines", app, rail, &id).await;
+                    let (route, path, body) = antigravity_timing_input(app, stream);
+                    let response = Box::pin(forward_for_test_surface(
+                        state.clone(),
+                        route,
+                        id,
+                        path,
+                        antigravity_share_headers("lines"),
+                        body,
+                    ))
+                    .await
+                    .unwrap();
+                    assert_eq!(response.status(), StatusCode::OK, "{name}");
+                    let bytes = collect_response_body(response).await;
+                    assert_line_ending_delivery(&bytes, route, stream, "订阅正文");
+                    assert_line_ending_accounting(&state, 10).await;
+                    assert_eq!(calls.lock().unwrap().len(), 1);
+                    server.abort();
+                }
+            }
+        }
+    }
+}

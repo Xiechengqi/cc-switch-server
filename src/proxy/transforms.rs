@@ -2192,6 +2192,15 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
     input: &Value,
     tool_context: &ResponsesToolContext,
 ) -> Result<Value, TransformError> {
+    chat_response_to_responses(input, tool_context, false)
+}
+
+/// Qoder treats a filtered generation as a legal incomplete Responses result.
+pub(super) fn chat_response_to_responses(
+    input: &Value,
+    tool_context: &ResponsesToolContext,
+    filter_is_incomplete: bool,
+) -> Result<Value, TransformError> {
     let choices = input
         .get("choices")
         .and_then(Value::as_array)
@@ -2200,10 +2209,15 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
     let mut output_text = Vec::new();
     let mut status = "completed";
 
+    let mut incomplete_reason = "max_output_tokens";
     for choice in choices {
-        let choice_status = openai_chat_finish_reason_to_response_status(
-            choice.get("finish_reason").and_then(Value::as_str),
-        );
+        let reason = choice.get("finish_reason").and_then(Value::as_str);
+        let choice_status = if filter_is_incomplete && reason == Some("content_filter") {
+            incomplete_reason = "content_filter";
+            "incomplete"
+        } else {
+            openai_chat_finish_reason_to_response_status(reason)
+        };
         if choice_status == "failed" || status == "completed" {
             status = choice_status;
         }
@@ -2268,7 +2282,10 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
         }
     }
 
-    if output.is_empty() && chat_choice_failure(input).is_none() {
+    if output.is_empty()
+        && chat_choice_failure(input).is_none()
+        && !(filter_is_incomplete && status == "incomplete")
+    {
         return Err(TransformError::new("openai chat response content is empty"));
     }
 
@@ -2282,7 +2299,7 @@ pub(crate) fn openai_chat_response_to_responses_with_tool_context(
         "usage": openai_responses_usage_from_chat_usage(input.get("usage"))
     });
     if status == "incomplete" {
-        response["incomplete_details"] = json!({"reason": "max_output_tokens"});
+        response["incomplete_details"] = json!({"reason": incomplete_reason});
     } else if let Some(code) = chat_choice_failure(input) {
         response["error"] = chat_provider_error(code);
     } else if status == "failed" {

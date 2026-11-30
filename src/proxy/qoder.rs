@@ -212,8 +212,7 @@ pub struct QoderSseDecoder {
     saw_terminal: bool,
     saw_meaningful: bool,
     saw_finish_reason: bool,
-    prompt_tokens: Option<u64>,
-    cached_tokens: Option<u64>,
+    usage_counts: QoderUsageCounts,
     saw_tool_calls: bool,
     complete: bool,
     failed: bool,
@@ -549,24 +548,17 @@ impl QoderSseDecoder {
         }
         for mut canonical in projected {
             if let Some(usage) = canonical.get_mut("usage") {
-                self.prompt_tokens = usage["prompt_tokens"].as_u64().or(self.prompt_tokens);
-                self.cached_tokens = usage
-                    .pointer("/prompt_tokens_details/cached_tokens")
-                    .and_then(Value::as_u64)
-                    .or(self.cached_tokens);
-                if let Some(cached) = self.cached_tokens {
-                    if self.prompt_tokens.is_some_and(|prompt| cached > prompt) {
-                        return Err(ProxyError::bad_gateway(
-                            "Qoder cached tokens exceed prompt tokens",
-                        )
-                        .into());
-                    }
-                    usage["prompt_tokens_details"]["cached_tokens"] = json!(cached);
-                }
+                self.usage_counts.observe(usage);
+                self.usage_counts.write_snapshot(usage)?;
             }
             let (meaningful, finish_reason, tool_calls) = qoder_canonical_semantics(&canonical);
             if !meaningful {
                 continue;
+            }
+            if finish_reason && self.saw_finish_reason {
+                return Err(
+                    ProxyError::bad_gateway("Qoder emitted multiple finish reasons").into(),
+                );
             }
             self.saw_meaningful = true;
             self.saw_finish_reason |= finish_reason;
@@ -779,7 +771,22 @@ fn canonicalize_qoder_inner(value: &Value) -> Result<Vec<Value>, ProxyError> {
                     None,
                 )]);
             }
-            let text = qoder_optional_semantic_text(data.get("text"), "text")?.unwrap_or_default();
+            let text = qoder_optional_semantic_text(data.get("text"), "text")?;
+            let text = if kind == "thinking_delta" {
+                let thinking = qoder_optional_semantic_text(data.get("thinking"), "thinking")?
+                    .filter(|value| !value.is_empty());
+                if thinking.is_some()
+                    && text.is_some_and(|alias| !alias.is_empty() && Some(alias) != thinking)
+                {
+                    return Err(ProxyError::bad_gateway(
+                        "Qoder thinking delta aliases disagree",
+                    ));
+                }
+                thinking.or(text)
+            } else {
+                text
+            }
+            .unwrap_or_default();
             if text.is_empty() {
                 return Ok(Vec::new());
             }
@@ -825,10 +832,14 @@ fn canonicalize_qoder_inner(value: &Value) -> Result<Vec<Value>, ProxyError> {
         }
         "message_delta" => {
             let usage = canonical_qoder_usage(value.get("usage").or_else(|| data.get("usage")))?;
-            let finish_reason = data
-                .get("stop_reason")
-                .and_then(Value::as_str)
-                .and_then(qoder_finish_reason);
+            let finish_reason =
+                qoder_optional_semantic_text(data.get("stop_reason"), "stop_reason")?
+                    .map(|reason| {
+                        qoder_finish_reason(reason).ok_or_else(|| {
+                            ProxyError::bad_gateway("unsupported Qoder Messages stop_reason")
+                        })
+                    })
+                    .transpose()?;
             if usage.is_none() && finish_reason.is_none() {
                 return Ok(Vec::new());
             }
@@ -888,12 +899,20 @@ fn canonicalize_openai_chat_chunk(value: &Value) -> Result<Value, ProxyError> {
             .ok_or_else(|| ProxyError::bad_gateway("Qoder Chat choice must be an object"))?;
         let index = qoder_choice_index(object)?;
         if let Some(reason) = object.get("finish_reason").filter(|value| !value.is_null()) {
-            if reason
-                .as_str()
-                .is_none_or(|reason| reason.trim().is_empty())
-            {
+            if !matches!(
+                reason.as_str(),
+                Some(
+                    "stop"
+                        | "length"
+                        | "tool_calls"
+                        | "function_call"
+                        | "content_filter"
+                        | "error"
+                        | "network_error"
+                )
+            ) {
                 return Err(ProxyError::bad_gateway(
-                    "Qoder Chat finish_reason must be a non-empty string or null",
+                    "unsupported Qoder Chat finish_reason",
                 ));
             }
         }
@@ -1077,7 +1096,8 @@ fn qoder_finish_reason(value: &str) -> Option<&'static str> {
     match value.trim() {
         "end_turn" | "stop_sequence" | "stop" => Some("stop"),
         "tool_use" | "tool_calls" => Some("tool_calls"),
-        "max_tokens" | "length" => Some("length"),
+        "max_tokens" | "model_context_window_exceeded" | "length" => Some("length"),
+        "refusal" | "content_filter" => Some("content_filter"),
         _ => None,
     }
 }
@@ -1162,10 +1182,7 @@ fn canonical_qoder_usage(value: Option<&Value>) -> Result<Option<Value>, ProxyEr
     for (key, value) in [
         ("prompt_tokens", prompt),
         ("completion_tokens", completion),
-        (
-            "total_tokens",
-            total.or(prompt.zip(completion).map(|_| minimum_total)),
-        ),
+        ("total_tokens", total),
     ] {
         if let Some(value) = value {
             usage[key] = json!(value);
@@ -1204,45 +1221,65 @@ fn qoder_usage_sum(prompt: u64, completion: u64) -> Result<u64, ProxyError> {
         .ok_or_else(|| ProxyError::bad_gateway("Qoder Chat usage token sum exceeds the limit"))
 }
 
+/// Per-generation cumulative counters. Keep the reported total separate from
+/// snapshots derived for clients so a late output-only frame can advance it.
+#[derive(Debug, Default)]
+struct QoderUsageCounts {
+    prompt: Option<u64>,
+    completion: Option<u64>,
+    reported_total: Option<u64>,
+    cached: Option<u64>,
+}
+
+impl QoderUsageCounts {
+    fn observe(&mut self, usage: &Value) {
+        self.prompt = self.prompt.max(usage["prompt_tokens"].as_u64());
+        self.completion = self.completion.max(usage["completion_tokens"].as_u64());
+        self.reported_total = self.reported_total.max(usage["total_tokens"].as_u64());
+        self.cached = usage
+            .pointer("/prompt_tokens_details/cached_tokens")
+            .and_then(Value::as_u64)
+            .or(self.cached);
+    }
+
+    fn write_snapshot(&self, usage: &mut Value) -> Result<(), ProxyError> {
+        let derived = self
+            .prompt
+            .zip(self.completion)
+            .map(|(input, output)| qoder_usage_sum(input, output))
+            .transpose()?;
+        for (key, value) in [
+            ("prompt_tokens", self.prompt),
+            ("completion_tokens", self.completion),
+            ("total_tokens", self.reported_total.max(derived)),
+        ] {
+            if let Some(value) = value {
+                usage[key] = json!(value);
+            }
+        }
+        if let Some(cached) = self.cached {
+            if self.prompt.is_some_and(|prompt| cached > prompt) {
+                return Err(ProxyError::bad_gateway(
+                    "Qoder cached tokens exceed prompt tokens",
+                ));
+            }
+            usage["prompt_tokens_details"]["cached_tokens"] = json!(cached);
+        }
+        Ok(())
+    }
+}
+
 fn merge_qoder_usage(current: Option<Value>, incoming: &Value) -> Result<Value, ProxyError> {
-    let Some(current) = current else {
-        return Ok(incoming.clone());
-    };
-    let prompt = current
-        .get("prompt_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .max(
-            incoming
-                .get("prompt_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        );
-    let completion = current
-        .get("completion_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .max(
-            incoming
-                .get("completion_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        );
-    let total = current
-        .get("total_tokens")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
-        .max(
-            incoming
-                .get("total_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        )
-        .max(qoder_usage_sum(prompt, completion)?);
-    let mut merged = current.as_object().cloned().unwrap_or_default();
+    let mut merged = current.unwrap_or_else(|| json!({}));
+    let mut counts = QoderUsageCounts::default();
+    counts.observe(&merged);
+    counts.observe(incoming);
     for key in ["prompt_tokens_details", "completion_tokens_details"] {
         if let Some(fields) = incoming.get(key).and_then(Value::as_object) {
-            let details = merged.entry(key).or_insert_with(|| json!({}));
+            if !merged[key].is_object() {
+                merged[key] = json!({});
+            }
+            let details = &mut merged[key];
             for (field, value) in fields {
                 if !value.is_null() {
                     details[field] = value.clone();
@@ -1250,13 +1287,8 @@ fn merge_qoder_usage(current: Option<Value>, incoming: &Value) -> Result<Value, 
             }
         }
     }
-    merged.insert("prompt_tokens".to_string(), Value::Number(prompt.into()));
-    merged.insert(
-        "completion_tokens".to_string(),
-        Value::Number(completion.into()),
-    );
-    merged.insert("total_tokens".to_string(), Value::Number(total.into()));
-    Ok(Value::Object(merged))
+    counts.write_snapshot(&mut merged)?;
+    Ok(merged)
 }
 
 fn qoder_token_value(
@@ -1825,28 +1857,7 @@ fn qoder_inner_is_terminal(value: &Value) -> bool {
 }
 
 fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    let mut index = 0;
-    while index < buffer.len() {
-        let first = match buffer[index] {
-            b'\r' if buffer.get(index + 1) == Some(&b'\n') => 2,
-            b'\r' | b'\n' => 1,
-            _ => {
-                index += 1;
-                continue;
-            }
-        };
-        let next = index + first;
-        let second = match buffer.get(next) {
-            Some(b'\r') if buffer.get(next + 1) == Some(&b'\n') => 2,
-            Some(b'\r' | b'\n') => 1,
-            _ => {
-                index = next;
-                continue;
-            }
-        };
-        return Some((index, first + second));
-    }
-    None
+    super::sse_transport::next_event_boundary(buffer)
 }
 
 fn qoder_wrapper_status(wrapper: &Value) -> Result<u16, ProxyError> {
@@ -3204,6 +3215,77 @@ mod tests {
             .unwrap()["total_tokens"],
             9,
         );
+    }
+
+    #[test]
+    fn qoder_sparse_totals_preserve_reported_values_and_missing_fields() {
+        for (start, tail, expected) in [
+            (
+                json!({"input_tokens":8,"output_tokens":0}),
+                json!({"output_tokens":3}),
+                11,
+            ),
+            (json!({"input_tokens":8}), json!({"output_tokens":3}), 11),
+            (
+                json!({"input_tokens":8,"output_tokens":0}),
+                json!({"input_tokens":8,"output_tokens":3}),
+                11,
+            ),
+            (
+                json!({"input_tokens":8,"output_tokens":0}),
+                json!({"output_tokens":3,"total_tokens":15}),
+                15,
+            ),
+        ] {
+            let mut counts = QoderUsageCounts::default();
+            for value in [&start, &tail, &tail] {
+                let mut usage = canonical_qoder_usage(Some(value)).unwrap().unwrap();
+                counts.observe(&usage);
+                counts.write_snapshot(&mut usage).unwrap();
+                if value == &tail {
+                    assert_eq!(
+                        usage,
+                        json!({"prompt_tokens":8,"completion_tokens":3,"total_tokens":expected})
+                    );
+                }
+            }
+        }
+        let stats = merge_qoder_usage(
+            Some(json!({"prompt_tokens_details":{"cache_write_tokens":1}})),
+            &json!({"completion_tokens_details":{"reasoning_tokens":2}}),
+        )
+        .unwrap();
+        assert!(stats.get("prompt_tokens").is_none() && stats.get("total_tokens").is_none());
+        assert_eq!(stats["prompt_tokens_details"]["cache_write_tokens"], 1);
+    }
+
+    #[test]
+    fn qoder_explicit_messages_alias_conflicts_and_unknown_terminations_fail() {
+        for invalid in [
+            json!({"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":"A","text":"B"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":"future_reason"}}),
+            json!({"type":"message_delta","delta":{"stop_reason":17}}),
+            json!({"choices":[{"index":0,"delta":{},"finish_reason":"future_reason"}]}),
+        ] {
+            let mut decoder = QoderSseDecoder::default();
+            assert!(decoder
+                .push(wrapped_qoder_event(200, &invalid.to_string()))
+                .is_err());
+            assert!(decoder.finish().is_err());
+        }
+        let equal = canonicalize_qoder_inner(&json!({"type":"content_block_delta","delta":{
+            "type":"thinking_delta","thinking":" ","text":" "
+        }}))
+        .unwrap();
+        assert_eq!(equal[0]["choices"][0]["delta"]["reasoning_content"], " ");
+
+        let mut decoder = QoderSseDecoder::default();
+        for (reason, accepted) in [("refusal", true), ("end_turn", false)] {
+            let inner = json!({"type":"message_delta","delta":{"stop_reason":reason}});
+            let envelope = json!({"statusCode":"OK","body":inner.to_string()});
+            let wire = Bytes::from(format!("data: {envelope}\n\n"));
+            assert_eq!(decoder.push(wire).is_ok(), accepted);
+        }
     }
 
     #[test]

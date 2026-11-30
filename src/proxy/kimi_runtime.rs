@@ -643,8 +643,7 @@ impl KimiThinkingReplayStreamAccumulator {
         };
         let mut declared_event = None;
         let mut data = Vec::new();
-        for raw_line in text.split('\n') {
-            let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+        for (line, _) in super::sse_transport::lines_with_endings(text) {
             if line.is_empty() || line.starts_with(':') {
                 continue;
             }
@@ -863,14 +862,7 @@ impl KimiThinkingReplayStreamAccumulator {
 }
 
 fn replay_sse_event_boundary(bytes: &[u8]) -> Option<(usize, usize)> {
-    let lf = bytes.windows(2).position(|window| window == b"\n\n");
-    let crlf = bytes.windows(4).position(|window| window == b"\r\n\r\n");
-    match (lf, crlf) {
-        (Some(lf), Some(crlf)) if crlf <= lf => Some((crlf, 4)),
-        (Some(lf), Some(_)) | (Some(lf), None) => Some((lf, 2)),
-        (None, Some(crlf)) => Some((crlf, 4)),
-        (None, None) => None,
-    }
+    super::sse_transport::next_event_boundary(bytes)
 }
 
 fn replay_sse_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {

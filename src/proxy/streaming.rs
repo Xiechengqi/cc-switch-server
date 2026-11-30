@@ -14,7 +14,8 @@ const DEFAULT_MAX_STREAM_EVENT_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub struct SseLineBuffer {
-    buffer: String,
+    buffer: Vec<u8>,
+    skip_lf: bool,
 }
 
 impl SseLineBuffer {
@@ -23,20 +24,19 @@ impl SseLineBuffer {
     }
 
     pub fn push_chunk(&mut self, chunk: &[u8]) -> Vec<String> {
-        self.buffer.push_str(&String::from_utf8_lossy(chunk));
         let mut lines = Vec::new();
-        while let Some(pos) = self.buffer.find('\n') {
-            let line = self.buffer[..pos].trim_end_matches('\r').to_string();
-            self.buffer.drain(..=pos);
-            if !line.is_empty() {
-                lines.push(line);
+        for (part, complete) in super::sse_transport::chunk_lines(chunk, &mut self.skip_lf) {
+            self.buffer.extend_from_slice(part);
+            if complete && !self.buffer.is_empty() {
+                lines.push(String::from_utf8_lossy(&self.buffer).into_owned());
+                self.buffer.clear();
             }
         }
         lines
     }
 
     pub fn finish(self) -> Option<String> {
-        let tail = self.buffer.trim_end_matches('\r').trim().to_string();
+        let tail = String::from_utf8_lossy(&self.buffer).trim().to_string();
         if tail.is_empty() {
             None
         } else {
@@ -170,6 +170,7 @@ fn responses_aggregation_events(items: Vec<ResponsesTransportItem>) -> Vec<JsonS
 struct JsonStreamEventDecoder {
     mode: JsonStreamMode,
     pending_line: Vec<u8>,
+    skip_lf: bool,
     event_name: Option<String>,
     event_data: Vec<u8>,
     json_data: Vec<u8>,
@@ -248,6 +249,7 @@ impl JsonStreamEventDecoder {
         Self {
             mode: JsonStreamMode::Unknown,
             pending_line: Vec::new(),
+            skip_lf: false,
             event_name: None,
             event_data: Vec::new(),
             json_data: Vec::new(),
@@ -270,20 +272,11 @@ impl JsonStreamEventDecoder {
 
     fn push(&mut self, chunk: &[u8]) -> Result<Vec<JsonStreamEvent>, String> {
         let mut events = Vec::new();
-        let mut offset = 0;
-        while offset < chunk.len() {
-            if let Some(relative_newline) = chunk[offset..].iter().position(|byte| *byte == b'\n') {
-                let newline = offset + relative_newline;
-                self.append_pending(&chunk[offset..newline])?;
-                let mut line = std::mem::take(&mut self.pending_line);
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
+        for (part, complete) in super::sse_transport::chunk_lines(chunk, &mut self.skip_lf) {
+            self.append_pending(part)?;
+            if complete {
+                let line = std::mem::take(&mut self.pending_line);
                 self.process_line(&line, &mut events)?;
-                offset = newline + 1;
-            } else {
-                self.append_pending(&chunk[offset..])?;
-                break;
             }
         }
         Ok(events)
@@ -292,10 +285,7 @@ impl JsonStreamEventDecoder {
     fn finish(&mut self) -> Result<Vec<JsonStreamEvent>, String> {
         let mut events = Vec::new();
         if !self.pending_line.is_empty() {
-            let mut line = std::mem::take(&mut self.pending_line);
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
+            let line = std::mem::take(&mut self.pending_line);
             self.process_line(&line, &mut events)?;
         }
         if self.mode == JsonStreamMode::Sse {
@@ -318,8 +308,9 @@ impl JsonStreamEventDecoder {
         events: &mut Vec<JsonStreamEvent>,
     ) -> Result<(), String> {
         let line = trim_ascii_start(line);
-        let sse_field =
-            line.starts_with(b"event:") || line.starts_with(b"data:") || line.starts_with(b":");
+        let sse_field = [b"event:".as_slice(), b"data:", b"id:", b"retry:", b":"]
+            .iter()
+            .any(|field| line.starts_with(field));
         if self.mode == JsonStreamMode::Unknown && sse_field {
             self.mode = JsonStreamMode::Sse;
         } else if self.mode == JsonStreamMode::Unknown && !line.is_empty() {
@@ -1357,7 +1348,7 @@ mod tests {
     }
 
     #[test]
-    fn sse_line_buffer_splits_mid_utf8_character_safely_via_lossy_decode() {
+    fn sse_line_buffer_preserves_characters_split_in_the_middle_of_utf8() {
         let mut buffer = SseLineBuffer::new();
         let emoji = "data: 你好\n";
         let bytes = emoji.as_bytes();
@@ -1365,7 +1356,7 @@ mod tests {
         buffer.push_chunk(&bytes[..split]);
         let lines = buffer.push_chunk(&bytes[split..]);
         assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("data:"));
+        assert_eq!(lines[0], "data: 你好");
     }
 
     #[test]

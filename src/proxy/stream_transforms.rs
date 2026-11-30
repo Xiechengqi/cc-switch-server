@@ -186,6 +186,7 @@ impl StreamEventTransformer {
             ),
             (Some(UpstreamFormat::OpenAiChat), UpstreamFormat::OpenAiResponses) => {
                 let mut state = ChatResponsesState::new(responses_tool_context.clone());
+                state.filter_is_incomplete = stored.provider_type == ProviderType::QoderCosy;
                 state.stream.omit_unknown_usage = stored.provider_type == ProviderType::KimiCode;
                 Some(StreamBridgeState::ChatResponses(Box::new(state)))
             }
@@ -312,7 +313,9 @@ impl StreamEventTransformer {
         max_event_bytes: usize,
     ) -> Result<Bytes, ProxyError> {
         let mut output = String::new();
-        while let Some((event_end, delimiter_len)) = next_event_boundary(&self.buffer) {
+        while let Some((event_end, delimiter_len)) =
+            super::sse_transport::next_event_boundary(&self.buffer)
+        {
             if event_end > max_event_bytes {
                 return Err(stream_transform_sse_event_too_large());
             }
@@ -320,10 +323,10 @@ impl StreamEventTransformer {
             self.buffer.drain(..event_end + delimiter_len);
             output.push_str(&self.transform_event(&event)?);
         }
-        while let Some(line_end) = self.buffer.iter().position(|byte| *byte == b'\n') {
-            let line = self.buffer[..line_end]
-                .strip_suffix(b"\r")
-                .unwrap_or(&self.buffer[..line_end]);
+        while let Some((line_end, ending)) =
+            super::sse_transport::next_line_boundary(&self.buffer, finish)
+        {
+            let line = &self.buffer[..line_end];
             if line.len() > max_event_bytes {
                 return Err(stream_transform_sse_event_too_large());
             }
@@ -331,7 +334,7 @@ impl StreamEventTransformer {
                 break;
             }
             let event = line.to_vec();
-            self.buffer.drain(..line_end + 1);
+            self.buffer.drain(..line_end + ending);
             output.push_str(&self.transform_event(&event)?);
         }
         let pending_event_bytes = if finish {
@@ -339,7 +342,7 @@ impl StreamEventTransformer {
         } else {
             self.buffer
                 .len()
-                .saturating_sub(sse_delimiter_prefix_len(&self.buffer))
+                .saturating_sub(super::sse_transport::delimiter_prefix_len(&self.buffer))
         };
         if pending_event_bytes > max_event_bytes {
             return Err(stream_transform_sse_event_too_large());
@@ -420,29 +423,9 @@ fn stream_transform_sse_event_too_large() -> ProxyError {
     }
 }
 
-fn sse_delimiter_prefix_len(buffer: &[u8]) -> usize {
-    [b"\r\n\r".as_slice(), b"\r\n", b"\r", b"\n"]
-        .into_iter()
-        .find(|prefix| buffer.ends_with(prefix))
-        .map_or(0, <[u8]>::len)
-}
-
-fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    for index in 0..buffer.len() {
-        if buffer.get(index..index + 2) == Some(b"\n\n") {
-            return Some((index, 2));
-        }
-        if buffer.get(index..index + 4) == Some(b"\r\n\r\n") {
-            return Some((index, 4));
-        }
-    }
-    None
-}
-
 fn sse_data_payload(event: &str) -> Option<String> {
-    let lines = event
-        .lines()
-        .filter_map(|line| line.trim_end_matches('\r').strip_prefix("data:"))
+    let lines = super::sse_transport::lines_with_endings(event)
+        .filter_map(|(line, _)| line.strip_prefix("data:"))
         .map(str::trim_start)
         .collect::<Vec<_>>();
     if !lines.is_empty() {
@@ -4939,6 +4922,7 @@ impl ChatToolSlots {
 
 #[derive(Debug)]
 struct ChatResponsesState {
+    filter_is_incomplete: bool,
     stream: ChatStreamState,
     responses_tool_context: transforms::ResponsesToolContext,
     response_id: String,
@@ -5026,6 +5010,7 @@ impl ChatResponsesState {
         T: Into<transforms::ResponsesToolContext>,
     {
         Self {
+            filter_is_incomplete: false,
             stream: ChatStreamState::default(),
             responses_tool_context: responses_tool_context.into(),
             response_id: "resp_ccswitch".to_string(),
@@ -5302,6 +5287,7 @@ impl ChatResponsesState {
         }
         match self.finish_reason.as_deref() {
             None => self.fail(&json!({"error":{"type":"upstream_error","code":"stream_incomplete","message":"chat stream ended before finish_reason"}})),
+            Some("content_filter") if self.filter_is_incomplete => self.finish_response("incomplete", None),
             Some("content_filter") => self.fail(&json!({"error":{"type":"content_filter_error","code":"content_filter","message":"upstream response was blocked by content filtering"}})),
             Some("length") => self.finish_response("incomplete", None),
             Some(reason) if transforms::chat_failure_reason(reason).is_some() => {
@@ -5334,7 +5320,12 @@ impl ChatResponsesState {
                 transforms::openai_responses_usage_from_chat_usage(self.usage.as_ref());
         }
         if status == "incomplete" {
-            response["incomplete_details"] = json!({"reason":"max_output_tokens"});
+            let reason = if self.finish_reason.as_deref() == Some("content_filter") {
+                "content_filter"
+            } else {
+                "max_output_tokens"
+            };
+            response["incomplete_details"] = json!({"reason":reason});
         }
         if let Some(error) = error {
             response["error"] = error;
@@ -6903,9 +6894,18 @@ mod tests {
 
     #[test]
     fn event_boundary_supports_lf_and_crlf() {
-        assert_eq!(next_event_boundary(b"data: {}\n\nrest"), Some((8, 2)));
-        assert_eq!(next_event_boundary(b"data: {}\r\n\r\nrest"), Some((8, 4)));
-        assert_eq!(next_event_boundary(b"data: {}\n"), None);
+        assert_eq!(
+            super::super::sse_transport::next_event_boundary(b"data: {}\n\nrest"),
+            Some((8, 2))
+        );
+        assert_eq!(
+            super::super::sse_transport::next_event_boundary(b"data: {}\r\n\r\nrest"),
+            Some((8, 4))
+        );
+        assert_eq!(
+            super::super::sse_transport::next_event_boundary(b"data: {}\n"),
+            None
+        );
     }
 
     #[test]
@@ -8778,10 +8778,9 @@ mod tests {
         assert!(fragmented_delimiter
             .drain_complete_events_with_limit(false, 8)
             .is_ok());
-        let error = fragmented_delimiter
+        assert!(fragmented_delimiter
             .drain_complete_events_with_limit(true, 8)
-            .unwrap_err();
-        assert_eq!(error.status, axum::http::StatusCode::PAYLOAD_TOO_LARGE);
+            .is_ok());
 
         let mut pending = responses_transformer();
         pending.buffer = b"123456789".to_vec();

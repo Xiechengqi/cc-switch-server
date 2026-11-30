@@ -66,7 +66,8 @@ async fn spawn_copilot_native_upstream(
             probe.revoke_on_refresh && probe.requests.load(std::sync::atomic::Ordering::SeqCst) > 0;
         axum::Json(
             json!({"data":[{"id":"opaque-model", "policy":{"state":if denied {"disabled"} else {"enabled"}},
-            "supported_endpoints":[probe.endpoint.path()], "capabilities":probe.capabilities.lock().unwrap().clone()}]}),
+            "supported_endpoints":[probe.endpoint.path()], "capabilities":probe.capabilities.lock().unwrap().clone()},
+            {"id":"warmup-alternate","policy":{"state":"enabled"},"supported_endpoints":[probe.endpoint.path()]}]}),
         ).into_response()
     }
     async fn inference(
@@ -176,7 +177,15 @@ async fn spawn_copilot_native_upstream(
                 ),
                 ("message_stop", json!({"type":"message_stop"})),
             ],
-            CopilotEndpoint::Chat => unreachable!(),
+            CopilotEndpoint::Chat => {
+                let content = json!({"id":"chat_native","model":"opaque-model","choices":[{"index":0,"delta":{"content":"answer"}}]});
+                let finish = json!({"id":"chat_native","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}});
+                return (
+                    [(CONTENT_TYPE, "text/event-stream")],
+                    format!("data: {content}\n\ndata: {finish}\n\ndata: [DONE]\n\n"),
+                )
+                    .into_response();
+            }
         };
         let fault = *probe.stream_fault.lock().unwrap();
         match fault {
@@ -1027,12 +1036,282 @@ async fn copilot_messages_non_streaming_limit_applies_to_final_budget_and_bridge
             let error = outcome.unwrap_err();
             assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
             assert!(
-                error
-                    .client_message()
-                    .contains("/max_tokens (non-streaming limit 8)"),
+                error.client_message().contains("(non-streaming limit 8)"),
                 "{name}: {error:?}"
             );
             assert!(wire.is_empty(), "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_catalog_output_limits_cover_every_native_endpoint_and_budget_alias() {
+    use crate::domain::accounts::copilot::CopilotEndpoint::*;
+    for (endpoint, route, field) in [
+        (Messages, ProxyRoute::ClaudeMessages, "max_tokens"),
+        (Chat, ProxyRoute::CodexChatCompletions, "max_tokens"),
+        (
+            Chat,
+            ProxyRoute::CodexChatCompletions,
+            "max_completion_tokens",
+        ),
+        (Responses, ProxyRoute::CodexResponses, "max_output_tokens"),
+    ] {
+        for stream in [false, true] {
+            for requested in [7, 8, 9] {
+                let caps = json!({"type":"chat","limits":{"max_output_tokens":8}});
+                let (_, raw) = r5_timing_input(route, "opaque-model", stream);
+                let mut input: Value = serde_json::from_slice(&raw).unwrap();
+                input[field] = json!(requested);
+                let name = format!("copilot-cap-{endpoint:?}-{field}-{stream}-{requested}");
+                let (out, wire) =
+                    copilot_send_with_catalog(&name, endpoint, route, caps, input, stream).await;
+                if requested > 8 {
+                    assert_eq!(out.unwrap_err().status, StatusCode::BAD_REQUEST, "{name}");
+                    assert!(wire.is_empty(), "{name}");
+                } else {
+                    out.unwrap();
+                    assert_eq!(wire.len(), 1, "{name}");
+                    assert_eq!(wire[0][field], requested, "{name}");
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_catalog_messages_bridge_bounds_only_defaults_and_checks_explicit_source() {
+    use crate::domain::accounts::copilot::CopilotEndpoint::Messages;
+    for (route, general, special, stream, explicit, expected) in [
+        (ProxyRoute::CodexResponses, 8, 12, false, None, Some(8)),
+        (ProxyRoute::CodexResponses, 12, 8, false, None, Some(8)),
+        (ProxyRoute::CodexResponses, 12, 8, true, None, Some(12)),
+        (ProxyRoute::Gemini, 8, 0, true, None, Some(8)),
+        (ProxyRoute::Gemini, 8, 12, false, Some(9), None),
+        (
+            ProxyRoute::CodexChatCompletions,
+            8,
+            12,
+            false,
+            Some(9),
+            None,
+        ),
+        (
+            ProxyRoute::CodexChatCompletions,
+            12,
+            8,
+            true,
+            Some(9),
+            Some(9),
+        ),
+        (ProxyRoute::CodexResponses, 0, 0, false, None, Some(8192)),
+    ] {
+        let name = format!("copilot-bridge-{route:?}-{general}-{special}-{stream}");
+        let caps = json!({"type":"chat","limits":{"max_output_tokens":general,"max_non_streaming_output_tokens":special}});
+        let (_, raw) = r5_timing_input(route, "opaque-model", stream);
+        let mut input: Value = serde_json::from_slice(&raw).unwrap();
+        if route == ProxyRoute::CodexResponses && general == 8 && explicit.is_none() {
+            input["max_output_tokens"] = Value::Null;
+        }
+        if let Some(requested) = explicit {
+            match route {
+                ProxyRoute::Gemini => {
+                    input["generation_config"] = json!({"max_output_tokens":requested})
+                }
+                ProxyRoute::CodexChatCompletions => {
+                    input["max_completion_tokens"] = json!(requested);
+                    // Some converters favor this alias. Both supplied bounds must fit.
+                    input["max_tokens"] = json!(7);
+                }
+                _ => unreachable!(),
+            }
+        }
+        let (out, wire) =
+            copilot_send_with_catalog(&name, Messages, route, caps, input, stream).await;
+        if let Some(expected) = expected {
+            out.unwrap();
+            assert_eq!(wire.len(), 1, "{name}");
+            assert_eq!(wire[0]["max_tokens"], expected, "{name}");
+        } else {
+            assert_eq!(out.unwrap_err().status, StatusCode::BAD_REQUEST, "{name}");
+            assert!(wire.is_empty(), "{name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn copilot_warmup_changes_only_recognized_probes_on_legacy_and_typed_profiles() {
+    use crate::domain::accounts::copilot::CopilotEndpoint::Messages;
+    let ephemeral = json!([{"type":"text","text":"Hi","cache_control":{"type":"ephemeral"}}]);
+    for typed in [false, true] {
+        for (name, content, budget, enabled, beta, single, expected) in [
+            (
+                "ordinary",
+                json!("Please explain the result"),
+                64,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "one-ordinary",
+                json!("Please explain the result"),
+                1,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "dot",
+                json!("."),
+                1,
+                true,
+                true,
+                false,
+                Some("warmup-alternate"),
+            ),
+            (
+                "ephemeral",
+                ephemeral.clone(),
+                1,
+                true,
+                true,
+                false,
+                Some("warmup-alternate"),
+            ),
+            (
+                "plain-hi",
+                json!("Hi"),
+                1,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "dot-budget",
+                json!("."),
+                64,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "no-beta",
+                json!("."),
+                1,
+                true,
+                false,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "disabled",
+                json!("."),
+                1,
+                false,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "fixed",
+                json!("."),
+                1,
+                true,
+                true,
+                true,
+                Some("opaque-model"),
+            ),
+            (
+                "tools",
+                json!("."),
+                1,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            (
+                "history",
+                ephemeral.clone(),
+                1,
+                true,
+                true,
+                false,
+                Some("opaque-model"),
+            ),
+            ("unavailable", json!("."), 1, true, true, false, None),
+        ] {
+            let (address, probe, server) =
+                spawn_copilot_native_upstream(Messages, false, false, false, false).await;
+            let label = format!("copilot-probe-{typed}-{name}");
+            let state = forwarder_test_state(&label);
+            let (id, _) = install_copilot_test_provider(
+                &state,
+                &label,
+                AppKind::Claude,
+                format!("http://{address}"),
+                format!("http://{address}/token"),
+            )
+            .await;
+            let mut providers = state.providers_snapshot().await;
+            let provider = &mut providers.providers[0];
+            if typed {
+                provider.resource.profile_id = Some(
+                    crate::domain::providers::registry::ProfileId::parse("claude.github_copilot")
+                        .unwrap(),
+                );
+                provider.resource.profile_schema_revision = Some(1);
+                provider.provider.settings_config["modelMapping"] = json!({"mode":"passthrough"});
+            }
+            if single {
+                provider.provider.settings_config["modelMapping"] =
+                    json!({"mode":"single","upstreamModel":"opaque-model"});
+            }
+            provider.provider.settings_config["copilotOptimizer"] = json!({"warmupDowngrade":enabled, "warmupModel":if expected.is_none() {"unavailable-model"} else {"warmup-alternate"}});
+            providers
+                .rebuild_runtime_index(&state.accounts_snapshot().await)
+                .unwrap();
+            state.replace_provider_store_for_test(providers).await;
+            let mut headers = HeaderMap::new();
+            if beta {
+                headers.insert("anthropic-beta", HeaderValue::from_static("fixture"));
+            }
+            let mut input = json!({"model":"opaque-model","max_tokens":budget,"messages":[{"role":"user","content":content}]});
+            if name == "tools" {
+                input["tools"] = json!([{"name":"read","input_schema":{"type":"object"}}]);
+            }
+            if name == "history" {
+                input["messages"]
+                    .as_array_mut()
+                    .unwrap()
+                    .insert(0, json!({"role":"assistant","content":"earlier"}));
+            }
+            let out = Box::pin(forward_for_test_surface(
+                state,
+                ProxyRoute::ClaudeMessages,
+                id,
+                None,
+                headers,
+                Bytes::from(input.to_string()),
+            ))
+            .await;
+            if let Some(expected) = expected {
+                let response = out.unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{label}");
+                collect_response_body(response).await;
+                let sent = probe.observations.lock().unwrap();
+                assert_eq!(sent.len(), 1, "{label}");
+                assert_eq!(sent[0].2["model"], expected, "{label}");
+            } else {
+                assert!(out.is_err(), "{label}");
+                assert!(probe.observations.lock().unwrap().is_empty(), "{label}");
+            }
+            server.abort();
         }
     }
 }

@@ -3064,7 +3064,7 @@ async fn forward_with_attempt_inner(
                 &stored,
                 route,
                 gemini_path_for_request.as_deref(),
-                plan.non_streaming_messages_limit(),
+                &plan,
             )?;
             copilot_inference_plan = Some(plan);
             request
@@ -3726,6 +3726,22 @@ async fn forward_with_attempt_inner(
                 return Err(ProxyError::conflict(
                     "Copilot final model differs from authenticated endpoint plan",
                 ));
+            }
+            let streaming = final_body["stream"] == true;
+            if let Some(limit) = plan.output_token_limit(streaming) {
+                use crate::domain::accounts::copilot::CopilotEndpoint;
+                let endpoint_route = match plan.endpoint {
+                    CopilotEndpoint::Messages => ProxyRoute::ClaudeMessages,
+                    CopilotEndpoint::Responses => ProxyRoute::CodexResponses,
+                    CopilotEndpoint::Chat => ProxyRoute::CodexChatCompletions,
+                };
+                super::adapters::validate_copilot_output_budget(
+                    plan,
+                    &final_body,
+                    endpoint_route,
+                    limit,
+                    streaming,
+                )?;
             }
             if let Some(field) = plan.unsupported_request_field(&final_body) {
                 return Err(ProxyError::protocol_incompatible(format!(
@@ -6455,9 +6471,7 @@ async fn forward_with_attempt_inner(
                     }
                     Ok(None) => {
                         Box::pin(async move {
-                            if let Err(error) =
-                                stream_state.terminal_detector.finish_public_gemini()
-                            {
+                            if let Err(error) = stream_state.terminal_detector.finish() {
                                 return stream_state.terminate_transform_error(error).await;
                             }
                             if stream_state.stored.provider_type == ProviderType::OllamaCloud
@@ -9871,7 +9885,7 @@ fn grok_image_heartbeat_response(args: GrokImageHeartbeatArgs) -> Response {
                     }
                     if upstream_is_sse {
                         while let Some((event_end, delimiter_len)) =
-                            next_sse_event_boundary_bytes(&buffer)
+                            super::sse_transport::next_event_boundary(&buffer)
                         {
                             let end = event_end + delimiter_len;
                             let remaining = buffer.split_off(end);
@@ -12832,17 +12846,6 @@ fn append_codex_image_refusal_text(target: &mut Option<String>, next: &str) {
         _ => next.to_string(),
     };
     *target = Some(bounded_codex_image_message(combined));
-}
-
-fn next_sse_event_boundary_bytes(buffer: &[u8]) -> Option<(usize, usize)> {
-    let lf = buffer.windows(2).position(|window| window == b"\n\n");
-    let crlf = buffer.windows(4).position(|window| window == b"\r\n\r\n");
-    match (lf, crlf) {
-        (Some(lf), Some(crlf)) if crlf <= lf => Some((crlf, 4)),
-        (Some(lf), _) => Some((lf, 2)),
-        (None, Some(crlf)) => Some((crlf, 4)),
-        (None, None) => None,
-    }
 }
 
 fn codex_image_failure_message(value: &Value) -> String {
@@ -23838,6 +23841,22 @@ async fn publish_qoder_response_alias(
     publication: &QoderAliasPublication,
     response: &Value,
 ) -> Result<(), ProxyError> {
+    if response["status"] == "incomplete" {
+        if response["id"].as_str() == Some(&publication.response_id)
+            && response["output"].is_array()
+            && matches!(
+                response
+                    .pointer("/incomplete_details/reason")
+                    .and_then(Value::as_str),
+                Some("max_output_tokens" | "content_filter")
+            )
+        {
+            return Ok(());
+        }
+        return Err(ProxyError::bad_gateway(
+            "invalid Qoder incomplete Responses snapshot",
+        ));
+    }
     let mut continuation = publication.continuation.clone();
     continuation.pending_tool_calls =
         qoder_pending_calls_from_response(response, &publication.response_id)?;
@@ -23857,33 +23876,42 @@ async fn publish_qoder_response_alias(
         .map_err(|_| ProxyError::qoder_response_context_unavailable())
 }
 
-fn qoder_completed_response_from_sse(
+fn qoder_terminal_response_from_sse(
     transformed: &[u8],
     expected_id: &str,
 ) -> Result<Value, ProxyError> {
     let text = std::str::from_utf8(transformed)
         .map_err(|_| ProxyError::bad_gateway("Qoder Responses SSE is not UTF-8"))?;
-    let mut completed = None;
+    let mut terminal = None;
     for data in text.lines().filter_map(|line| line.strip_prefix("data: ")) {
-        let Ok(event) = serde_json::from_str::<Value>(data) else {
+        if data == "[DONE]" {
             continue;
-        };
-        if event.get("type").and_then(Value::as_str) == Some("response.completed") {
-            if completed.is_some() {
-                return Err(ProxyError::bad_gateway(
-                    "Qoder Responses SSE completed more than once",
-                ));
-            }
-            completed = event.get("response").cloned();
         }
+        let mut event: Value = serde_json::from_str(data)
+            .map_err(|_| ProxyError::bad_gateway("invalid transformed Qoder Responses event"))?;
+        let expected_status = match event["type"].as_str() {
+            Some("response.completed") => "completed",
+            Some("response.incomplete") => "incomplete",
+            Some("response.failed" | "response.cancelled" | "response.canceled" | "error") => {
+                return Err(ProxyError::bad_gateway("Qoder Responses terminal failed"))
+            }
+            _ => continue,
+        };
+        let response = event["response"].take();
+        if terminal.is_some()
+            || response["status"] != expected_status
+            || response["id"].as_str() != Some(expected_id)
+        {
+            return Err(ProxyError::bad_gateway(
+                "invalid or duplicate Qoder Responses terminal",
+            ));
+        }
+        terminal = Some(response);
     }
-    let response = completed
-        .ok_or_else(|| ProxyError::bad_gateway("Qoder Responses SSE has no completion snapshot"))?;
-    qoder_pending_calls_from_response(&response, expected_id)?;
-    Ok(response)
+    terminal.ok_or_else(|| ProxyError::bad_gateway("Qoder Responses SSE has no terminal snapshot"))
 }
 
-fn prepare_qoder_completed_alias(
+fn prepare_qoder_terminal_snapshot(
     transformed: &[u8],
     publication: &QoderAliasPublication,
     request_memory: Option<&RequestMemoryBudget>,
@@ -23897,7 +23925,7 @@ fn prepare_qoder_completed_alias(
         })
         .transpose()
         .map_err(|error| error.into_proxy_error())?;
-    let response = qoder_completed_response_from_sse(transformed, &publication.response_id)?;
+    let response = qoder_terminal_response_from_sse(transformed, &publication.response_id)?;
     if let Some(memory) = memory.as_ref() {
         memory
             .resize(retained_json_bytes(&response))
@@ -25376,7 +25404,7 @@ async fn forward_qoder_stream(options: QoderStreamOptions) -> Result<Response, P
             match alias_publication
                 .as_ref()
                 .map(|publication| {
-                    prepare_qoder_completed_alias(
+                    prepare_qoder_terminal_snapshot(
                         &first_transformed,
                         publication,
                         request_memory.as_ref(),
@@ -25601,7 +25629,7 @@ async fn forward_qoder_stream(options: QoderStreamOptions) -> Result<Response, P
                     let completed_alias = match alias_publication
                         .as_ref().filter(|_| stream_transform.chat_outcome().failure.is_none())
                         .map(|publication| {
-                            prepare_qoder_completed_alias(
+                            prepare_qoder_terminal_snapshot(
                                 &transformed,
                                 publication,
                                 request_memory.as_ref(),
@@ -32655,7 +32683,7 @@ impl StreamForwardState {
 #[derive(Debug, Default)]
 struct CodexCompletedOutputPatcher {
     enabled: bool,
-    buffer: String,
+    buffer: Vec<u8>,
     output_items_by_index: BTreeMap<i64, Value>,
     output_items_fallback: Vec<Value>,
     cache_write: Option<PreviousResponseCacheWriteContext>,
@@ -32688,37 +32716,30 @@ impl CodexCompletedOutputPatcher {
         if !self.enabled {
             return chunk;
         }
-        let Ok(text) = std::str::from_utf8(&chunk) else {
-            return chunk;
-        };
-        self.buffer.push_str(text);
-        let mut output = String::new();
-        while let Some((event_end, delimiter_len)) = next_sse_event_boundary(&self.buffer) {
-            let delimiter = self.buffer[event_end..event_end + delimiter_len].to_string();
-            let event = self.buffer[..event_end].to_string();
-            self.buffer.drain(..event_end + delimiter_len);
-            output.push_str(&self.patch_event_block(&event));
-            output.push_str(&delimiter);
-        }
-        Bytes::from(output)
+        self.patch_bytes(&chunk, false)
     }
 
     fn finish(&mut self) -> Bytes {
-        if !self.enabled || self.buffer.is_empty() {
-            return Bytes::new();
-        }
-        let event = std::mem::take(&mut self.buffer);
-        Bytes::from(self.patch_event_block(&event))
+        self.patch_bytes(&[], true)
+    }
+
+    fn patch_bytes(&mut self, chunk: &[u8], finish: bool) -> Bytes {
+        let mut buffer = std::mem::take(&mut self.buffer);
+        let output = patch_sse_blocks(&mut buffer, chunk, finish, |event| {
+            self.patch_event_block(event)
+        });
+        self.buffer = buffer;
+        output
     }
 
     fn patch_event_block(&mut self, event: &str) -> String {
-        let Some(payload) = first_sse_data_payload(event) else {
+        let Some(payload) = sse_patch_payload(event) else {
             return event.to_string();
         };
-        if payload == "[DONE]" || !payload.starts_with('{') {
+        if !payload.starts_with('{') {
             return event.to_string();
         }
-        let Ok(mut value) = serde_json::from_str::<Value>(payload) else {
+        let Ok(mut value) = serde_json::from_str::<Value>(&payload) else {
             return event.to_string();
         };
         match value.get("type").and_then(Value::as_str) {
@@ -32806,14 +32827,14 @@ impl CodexCompletedOutputPatcher {
             .values()
             .chain(self.output_items_fallback.iter())
             .map(codex_tool_item_argument_bytes)
-            .fold(0_usize, usize::saturating_add)
+            .fold(self.buffer.capacity(), usize::saturating_add)
     }
 }
 
 #[derive(Debug, Default)]
 struct CodexPendingFunctionCallPatcher {
     enabled: bool,
-    buffer: String,
+    buffer: Vec<u8>,
     pending: Vec<PendingCodexFunctionCall>,
     aliases: BTreeMap<String, usize>,
     last_pending_key: Option<String>,
@@ -32842,37 +32863,30 @@ impl CodexPendingFunctionCallPatcher {
         if !self.enabled || chunk.is_empty() {
             return chunk;
         }
-        let Ok(text) = std::str::from_utf8(&chunk) else {
-            return chunk;
-        };
-        self.buffer.push_str(text);
-        let mut output = String::new();
-        while let Some((event_end, delimiter_len)) = next_sse_event_boundary(&self.buffer) {
-            let delimiter = self.buffer[event_end..event_end + delimiter_len].to_string();
-            let event = self.buffer[..event_end].to_string();
-            self.buffer.drain(..event_end + delimiter_len);
-            output.push_str(&self.patch_event_block(&event));
-            output.push_str(&delimiter);
-        }
-        Bytes::from(output)
+        self.patch_bytes(&chunk, false)
     }
 
     fn finish(&mut self) -> Bytes {
-        if !self.enabled || self.buffer.is_empty() {
-            return Bytes::new();
-        }
-        let event = std::mem::take(&mut self.buffer);
-        Bytes::from(self.patch_event_block(&event))
+        self.patch_bytes(&[], true)
+    }
+
+    fn patch_bytes(&mut self, chunk: &[u8], finish: bool) -> Bytes {
+        let mut buffer = std::mem::take(&mut self.buffer);
+        let output = patch_sse_blocks(&mut buffer, chunk, finish, |event| {
+            self.patch_event_block(event)
+        });
+        self.buffer = buffer;
+        output
     }
 
     fn patch_event_block(&mut self, event: &str) -> String {
-        let Some(payload) = first_sse_data_payload(event) else {
+        let Some(payload) = sse_patch_payload(event) else {
             return event.to_string();
         };
-        if payload == "[DONE]" || !payload.starts_with('{') {
+        if !payload.starts_with('{') {
             return event.to_string();
         }
-        let Ok(value) = serde_json::from_str::<Value>(payload) else {
+        let Ok(value) = serde_json::from_str::<Value>(&payload) else {
             return event.to_string();
         };
         match value.get("type").and_then(Value::as_str) {
@@ -33019,13 +33033,13 @@ impl CodexPendingFunctionCallPatcher {
         self.pending
             .iter()
             .map(|call| call.arguments.len())
-            .fold(0_usize, usize::saturating_add)
+            .fold(self.buffer.capacity(), usize::saturating_add)
     }
 }
 
 #[derive(Debug, Default)]
 struct CodexCustomToolStreamPatcher {
-    buffer: String,
+    buffer: Vec<u8>,
     calls: BTreeMap<i64, PendingCustomToolCall>,
 }
 
@@ -33042,37 +33056,30 @@ impl CodexCustomToolStreamPatcher {
         if chunk.is_empty() {
             return chunk;
         }
-        let Ok(text) = std::str::from_utf8(&chunk) else {
-            return chunk;
-        };
-        self.buffer.push_str(text);
-        let mut output = String::new();
-        while let Some((event_end, delimiter_len)) = next_sse_event_boundary(&self.buffer) {
-            let delimiter = self.buffer[event_end..event_end + delimiter_len].to_string();
-            let event = self.buffer[..event_end].to_string();
-            self.buffer.drain(..event_end + delimiter_len);
-            output.push_str(&self.patch_event_block(&event));
-            output.push_str(&delimiter);
-        }
-        Bytes::from(output)
+        self.patch_bytes(&chunk, false)
     }
 
     fn finish(&mut self) -> Bytes {
-        if self.buffer.is_empty() {
-            return Bytes::new();
-        }
-        let event = std::mem::take(&mut self.buffer);
-        Bytes::from(self.patch_event_block(&event))
+        self.patch_bytes(&[], true)
+    }
+
+    fn patch_bytes(&mut self, chunk: &[u8], finish: bool) -> Bytes {
+        let mut buffer = std::mem::take(&mut self.buffer);
+        let output = patch_sse_blocks(&mut buffer, chunk, finish, |event| {
+            self.patch_event_block(event)
+        });
+        self.buffer = buffer;
+        output
     }
 
     fn patch_event_block(&mut self, event: &str) -> String {
-        let Some(payload) = first_sse_data_payload(event) else {
+        let Some(payload) = sse_patch_payload(event) else {
             return event.to_string();
         };
-        if payload == "[DONE]" || !payload.starts_with('{') {
+        if !payload.starts_with('{') {
             return event.to_string();
         }
-        let Ok(mut value) = serde_json::from_str::<Value>(payload) else {
+        let Ok(mut value) = serde_json::from_str::<Value>(&payload) else {
             return event.to_string();
         };
         match value.get("type").and_then(Value::as_str) {
@@ -33194,7 +33201,7 @@ impl CodexCustomToolStreamPatcher {
         self.calls
             .values()
             .map(|call| call.arguments.len())
-            .fold(0_usize, usize::saturating_add)
+            .fold(self.buffer.capacity(), usize::saturating_add)
     }
 }
 
@@ -33240,41 +33247,75 @@ fn encode_sse_json_event(event: &str, value: &Value) -> String {
     format!("event: {event}\ndata: {value}\n\n")
 }
 
-fn next_sse_event_boundary(buffer: &str) -> Option<(usize, usize)> {
-    match (buffer.find("\n\n"), buffer.find("\r\n\r\n")) {
-        (Some(lf), Some(crlf)) if crlf <= lf => Some((crlf, 4)),
-        (Some(lf), Some(_)) => Some((lf, 2)),
-        (Some(lf), None) => Some((lf, 2)),
-        (None, Some(crlf)) => Some((crlf, 4)),
-        (None, None) => None,
+fn patch_sse_blocks(
+    buffer: &mut Vec<u8>,
+    chunk: &[u8],
+    finish: bool,
+    mut patch: impl FnMut(&str) -> String,
+) -> Bytes {
+    let mut partial = std::mem::take(buffer);
+    let input = if partial.is_empty() {
+        chunk
+    } else {
+        partial.extend_from_slice(chunk);
+        &partial
+    };
+    let mut output = Vec::new();
+    let mut offset = 0;
+    while offset < input.len() {
+        let pending = &input[offset..];
+        let (end, length) = match super::sse_transport::next_event_boundary(pending) {
+            Some(boundary) => boundary,
+            None if finish => (pending.len(), 0),
+            None => break,
+        };
+        match std::str::from_utf8(&pending[..end]) {
+            Ok(event) => output.extend_from_slice(patch(event).as_bytes()),
+            Err(_) => output.extend_from_slice(&pending[..end]),
+        }
+        output.extend_from_slice(&pending[end..end + length]);
+        offset += end + length;
     }
+    if offset < input.len() {
+        if partial.is_empty() {
+            buffer.extend_from_slice(&chunk[offset..]);
+        } else {
+            partial.drain(..offset);
+            *buffer = partial;
+        }
+    }
+    Bytes::from(output)
 }
 
-fn first_sse_data_payload(event: &str) -> Option<&str> {
-    event.lines().find_map(|line| {
-        let line = line.trim_end_matches('\r');
-        line.strip_prefix("data:").map(str::trim)
-    })
+fn sse_patch_payload(event: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let mut lines = super::sse_transport::lines_with_endings(event)
+        .filter_map(|(line, _)| line.strip_prefix("data:").map(str::trim));
+    let mut payload = std::borrow::Cow::Borrowed(lines.next()?);
+    for line in lines {
+        payload.to_mut().push('\n');
+        payload.to_mut().push_str(line);
+    }
+    Some(payload)
 }
 
 fn replace_first_sse_data_payload(event: &str, payload: &str) -> String {
     let mut replaced = false;
     let mut output = String::new();
-    for (index, line) in event.split('\n').enumerate() {
-        if index > 0 {
-            output.push('\n');
-        }
-        let line_without_cr = line.trim_end_matches('\r');
-        if !replaced && line_without_cr.strip_prefix("data:").is_some() {
+    let mut separator = "";
+    for (line, ending) in super::sse_transport::lines_with_endings(event) {
+        if line.starts_with("data:") {
+            if replaced {
+                continue;
+            }
+            output.push_str(separator);
             output.push_str("data: ");
             output.push_str(payload);
-            if line.ends_with('\r') {
-                output.push('\r');
-            }
             replaced = true;
         } else {
+            output.push_str(separator);
             output.push_str(line);
         }
+        separator = ending;
     }
     output
 }
@@ -39098,13 +39139,14 @@ mod tests {
 
     #[tokio::test]
     async fn claude_message_stop_completes_before_upstream_eof_or_late_disconnect() {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let upstream_cancelled = Arc::new(AtomicBool::new(false));
-        let upstream_cancelled_for_route = Arc::clone(&upstream_cancelled);
-        let app = axum::Router::new().route(
+        for ending in SseTestEnding::ALL {
+            let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .await
+                .unwrap();
+            let address = listener.local_addr().unwrap();
+            let upstream_cancelled = Arc::new(AtomicBool::new(false));
+            let upstream_cancelled_for_route = Arc::clone(&upstream_cancelled);
+            let app = axum::Router::new().route(
             "/v1/messages",
             axum::routing::post(move || {
                 let upstream_cancelled = Arc::clone(&upstream_cancelled_for_route);
@@ -39118,7 +39160,8 @@ mod tests {
 
                     let stream = async_stream::stream! {
                         let _cancel_guard = CancelGuard(upstream_cancelled);
-                        yield Ok::<_, std::convert::Infallible>(claude_success_sse());
+                        let wire = ending.encode(String::from_utf8(claude_success_sse().to_vec()).unwrap());
+                        yield Ok::<_, std::convert::Infallible>(Bytes::from(wire));
                         std::future::pending::<()>().await;
                     };
                     Response::builder()
@@ -39129,20 +39172,20 @@ mod tests {
                 }
             }),
         );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let state = forwarder_test_state("claude-terminal-before-eof");
-        let provider_id = install_claude_oauth_forwarder_test_provider(
-            &state,
-            "claude-terminal-before-eof",
-            format!("http://{address}"),
-        )
-        .await;
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+            let state = forwarder_test_state("claude-terminal-before-eof");
+            let provider_id = install_claude_oauth_forwarder_test_provider(
+                &state,
+                "claude-terminal-before-eof",
+                format!("http://{address}"),
+            )
+            .await;
+            let mut headers = HeaderMap::new();
+            headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
-        let response = forward_for_test_surface(
+            let response = forward_for_test_surface(
             state.clone(),
             ProxyRoute::ClaudeMessages,
             provider_id,
@@ -39154,28 +39197,29 @@ mod tests {
         )
         .await
         .unwrap();
-        let body = tokio::time::timeout(
-            Duration::from_secs(1),
-            axum::body::to_bytes(response.into_body(), 1024 * 1024),
-        )
-        .await
-        .expect("message_stop must complete without waiting for upstream EOF")
-        .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        assert_eq!(body.matches("event: message_stop").count(), 1, "{body}");
-        assert!(!body.contains("event: error"), "{body}");
+            let body = tokio::time::timeout(
+                Duration::from_secs(1),
+                axum::body::to_bytes(response.into_body(), 1024 * 1024),
+            )
+            .await
+            .expect("message_stop must complete without waiting for upstream EOF")
+            .unwrap();
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            assert_eq!(body.matches("event: message_stop").count(), 1, "{body}");
+            assert!(!body.contains("event: error"), "{body}");
 
-        let usage = state.usage_snapshot().await;
-        let log = usage.logs.last().expect("streaming usage log");
-        assert_eq!(log.stream_status.as_deref(), Some("completed"));
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while !upstream_cancelled.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("the upstream body must be cancelled after message_stop");
-        server.abort();
+            let usage = state.usage_snapshot().await;
+            let log = usage.logs.last().expect("streaming usage log");
+            assert_eq!(log.stream_status.as_deref(), Some("completed"));
+            tokio::time::timeout(Duration::from_secs(1), async {
+                while !upstream_cancelled.load(Ordering::SeqCst) {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the upstream body must be cancelled after message_stop");
+            server.abort();
+        }
     }
 
     #[tokio::test]
@@ -62463,9 +62507,9 @@ data: [DONE]
         let output = String::from_utf8(output.to_vec()).unwrap();
         let events = output
             .split("\n\n")
-            .filter_map(first_sse_data_payload)
+            .filter_map(sse_patch_payload)
             .filter(|payload| payload.starts_with('{'))
-            .map(|payload| serde_json::from_str::<Value>(payload).unwrap())
+            .map(|payload| serde_json::from_str::<Value>(&payload).unwrap())
             .collect::<Vec<_>>();
 
         assert!(!output.contains("cc_switch_custom_bridge"));

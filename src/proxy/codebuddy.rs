@@ -1149,8 +1149,7 @@ impl CodeBuddyChatSseAggregator {
         let text = std::str::from_utf8(event)
             .map_err(|_| ProxyError::bad_gateway("CodeBuddy Chat SSE event is not UTF-8"))?;
         let mut data = None;
-        for line in text.lines() {
-            let line = line.trim_end_matches('\r');
+        for (line, _) in super::sse_transport::lines_with_endings(text) {
             if let Some(value) = line.strip_prefix("data:") {
                 if data.is_some() {
                     return Err(ProxyError::bad_gateway(
@@ -1578,28 +1577,7 @@ fn recursive_business_code(value: &Value, depth: usize) -> Option<i64> {
 }
 
 fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    let mut index = 0;
-    while index < buffer.len() {
-        let first = match buffer[index] {
-            b'\r' if buffer.get(index + 1) == Some(&b'\n') => 2,
-            b'\r' | b'\n' => 1,
-            _ => {
-                index += 1;
-                continue;
-            }
-        };
-        let next = index + first;
-        let second = match buffer.get(next) {
-            Some(b'\r') if buffer.get(next + 1) == Some(&b'\n') => 2,
-            Some(b'\r' | b'\n') => 1,
-            _ => {
-                index = next;
-                continue;
-            }
-        };
-        return Some((index, first + second));
-    }
-    None
+    super::sse_transport::next_event_boundary(buffer)
 }
 
 fn integer_value(value: &Value) -> Option<i64> {

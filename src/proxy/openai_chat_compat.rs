@@ -255,8 +255,12 @@ impl RawSseEventDecoder {
         let mut events = Vec::new();
         let mut consumed = 0;
         loop {
+            // The blank line can dispatch on CR. Keep its optional LF in the
+            // same size check if the frame is already at the exact wire limit.
+            let blank_cr_fits = self.pending.len() - self.line_start == 1
+                && self.pending.len() - consumed < self.max_event_bytes;
             let Some((line_end, delimiter_len)) =
-                next_line_boundary(&self.pending, self.scan_at, finish)
+                next_line_boundary(&self.pending, self.scan_at, finish || blank_cr_fits)
             else {
                 self.scan_at = self
                     .pending
@@ -589,6 +593,33 @@ mod tests {
             assert_eq!(valid_created(&value), None, "value={value}");
         }
         assert_eq!(valid_created(&Value::from(7)), Some(7));
+    }
+
+    #[test]
+    fn raw_chat_emits_a_blank_cr_before_eof_and_preserves_a_later_lf() {
+        for field_ending in [b"\n".as_slice(), b"\r\n", b"\r"] {
+            let field = [b"data: [DONE]".as_slice(), field_ending].concat();
+            let mut stream = OpenAiChatStreamCanonicalizer::new("passthrough");
+            assert!(stream
+                .push(Bytes::copy_from_slice(&field))
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                stream.push(Bytes::from_static(b"\r")).unwrap().as_ref(),
+                [field.as_slice(), b"\r"].concat()
+            );
+            let rest = Bytes::from_static(b"\n: next\n\n");
+            assert_eq!(stream.push(rest.clone()).unwrap(), rest);
+            assert!(stream.finish().unwrap().is_empty());
+        }
+
+        let exact = b"data: 1\n\r";
+        let mut decoder = RawSseEventDecoder::new(exact.len());
+        assert!(decoder.push(exact).unwrap().is_empty());
+        assert!(decoder.push(b"\n").is_err());
+        let mut decoder = RawSseEventDecoder::new(exact.len());
+        assert!(decoder.push(exact).unwrap().is_empty());
+        assert_eq!(decoder.finish().unwrap(), [exact.to_vec()]);
     }
 
     #[test]

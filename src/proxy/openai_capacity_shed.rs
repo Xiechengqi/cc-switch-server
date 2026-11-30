@@ -403,7 +403,7 @@ pub(super) fn synthesize_openai_capacity_shed_failed_json(failure: &SemanticFail
 pub(super) fn omit_openai_responses_done_events(input: &[u8]) -> Bytes {
     let mut output = Vec::with_capacity(input.len());
     let mut rest = input;
-    while let Some((end, delim)) = next_event_boundary(rest) {
+    while let Some((end, delim)) = super::sse_transport::next_event_boundary(rest) {
         if sse_event_payload(&rest[..end]).as_deref() != Some("[DONE]") {
             output.extend_from_slice(&rest[..end + delim]);
         }
@@ -418,7 +418,7 @@ pub(super) fn omit_openai_responses_done_events(input: &[u8]) -> Bytes {
 pub(super) fn sanitize_openai_capacity_shed_sse_bytes(input: &[u8]) -> Bytes {
     let mut output = Vec::with_capacity(input.len());
     let mut rest = input;
-    while let Some((end, delim)) = next_event_boundary(rest) {
+    while let Some((end, delim)) = super::sse_transport::next_event_boundary(rest) {
         output.extend_from_slice(&rewrite_sse_event(&rest[..end]));
         output.extend_from_slice(&rest[end..end + delim]);
         rest = &rest[end + delim..];
@@ -463,12 +463,12 @@ fn rewrite_sse_event(event: &[u8]) -> Vec<u8> {
     };
     let mut prefix = String::new();
     let mut data_lines = Vec::new();
-    for line in text.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\r', '\n']);
+    for (content, ending) in super::sse_transport::lines_with_endings(text) {
         if let Some(data) = content.strip_prefix("data:") {
             data_lines.push(data.strip_prefix(' ').unwrap_or(data).to_string());
         } else {
-            prefix.push_str(line);
+            prefix.push_str(content);
+            prefix.push_str(ending);
         }
     }
     if data_lines.is_empty() {
@@ -502,7 +502,7 @@ fn iter_stream_payloads(bytes: &[u8]) -> Vec<String> {
     };
     let mut payloads = Vec::new();
     let mut rest = text.as_bytes();
-    while let Some((end, delim)) = next_event_boundary(rest) {
+    while let Some((end, delim)) = super::sse_transport::next_event_boundary(rest) {
         if let Some(payload) = sse_event_payload(&rest[..end]) {
             payloads.push(payload);
         }
@@ -523,9 +523,8 @@ fn iter_stream_payloads(bytes: &[u8]) -> Vec<String> {
 
 fn sse_event_payload(event: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(event).ok()?;
-    let data = text
-        .lines()
-        .filter_map(|line| line.trim_end_matches('\r').strip_prefix("data:"))
+    let data = super::sse_transport::lines_with_endings(text)
+        .filter_map(|(line, _)| line.strip_prefix("data:"))
         .map(str::trim_start)
         .collect::<Vec<_>>();
     if data.is_empty() {
@@ -538,18 +537,6 @@ fn sse_event_payload(event: &[u8]) -> Option<String> {
     } else {
         Some(data.join("\n").trim().to_string()).filter(|payload| !payload.is_empty())
     }
-}
-
-fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    for index in 0..buffer.len() {
-        if buffer.get(index..index + 2) == Some(b"\n\n") {
-            return Some((index, 2));
-        }
-        if buffer.get(index..index + 4) == Some(b"\r\n\r\n") {
-            return Some((index, 4));
-        }
-    }
-    None
 }
 
 #[cfg(test)]

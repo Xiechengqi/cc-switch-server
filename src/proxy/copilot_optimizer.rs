@@ -185,12 +185,13 @@ pub(super) fn classify_request(
     compact_detection: bool,
     subagent_detection: bool,
 ) -> CopilotClassification {
-    let is_compact = compact_detection && is_compact_request(body);
+    let compact_request = is_compact_request(body);
+    let is_compact = compact_detection && compact_request;
     let is_subagent = subagent_detection && detect_subagent(body);
     let Some(messages) = body.get("messages").and_then(Value::as_array) else {
         return CopilotClassification {
             initiator: "user",
-            is_warmup: is_warmup_request(body, has_anthropic_beta, false),
+            is_warmup: false,
             is_compact: false,
             is_subagent,
         };
@@ -198,7 +199,7 @@ pub(super) fn classify_request(
     let Some(last_msg) = messages.last() else {
         return CopilotClassification {
             initiator: "user",
-            is_warmup: is_warmup_request(body, has_anthropic_beta, false),
+            is_warmup: false,
             is_compact: false,
             is_subagent,
         };
@@ -226,7 +227,8 @@ pub(super) fn classify_request(
     };
     CopilotClassification {
         initiator,
-        is_warmup: initiator == "user" && is_warmup_request(body, has_anthropic_beta, is_compact),
+        is_warmup: initiator == "user"
+            && is_warmup_request(body, has_anthropic_beta, compact_request),
         is_compact,
         is_subagent,
     }
@@ -355,12 +357,28 @@ pub(super) fn strip_thinking_blocks(mut body: Value) -> Value {
 }
 
 fn is_warmup_request(body: &Value, has_anthropic_beta: bool, is_compact: bool) -> bool {
-    has_anthropic_beta
-        && !is_compact
-        && body
+    if !has_anthropic_beta
+        || is_compact
+        || body["max_tokens"].as_u64() != Some(1)
+        || body
             .get("tools")
-            .and_then(Value::as_array)
-            .is_none_or(|tools| tools.is_empty())
+            .is_some_and(|tools| !tools.as_array().is_some_and(Vec::is_empty))
+    {
+        return false;
+    }
+    let Some([message]) = body["messages"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    if message["role"] != "user" {
+        return false;
+    }
+    match &message["content"] {
+        Value::String(text) => text == ".",
+        Value::Array(blocks) => matches!(blocks.as_slice(), [block]
+            if block["type"] == "text" && block["text"] == "Hi"
+                && block.pointer("/cache_control/type").and_then(Value::as_str) == Some("ephemeral")),
+        _ => false,
+    }
 }
 
 fn is_compact_request(body: &Value) -> bool {
@@ -719,7 +737,8 @@ mod tests {
     fn warmup_can_downgrade_model() {
         let mut body = json!({
             "model": "claude-sonnet-4.6",
-            "messages": [{"role": "user", "content": "hi"}]
+            "max_tokens": 1,
+            "messages": [{"role": "user", "content": "."}]
         });
         let metadata = CopilotRequestMetadata {
             has_anthropic_beta: true,

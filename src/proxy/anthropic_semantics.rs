@@ -750,28 +750,7 @@ fn sse_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
 }
 
 pub(super) fn next_event_boundary(bytes: &[u8]) -> Option<(usize, usize)> {
-    let mut index = 0;
-    while index < bytes.len() {
-        let first_len = match bytes[index] {
-            b'\r' if bytes.get(index + 1) == Some(&b'\n') => 2,
-            b'\r' | b'\n' => 1,
-            _ => {
-                index += 1;
-                continue;
-            }
-        };
-        let next = index + first_len;
-        let second_len = match bytes.get(next) {
-            Some(b'\r') if bytes.get(next + 1) == Some(&b'\n') => 2,
-            Some(b'\r' | b'\n') => 1,
-            _ => {
-                index = next;
-                continue;
-            }
-        };
-        return Some((index, first_len + second_len));
-    }
-    None
+    super::sse_transport::next_event_boundary(bytes)
 }
 
 #[cfg(test)]

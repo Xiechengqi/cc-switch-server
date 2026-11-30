@@ -104,7 +104,13 @@ impl UpstreamTerminalDetector {
                 .is_some_and(|state| state.ready())
     }
 
-    pub(super) fn finish_public_gemini(&mut self) -> Result<(), super::ProxyError> {
+    pub(super) fn finish(&mut self) -> Result<(), super::ProxyError> {
+        // Apply the full event size limit at EOF. Chat requires a framed terminal.
+        if self.responses.is_none() && self.terminal.is_none() {
+            self.drain_events(true).map_err(|error| {
+                super::ProxyError::bad_gateway(error.proxy_message(self.max_event_bytes))
+            })?;
+        }
         if self.public_gemini.is_none() || self.terminal.is_some() {
             return Ok(());
         }
@@ -181,7 +187,13 @@ impl UpstreamTerminalDetector {
             return Ok(());
         }
         self.pending.extend_from_slice(chunk);
-        while let Some((event_end, delimiter_len)) = next_event_boundary(&self.pending) {
+        self.drain_events(false)
+    }
+
+    fn drain_events(&mut self, finish: bool) -> Result<(), TerminalDetectorError> {
+        while let Some((event_end, delimiter_len)) =
+            super::sse_transport::next_event_boundary(&self.pending)
+        {
             if event_end > self.max_event_bytes {
                 return Err(TerminalDetectorError::EventTooLarge);
             }
@@ -193,7 +205,12 @@ impl UpstreamTerminalDetector {
                 return Ok(());
             }
         }
-        if self.pending.len() > self.max_event_bytes {
+        let prefix = if finish {
+            0
+        } else {
+            super::sse_transport::delimiter_prefix_len(&self.pending)
+        };
+        if self.pending.len().saturating_sub(prefix) > self.max_event_bytes {
             return Err(TerminalDetectorError::EventTooLarge);
         }
         Ok(())
@@ -246,10 +263,8 @@ fn event_terminal(
         return None;
     };
     let mut declared_event = None;
-    let data = text
-        .lines()
-        .filter_map(|raw_line| {
-            let line = raw_line.trim_end_matches('\r');
+    let data = super::sse_transport::lines_with_endings(text)
+        .filter_map(|(line, _)| {
             if let Some(value) = sse_field(line, "event") {
                 declared_event = Some(value.trim());
                 None
@@ -375,18 +390,6 @@ fn sse_field<'a>(line: &'a str, field: &str) -> Option<&'a str> {
     Some(rest.strip_prefix(' ').unwrap_or(rest))
 }
 
-fn next_event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
-    for index in 0..buffer.len() {
-        if buffer.get(index..index + 2) == Some(b"\n\n") {
-            return Some((index, 2));
-        }
-        if buffer.get(index..index + 4) == Some(b"\r\n\r\n") {
-            return Some((index, 4));
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -409,10 +412,16 @@ mod tests {
             ),
         ];
         for (format, fixture) in fixtures {
+            // CR dispatches the blank line even when its LF is in the next read.
+            let terminal_at = fixture.len() - usize::from(fixture.ends_with("\r\n"));
             for split in 1..fixture.len() {
                 let mut detector = UpstreamTerminalDetector::new(format);
                 detector.push(&fixture.as_bytes()[..split]).unwrap();
-                assert_eq!(detector.terminal(), None, "format={format:?} split={split}");
+                assert_eq!(
+                    detector.terminal(),
+                    (split >= terminal_at).then_some(UpstreamTerminal::Completed),
+                    "format={format:?} split={split}"
+                );
                 detector.push(&fixture.as_bytes()[split..]).unwrap();
                 assert_eq!(
                     detector.terminal(),
@@ -421,6 +430,15 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn delayed_lf_does_not_count_toward_the_next_event_limit() {
+        let mut detector = UpstreamTerminalDetector::new(UpstreamFormat::OpenAiChat);
+        detector.max_event_bytes = b"data: [DONE]".len();
+        detector.push(b": keepalive\n\r").unwrap();
+        detector.push(b"\ndata: [DONE]\n\n").unwrap();
+        assert_eq!(detector.terminal(), Some(UpstreamTerminal::Completed));
     }
 
     #[test]

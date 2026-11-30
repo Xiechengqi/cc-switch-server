@@ -85,6 +85,33 @@ fn r5_timing_input(route: ProxyRoute, model: &str, stream: bool) -> (Option<Stri
 }
 
 async fn r5_timing_protocol_fixture() -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    timing_protocol_fixture_with_ending(SseTestEnding::Lf).await
+}
+
+#[derive(Clone, Copy, Debug)]
+enum SseTestEnding {
+    Lf,
+    CrLf,
+    Cr,
+    Mixed,
+}
+
+impl SseTestEnding {
+    const ALL: [Self; 4] = [Self::Lf, Self::CrLf, Self::Cr, Self::Mixed];
+
+    fn encode(self, text: String) -> String {
+        match self {
+            Self::Lf => text,
+            Self::CrLf => text.replace('\n', "\r\n"),
+            Self::Cr => text.replace('\n', "\r"),
+            Self::Mixed => text.replace("\n\n", "\n\r\n"),
+        }
+    }
+}
+
+async fn timing_protocol_fixture_with_ending(
+    ending: SseTestEnding,
+) -> (String, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
     let calls = Arc::new(AtomicUsize::new(0));
     let observed = calls.clone();
     let app = axum::Router::new().fallback(axum::routing::post(move |uri: axum::http::Uri, axum::Json(body): axum::Json<Value>| {
@@ -114,7 +141,7 @@ async fn r5_timing_protocol_fixture() -> (String, Arc<AtomicUsize>, tokio::task:
                 ).to_string())
             };
             Response::builder().header(CONTENT_TYPE, if streaming {"text/event-stream"} else {"application/json"})
-                .body(Body::from(if streaming {sse} else {json.to_string()})).unwrap()
+                .body(Body::from(if streaming {ending.encode(sse)} else {json.to_string()})).unwrap()
         }
     }));
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -123,6 +150,48 @@ async fn r5_timing_protocol_fixture() -> (String, Arc<AtomicUsize>, tokio::task:
     let endpoint = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (endpoint, calls, server)
+}
+
+async fn install_static_timing_provider(
+    state: &ServerState,
+    kind: ProviderType,
+    app: AppKind,
+    profile: &str,
+    endpoint: &str,
+) -> String {
+    let mut stored = stored_provider(
+        app,
+        kind,
+        json!({"apiKey":"synthetic-key","env":{"ANTHROPIC_AUTH_TOKEN":"synthetic-key","ANTHROPIC_API_KEY":"synthetic-key","OPENAI_API_KEY":"synthetic-key","GEMINI_API_KEY":"synthetic-key"},"modelMapping":{"mode":if kind == ProviderType::Gemini { "passthrough" } else { "single" },"upstreamModel":"fixture-model"},"testRuntimeEndpoint":endpoint}),
+        None,
+    );
+    stored.resource.profile_id =
+        Some(crate::domain::providers::registry::ProfileId::parse(profile).unwrap());
+    stored.resource.profile_schema_revision = Some(1);
+    if kind == ProviderType::ClaudeAuth {
+        stored.resource.custom_binding =
+            Some(crate::domain::providers::registry::CustomBindingInput {
+                upstream_protocol:
+                    crate::domain::providers::registry::UpstreamProtocol::AnthropicMessages,
+                auth_scheme: crate::domain::providers::registry::AuthScheme::Bearer,
+            });
+        stored.provider.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!(endpoint);
+        stored.provider.settings_config["modelMapping"]["mode"] = json!("passthrough");
+    }
+    let id = stored.provider.id.clone();
+    let mut providers = ProviderStore {
+        providers: vec![stored],
+        ..Default::default()
+    };
+    providers
+        .rebuild_runtime_index(&state.accounts_snapshot().await)
+        .unwrap();
+    state.replace_provider_store_for_test(providers).await;
+    state
+        .override_provider_runtime_endpoint_for_test(app, &id, endpoint.to_string())
+        .await
+        .unwrap();
+    id
 }
 
 #[tokio::test]
@@ -172,38 +241,7 @@ async fn r5_timing_static_provider_types_observe_all_four_protocols_in_real_forw
     let mut expected = 0;
     for (kind, app, profile) in cases {
         let state = forwarder_test_state(&format!("r5-timing-{profile}"));
-        let mut stored = stored_provider(
-            app,
-            kind,
-            json!({"apiKey":"synthetic-key","env":{"ANTHROPIC_AUTH_TOKEN":"synthetic-key","ANTHROPIC_API_KEY":"synthetic-key","OPENAI_API_KEY":"synthetic-key","GEMINI_API_KEY":"synthetic-key"},"modelMapping":{"mode":if kind == ProviderType::Gemini { "passthrough" } else { "single" },"upstreamModel":"fixture-model"},"testRuntimeEndpoint":endpoint}),
-            None,
-        );
-        stored.resource.profile_id =
-            Some(crate::domain::providers::registry::ProfileId::parse(profile).unwrap());
-        stored.resource.profile_schema_revision = Some(1);
-        if kind == ProviderType::ClaudeAuth {
-            stored.resource.custom_binding =
-                Some(crate::domain::providers::registry::CustomBindingInput {
-                    upstream_protocol:
-                        crate::domain::providers::registry::UpstreamProtocol::AnthropicMessages,
-                    auth_scheme: crate::domain::providers::registry::AuthScheme::Bearer,
-                });
-            stored.provider.settings_config["env"]["ANTHROPIC_BASE_URL"] = json!(endpoint);
-            stored.provider.settings_config["modelMapping"]["mode"] = json!("passthrough");
-        }
-        let id = stored.provider.id.clone();
-        let mut providers = ProviderStore {
-            providers: vec![stored],
-            ..Default::default()
-        };
-        providers
-            .rebuild_runtime_index(&state.accounts_snapshot().await)
-            .unwrap();
-        state.replace_provider_store_for_test(providers).await;
-        state
-            .override_provider_runtime_endpoint_for_test(app, &id, endpoint.clone())
-            .await
-            .unwrap();
+        let id = install_static_timing_provider(&state, kind, app, profile, &endpoint).await;
         let routes: &[ProxyRoute] = match app {
             AppKind::Claude => &[ProxyRoute::ClaudeMessages],
             AppKind::Codex => &[ProxyRoute::CodexChatCompletions, ProxyRoute::CodexResponses],
@@ -1113,7 +1151,12 @@ async fn install_public_gemini_fixture(state: &ServerState, endpoint: String) ->
 
 #[tokio::test]
 async fn public_gemini_delivers_prefix_before_abnormal_finish_or_missing_terminal() {
-    for reason in [Some("NO_IMAGE"), None] {
+    for (reason, prefix_ending, late_lf) in [
+        (Some("NO_IMAGE"), "\n\n", ""),
+        (None, "\n\n", ""),
+        (Some("NO_IMAGE"), "\n\r", "\n"),
+        (None, "\r\n\r", ""),
+    ] {
         let release = Arc::new(tokio::sync::Notify::new());
         let gate = release.clone();
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1124,11 +1167,11 @@ async fn public_gemini_delivers_prefix_before_abnormal_finish_or_missing_termina
             async move {
                 let body=async_stream::stream! {
                     let prefix=json!({"candidates":[{"index":0,"content":{"parts":[{"text":"read-first"}]}}],"usageMetadata":{"promptTokenCount":7}});
-                    yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {prefix}\n\n")));
+                    yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {prefix}{prefix_ending}")));
                     gate.notified().await;
                     let mut end=json!({"usageMetadata":{"candidatesTokenCount":3,"totalTokenCount":10}});
                     if let Some(reason)=reason {end["candidates"]=json!([{"index":0,"finishReason":reason}]);}
-                    yield Ok(Bytes::from(format!("data: {end}\n\n")));
+                    yield Ok(Bytes::from(format!("{late_lf}data: {end}\n\n")));
                 };
                 Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from_stream(body)).unwrap()
             }
@@ -1186,5 +1229,148 @@ async fn public_gemini_delivers_prefix_before_abnormal_finish_or_missing_termina
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         server.abort();
+    }
+}
+
+fn assert_line_ending_delivery(bytes: &[u8], route: ProxyRoute, streaming: bool, text: &str) {
+    assert!(std::str::from_utf8(bytes).unwrap().contains(text));
+    let values: Vec<Value> = if streaming {
+        let mut decoder = crate::proxy::sse_transport::SseEventDecoder::new(1024 * 1024);
+        let mut events = decoder.push(bytes).unwrap();
+        events.extend(decoder.finish().unwrap());
+        events
+            .into_iter()
+            .filter(|event| event.has_data && event.data != b"[DONE]")
+            .map(|event| serde_json::from_slice(&event.data).unwrap())
+            .collect()
+    } else {
+        vec![serde_json::from_slice(bytes).unwrap()]
+    };
+    let (pointer, reason) = match (route, streaming) {
+        (ProxyRoute::ClaudeMessages, true) => ("/type", "message_stop"),
+        (ProxyRoute::ClaudeMessages, false) => ("/stop_reason", "end_turn"),
+        (ProxyRoute::CodexResponses, true) => ("/type", "response.completed"),
+        (ProxyRoute::CodexChatCompletions, _) => ("/choices/0/finish_reason", "stop"),
+        (ProxyRoute::Gemini, _) => ("/candidates/0/finishReason", "STOP"),
+        _ => unreachable!(),
+    };
+    assert_eq!(
+        values
+            .iter()
+            .filter(|v| v.pointer(pointer).and_then(Value::as_str) == Some(reason))
+            .count(),
+        1,
+        "{route:?} {values:?}"
+    );
+}
+
+async fn assert_line_ending_accounting(state: &ServerState, tokens: u64) {
+    let usage = state.usage_snapshot().await;
+    assert_eq!(usage.logs.len(), 1);
+    assert_eq!(
+        (usage.logs[0].status_code, usage.logs[0].total_tokens),
+        (200, Some(tokens))
+    );
+    let shares = state.shares.read().await;
+    let share = &shares.shares[0];
+    assert_eq!((share.requests_count, share.tokens_used), (1, tokens));
+}
+
+#[tokio::test]
+async fn sse_line_endings_preserve_static_provider_output_and_usage() {
+    for ending in SseTestEnding::ALL {
+        let (endpoint, calls, server) = timing_protocol_fixture_with_ending(ending).await;
+        for (kind, profile, route) in [
+            (
+                ProviderType::Claude,
+                "claude.anthropic_api_key",
+                ProxyRoute::ClaudeMessages,
+            ),
+            (
+                ProviderType::Codex,
+                "codex.openai_api_key",
+                ProxyRoute::CodexResponses,
+            ),
+            (
+                ProviderType::Codex,
+                "codex.openai_api_key",
+                ProxyRoute::CodexChatCompletions,
+            ),
+            (
+                ProviderType::Gemini,
+                "gemini.google_api_key",
+                ProxyRoute::Gemini,
+            ),
+            (
+                ProviderType::OpenRouter,
+                "gemini.openrouter",
+                ProxyRoute::Gemini,
+            ),
+            (
+                ProviderType::Nvidia,
+                "claude.nvidia",
+                ProxyRoute::ClaudeMessages,
+            ),
+        ] {
+            let app = route.app();
+            let state =
+                forwarder_test_state(&format!("static-lines-{ending:?}-{profile}-{route:?}"));
+            let id = install_static_timing_provider(&state, kind, app, profile, &endpoint).await;
+            install_antigravity_test_share(&state, "lines", app, kind, &id).await;
+            let before = calls.load(Ordering::SeqCst);
+            let (path, body) = r5_timing_input(route, "fixture-model", true);
+            let response = Box::pin(forward_for_test_surface(
+                state.clone(),
+                route,
+                id,
+                path,
+                antigravity_share_headers("lines"),
+                body,
+            ))
+            .await
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "{ending:?} {profile} {route:?}"
+            );
+            let bytes = collect_response_body(response).await;
+            assert_line_ending_delivery(&bytes, route, true, "hello");
+            if kind == ProviderType::Claude {
+                assert_eq!(
+                    bytes.as_slice(),
+                    ending
+                        .encode(format!("{CLAUDE_TIMING_CONTENT}{CLAUDE_TIMING_TERMINAL}"))
+                        .as_bytes()
+                );
+            }
+            assert_line_ending_accounting(&state, 2).await;
+            assert_eq!(calls.load(Ordering::SeqCst) - before, 1);
+        }
+        server.abort();
+    }
+}
+
+#[test]
+fn sse_line_endings_preserve_split_utf8_multiline_data_and_raw_bytes() {
+    for ending in SseTestEnding::ALL {
+        let wire = ending
+            .encode(": prelude\n\nevent: fixture\ndata: {\"text\":\ndata: \"你好\"}\n\n".into());
+        let mut all = Vec::new();
+        let mut buffer = Vec::new();
+        let mut decoded = Vec::new();
+        let mut inspect = |event: &str| {
+            if let Some(payload) = sse_patch_payload(event) {
+                decoded.push(serde_json::from_str::<Value>(&payload).unwrap());
+            }
+            event.to_owned()
+        };
+        for byte in wire.as_bytes().chunks(1) {
+            all.extend_from_slice(&patch_sse_blocks(&mut buffer, byte, false, &mut inspect));
+        }
+        all.extend_from_slice(&patch_sse_blocks(&mut buffer, &[], true, inspect));
+        assert_eq!(decoded, [json!({"text":"你好"})]);
+        assert_eq!(all, wire.as_bytes());
+        assert!(buffer.is_empty());
     }
 }

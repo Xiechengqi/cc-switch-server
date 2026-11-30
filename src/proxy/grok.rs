@@ -1446,7 +1446,7 @@ pub(super) fn parse_cooldown_until_ms(
     } else if status == StatusCode::FORBIDDEN {
         now_ms.saturating_add(30 * 60_000)
     } else if status == StatusCode::TOO_MANY_REQUESTS {
-        retry_after_until_ms(headers, now_ms)
+        grok_retry_after_until_ms(headers, now_ms)
             .or_else(|| rate_limit_reset_until_ms(headers, now_ms))
             .unwrap_or_else(|| now_ms.saturating_add(60_000))
     } else if status.is_server_error() {
@@ -4388,24 +4388,109 @@ pub(super) fn retry_after_until_ms(headers: &HeaderMap, now_ms: i64) -> Option<i
         .filter(|until| *until > now_ms)
 }
 
+// Direct xAI 429s may supply dimensional reset hints as an alternative
+// to Retry-After. An invalid delay must leave those hints eligible.
+fn grok_retry_after_until_ms(headers: &HeaderMap, now_ms: i64) -> Option<i64> {
+    let value = headers.get("retry-after")?.to_str().ok()?.trim();
+    if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return now_ms.checked_add(value.parse::<i64>().ok()?.checked_mul(1000)?);
+    }
+    let until = httpdate::parse_http_date(value)
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|time| i64::try_from(time.as_millis()).ok())
+        .or_else(|| {
+            chrono::DateTime::parse_from_rfc2822(value)
+                .ok()
+                .map(|time| time.timestamp_millis())
+        })?;
+    (until > now_ms).then_some(until)
+}
+
 fn rate_limit_reset_until_ms(headers: &HeaderMap, now_ms: i64) -> Option<i64> {
-    [
-        "x-ratelimit-reset-requests",
-        "x-ratelimit-reset-tokens",
-        "x-ratelimit-reset",
-    ]
-    .into_iter()
-    .filter_map(|name| header_string(headers, name))
-    .filter_map(|value| value.trim().parse::<i64>().ok())
-    .map(|value| {
-        if value < 10_000_000_000 {
-            value.saturating_mul(1000)
-        } else {
-            value
+    let header = |name: &str| headers.get(name)?.to_str().ok().map(str::trim);
+    let reset = |name: &str, alias: &str| {
+        [name, alias]
+            .into_iter()
+            .filter_map(header)
+            .find_map(|value| grok_reset_deadline(value, now_ms))
+    };
+    let remaining = |name: &str, alias: &str| {
+        [name, alias]
+            .into_iter()
+            .filter_map(header)
+            .find_map(|value| value.parse::<u64>().ok())
+    };
+    let generic = reset("x-ratelimit-reset", "x-rate-limit-reset");
+    let windows = [
+        (
+            remaining(
+                "x-ratelimit-remaining-requests",
+                "x-rate-limit-remaining-requests",
+            ),
+            reset("x-ratelimit-reset-requests", "x-rate-limit-reset-requests"),
+        ),
+        (
+            remaining(
+                "x-ratelimit-remaining-tokens",
+                "x-rate-limit-remaining-tokens",
+            ),
+            reset("x-ratelimit-reset-tokens", "x-rate-limit-reset-tokens"),
+        ),
+    ];
+    let fallback = generic.unwrap_or_else(|| now_ms.saturating_add(60_000));
+    windows
+        .iter()
+        .filter(|(remaining, _)| *remaining == Some(0))
+        .map(|(_, until)| until.unwrap_or(fallback))
+        .max()
+        .or_else(|| {
+            windows
+                .into_iter()
+                .filter_map(|(_, until)| until)
+                .chain(generic)
+                .min()
+        })
+}
+
+fn grok_reset_deadline(value: &str, now_ms: i64) -> Option<i64> {
+    let until = if let Ok(number) = value.parse::<i64>() {
+        match number {
+            1_000_000_000_000.. => {
+                chrono::DateTime::from_timestamp_millis(number)?.timestamp_millis()
+            }
+            1_000_000_000.. => chrono::DateTime::from_timestamp(number, 0)?.timestamp_millis(),
+            1.. => now_ms.checked_add(number.checked_mul(1000)?)?,
+            _ => return None,
         }
-    })
-    .filter(|until| *until > now_ms)
-    .min()
+    } else if let Ok(at) = chrono::DateTime::parse_from_rfc3339(value) {
+        at.timestamp_millis()
+    } else {
+        now_ms.checked_add(grok_reset_duration_ms(value)?)?
+    };
+    (until > now_ms).then_some(until)
+}
+
+fn grok_reset_duration_ms(mut text: &str) -> Option<i64> {
+    if text.len() > 64 {
+        return None;
+    }
+    let mut duration = std::time::Duration::ZERO;
+    while !text.is_empty() {
+        let end = text.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let number = text[..end].parse::<f64>().ok()?;
+        let suffix = &text[end..];
+        let (unit, seconds) = [("ms", 0.001), ("s", 1.0), ("m", 60.0), ("h", 3600.0)]
+            .into_iter()
+            .find(|(unit, _)| suffix.starts_with(unit))?;
+        duration =
+            duration.checked_add(std::time::Duration::try_from_secs_f64(number * seconds).ok()?)?;
+        text = &suffix[unit.len()..];
+    }
+    if duration.is_zero() {
+        return None;
+    }
+    i64::try_from(duration.as_millis().max(1)).ok()
 }
 
 fn cooldown_message(status: StatusCode, headers: &HeaderMap, until: i64) -> String {
