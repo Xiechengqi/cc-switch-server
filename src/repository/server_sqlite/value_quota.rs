@@ -13,8 +13,10 @@ use crate::domain::usage::value_pricing::{
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub(crate) mod breakdown;
 pub(crate) mod conversion;
 pub(crate) mod evidence;
+pub(crate) mod legacy_credit;
 mod reprice;
 mod resource_tasks;
 pub(crate) mod retention;
@@ -470,6 +472,8 @@ fn attempt_meta_key(request_id: &str, attempt_id: &str) -> anyhow::Result<String
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct AttemptMeta {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    evidence_only: bool,
     input_tokens: u64,
     output_tokens: u64,
     reserved_picos: String,
@@ -629,14 +633,19 @@ fn read_attempt_meta(
     request_id: &str,
     attempt_id: &str,
 ) -> anyhow::Result<Option<AttemptMeta>> {
-    let raw: Option<String> = conn
-        .query_row(
-            "SELECT value FROM meta WHERE key=?1",
-            [attempt_meta_key(request_id, attempt_id)?],
-            |r| r.get(0),
-        )
-        .optional()?;
-    raw.map(|raw| retention::decode_meta(&raw)).transpose()
+    let row: Option<(i64,Option<String>)> = conn.query_row(
+        "SELECT a.settlement_version,m.value FROM value_quota_attempts a LEFT JOIN meta m ON m.key=?3
+         WHERE a.request_id=?1 AND a.attempt_id=?2",params![request_id,attempt_id,attempt_meta_key(request_id,attempt_id)?],
+        |r| Ok((r.get(0)?,r.get(1)?))).optional()?;
+    let Some((version, raw)) = row else {
+        return Ok(None);
+    };
+    let meta = raw.as_deref().map(retention::decode_meta).transpose()?;
+    ensure!(
+        meta.as_ref().is_some_and(|m| m.evidence_only) == (version == 2),
+        "VALUE_QUOTA_ATTEMPT_METADATA_CORRUPT"
+    );
+    Ok(meta)
 }
 
 /// SQLite busy/locked is a transient contention signal, not a quota fact.
@@ -1555,6 +1564,15 @@ fn admit_with_trial_in_tx(
     a: &Admission<'_>,
     trial: Option<&MarketTrialBudget>,
 ) -> anyhow::Result<Admitted> {
+    admit_versioned_in_tx(tx, a, trial, true)
+}
+
+fn admit_versioned_in_tx(
+    tx: &Transaction<'_>,
+    a: &Admission<'_>,
+    trial: Option<&MarketTrialBudget>,
+    evidence_only: bool,
+) -> anyhow::Result<Admitted> {
     // Zero-quantity dimensions executed nothing: they never reach pricing,
     // the v2 policy check or the stored plan (live, shadow and history alike).
     let stripped;
@@ -1654,6 +1672,18 @@ fn admit_with_trial_in_tx(
                 .map(|meta| meta.reserved())
                 .unwrap_or(0),
         });
+    }
+    if a.enforce {
+        let expired = {
+            let mut q = tx.prepare("SELECT request_id,attempt_id FROM value_quota_attempts WHERE scope=?1 AND metering_status='pending' AND evidence_due_ms<=?2")?;
+            let rows = q.query_map(params![key, now_ms()], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for (request, attempt) in expired {
+            sweep_one_in_tx(tx, &request, &attempt, &mut SweepReport::default())?;
+        }
     }
     let snapshot = cached_snapshot(
         tx,
@@ -1837,14 +1867,15 @@ fn admit_with_trial_in_tx(
     tx.execute(
         "INSERT INTO value_quota_attempts(request_id,attempt_id,scope,policy_epoch,window_id,started_at_ms,
          pricing_revision,effective_model,effective_tier,frozen_tariff_json,usage_revision,usage_picos,
-         pending_risk_picos,metering_status,watermark,unpriced_reason,quota_enforced) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,'0',?11,'pending',?12,?13,?14)",
+         pending_risk_picos,metering_status,watermark,unpriced_reason,quota_enforced,settlement_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,0,'0',?11,'pending',?12,?13,?14,?15)",
         params![a.request_id,a.attempt_id,key,a.policy_epoch,a.window.id,a.started_at_ms,a.pricing_revision,
-            a.effective_model,a.effective_tier,frozen,reserved.to_string(),watermark,unpriced_reason,a.enforce])?;
+            a.effective_model,a.effective_tier,frozen,reserved.to_string(),watermark,unpriced_reason,a.enforce,if evidence_only {2} else {1}])?;
     tx.execute(
         "INSERT INTO meta(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         params![
             attempt_meta_key(a.request_id, a.attempt_id)?,
             serde_json::to_string(&AttemptMeta {
+                evidence_only,
                 input_tokens: a.estimate.input_tokens,
                 output_tokens: a.estimate.output_tokens,
                 reserved_picos: match model {
@@ -1946,10 +1977,10 @@ pub(crate) enum ObservedOutcome {
     Free,
     /// Complete first-party server failure with no usage/output: input-only.
     NoOutput,
-    /// Interrupted/truncated stream: partial usage plus streamed-text output
-    /// estimate, capped by the output ceiling; `conservative`.
+    /// Interrupted stream. New attempts settle receipt-backed dimensions;
+    /// v1 also charged admission and streamed-byte estimates.
     Interrupted,
-    /// Outcome unknown: max(priced observed usage, reserved risk).
+    /// Outcome unknown. New attempts keep risk until the evidence deadline.
     Unknown,
 }
 impl ObservedOutcome {
@@ -2288,6 +2319,26 @@ fn partial_tokens(
         }
         _ => (0, 0, cache),
     };
+    if meta.is_some_and(|m| m.evidence_only) {
+        // Byte estimates and requested ceilings describe admission risk only.
+        if log.usage_estimated {
+            return ValueTokens::default();
+        }
+        let fresh = log.input_tokens.unwrap_or(0);
+        let read = log.cache_read_tokens.unwrap_or(0);
+        let consistent = log.raw_input_tokens.is_none_or(|raw| {
+            fresh.checked_add(read).and_then(|n| n.checked_add(cache)) == Some(raw)
+        });
+        return ValueTokens {
+            fresh_input: if consistent { fresh } else { 0 },
+            output: log.output_tokens.unwrap_or(0),
+            cache_read: if consistent { read } else { 0 },
+            cache_write5m: if consistent { cache_write5m } else { 0 },
+            cache_write1h: if consistent { cache_write1h } else { 0 },
+            // An unknown TTL does not establish an exact cache-write rate.
+            cache_write_unknown: 0,
+        };
+    }
     let ceiling = meta.map_or(MAX_OUTPUT_CEILING, |meta| meta.output_tokens.max(1));
     let streamed = log.value_streamed_text_bytes.unwrap_or(0).div_ceil(3);
     ValueTokens {
@@ -2347,12 +2398,14 @@ fn classify_log(
         && (log.request_kind == RequestKind::Text
             || meta.and_then(|m| m.resource_plan.as_ref()).is_some())
         && !log.is_health_check;
-    // Estimates are valid quota observations, with an explicit conservative
-    // outcome. They must never be presented as authoritative upstream usage.
+    // Legacy attempts may settle local estimates. New attempts require an upstream count.
     let resource_only = meta
         .and_then(|meta| meta.resource_plan.as_ref())
         .is_some_and(|plan| !plan.text_tokens);
-    let tokens = if resource_only {
+    let evidence_only = meta.is_some_and(|m| m.evidence_only);
+    let tokens = if evidence_only && log.usage_estimated {
+        None
+    } else if resource_only {
         Some(ValueTokens::default())
     } else {
         tokens_for_log(log)
@@ -2380,8 +2433,12 @@ fn classify_log(
     if in_progress_log(log) && !force_terminal {
         return (
             ObservedOutcome::InProgress,
-            tokens.filter(|_| evidence_ok),
-            None,
+            if evidence_only {
+                (evidence_ok && tier.is_some()).then(|| partial_tokens(log, meta))
+            } else {
+                tokens.filter(|_| evidence_ok)
+            },
+            observed_tier,
         );
     }
     let streamed = log.value_streamed_text_bytes.unwrap_or(0);
@@ -2400,8 +2457,7 @@ fn classify_log(
     {
         return (ObservedOutcome::Free, None, None);
     }
-    // A first-party server failure without any output: charge the input
-    // estimate (interrupted before output), never the output ceiling.
+    // The frozen settlement rule decides how to handle a failure without output.
     if no_evidence && log.failure_kind.as_deref() == Some("upstream_error_no_output") {
         return (ObservedOutcome::NoOutput, None, None);
     }
@@ -2409,7 +2465,22 @@ fn classify_log(
         || tier.is_none()
         || log.failure_kind.as_deref() == Some("upstream_outcome_unknown")
     {
-        return (ObservedOutcome::Unknown, uncertain_tokens, observed_tier);
+        if evidence_only && evidence_ok && tier.is_some() && has_usage {
+            return (
+                ObservedOutcome::Interrupted,
+                Some(partial_tokens(log, meta)),
+                observed_tier,
+            );
+        }
+        return (
+            ObservedOutcome::Unknown,
+            if evidence_only {
+                None
+            } else {
+                uncertain_tokens
+            },
+            observed_tier,
+        );
     }
     let completed = if log.is_streaming {
         log.stream_status.as_deref() == Some("completed")
@@ -2417,6 +2488,25 @@ fn classify_log(
         !in_progress_log(log)
     };
     if completed && ((200..300).contains(&log.status_code) || has_usage) {
+        if evidence_only {
+            if let Some(plan) = meta
+                .and_then(|m| m.resource_plan.as_ref())
+                .filter(|p| !p.quantities.is_empty())
+            {
+                let receipt = resource_usage_for_log(log, meta, ObservedOutcome::Final);
+                if plan.quantities.keys().any(|key| {
+                    !receipt
+                        .as_ref()
+                        .is_some_and(|r| r.quantities.contains_key(key))
+                }) {
+                    return (
+                        ObservedOutcome::Interrupted,
+                        Some(partial_tokens(log, meta)),
+                        observed_tier,
+                    );
+                }
+            }
+        }
         return match tokens {
             Some(tokens) if log.usage_estimated || observed_tier.is_some() => (
                 ObservedOutcome::FinalConservative,
@@ -2424,10 +2514,22 @@ fn classify_log(
                 observed_tier,
             ),
             Some(tokens) => (ObservedOutcome::Final, Some(tokens), None),
+            None if evidence_only => (
+                ObservedOutcome::Interrupted,
+                Some(partial_tokens(log, meta)),
+                observed_tier,
+            ),
             None => (ObservedOutcome::Unknown, uncertain_tokens, observed_tier),
         };
     }
     if log.is_streaming {
+        return (
+            ObservedOutcome::Interrupted,
+            Some(partial_tokens(log, meta)),
+            observed_tier,
+        );
+    }
+    if evidence_only {
         return (
             ObservedOutcome::Interrupted,
             Some(partial_tokens(log, meta)),
@@ -2502,10 +2604,12 @@ fn settle_log_in_tx(
     settle_in_tx(
         tx,
         &Observation {
-            resources: if matches!(outcome, ObservedOutcome::Free | ObservedOutcome::NoOutput) {
+            resources: if matches!(outcome, ObservedOutcome::Free | ObservedOutcome::NoOutput)
+                || (meta.as_ref().is_some_and(|m| m.evidence_only) && tokens.is_none())
+            {
                 None
             } else {
-                resource_usage_for_log(log, meta.as_ref())
+                resource_usage_for_log(log, meta.as_ref(), outcome)
             },
             request_id: &log.request_id,
             attempt_id: &attempt,
@@ -2524,9 +2628,18 @@ fn settle_log_in_tx(
 fn resource_usage_for_log(
     log: &crate::domain::usage::store::UsageLog,
     meta: Option<&AttemptMeta>,
+    outcome: ObservedOutcome,
 ) -> Option<crate::domain::usage::value_pricing::ResourceUsage> {
     use crate::domain::usage::value_pricing::{ResourceUsage, RESOURCE_ESTIMATE_VERSION};
-    let plan = meta?.resource_plan.as_ref()?;
+    let meta = meta?;
+    let plan = meta.resource_plan.as_ref()?;
+    let partial = meta.evidence_only;
+    if partial
+        && (outcome == ObservedOutcome::Unknown
+            || log.value_resources.as_ref().is_some_and(|r| r.estimated))
+    {
+        return None;
+    }
     let mut quantities = BTreeMap::new();
     let evidence_estimated = log
         .value_resources
@@ -2535,32 +2648,46 @@ fn resource_usage_for_log(
     let mut estimated = evidence_estimated;
     for (key, risk) in &plan.quantities {
         let base = key.split('/').next().unwrap_or(key);
+        // A single base counter cannot prove counts at two qualified prices.
+        let unique_base = !partial
+            || plan
+                .quantities
+                .keys()
+                .filter(|k| k.split('/').next() == Some(base))
+                .count()
+                == 1;
         let exact = log
             .value_resources
             .as_ref()
             .and_then(|usage| {
-                usage
-                    .quantities
-                    .get(key)
-                    .or_else(|| usage.quantities.get(base))
+                usage.quantities.get(key).or_else(|| {
+                    if unique_base {
+                        usage.quantities.get(base)
+                    } else {
+                        None
+                    }
+                })
             })
             .copied()
             .or_else(|| {
-                (base == "image.output")
+                (unique_base && base == "image.output")
                     .then_some(log.image_count)
                     .flatten()
                     .map(u64::from)
             })
             .or_else(|| {
-                (base == "video.output_millisecond")
-                    .then_some(log.video_duration_seconds)
-                    .flatten()
-                    .map(|n| u64::from(n) * 1000)
+                (unique_base
+                    && base == "video.output_millisecond"
+                    && (!partial || log.parent_request_id.is_some()))
+                .then_some(log.video_duration_seconds)
+                .flatten()
+                .map(|n| u64::from(n) * 1000)
             });
         // Partial/heuristic protocol counts are lower bounds, not proof that
         // fewer resources executed. Only trusted evidence may reduce the
         // versioned request bound; larger observed quantities always win.
         let quantity = match exact {
+            None if partial => continue,
             Some(count) if evidence_estimated => count.max(*risk),
             Some(count) => count,
             None => *risk,
@@ -2571,10 +2698,16 @@ fn resource_usage_for_log(
     if let Some(evidence) = &log.value_resources {
         estimated |= evidence.estimated;
         for (key, value) in &evidence.quantities {
+            let base = key.split('/').next();
             if *value > 0
                 && !quantities
                     .keys()
-                    .any(|planned| planned.split('/').next() == key.split('/').next())
+                    .any(|planned| planned.split('/').next() == base)
+                && (!partial
+                    || !plan
+                        .quantities
+                        .keys()
+                        .any(|planned| planned.split('/').next() == base))
             {
                 quantities.insert(key.clone(), *value);
             }
@@ -2739,6 +2872,59 @@ fn write_settlement(
     }
     Ok(())
 }
+/// Keep the unconfirmed part of an interrupted request in the existing admission
+/// risk/concurrency budget for one minute. Only attributable quantities enter usage.
+const EVIDENCE_GRACE_MS: i64 = 60_000;
+
+#[allow(clippy::too_many_arguments)]
+fn settle_unconfirmed(
+    tx: &Transaction<'_>,
+    request: &str,
+    attempt: &str,
+    old: &AttemptStateRow,
+    revision: i64,
+    digest: &str,
+    json: &str,
+    verified_amount: i128,
+    expired: bool,
+    unpriced: Option<&str>,
+) -> anyhow::Result<()> {
+    let (due, enforced): (Option<i64>, Option<bool>) = tx.query_row(
+        "SELECT evidence_due_ms,quota_enforced FROM value_quota_attempts WHERE request_id=?1 AND attempt_id=?2",
+        params![request, attempt], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let now = now_ms();
+    let deadline = due.unwrap_or_else(|| now.saturating_add(EVIDENCE_GRACE_MS));
+    let waiting = !expired && enforced == Some(true) && old.8 == "pending" && now < deadline;
+    let previous = unsigned_decimal(&old.5)?;
+    let amount = verified_amount.max(previous);
+    let risk = if waiting {
+        previous
+            .checked_add(unsigned_decimal(&old.7)?)
+            .context("value quota risk overflow")?
+            .saturating_sub(amount)
+            .max(0)
+    } else {
+        0
+    };
+    tx.execute(
+        "UPDATE value_quota_attempts SET evidence_due_ms=?3 WHERE request_id=?1 AND attempt_id=?2",
+        params![request, attempt, deadline],
+    )?;
+    write_settlement(
+        tx,
+        request,
+        attempt,
+        old,
+        revision,
+        digest,
+        json,
+        amount,
+        if waiting { "pending" } else { "conservative" },
+        risk,
+        unpriced,
+    )
+}
+
 fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<bool> {
     let old =
         read_attempt_row(tx, o.request_id, o.attempt_id)?.context("VALUE_QUOTA_ATTEMPT_UNKNOWN")?;
@@ -2753,6 +2939,30 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
     } else {
         sha256_hex(observation_json.as_bytes())
     };
+    let meta = read_attempt_meta(tx, o.request_id, o.attempt_id)?;
+    let evidence_only = meta.as_ref().is_some_and(|m| m.evidence_only);
+    let was_unconfirmed = evidence_only && tx.query_row(
+        "SELECT evidence_due_ms IS NOT NULL FROM value_quota_attempts WHERE request_id=?1 AND attempt_id=?2",
+        params![o.request_id,o.attempt_id], |row| row.get::<_,bool>(0))?;
+    let incomplete = matches!(
+        o.outcome,
+        ObservedOutcome::Interrupted
+            | ObservedOutcome::Unknown
+            | ObservedOutcome::NoOutput
+            | ObservedOutcome::InProgress
+    );
+    if evidence_only
+        && incomplete
+        && old.6.is_some()
+        && ((matches!(old.8.as_str(), "observed" | "conservative") && !was_unconfirmed)
+            || (o.outcome == ObservedOutcome::InProgress && was_unconfirmed))
+    {
+        return Ok(false);
+    }
+    let replaces_legacy = !evidence_only && old.8 == "conservative" && !incomplete && !o.synthetic
+        && tx.query_row("SELECT EXISTS(SELECT 1 FROM value_quota_revisions WHERE request_id=?1 AND attempt_id=?2 AND usage_revision=?3
+            AND json_extract(observation_json,'$.outcome') IN ('interrupted','noOutput','unknown'))",
+            params![o.request_id,o.attempt_id,old.4],|r|r.get::<_,bool>(0))?;
     if revision < old.4 {
         return Ok(false);
     }
@@ -2768,7 +2978,10 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
             let replace = if o.synthetic {
                 old.8 == "pending" || old.8 == "unavailable"
             } else {
-                previous_synthetic || (old.8 == "pending" && o.outcome.terminal())
+                previous_synthetic
+                    || (old.8 == "pending" && o.outcome.terminal())
+                    || (was_unconfirmed && !incomplete)
+                    || replaces_legacy
             };
             if !replace {
                 tracing::debug!(request_id = %o.request_id, "same-revision USD observation ignored");
@@ -2779,13 +2992,47 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
     let scope: Scope = serde_json::from_str(&old.0)?;
     // New attempts retain the minimal tariff and aliases independently of the
     // catalog/report retention. Old compacted rows still need their snapshot.
-    let meta = read_attempt_meta(tx, o.request_id, o.attempt_id)?;
+    if evidence_only
+        && matches!(
+            o.outcome,
+            ObservedOutcome::NoOutput | ObservedOutcome::Unknown
+        )
+    {
+        settle_unconfirmed(
+            tx,
+            o.request_id,
+            o.attempt_id,
+            &old,
+            revision,
+            &digest,
+            &observation_json,
+            0,
+            o.synthetic,
+            unpriced_marker(&old.3).as_deref(),
+        )?;
+        return Ok(true);
+    }
     if let Some(reason) = unpriced_marker(&old.3) {
         if let Some(hash) = meta.as_ref().and_then(|m| m.frozen_tariff_sha256.as_ref()) {
             ensure!(
                 *hash == sha256_hex(old.3.as_bytes()),
                 "VALUE_QUOTA_FROZEN_TARIFF_CORRUPT"
             );
+        }
+        if evidence_only && o.outcome == ObservedOutcome::Interrupted {
+            settle_unconfirmed(
+                tx,
+                o.request_id,
+                o.attempt_id,
+                &old,
+                revision,
+                &digest,
+                &observation_json,
+                0,
+                o.synthetic,
+                Some(&reason),
+            )?;
+            return Ok(true);
         }
         // Admitted without a price: every outcome is an explicit $0. A free
         // outcome owes nothing whatever the price; an attempt without any
@@ -2805,6 +3052,12 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
             }
             _ => ("conservative", Some(reason.as_str())),
         };
+        if was_unconfirmed && !incomplete {
+            tx.execute("UPDATE value_quota_attempts SET evidence_due_ms=NULL WHERE request_id=?1 AND attempt_id=?2",params![o.request_id,o.attempt_id])?;
+        }
+        if (was_unconfirmed || replaces_legacy) && !incomplete && !o.synthetic {
+            record_receipt_correction(tx, o, &old, revision, 0, &digest)?;
+        }
         write_settlement(
             tx,
             o.request_id,
@@ -2852,6 +3105,9 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
     let reported_matches = o
         .reported_model
         .is_none_or(|reported| canonical(reported) == canonical(o.effective_model));
+    if replaces_legacy && revision == old.4 && !reported_matches {
+        return Ok(false);
+    }
     // `meta` was read (and parsed) once above for the whole settlement.
     let reserved = meta.as_ref().map(AttemptMeta::reserved).unwrap_or(0);
     let old_amount = unsigned_decimal(&old.5)?;
@@ -2873,6 +3129,39 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
         )?;
         return Ok(true);
     }
+    let proven_resources = o.resources.as_ref().filter(|usage| !usage.estimated);
+    let resource_receipt_missing = plan.is_some_and(|plan| {
+        plan.quantities
+            .keys()
+            .any(|key| !proven_resources.is_some_and(|usage| usage.quantities.contains_key(key)))
+    });
+    let partial_charge = |o: &Observation<'_>| -> anyhow::Result<i128> {
+        if !reported_matches || o.tokens.is_none() {
+            return Ok(0);
+        }
+        let resources = o.resources.as_ref().filter(|usage| !usage.estimated);
+        let text = if plan.is_some_and(|plan| !plan.text_tokens) {
+            0
+        } else {
+            tariff.partial_text_picos(
+                o.observed_tier.unwrap_or(o.effective_tier),
+                &o.tokens.unwrap_or_default(),
+                plan,
+                proven_resources,
+            )?
+        };
+        let media = resources
+            .map(|usage| {
+                crate::domain::usage::value_pricing::price_resources(
+                    &tariff.resources,
+                    &usage.quantities,
+                )
+            })
+            .transpose()?
+            .unwrap_or(0);
+        text.checked_add(media)
+            .context("value quota arithmetic overflow")
+    };
     let original = o;
     let priced_only;
     let mut resource_unpriced = false;
@@ -2980,9 +3269,48 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
         let floor = old_amount;
         (priced.max(reserved).max(floor), "conservative")
     };
+    if evidence_only
+        && (o.outcome == ObservedOutcome::Interrupted
+            || (o.outcome != ObservedOutcome::Free
+                && o.outcome != ObservedOutcome::InProgress
+                && (!reported_matches
+                    || resource_receipt_missing
+                    || price(o.effective_tier).is_none())))
+    {
+        if !was_unconfirmed
+            && old.6.is_some()
+            && matches!(old.8.as_str(), "observed" | "conservative")
+        {
+            return Ok(false);
+        }
+        let amount = partial_charge(o)?;
+        settle_unconfirmed(
+            tx,
+            o.request_id,
+            o.attempt_id,
+            &old,
+            revision,
+            &digest,
+            &observation_json,
+            amount,
+            o.synthetic,
+            if resource_unpriced {
+                Some("resource_unpriced")
+            } else if text_unpriced {
+                Some("tier_unpriced")
+            } else {
+                None
+            },
+        )?;
+        return Ok(true);
+    }
     let (amount, state) = match o.outcome {
         ObservedOutcome::InProgress => (
-            price(o.effective_tier).map_or(old_amount, |p| p.usage_picos),
+            if evidence_only {
+                old_amount.max(partial_charge(o)?)
+            } else {
+                price(o.effective_tier).map_or(old_amount, |p| p.usage_picos)
+            },
             "pending",
         ),
         ObservedOutcome::Free => (0, "observed"),
@@ -3038,6 +3366,12 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
     } else {
         None
     };
+    if was_unconfirmed && !incomplete {
+        tx.execute("UPDATE value_quota_attempts SET evidence_due_ms=NULL WHERE request_id=?1 AND attempt_id=?2",params![o.request_id,o.attempt_id])?;
+    }
+    if (was_unconfirmed || replaces_legacy) && !incomplete && !o.synthetic {
+        record_receipt_correction(tx, o, &old, revision, amount, &digest)?;
+    }
     write_settlement(
         tx,
         o.request_id,
@@ -3053,6 +3387,20 @@ fn settle_in_tx(tx: &Transaction<'_>, o: &Observation<'_>) -> anyhow::Result<boo
     )?;
     Ok(true)
 }
+fn record_receipt_correction(
+    tx: &Transaction<'_>,
+    o: &Observation<'_>,
+    old: &AttemptStateRow,
+    revision: i64,
+    amount: i128,
+    digest: &str,
+) -> anyhow::Result<()> {
+    tx.execute("INSERT INTO value_quota_receipt_corrections(request_id,attempt_id,old_digest,new_digest,before_picos,after_picos,from_revision,to_revision,recorded_at_ms)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT DO NOTHING",
+        params![o.request_id,o.attempt_id,old.6,digest,old.5,amount.to_string(),old.4,revision,now_ms()])?;
+    Ok(())
+}
+
 /// Outcome of an admitted attempt that produced no usage log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -3063,10 +3411,9 @@ pub(crate) enum AttemptOutcome {
     /// Explicit authentication rejection (any runtime) or declared
     /// first-party rejection before any billable evidence.
     UpstreamError,
-    /// First-party server failure before any output: the input estimate is
-    /// charged, never the output ceiling.
+    /// First-party server failure before any output.
     NoOutput,
-    /// Sent but the outcome is unknown: the reserved risk is charged.
+    /// Sent without a confirmed upstream outcome.
     Unknown,
 }
 /// Synthetic settlement of a still-unobserved (or, for the sweeper/reconcile,
@@ -3096,6 +3443,51 @@ fn settle_outcome_in_tx(
         outcome
     };
     let meta = read_attempt_meta(tx, request_id, attempt_id)?;
+    if meta.as_ref().is_some_and(|m| m.evidence_only)
+        && matches!(outcome, AttemptOutcome::Unknown | AttemptOutcome::NoOutput)
+    {
+        let due:Option<i64>=tx.query_row("SELECT evidence_due_ms FROM value_quota_attempts WHERE request_id=?1 AND attempt_id=?2",params![request_id,attempt_id],|r|r.get(0))?;
+        if only_unobserved && due.is_some() {
+            return Ok(false);
+        }
+        if tx.query_row("SELECT EXISTS(SELECT 1 FROM value_async_tasks WHERE request_id=?1 AND attempt_id=?2 AND status='pending' AND expires_at_ms>?3)",
+            params![request_id,attempt_id,now_ms()],|r|r.get::<_,bool>(0))? {return Ok(false);}
+        let json = serde_json::json!({"requestId":request_id,"attemptId":attempt_id,"usageRevision":old.4,"outcome":outcome}).to_string();
+        let digest = format!("synthetic:{}", sha256_hex(json.as_bytes()));
+        if only_unobserved && old.6.as_deref() == Some(&digest) {
+            return Ok(false);
+        }
+        if due.is_some() && !only_unobserved {
+            let previous:String=tx.query_row("SELECT observation_json FROM value_quota_revisions WHERE request_id=?1 AND attempt_id=?2 AND usage_revision=?3",
+                params![request_id,attempt_id,old.4],|r|r.get(0))?;
+            settle_unconfirmed(
+                tx,
+                request_id,
+                attempt_id,
+                &old,
+                old.4,
+                old.6.as_deref().unwrap_or(&digest),
+                &previous,
+                0,
+                true,
+                unpriced_marker(&old.3).as_deref(),
+            )?;
+        } else {
+            settle_unconfirmed(
+                tx,
+                request_id,
+                attempt_id,
+                &old,
+                old.4,
+                &digest,
+                &json,
+                0,
+                !only_unobserved,
+                unpriced_marker(&old.3).as_deref(),
+            )?;
+        }
+        return Ok(true);
+    }
     let reserved = meta.as_ref().map(AttemptMeta::reserved).unwrap_or(0);
     let floor = unsigned_decimal(&old.5)?;
     let (amount, state) = match outcome {
@@ -3201,30 +3593,41 @@ pub(crate) fn observe_attempt_tokens(
         return Ok(false);
     };
     let scope = serde_json::from_str(&old.0)?;
-    tx.execute_batch("SAVEPOINT optional_attempt_price")?;
-    let changed = settle_in_tx(
-        &tx,
-        &Observation {
-            resources: None,
-            request_id,
-            attempt_id,
-            scope: &scope,
-            usage_revision: u64::try_from(old.4)?
-                .checked_add(1)
-                .context("value usage revision overflow")?,
-            effective_model: &old.1,
-            effective_tier: &old.2,
-            reported_model: None,
-            observed_tier: None,
-            tokens: Some(tokens),
-            outcome: if estimated {
-                ObservedOutcome::FinalConservative
-            } else {
-                ObservedOutcome::Final
-            },
-            synthetic: false,
+    let estimated_only = estimated
+        && read_attempt_meta(&tx, request_id, attempt_id)?.is_some_and(|m| m.evidence_only);
+    let mut observation = Observation {
+        resources: None,
+        request_id,
+        attempt_id,
+        scope: &scope,
+        usage_revision: u64::try_from(old.4)?,
+        effective_model: &old.1,
+        effective_tier: &old.2,
+        reported_model: None,
+        observed_tier: None,
+        tokens: (!estimated_only).then_some(tokens),
+        outcome: if estimated_only {
+            ObservedOutcome::Unknown
+        } else if estimated {
+            ObservedOutcome::FinalConservative
+        } else {
+            ObservedOutcome::Final
         },
-    );
+        synthetic: false,
+    };
+    // Replayed generation callbacks must not consume revision numbers that a later log uses.
+    if let Some(previous) = old.6.as_deref() {
+        if previous == sha256_hex(&serde_json::to_vec(&observation)?) {
+            tx.commit()?;
+            return Ok(false);
+        }
+    }
+    observation.usage_revision = observation
+        .usage_revision
+        .checked_add(1)
+        .context("value usage revision overflow")?;
+    tx.execute_batch("SAVEPOINT optional_attempt_price")?;
+    let changed = settle_in_tx(&tx, &observation);
     let changed = match changed {
         Ok(changed) => {
             tx.execute_batch("RELEASE optional_attempt_price")?;
@@ -3326,7 +3729,9 @@ fn resolve_window_pending_in_tx(
             "SELECT a.request_id,a.attempt_id FROM value_quota_attempts a
              LEFT JOIN quota_metering_facts f USING(request_id,attempt_id) WHERE a.scope=?1
              AND a.metering_status IN ('pending','unavailable') AND {clock}>=?2
-             AND (?3 IS NULL OR {clock}<?3) AND a.started_at_ms<?4
+             AND (?3 IS NULL OR {clock}<?3)
+             AND ((a.started_at_ms<?4 AND a.evidence_due_ms IS NULL) OR a.evidence_due_ms<=?6)
+             AND NOT EXISTS(SELECT 1 FROM value_async_tasks t WHERE t.request_id=a.request_id AND t.attempt_id=a.attempt_id AND t.status='pending' AND t.expires_at_ms>?6)
              AND (?5 IS NULL OR f.account_key=?5 OR f.account_key IS NULL)"
         ))?;
         let rows = query.query_map(
@@ -3335,23 +3740,18 @@ fn resolve_window_pending_in_tx(
                 window.metered_start_ms(),
                 window.ends_at_ms,
                 started_before,
-                window.account_key()?
+                window.account_key()?,
+                now_ms()
             ],
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
-    let mut resolved = 0;
+    let mut report = SweepReport::default();
     for (request, attempt) in rows {
-        resolved += usize::from(settle_outcome_in_tx(
-            tx,
-            &request,
-            &attempt,
-            AttemptOutcome::Unknown,
-            false,
-        )?);
+        sweep_one_in_tx(tx, &request, &attempt, &mut report)?;
     }
-    Ok(resolved)
+    Ok(report.from_usage_log + report.outcome_unknown)
 }
 /// Candidates per sweeper run and per short write transaction.
 const SWEEP_CANDIDATE_LIMIT: usize = 400;
@@ -3365,7 +3765,15 @@ fn sweep_candidates(
     started_before_ms: i64,
     limit: usize,
 ) -> anyhow::Result<Vec<(String, String)>> {
-    let mut found = Vec::new();
+    let mut due = connection.prepare("SELECT request_id,attempt_id FROM value_quota_attempts WHERE metering_status='pending' AND evidence_due_ms<=?1 AND NOT EXISTS(SELECT 1 FROM value_async_tasks t WHERE t.request_id=value_quota_attempts.request_id AND t.attempt_id=value_quota_attempts.attempt_id AND t.status='pending' AND t.expires_at_ms>?1) ORDER BY evidence_due_ms LIMIT ?2")?;
+    let mut found = due
+        .query_map(params![now_ms(), i64::try_from(limit)?], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if started_before_ms <= 0 {
+        return Ok(found);
+    }
     for state in ["pending", "unavailable"] {
         let remaining = limit.saturating_sub(found.len());
         if remaining == 0 {
@@ -3373,7 +3781,7 @@ fn sweep_candidates(
         }
         let mut query = connection.prepare(
             "SELECT request_id,attempt_id FROM value_quota_attempts
-             WHERE metering_status=?1 AND started_at_ms<?2
+             WHERE metering_status=?1 AND started_at_ms<?2 AND evidence_due_ms IS NULL
                AND NOT EXISTS(SELECT 1 FROM value_async_tasks t WHERE t.request_id=value_quota_attempts.request_id
                  AND t.attempt_id=value_quota_attempts.attempt_id AND t.status='pending' AND t.expires_at_ms>CAST(strftime('%s','now') AS INTEGER)*1000)
              ORDER BY started_at_ms LIMIT ?3",
@@ -3397,12 +3805,12 @@ fn sweep_one_in_tx(
     use crate::domain::usage::store::UsageLog;
     let still_stale: Option<bool> = tx
         .query_row(
-            "SELECT metering_status IN ('pending','unavailable')
+            "SELECT metering_status IN ('pending','unavailable') AND (evidence_due_ms IS NULL OR evidence_due_ms<=?3)
              AND NOT EXISTS(SELECT 1 FROM value_async_tasks t
                WHERE t.request_id=value_quota_attempts.request_id AND t.attempt_id=value_quota_attempts.attempt_id
                AND t.status='pending' AND t.expires_at_ms>CAST(strftime('%s','now') AS INTEGER)*1000)
              FROM value_quota_attempts WHERE request_id=?1 AND attempt_id=?2",
-            params![request, attempt],
+            params![request, attempt,now_ms()],
             |r| r.get(0),
         )
         .optional()?;
@@ -3876,17 +4284,19 @@ mod tests {
             .unwrap();
             let status = status_in_tx(&tx, &scope, &window).unwrap();
             let verified = matches!(reported, "model" | "declared-alias");
-            // An unverified reported model is outcome-unknown: the reserved
-            // risk is charged conservatively instead of locking the window.
             assert_eq!(
                 status.metering_status,
-                if verified { "observed" } else { "conservative" },
+                if verified { "observed" } else { "pending" },
                 "{reported}"
             );
-            assert_eq!(status.pending_risk_picos, "0", "{reported}");
+            assert_eq!(
+                status.pending_risk_picos,
+                if verified { "0" } else { "1000000000000" },
+                "{reported}"
+            );
             assert_eq!(
                 status.used_picos,
-                if verified { "1000000" } else { "1000000000000" },
+                if verified { "1000000" } else { "0" },
                 "{reported}"
             );
         }
@@ -3894,6 +4304,7 @@ mod tests {
     include!("value_quota/conversion_tests.rs");
     include!("value_quota/unpriced_tests.rs");
     include!("value_quota/retention_tests.rs");
+    include!("value_quota/evidence_settlement_tests.rs");
     use crate::domain::usage::value_pricing::*;
     #[test]
     fn value_quota_durable_admission_is_atomic_across_connections_and_survives_reopen() {
@@ -4707,8 +5118,12 @@ mod tests {
                 .reserved_picos,
             3_000_000
         );
-        settle_outcome_in_tx(&tx, "one", "1", AttemptOutcome::Unknown, true).unwrap();
-        settle_outcome_in_tx(&tx, "two", "1", AttemptOutcome::Unknown, true).unwrap();
+        for (id, count) in [("one", 3), ("two", 2)] {
+            let mut log = log_for(&scope, id);
+            log.input_tokens = Some(count);
+            log.output_tokens = Some(0);
+            settle_log_in_tx(&tx, &log, false).unwrap();
+        }
         let exhausted =
             admit_with_trial_in_tx(&tx, &admission("three", &scope), Some(&trial)).unwrap_err();
         assert_eq!(
@@ -4979,7 +5394,7 @@ mod tests {
         );
     }
     #[test]
-    fn missing_usage_charges_reserved_risk_conservatively_and_cross_scope_reuse_fails() {
+    fn legacy_missing_usage_keeps_the_original_charge_and_rejects_cross_scope_reuse() {
         let (mut conn, scope, window, quota, revision) = setup();
         let a = Admission {
             attribution: None,
@@ -4999,7 +5414,7 @@ mod tests {
             parallel_limit: 4,
         };
         let tx = conn.transaction().unwrap();
-        admit_in_tx(&tx, &a).unwrap();
+        admit_versioned_in_tx(&tx, &a, None, false).unwrap();
         settle_in_tx(
             &tx,
             &Observation {
@@ -5193,8 +5608,9 @@ mod tests {
         .unwrap();
         assert!(settle_outcome_in_tx(&tx, "unknown", "1", AttemptOutcome::Unknown, true).unwrap());
         let view = status_in_tx(&tx, &scope, &window).unwrap();
-        assert_eq!(view.used_picos, "20000000");
-        assert_eq!(view.metering_status, "conservative");
+        assert_eq!(view.used_picos, "0");
+        assert_eq!(view.pending_risk_picos, "20000000");
+        assert_eq!(view.metering_status, "pending");
         // A late genuine usage log replaces the synthetic charge exactly.
         assert!(settle_in_tx(
             &tx,
@@ -5252,6 +5668,7 @@ mod tests {
     fn value_quota_log_outcomes_classify_errors_interruptions_and_retries() {
         let (_, scope, _, _, _) = setup();
         let meta = AttemptMeta {
+            evidence_only: false,
             frozen_tariff_sha256: None,
             exact_aliases: BTreeMap::new(),
             resource_plan: None,
@@ -5334,7 +5751,7 @@ mod tests {
         );
     }
     #[test]
-    fn value_quota_sweeper_settles_stale_attempts_from_logs_or_reserved_risk() {
+    fn value_quota_sweeper_releases_orphans_and_settles_only_reported_dimensions() {
         let (mut conn, scope, window, quota, revision) = setup();
         let tx = conn.transaction().unwrap();
         for request in ["orphan", "stream"] {
@@ -5406,8 +5823,8 @@ mod tests {
         }
         assert_eq!((from_log, unknown), (1, 1));
         let view = status_in_tx(&tx, &scope, &window).unwrap();
-        // orphan: reserved 20 tokens; stream: 4 input + ceil(9/3) output.
-        assert_eq!(view.used_picos, "27000000");
+        // Only the four input tokens in the receipt are known.
+        assert_eq!(view.used_picos, "4000000");
         assert_eq!(view.pending_risk_picos, "0");
         assert_eq!(view.metering_status, "conservative");
     }
@@ -5451,18 +5868,17 @@ mod tests {
             read(&tx).is_empty(),
             "pending attempts are not counted until settled"
         );
-        // Outcome unknown charges the reservation conservatively.
-        assert!(settle_outcome_in_tx(&tx, "retried", "1", AttemptOutcome::Unknown, true).unwrap());
-        assert_eq!(
-            read(&tx),
-            BTreeMap::from([("retried".to_string(), 20_000_000)])
-        );
-        assert!(settle_outcome_in_tx(&tx, "retried", "2", AttemptOutcome::Unknown, true).unwrap());
-        assert_eq!(
-            read(&tx),
-            BTreeMap::from([("retried".to_string(), 40_000_000)]),
-            "every terminal attempt of the request counts"
-        );
+        for attempt in [1, 2] {
+            let mut log = log_for(&scope, "retried");
+            log.attempt_count = attempt;
+            log.input_tokens = Some(10);
+            log.output_tokens = Some(10);
+            settle_log_in_tx(&tx, &log, false).unwrap();
+            assert_eq!(
+                read(&tx).get("retried"),
+                Some(&(i128::from(attempt) * 20_000_000))
+            );
+        }
         assert!(
             settle_outcome_in_tx(&tx, "in-flight", "1", AttemptOutcome::NotSent, true).unwrap()
         );

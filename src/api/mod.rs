@@ -34,9 +34,10 @@ pub(crate) use control::{
     control_abort_client_subdomain_adoption, control_account_reset_details,
     control_apply_share_settings, control_client_log_tail,
     control_commit_client_subdomain_adoption, control_edit_value_usage,
-    control_prepare_client_subdomain_adoption, control_prepare_quota_history,
-    control_preview_account_reset, control_preview_share_capabilities, control_preview_value_quota,
-    control_quota_conversion_receipt, control_refresh_share_usage,
+    control_legacy_quota_credit, control_prepare_client_subdomain_adoption,
+    control_prepare_quota_history, control_preview_account_reset,
+    control_preview_share_capabilities, control_preview_value_quota,
+    control_quota_conversion_receipt, control_refresh_share_usage, control_value_quota_breakdown,
     control_verify_share_account_recovery, share_router_health, share_router_model_health,
     share_router_model_health_batch, share_router_model_health_batch_v2, share_router_request_logs,
     share_router_runtime,
@@ -321,6 +322,8 @@ pub fn app_router(state: ServerState) -> Router {
             post(control_apply_share_settings),
         )
         .route(REFRESH_SHARE_USAGE_PATH, post(control_refresh_share_usage))
+        .route("/_ctl/legacy_quota_credit",post(control_legacy_quota_credit))
+        .route("/_ctl/value_quota_breakdown", post(control_value_quota_breakdown))
         .route("/_ctl/account_reset_details", post(control_account_reset_details))
         .route(
             "/_ctl/preview_account_reset",

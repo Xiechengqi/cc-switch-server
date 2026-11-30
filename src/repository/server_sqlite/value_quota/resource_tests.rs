@@ -158,7 +158,9 @@ fn media_observation_revises_a_bound_once_and_retains_facts_after_compaction() {
     admit_in_tx(&tx, &a).unwrap();
     settle_outcome_in_tx(&tx, "image", "1", AttemptOutcome::Unknown, true).unwrap();
     assert_eq!(
-        status_in_tx(&tx, &scope, &window).unwrap().used_picos,
+        status_in_tx(&tx, &scope, &window)
+            .unwrap()
+            .pending_risk_picos,
         "3000000000"
     );
     let mut log = log_for(&scope, "image");
@@ -209,8 +211,8 @@ fn estimated_resources_keep_the_bound_until_trusted_evidence_arrives() {
     log.request_kind = RequestKind::Image;
     log.attempt_count = 1;
     for (revision, count, estimated, expected) in [
-        (1, 1, true, "3000000000"),
-        (2, 5, true, "5000000000"),
+        (1, 1, true, "0"),
+        (2, 5, true, "0"),
         (3, 1, false, "1000000000"),
     ] {
         log.usage_revision = revision;
@@ -226,11 +228,7 @@ fn estimated_resources_keep_the_bound_until_trusted_evidence_arrives() {
         assert_eq!(status.used_picos, expected);
         assert_eq!(
             status.metering_status,
-            if estimated {
-                "conservative"
-            } else {
-                "observed"
-            }
+            if estimated { "pending" } else { "observed" }
         );
     }
 }
@@ -395,9 +393,9 @@ fn pending_log_does_not_disarm_body_terminal_settlement() {
     settle_log_in_tx(&tx, &log, false).unwrap();
     assert!(settle_outcome_in_tx(&tx, "cancel", "1", AttemptOutcome::Unknown, true).unwrap());
     let status = status_in_tx(&tx, &scope, &window).unwrap();
-    assert_eq!(status.pending_risk_picos, "0");
-    assert_eq!(status.metering_status, "conservative");
-    assert_eq!(status.used_picos, "200000000");
+    assert_eq!(status.pending_risk_picos, "190000000");
+    assert_eq!(status.metering_status, "pending");
+    assert_eq!(status.used_picos, "10000000");
 }
 #[test]
 fn async_task_polling_survives_reopen_deduplicates_and_preserves_original_owner() {
@@ -452,7 +450,13 @@ fn async_task_polling_survives_reopen_deduplicates_and_preserves_original_owner(
     assert!(resource_tasks::observe_task_in_tx(&tx, &failed).unwrap());
     assert_eq!(
         status_in_tx(&tx, &scope, &window).unwrap().used_picos,
-        "10000000000"
+        "2000000000"
+    );
+    assert_eq!(
+        status_in_tx(&tx, &scope, &window)
+            .unwrap()
+            .pending_risk_picos,
+        "8000000000"
     );
     assert!(resource_tasks::observe_task_in_tx(&tx, &poll).unwrap());
     assert!(!resource_tasks::observe_task_in_tx(&tx, &poll).unwrap());
@@ -504,8 +508,9 @@ fn capability_response_identity_without_quantities_keeps_resource_risk_until_obs
     log.value_resources = observer.usage();
     assert!(settle_log_in_tx(&tx, &log, false).unwrap());
     let status = status_in_tx(&tx, &scope, &window).unwrap();
-    assert_eq!(status.used_picos, "3000000000");
-    assert_eq!(status.metering_status, "conservative");
+    assert_eq!(status.used_picos, "0");
+    assert_eq!(status.pending_risk_picos, "3000000000");
+    assert_eq!(status.metering_status, "pending");
     log.usage_revision += 1;
     log.image_count = Some(1);
     assert!(settle_log_in_tx(&tx, &log, false).unwrap());

@@ -386,6 +386,30 @@ pub(super) fn migrate_to_current(connection: &Connection) -> anyhow::Result<()> 
         checksum == grant_checksum,
         "Server SQLite v10 migration checksum mismatch"
     );
+    let evidence_sql = include_str!("value_quota_evidence_schema.sql");
+    let evidence_checksum = format!(
+        "sha256:{}",
+        hex::encode(Sha256::digest(evidence_sql.as_bytes()))
+    );
+    if version < 11 {
+        let tx = connection.unchecked_transaction()?;
+        tx.execute_batch(evidence_sql)?;
+        tx.execute(
+            "INSERT INTO schema_migrations VALUES(11,'evidence_based_value_settlement',0,?1)",
+            [&evidence_checksum],
+        )?;
+        tx.pragma_update(None, "user_version", 11)?;
+        tx.commit()?;
+    }
+    let installed: String = connection.query_row(
+        "SELECT checksum FROM schema_migrations WHERE version=11",
+        [],
+        |row| row.get(0),
+    )?;
+    anyhow::ensure!(
+        installed == evidence_checksum,
+        "Server SQLite v11 migration checksum mismatch"
+    );
     // This derived read extension is compatible with v10 readers/writers:
     // payloads, base columns and accounting tables keep their existing format.
     // Keep its own checksum so binary rollback does not require DB downgrade.
@@ -433,7 +457,7 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         initialize_schema(&connection).unwrap();
         connection.execute_batch("DELETE FROM meta WHERE key='usage_query_schema_v1'; DROP INDEX usage_provider_statistics_idx; DROP INDEX usage_probe_identity_idx; DROP INDEX usage_provider_recent_idx; DROP INDEX usage_share_export_idx; DROP INDEX usage_pending_export_idx; ALTER TABLE usage_records DROP COLUMN app; ALTER TABLE usage_records DROP COLUMN is_health_check; ALTER TABLE usage_records DROP COLUMN record_kind; ALTER TABLE usage_records DROP COLUMN data_source; ALTER TABLE usage_records DROP COLUMN health_fingerprint; ALTER TABLE usage_records DROP COLUMN requested_model; ALTER TABLE usage_records DROP COLUMN status_code; ALTER TABLE usage_records DROP COLUMN duration_ms_text; ALTER TABLE usage_records DROP COLUMN router_export_sequence; ALTER TABLE usage_records DROP COLUMN router_last_synced_at_ms; ALTER TABLE usage_records DROP COLUMN router_next_sync_attempt_at_ms; DROP TABLE quota_metering_facts; DROP TABLE quota_history_preparations; DROP TABLE quota_conversion_receipts; DROP TABLE quota_adjustment_mappings; DROP TABLE quota_shadow_intervals; DROP INDEX usage_records_quota_backfill_idx; DROP TABLE market_settlement_ack_outbox; DROP TABLE market_settlement_receipts; DROP TABLE market_settlement_requests; DELETE FROM meta WHERE key='market_settlement_since_ms';
-            DROP TABLE value_async_tasks;
+            DROP TABLE value_quota_legacy_credits; DROP TABLE value_quota_receipt_corrections; DROP TABLE value_async_tasks;
             DROP TABLE value_quota_revisions; DROP TABLE value_quota_attempts;
             DROP TABLE value_quota_checkpoints;
             DROP TABLE value_quota_adjustments; DROP TABLE value_quota_gaps; DROP TABLE value_quota_coverage; DROP TABLE value_pricing_snapshots;

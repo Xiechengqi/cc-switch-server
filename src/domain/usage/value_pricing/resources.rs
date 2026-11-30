@@ -136,6 +136,70 @@ impl ResourceUsage {
 /// once. Long-context selection still uses the original full context size.
 /// An estimated resource bound cannot be subtracted from observed text.
 impl super::ExecutionModelPrice {
+    /// Price only established token dimensions of a partial receipt. A missing
+    /// context counter can move the final request across a tier boundary.
+    pub fn partial_text_picos(
+        &self,
+        tier: &str,
+        tokens: &super::ValueTokens,
+        plan: Option<&ResourcePlan>,
+        resources: Option<&ResourceUsage>,
+    ) -> Result<i128, ValueError> {
+        let context = match self.context_input_basis {
+            super::ContextInputBasis::FreshInput => tokens.fresh_input,
+            super::ContextInputBasis::RawInput => tokens.raw_input()?,
+        };
+        let definitely_long = self.long_context_threshold.is_some_and(|threshold| {
+            if self.long_context_inclusive {
+                context >= threshold
+            } else {
+                context > threshold
+            }
+        });
+        let mut billed = *tokens;
+        // Only count non-overlapping text and audio. Some partial receipts
+        // report audio before they report their inclusive text counters.
+        let text_count = |total: u64, key: &str| match resources
+            .filter(|r| !r.estimated)
+            .and_then(|r| r.quantities.get(key))
+        {
+            Some(audio) => total.saturating_sub(*audio),
+            None if plan.is_some_and(|p| p.quantities.contains_key(key)) => 0,
+            None => total,
+        };
+        billed.fresh_input = text_count(billed.fresh_input, "audio.input_token");
+        billed.output = text_count(billed.output, "audio.output_token");
+        let price = |band: &str| -> Result<i128, ValueError> {
+            let Some(rates) = self.rates.get(&format!("{tier}/{band}")) else {
+                return Ok(0);
+            };
+            [
+                (billed.fresh_input, &rates.input),
+                (billed.output, &rates.output),
+                (billed.cache_read, &rates.cache_read),
+                (billed.cache_write5m, &rates.cache_write5m),
+                (billed.cache_write1h, &rates.cache_write1h),
+            ]
+            .into_iter()
+            .try_fold(0_i128, |sum, (qty, rate)| {
+                let rate = super::ExecutionRates::rate(rate)?.unwrap_or(0);
+                i128::from(qty)
+                    .checked_mul(rate)
+                    .and_then(|cost| sum.checked_add(cost))
+                    .ok_or(ValueError::Overflow)
+            })
+        };
+        if definitely_long {
+            return price("long");
+        }
+        let base = price("base")?;
+        if self.long_context_threshold.is_some() {
+            Ok(base.min(price("long")?))
+        } else {
+            Ok(base)
+        }
+    }
+
     pub fn price_text_with_resources(
         &self,
         tier: &str,
@@ -264,6 +328,18 @@ mod tests {
         assert_eq!(
             price_resources(&price.resources, &usage.quantities).unwrap(),
             800
+        );
+        let plan = ResourcePlan {
+            quantities: usage.quantities.clone(),
+            ..Default::default()
+        };
+        let mut partial = usage.clone();
+        partial.quantities.remove("audio.input_token");
+        assert_eq!(
+            price
+                .partial_text_picos("standard", &tokens, Some(&plan), Some(&partial))
+                .unwrap(),
+            30 // Only the ten text output tokens are attributable.
         );
         usage.estimated = true;
         assert_eq!(

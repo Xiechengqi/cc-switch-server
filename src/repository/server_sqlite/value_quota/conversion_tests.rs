@@ -317,7 +317,7 @@ fn token_conversion_rechecks_calibration_evidence_in_the_commit_transaction() {
     let tx = conn.transaction().unwrap();
     let a = Admission {
         enforce: true,
-        ..conversion_admission(&scope, &w, &quota, &revision, "late-conservative")
+        ..conversion_admission(&scope, &w, &quota, &revision, "late-partial")
     };
     evidence::record_admission(&tx, &a, true).unwrap();
     admit_with_trial_in_tx(&tx, &a, None).unwrap();
@@ -327,7 +327,21 @@ fn token_conversion_rechecks_calibration_evidence_in_the_commit_transaction() {
             .unwrap()
             .pending_complete
     );
-    settle_attempt_outcome_in_tx(&tx, a.request_id, a.attempt_id, AttemptOutcome::Unknown).unwrap();
+    // A verified, interrupted input receipt arrives after the preview.
+    let mut log = log_for(&scope, a.request_id);
+    log.is_streaming = true;
+    log.stream_status = Some("client_cancelled".into());
+    log.input_tokens = Some(4);
+    settle_usage_log(&tx, &log).unwrap();
+    tx.execute(
+        "UPDATE value_quota_attempts SET evidence_due_ms=0 WHERE request_id=?1",
+        [a.request_id],
+    )
+    .unwrap();
+    sweep_one_in_tx(&tx, a.request_id, a.attempt_id, &mut SweepReport::default()).unwrap();
+    assert!(evidence::non_token_basis(&tx, &scope, &w)
+        .unwrap()
+        .is_some());
     let error = conversion::apply_in_tx(&tx, &[c]).unwrap_err();
     assert!(
         error.to_string().contains("QUOTA_CONVERSION_PREVIEW_STALE"),

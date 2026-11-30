@@ -43,9 +43,13 @@ Server-owned `valueMetering` 保存 `quotaPolicyEpoch/valueMeteredFromMs/effecti
 
 文本计量允许图片／文档理解输入和客户端工具；schema、工具参数与签名等调用方数据不解释为资源。声明的供应商工具、音频等资源另经 `resource_request_plan` 生成计划与价格校验；v13 操作权限始终独立执行，不能因文本分类而绕过禁用的生成能力。具体能力与计量覆盖见 [独立扩展能力](extended-capabilities.md)。
 
-服务 tier 准入与结算共用 `canonical_service_tier`：缺省／`auto`／`default`／`standard` → standard，`priority`、`flex` 原样，其他（如 `scale`）无价。请求 tier 的原始事实保持不变；转换前捕获的上游实际 tier 单独保存在可选本地字段 `reportedServiceTier/reportedServiceTierConflict`。上下游 tier 不同按较高价格保守结算；未知／冲突不视为精确用量。旧日志、Router 线格式与账本 schema 不变。
+服务 tier 准入与结算共用 `canonical_service_tier`：缺省／`auto`／`default`／`standard` → standard，`priority`、`flex` 原样，其他（如 `scale`）无价。请求 tier 的原始事实保持不变；转换前捕获的上游实际 tier 单独保存在可选本地字段 `reportedServiceTier/reportedServiceTierConflict`。上下游 tier 不同按较高价格保守结算；未知／冲突不视为精确用量。已入账尝试继续使用准入时绑定的规则。
 
 ### 结果分类结算
+
+SQLite v11 为新准入尝试写入 `settlement_version=2`。表中的完整回执规则仍适用。中断、未取得用量的 5xx、缺少模型证据、推测的 Token 与媒体数量统一进入回执等待期。可核实的维度进入额度，费率按冻结价目计算，缺失的输入不会触发长上下文加价。剩余预占和并发名额最多保留 60 秒后到期。下一次同用户准入会先处理过期行，后台每 15 秒处理到期批次。仍在运行的异步媒体任务沿用任务本身的有效期。到期后保留未核实标记，按原尝试收到完整回执时可以向上或向下修订，并记录金额变化。旧版尝试默认保留当时的账目。
+
+下表列出 v1 的历史结算规则。
 
 | 结果 | 金额 | 状态 |
 | --- | --- | --- |
@@ -68,9 +72,9 @@ Server-owned `valueMetering` 保存 `quotaPolicyEpoch/valueMeteredFromMs/effecti
 免费 attempt 的重试：重试前 forwarder **同步等待**前一 attempt 的结算（`ValueAttemptGuard::settle_now`，结算后解除 drop 钩子），再 `continue 'attempt`，因此重试准入不会因旧行仍计入并发／预占而得到 `VALUE_QUOTA_BUSY`。前一 attempt 结算为 $0 时重试作为新 attempt（attemptId+1）重新准入：
 - Claude 连接失败（`is_connect()`，请求未写出）；
 - HTTP 200 流在任何业务输出之前出现上游错误：Anthropic `error` 事件、语义／协议错误（`semantic_protocol_error`）、首事件读取失败、Responses 语义失败帧（overflow／capacity 重试）、Claude body-stage 重试。这些 attempt 标记为上游错误（`mark_upstream_error`），无用量日志时按 $0 结算；若随后有真实用量日志，按其用量计价。
-其它发网后重试（首字节超时、发网后的发送错误、按状态码的重试等）独立准入，先保守结算旧 attempt，再按剩余额度判断新生成。
+其它发网后重试（首字节超时、发网后的发送错误、按状态码的重试等）独立准入，先处理旧 attempt 的证据及风险，再按剩余额度判断新生成。
 
-清扫器（`state/background.rs`）每 5 分钟运行，启动时立即运行：对开始时间早于 max(进程启动时刻, now − (最长 Provider 请求超时 + 5 分钟)) 仍为 pending（含旧 `unavailable`）的 attempt，若有持久化用量日志则按上表分类（未结束的流视为中断），否则按“结果未知”收取预占，并以 info 记录数量。候选在**只读事务**中选出（WAL 读者不阻塞写；状态扫描无索引，schema 冻结不加索引），先 `pending` 后旧 `unavailable`，每次最多 400 条；随后以每批 25 条的短 IMMEDIATE 写事务结算。每条 attempt 在自己的 savepoint 中结算，失败（如检查点损坏）只回滚该条并阻断该 (scope, window)，其余照常提交。准入并发只统计**本 scope 当前窗口**的 `pending` 行；旧 Token shadow 遗留的 `unavailable` 行不计入并发、无预占，不会阻挡任何用户。
+完整的遗留尝试清扫（`state/background.rs`）在启动及之后每 5 分钟运行。对开始时间早于 max(进程启动时刻, now − (最长 Provider 请求超时 + 5 分钟)) 仍为 pending（含旧 `unavailable`）的 attempt，按尝试冻结的规则读取持久化用量日志，未结束的流视为中断。没有回执时，v1 按原预占结算，v2 释放剩余风险并保留已证实金额。候选在只读事务中选出，优先处理已到回执期限的尝试，再处理陈旧的 `pending` 和旧 `unavailable`，每次最多 400 条；随后以每批 25 条的短 IMMEDIATE 写事务结算。每条 attempt 在自己的 savepoint 中结算，失败（如检查点损坏）只回滚该条并阻断该 (scope, window)，其余照常提交。准入并发只统计**本 scope 当前窗口**的 `pending` 行；旧 Token shadow 遗留的 `unavailable` 行不计入并发、无预占，不会阻挡任何用户。
 
 原生 Gemini 的模型在 URL 中：额度与日志使用该真实路径模型。Gemini 金额模式仅允许 `generateContent`／`streamGenerateContent`。
 
@@ -136,11 +140,11 @@ Server Web 管理 invoke：`preview_share_value_quota`、`get_share_value_quota_
 
 金额校准独立于 Token `usageRebase/userUsageEdits`：set/clear 带 config CAS、grant revision、window、幂等 operationId、actor 和审计理由。**不再要求精确 `expectedWatermark`**（任何请求都会推进水位，Owner 永远无法保存）；改为在应用时校验 target ≥ 已观测量，字段保留并写入审计。批量同一事务全成或全败；活跃市场 grant（含 USD 席位）只读，不提供人工校准。
 
-**对账 = 对某窗口执行 `set`**，同一事务内：(1) 把该窗口中开始时间早于清扫器同一陈旧阈值（max(进程启动, now − (最长请求超时 + 5 分钟))）仍 pending（含旧 unavailable）的 attempt 按“结果未知”结算，更年轻的 pending 行可能仍在进行，保持原样（其预占照常计入）；(2) 从 attempt／gap 行重建该 scope 的全部日检查点；(3) 若阻断记录带有 Router 水位（Router ACK 领先），先把全局水位计数器 `value_quota_watermark_v1` 抬到至少该值，使本次调整记录的水位为 Router 水位 + 1 以上，下一次同步领先而不会再次阻断；(4) 清除该 scope/window 的阻断、旧的 scope 级阻断和旧全局标记；审计记录写明处理数量与 Router 水位。提交后再清除该 scope 的恢复 fence（文件，幂等）。
+**对账 = 对某窗口执行 `set`**，同一事务内：(1) 把该窗口中开始时间早于清扫器同一陈旧阈值（max(进程启动, now − (最长请求超时 + 5 分钟))）仍 pending（含旧 unavailable）的 attempt，以及已到回执期限的 attempt，按各自冻结的规则收敛。仍在有效期内的异步任务和未到期预占继续等待；(2) 从 attempt／gap 行重建该 scope 的全部日检查点；(3) 若阻断记录带有 Router 水位（Router ACK 领先），先把全局水位计数器 `value_quota_watermark_v1` 抬到至少该值，使本次调整记录的水位为 Router 水位 + 1 以上，下一次同步领先而不会再次阻断；(4) 清除该 scope/window 的阻断、旧的 scope 级阻断和旧全局标记；审计记录写明处理数量与 Router 水位。提交后再清除该 scope 的恢复 fence（文件，幂等）。
 
 ## 6. 保留、恢复与运维
 
-当前 schema9 在既有 schema8 能力证据后追加维护索引，旧迁移与校验和保持不变。每次 admission、修订同步更新按 UTC 日的检查点，带校验和及记录数核对；损坏的检查点只让该用户准入失败，经 `set` 对账重建。金额从不对 SQLite TEXT 做浮点 SUM。
+schema 9 增加维护索引，schema 11 增加结算版本、回执等待期限、到期索引和修订审计。每次 admission、修订同步更新按 UTC 日的检查点，带校验和及记录数核对；损坏的检查点只让该用户准入失败，经 `set` 对账重建。金额从不对 SQLite TEXT 做浮点 SUM。
 
 故障作用域：
 - 结算无法应用时，只回滚 USD savepoint（Usage／Token 证据照常提交），并写 `meta` 键 `value_quota_blocked:{scope}:{windowId}`；其他用户、其他窗口不受影响。旧的全局 `value_quota_degraded_v1` 不再写入也不再强制。旧版 shadow 计量写入的 `share-value-quota-degraded.json` 不再加载或强制：启动时删除并记 info（预览 `metering_storage` 只看 Token 体系的 `quota_usage_degraded`）。连作用域阻断都写不进时，整条用量写入失败并按普通存储错误处理。
@@ -257,7 +261,7 @@ WorkBuddy 专用 early-return 分支已接入同一个 SQLite admission：完成
 
 在上游响应转换／模型补写前收集独立 model、tier、usage 证据，错误 HTTP body 也观察；同一网络分片先产生输出、后出现错误时，不丢弃先前用量。WorkBuddy 的响应模型缺失或冲突不能把合成模型当精确证据。反复发送的累计 usage 不做加总；缓存规范化只执行一次，显式零不被估算覆盖，未知写缓存 TTL 使用既有保守价。上报 tier 与请求 tier 分开保存，不覆盖原始请求事实。
 
-这些路径复用普通授权与 Market entitlement 的 ledger／预占／试用预算，不另建并行账本。错误但含不完整用量仍保守计价；模型／tier 证据不可靠时标记 conservative，不能报告为精确 observed。
+这些路径复用普通授权与 Market entitlement 的 ledger／预占／试用预算，不另建并行账本。v2 中，错误响应里可以归属到模型和费率的用量进入已用额度。模型或 tier 证据冲突时，剩余预占按回执期限释放。旧尝试沿用 v1 保守结算。
 
 ### 14.3 两端诊断与更新
 
@@ -289,3 +293,9 @@ Review 后未发现尚未解决的阻断性代码问题。过滤套件有重叠�
 
 
 2026-11-17 独立能力增量：Token/USD/无限额均受 Share 操作权限控制；切换额度单位不改变操作集合，也不重置历史用量。部分缺价仅标记缺价维度，已知费用继续记账；资源原生量不伪造 Token。核心 schema8 增加能力/续接/异常证据与永久能力设置回执，详见 [独立扩展能力](extended-capabilities.md)。本轮已实际执行本地回归与组件/浏览器验证，原文历史仅编译记录不代表本轮验证范围；真实验收仍 live_pending。
+
+## 17. 权威额度明细与历史减免
+
+安装签名端点 `/_ctl/value_quota_breakdown` 在同一 SQLite 读事务中读取金额水位、模型分组和人工调整。普通周期按准入毫秒归属，账户重置周期使用原账户来源、代次、分桶及来源时钟。返回前以整数 picoUSD 校验模型合计与账本金额、各尝试剩余预占与窗口风险。请求日志的保留期限不影响这份账本。
+
+`/_ctl/legacy_quota_credit` 由 Router 代已认证的 Share 管理者调用。它仅对当前普通授权窗口内、已按 v1 保守入账且保留了匹配原始文本取消日志和冻结价目的尝试提供减免预览。确认时验证预览摘要并校验实际金额差额，在同一事务中写入逐笔回执、操作者、原因和新水位。处理过的尝试接受后续真实回执。未能核实身份、已丢失日志或属于市场合同的尝试保持原账。

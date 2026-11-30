@@ -39,9 +39,10 @@ pub(crate) use ctl::{
     control_abort_client_subdomain_adoption, control_account_reset_details,
     control_apply_share_settings, control_client_log_tail,
     control_commit_client_subdomain_adoption, control_edit_value_usage,
-    control_prepare_client_subdomain_adoption, control_prepare_quota_history,
-    control_preview_account_reset, control_preview_share_capabilities, control_preview_value_quota,
-    control_quota_conversion_receipt, control_refresh_share_usage,
+    control_legacy_quota_credit, control_prepare_client_subdomain_adoption,
+    control_prepare_quota_history, control_preview_account_reset,
+    control_preview_share_capabilities, control_preview_value_quota,
+    control_quota_conversion_receipt, control_refresh_share_usage, control_value_quota_breakdown,
     control_verify_share_account_recovery, verify_control_request,
 };
 pub use ctl::{

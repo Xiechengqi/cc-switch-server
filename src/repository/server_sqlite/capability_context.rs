@@ -290,7 +290,7 @@ fn metering_attempts(
           (SELECT r.observation_json FROM value_quota_revisions r
             WHERE r.request_id=a.request_id AND r.attempt_id=a.attempt_id
             ORDER BY usage_revision DESC LIMIT 1),
-          u.payload_json,a.quota_enforced,a.policy_epoch,a.effective_model
+          u.payload_json,a.quota_enforced,a.policy_epoch,a.effective_model,a.settlement_version,a.evidence_due_ms
         FROM attempts c
         LEFT JOIN value_quota_attempts a
           ON a.request_id=c.request_id AND a.attempt_id=CAST(c.attempt AS TEXT)
@@ -325,11 +325,13 @@ fn metering_attempts(
                 r.get::<_, Option<bool>>(13)?,
                 r.get::<_, Option<String>>(14)?,
                 r.get::<_, Option<String>>(15)?,
+                r.get::<_, Option<i64>>(16)?,
+                r.get::<_, Option<i64>>(17)?,
             ))
         },
     )?;
     rows.map(|row| {
-        let (request,attempt,scope,plan,at,amount,risk,status,revision,unpriced,tariff,observation,usage_log,enforced,epoch,model)=row?;
+        let (request,attempt,scope,plan,at,amount,risk,status,revision,unpriced,tariff,observation,usage_log,enforced,epoch,model,version,evidence_due)=row?;
         let scope:Value=serde_json::from_str(&scope)?;
         let observation:Option<Value>=observation.as_deref().map(serde_json::from_str).transpose()?;
         let tariff:Option<Value>=tariff.as_deref().map(serde_json::from_str).transpose()?;
@@ -359,10 +361,16 @@ fn metering_attempts(
             (_, _, None) => "none",
             _ => "unknown",
         };
+        let basis=match (status.as_deref(),version,evidence_due) {
+            (Some("pending"),_,Some(_)) => Some("awaiting"),
+            (_,_,Some(_)) => Some("incomplete"),
+            (Some("conservative"),Some(1),_) => Some("legacy"),
+            _ => None,
+        };
         let plan: Value = serde_json::from_str(&plan)?;
         let operations = plan["operations"].as_array().cloned().unwrap_or_default();
         Ok(serde_json::json!({"requestId":request,"attempt":attempt,"scope":scope[3],
-            "chargeMode":mode,"model":model,"operations":operations,"admittedAtMs":at,"settledPicos":amount,"pendingRiskPicos":risk,"meteringStatus":status.unwrap_or_else(||"not_in_usd_ledger".into()),"pricingRevision":revision,"unpricedReason":unpriced,"dimensions":dimensions,"estimated":resources.and_then(|resources|resources.get("estimated")).cloned().unwrap_or(Value::Null)}))
+            "chargeMode":mode,"settlementBasis":basis,"model":model,"operations":operations,"admittedAtMs":at,"settledPicos":amount,"pendingRiskPicos":risk,"meteringStatus":status.unwrap_or_else(||"not_in_usd_ledger".into()),"pricingRevision":revision,"unpricedReason":unpriced,"dimensions":dimensions,"estimated":resources.and_then(|resources|resources.get("estimated")).cloned().unwrap_or(Value::Null)}))
     }).collect()
 }
 

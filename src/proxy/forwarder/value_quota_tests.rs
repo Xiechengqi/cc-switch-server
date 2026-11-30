@@ -399,20 +399,27 @@ async fn value_quota_native_text_surfaces_admit_before_send_and_settle_exactly()
                     let status = ledger::status(&state.config_dir, &scope, &window).unwrap();
                     let label =
                     format!("{profile} {app:?} {route:?} streaming={streaming} mismatch={mismatched_model}");
-                    // A model-evidence mismatch is outcome-unknown: the observed
-                    // usage (or the reserved risk, whichever is higher) is charged
-                    // conservatively instead of blocking the window.
+                    if mismatched_model {
+                        assert_eq!(status.observed_picos, "0", "{label}");
+                        assert_eq!(status.pending_risk_picos, "100000000", "{label}");
+                        assert_eq!(status.metering_status, "pending", "{label}");
+                        let error = forward(
+                            state.clone(),
+                            route,
+                            gemini_path.clone(),
+                            headers,
+                            Bytes::from(serde_json::to_vec(&request).unwrap()),
+                        )
+                        .await
+                        .unwrap_err();
+                        assert_eq!(error.error_code(), "value_quota_busy", "{label}");
+                        assert_eq!(calls.load(Ordering::SeqCst), 1);
+                        server.abort();
+                        continue;
+                    }
                     assert_eq!(status.observed_picos, "18000000000", "{label}");
                     assert_eq!(status.pending_risk_picos, "0", "{label}");
-                    assert_eq!(
-                        status.metering_status,
-                        if mismatched_model {
-                            "conservative"
-                        } else {
-                            "observed"
-                        },
-                        "{label}"
-                    );
+                    assert_eq!(status.metering_status, "observed", "{label}");
                     // A soft-limit overshoot is settled exactly; the next request must
                     // fail without touching the local upstream again.
                     let error = forward(

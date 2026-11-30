@@ -266,6 +266,19 @@ fn workbuddy_value_totals(state: &ServerState) -> (String, String, String, usize
     db.query_row("SELECT usage_picos,pending_risk_picos,metering_status,(SELECT count(*) FROM value_quota_attempts) FROM value_quota_attempts ORDER BY watermark DESC LIMIT 1",[],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).unwrap()
 }
 
+fn workbuddy_awaiting_receipt(state: &ServerState) -> bool {
+    let db = rusqlite::Connection::open(crate::repository::server_sqlite::database_path(
+        &state.config_dir,
+    ))
+    .unwrap();
+    db.query_row(
+        "SELECT evidence_due_ms IS NOT NULL FROM value_quota_attempts ORDER BY watermark DESC LIMIT 1",
+        [],
+        |row| row.get(0),
+    )
+    .unwrap()
+}
+
 #[test]
 fn workbuddy_value_four_routes_meter_before_send_and_use_raw_evidence() {
     run_codebuddy_async_test(async {
@@ -411,7 +424,12 @@ fn workbuddy_value_retries_settle_free_attempt_and_never_replay_paid_output() {
         );
         assert_eq!(fixture.count(&fixture.generation_requests), 1);
         assert_eq!(fixture.count(&fixture.refresh_requests), 0);
-        assert_ne!(workbuddy_value_totals(&state).0, "0");
+        let (used, risk, status, attempts) = workbuddy_value_totals(&state);
+        assert_eq!(
+            (used.as_str(), status.as_str(), attempts),
+            ("0", "pending", 1)
+        );
+        assert_ne!(risk, "0");
         server.abort();
     });
 }
@@ -446,7 +464,7 @@ fn workbuddy_value_owner_unpriced_models_generate_and_media_never_generates() {
 }
 
 #[test]
-fn workbuddy_value_conflicting_missing_error_and_partial_evidence_settles_conservatively() {
+fn workbuddy_value_charges_only_attributable_receipts_on_errors_and_conflicts() {
     run_codebuddy_async_test(async {
         for reply in [
             WorkBuddyValueReply::Mismatch,
@@ -478,14 +496,25 @@ fn workbuddy_value_conflicting_missing_error_and_partial_evidence_settles_conser
                     collect(response).await;
                 }
                 let totals = workbuddy_value_totals(&state);
-                assert_eq!(totals.1, "0", "{reply:?}/{streaming}");
-                assert_ne!(totals.0, "0", "{reply:?}/{streaming}");
-                assert_eq!(totals.2, "conservative", "{reply:?}/{streaming}");
-                if matches!(
-                    reply,
-                    WorkBuddyValueReply::Priority | WorkBuddyValueReply::PriorityPrelude
-                ) {
-                    assert_eq!(totals.0, "132900000");
+                match reply {
+                    WorkBuddyValueReply::Priority | WorkBuddyValueReply::PriorityPrelude => {
+                        assert_eq!(
+                            totals,
+                            ("132900000".into(), "0".into(), "conservative".into(), 1)
+                        );
+                    }
+                    WorkBuddyValueReply::HttpErrorUsage
+                    | WorkBuddyValueReply::HttpErrorPartialUsage
+                    | WorkBuddyValueReply::CoalescedError => {
+                        assert_ne!(totals.0, "0", "{reply:?}/{streaming}");
+                        assert_ne!(totals.1, "0", "{reply:?}/{streaming}");
+                        assert_eq!(totals.2, "pending", "{reply:?}/{streaming}");
+                    }
+                    _ => {
+                        assert_eq!(totals.0, "0", "{reply:?}/{streaming}");
+                        assert_ne!(totals.1, "0", "{reply:?}/{streaming}");
+                        assert_eq!(totals.2, "pending", "{reply:?}/{streaming}");
+                    }
                 }
                 if reply == WorkBuddyValueReply::ConflictingPrelude {
                     let logs = state.usage.read().await;
@@ -529,14 +558,9 @@ fn workbuddy_value_non_auth_rejections_without_usage_remain_unknown() {
                 collect(response).await;
             }
             let (used, pending, metering, attempts) = workbuddy_value_totals(&state);
-            assert_ne!(
-                used, "0",
-                "a rate limit without usage does not prove no execution"
-            );
-            assert_eq!(
-                (pending, metering, attempts),
-                ("0".into(), "conservative".into(), 1)
-            );
+            assert_eq!(used, "0");
+            assert_ne!(pending, "0");
+            assert_eq!((metering.as_str(), attempts), ("pending", 1));
             assert_eq!(fixture.count(&fixture.generation_requests), 1);
             assert_eq!(fixture.count(&fixture.refresh_requests), 0);
             server.abort();
@@ -595,7 +619,7 @@ fn workbuddy_value_readiness_names_opaque_and_priced_fixed_models() {
 }
 
 #[test]
-fn workbuddy_value_stream_cancellation_releases_its_durable_reservation() {
+fn workbuddy_value_stream_cancellation_starts_the_durable_receipt_grace_period() {
     run_codebuddy_async_test(async {
         for poll_body in [false, true] {
             let route = ProxyRoute::CodexChatCompletions;
@@ -617,15 +641,16 @@ fn workbuddy_value_stream_cancellation_releases_its_durable_reservation() {
             }
             drop(body); // Both unread and partially-read bodies must settle.
             for _ in 0..100 {
-                if workbuddy_value_totals(&state).1 == "0" {
+                if workbuddy_awaiting_receipt(&state) {
                     break;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
             let totals = workbuddy_value_totals(&state);
-            assert_eq!(totals.1, "0");
-            assert_ne!(totals.0, "0");
-            assert_eq!(totals.2, "conservative");
+            assert!(workbuddy_awaiting_receipt(&state));
+            assert_eq!(totals.0, "0");
+            assert_ne!(totals.1, "0");
+            assert_eq!(totals.2, "pending");
             server.abort();
         }
     });

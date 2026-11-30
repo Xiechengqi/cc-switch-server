@@ -42,7 +42,7 @@ fn value_quota_archive_preserves_identity_usage_and_late_settlement() {
             )
             .unwrap();
         }
-        settle_outcome_in_tx(&tx, "archived", "1", AttemptOutcome::NoOutput, true).unwrap();
+        settle_outcome_in_tx(&tx, "archived", "1", AttemptOutcome::NoOutput, false).unwrap();
         let mut meta = read_attempt_meta(&tx, "archived", "1").unwrap().unwrap();
         meta.exact_aliases = (0..1000)
             .map(|i| (format!("model-{i:04}"), "model".into()))
@@ -232,7 +232,7 @@ fn value_quota_attempt_aliases_keep_only_the_effective_models_family() {
 }
 
 #[test]
-fn value_quota_no_output_failures_charge_the_input_estimate_only() {
+fn value_quota_no_output_preserves_only_short_lived_risk() {
     let (mut conn, scope, window, quota, revision) = setup();
     let tx = conn.transaction().unwrap();
     admit_in_tx(
@@ -242,10 +242,9 @@ fn value_quota_no_output_failures_charge_the_input_estimate_only() {
     .unwrap();
     assert!(settle_outcome_in_tx(&tx, "no-output", "1", AttemptOutcome::NoOutput, true).unwrap());
     let view = status_in_tx(&tx, &scope, &window).unwrap();
-    // 10 input tokens at $1/M; the 10-token output ceiling is not charged.
-    assert_eq!(view.used_picos, "10000000");
-    assert_eq!(view.pending_risk_picos, "0");
-    assert_eq!(view.metering_status, "conservative");
+    assert_eq!(view.used_picos, "0");
+    assert_eq!(view.pending_risk_picos, "20000000");
+    assert_eq!(view.metering_status, "pending");
 }
 
 #[test]
@@ -683,6 +682,9 @@ fn value_quota_v8_upgrade_preserves_evidence_and_derives_the_original_account_cl
         DROP INDEX quota_facts_account_idx;
         ALTER TABLE quota_metering_facts DROP COLUMN account_started_at_ms;
         CREATE INDEX quota_facts_account_idx ON quota_metering_facts(scope,account_key,started_at_ms,request_id,attempt_id);
+        DROP TABLE value_quota_legacy_credits; DROP TABLE value_quota_receipt_corrections; DROP INDEX value_quota_evidence_due_idx; DROP INDEX value_quota_scope_evidence_due_idx;
+        ALTER TABLE value_quota_attempts DROP COLUMN evidence_due_ms;
+        ALTER TABLE value_quota_attempts DROP COLUMN settlement_version;
         ALTER TABLE value_quota_attempts DROP COLUMN quota_enforced;
         DELETE FROM schema_migrations WHERE version>=9; PRAGMA user_version=8;").unwrap();
     super::super::schema::migrate_to_current(&conn).unwrap();
@@ -693,7 +695,7 @@ fn value_quota_v8_upgrade_preserves_evidence_and_derives_the_original_account_cl
 }
 
 #[test]
-fn value_quota_no_output_guard_log_and_unpriced_history_keep_identical_input_only_usage() {
+fn value_quota_no_output_guard_log_and_materialization_exclude_input_estimates() {
     for path in ["guard", "log", "history"] {
         let (mut conn, scope, window, quota, revision) = resource_fixture();
         let tx = conn.transaction().unwrap();
@@ -724,12 +726,14 @@ fn value_quota_no_output_guard_log_and_unpriced_history_keep_identical_input_onl
             }
         }
         let row = read_attempt_row(&tx, path, "1").unwrap().unwrap();
-        assert_eq!(
-            row.5, "100000000",
-            "{path}: only 100 estimated input Tokens, no image or output bound"
-        );
-        assert_eq!(row.7, "0");
-        assert_eq!(row.8, "conservative");
+        assert_eq!(row.5, "0", "{path}");
+        if path == "history" {
+            assert_eq!(row.7, "0");
+            assert_eq!(row.8, "conservative");
+        } else {
+            assert_ne!(row.7, "0");
+            assert_eq!(row.8, "pending");
+        }
         let fact = evidence::read_fact(&tx, path, "1").unwrap().unwrap();
         assert!(matches!(fact.outcome, ObservedOutcome::NoOutput));
         assert!(fact.resources.is_none());

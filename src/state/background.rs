@@ -1038,13 +1038,21 @@ pub fn spawn_value_quota_sweeper(state: ServerState) {
         }
     });
     tokio::spawn(async move {
+        let mut next_full_sweep = tokio::time::Instant::now();
         loop {
             if state.is_shutting_down() {
                 return;
             }
-            let stale_before = state.value_quota_stale_before_ms(now_ms_i64()).await;
+            let now = tokio::time::Instant::now();
+            let stale_before = if now >= next_full_sweep {
+                next_full_sweep = now + Duration::from_secs(300);
+                state.value_quota_stale_before_ms(now_ms_i64()).await
+            } else {
+                // Indexed evidence deadlines only; keep the full orphan scan on its usual cadence.
+                0
+            };
             state.sweep_value_quota_attempts(stale_before).await;
-            sleep(Duration::from_secs(300)).await;
+            sleep(Duration::from_secs(15)).await;
         }
     });
 }

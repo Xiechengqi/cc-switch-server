@@ -4,7 +4,7 @@ use crate::domain::usage::value_pricing::{
     diagnostic_identity, price_resources, PriceRejection, ResourcePlan,
 };
 
-fn active_key(scope: &Scope) -> String {
+pub(super) fn active_key(scope: &Scope) -> String {
     format!(
         "value_tariff:{}:{}",
         scope.router_url, scope.installation_id

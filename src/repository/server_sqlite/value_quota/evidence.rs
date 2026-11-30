@@ -9,6 +9,8 @@ use crate::domain::usage::value_pricing::{ResourcePlan, ResourceUsage};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Fact {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    evidence_only: bool,
     #[serde(default)]
     attribution: Option<crate::domain::usage::quota_ledger::QuotaAttribution>,
     model: String,
@@ -68,7 +70,10 @@ pub(super) fn record_admission(
             "QUOTA_CONVERSION_ATTRIBUTION_CONFLICT"
         );
     }
+    let existing_version:Option<i64>=tx.query_row("SELECT settlement_version FROM value_quota_attempts WHERE request_id=?1 AND attempt_id=?2",
+        params![a.request_id,a.attempt_id],|r|r.get(0)).optional()?;
     let fact = Fact {
+        evidence_only: existing_version.unwrap_or(2) == 2,
         attribution: a.attribution.clone(),
         model: a.effective_model.into(),
         tier: a.effective_tier.into(),
@@ -146,6 +151,25 @@ pub(crate) fn admit_shadow(
     Ok(Admitted { reserved_picos: 0 })
 }
 
+pub(super) fn apply_legacy_credit(
+    tx: &Transaction<'_>,
+    request: &str,
+    attempt: &str,
+    tokens: ValueTokens,
+) -> anyhow::Result<()> {
+    if let Some(mut fact) = read_fact(tx, request, attempt)? {
+        // Replace the v1 estimates with exactly the reviewed text receipt.
+        // Original Token-accounting totals and their clock are independent.
+        fact.evidence_only = true;
+        fact.outcome = ObservedOutcome::Interrupted;
+        fact.tokens = Some(tokens);
+        fact.resources = None;
+        fact.observed_tier = None;
+        write_fact(tx, request, attempt, &fact)?;
+    }
+    Ok(())
+}
+
 pub(super) fn observe_tokens(
     tx: &Transaction<'_>,
     request: &str,
@@ -154,8 +178,25 @@ pub(super) fn observe_tokens(
     estimated: bool,
 ) -> anyhow::Result<()> {
     if let Some(mut fact) = read_fact(tx, request, attempt)? {
-        fact.tokens = Some(tokens);
-        fact.outcome = if estimated {
+        if fact.evidence_only
+            && estimated
+            && (matches!(
+                fact.outcome,
+                ObservedOutcome::Final | ObservedOutcome::FinalConservative | ObservedOutcome::Free
+            ) || fact
+                .tokens
+                .is_some_and(|observed| observed != ValueTokens::default())
+                || fact
+                    .resources
+                    .as_ref()
+                    .is_some_and(|r| r.quantities.values().any(|n| *n > 0)))
+        {
+            return Ok(());
+        }
+        fact.tokens = (!(fact.evidence_only && estimated)).then_some(tokens);
+        fact.outcome = if fact.evidence_only && estimated {
+            ObservedOutcome::Unknown
+        } else if estimated {
             ObservedOutcome::FinalConservative
         } else {
             ObservedOutcome::Final
@@ -173,10 +214,22 @@ pub(super) fn outcome(
 ) -> anyhow::Result<()> {
     if let Some(mut fact) = read_fact(tx, request, attempt)? {
         if fact.outcome == ObservedOutcome::InProgress {
-            fact.outcome = match outcome {
-                AttemptOutcome::NotSent | AttemptOutcome::UpstreamError => ObservedOutcome::Free,
-                AttemptOutcome::NoOutput => ObservedOutcome::NoOutput,
-                AttemptOutcome::Unknown => ObservedOutcome::Unknown,
+            fact.outcome = if fact.evidence_only
+                && (fact.tokens.is_some_and(|t| t != ValueTokens::default())
+                    || fact
+                        .resources
+                        .as_ref()
+                        .is_some_and(|r| r.quantities.values().any(|n| *n > 0)))
+            {
+                ObservedOutcome::Interrupted
+            } else {
+                match outcome {
+                    AttemptOutcome::NotSent | AttemptOutcome::UpstreamError => {
+                        ObservedOutcome::Free
+                    }
+                    AttemptOutcome::NoOutput => ObservedOutcome::NoOutput,
+                    AttemptOutcome::Unknown => ObservedOutcome::Unknown,
+                }
             };
             write_fact(tx, request, attempt, &fact)?;
         }
@@ -256,6 +309,7 @@ pub(crate) fn capture_log(
         .as_ref()
         .is_some_and(|f| f.outcome == ObservedOutcome::Free);
     let mut fact = existing.unwrap_or(Fact {
+        evidence_only: false,
         attribution: log.quota_attribution.clone(),
         model: log
             .actual_model
@@ -290,6 +344,7 @@ pub(crate) fn capture_log(
         verified: true,
     });
     let meta = fact.estimate.map(|estimate| AttemptMeta {
+        evidence_only: fact.evidence_only,
         input_tokens: estimate.input_tokens,
         output_tokens: estimate.output_tokens,
         reserved_picos: "0".into(),
@@ -314,22 +369,46 @@ pub(crate) fn capture_log(
             outcome,
             ObservedOutcome::Final | ObservedOutcome::FinalConservative
         );
-    fact.outcome = if not_sent {
-        ObservedOutcome::Free
-    } else {
-        outcome
-    };
-    fact.tokens = tokens;
-    fact.observed_tier = tier.map(str::to_owned);
-    fact.reported_model = log.reported_model.clone();
-    fact.resources = if matches!(
-        fact.outcome,
-        ObservedOutcome::Free | ObservedOutcome::NoOutput
-    ) {
-        None
-    } else {
-        resource_usage_for_log(log, meta.as_ref()).or_else(|| log.value_resources.clone())
-    };
+    let keep_receipt = fact.evidence_only
+        && matches!(
+            fact.outcome,
+            ObservedOutcome::Final | ObservedOutcome::FinalConservative
+        )
+        && !matches!(
+            outcome,
+            ObservedOutcome::Final | ObservedOutcome::FinalConservative
+        );
+    if !keep_receipt {
+        fact.outcome = if not_sent {
+            ObservedOutcome::Free
+        } else {
+            outcome
+        };
+        if !(fact.evidence_only
+            && matches!(
+                outcome,
+                ObservedOutcome::Interrupted | ObservedOutcome::Unknown | ObservedOutcome::NoOutput
+            )
+            && tokens.unwrap_or_default() == ValueTokens::default()
+            && !not_sent)
+        {
+            fact.tokens = tokens;
+        }
+        fact.observed_tier = tier.map(str::to_owned);
+        fact.reported_model = log.reported_model.clone();
+        fact.resources = if matches!(
+            fact.outcome,
+            ObservedOutcome::Free | ObservedOutcome::NoOutput
+        ) {
+            None
+        } else {
+            resource_usage_for_log(log, meta.as_ref(), outcome).or_else(|| {
+                (!fact.evidence_only)
+                    .then(|| log.value_resources.clone())
+                    .flatten()
+            })
+        };
+    }
     let json = serde_json::to_string(&fact)?;
     // Accounted-at intentionally retains the existing Token aggregation clock.
     // USD amounts retain original admission/start attribution across late logs.
@@ -420,7 +499,7 @@ pub(super) fn materialize(
     };
     tx.execute_batch("SAVEPOINT materialize_fact;")?;
     let result = (|| -> anyhow::Result<()> {
-        admit_with_trial_in_tx(
+        admit_versioned_in_tx(
             tx,
             &Admission {
                 attribution: fact.attribution.clone(),
@@ -440,6 +519,7 @@ pub(super) fn materialize(
                 parallel_limit: 4,
             },
             None,
+            fact.evidence_only,
         )?;
         settle_in_tx(
             tx,
@@ -888,19 +968,23 @@ pub(super) fn observe_task_fact(
 ) -> anyhow::Result<()> {
     if let Some(mut f) = read_fact(tx, request, attempt)? {
         let meta = f.estimate.map(|e| AttemptMeta {
+            evidence_only: f.evidence_only,
             input_tokens: e.input_tokens,
             output_tokens: e.output_tokens,
             resource_plan: f.resource_plan.clone(),
             ..Default::default()
         });
-        f.resources =
-            resource_usage_for_log(log, meta.as_ref()).or_else(|| log.value_resources.clone());
         f.tokens = Some(ValueTokens::default());
         f.outcome = if completed {
             ObservedOutcome::Final
         } else {
             ObservedOutcome::Unknown
         };
+        f.resources = resource_usage_for_log(log, meta.as_ref(), f.outcome).or_else(|| {
+            (!f.evidence_only)
+                .then(|| log.value_resources.clone())
+                .flatten()
+        });
         write_fact(tx, request, attempt, &f)?;
     }
     Ok(())

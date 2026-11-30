@@ -36582,9 +36582,9 @@ mod tests {
             },
         )
         .unwrap();
-        // Only the unknown attempt's bounded reservation (20 tokens) counts.
-        assert_eq!(status.used_picos, "20000000");
-        assert_eq!(status.pending_risk_picos, "0");
+        // The unanswered attempt holds its 20-token reservation during the receipt grace period.
+        assert_eq!(status.used_picos, "0");
+        assert_eq!(status.pending_risk_picos, "20000000");
     }
 
     #[tokio::test]
@@ -36741,7 +36741,16 @@ mod tests {
                     .await?
                     .unwrap();
                 guard.mark_sent();
-                // Sent without an answer: charged its reservation.
+                guard
+                    .observe_tokens(
+                        crate::domain::usage::store::TokenUsage {
+                            input_tokens: Some(10),
+                            output_tokens: Some(10),
+                            ..Default::default()
+                        },
+                        false,
+                    )
+                    .await?;
                 assert!(!guard.settle_now().await);
                 Ok::<_, anyhow::Error>(())
             }

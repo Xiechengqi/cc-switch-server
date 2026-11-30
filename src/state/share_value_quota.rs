@@ -266,13 +266,28 @@ fn value_status(
     let unpriced = unpriced_fields
         .then(|| ledger::unpriced_summary(dir, &identity, &w))
         .transpose()?;
-    Ok(ValueQuotaStatus {
+    Ok(project_value_status(
+        grant, binding, email, &w, revision, status, unpriced, now,
+    ))
+}
+#[allow(clippy::too_many_arguments)]
+fn project_value_status(
+    grant: &ShareUserGrant,
+    binding: &ValueMeteringBinding,
+    email: &str,
+    w: &ledger::Window,
+    revision: String,
+    status: ledger::QuotaStatus,
+    unpriced: Option<ledger::UnpricedSummary>,
+    now: i64,
+) -> ValueQuotaStatus {
+    ValueQuotaStatus {
         unpriced_requests: unpriced.as_ref().map(|u| u.requests),
         unpriced_tokens: unpriced.as_ref().map(|u| u.tokens),
         unpriced_models: unpriced.map(|u| u.models),
         email: email.into(),
         policy_epoch: binding.quota_policy_epoch.clone(),
-        window_id: w.id,
+        window_id: w.id.clone(),
         window_starts_at_ms: w.starts_at_ms,
         resets_at_ms: w.ends_at_ms,
         metered_from_ms: binding.value_metered_from_ms,
@@ -290,7 +305,7 @@ fn value_status(
         pending_risk_picos: status.pending_risk_picos,
         metering_status: metering_status_for(grant, binding, status.metering_status, now),
         synced_at_ms: now,
-    })
+    }
 }
 /// The real metering status of the current window whenever a USD policy is
 /// enforced (even if another USD policy is pending, so corrections stay
@@ -436,9 +451,9 @@ impl ValueGenerationAdmission<'_> {
 /// a dropped request future) schedules an outcome settlement: never sent =>
 /// $0, explicit authentication rejection or a declared first-party
 /// rejection (400/403/404/413/422/429/529) => $0 unless usage is logged; a
-/// first-party server failure => input estimate only; any other error
-/// status, protocol failure, or missing output leaves the outcome unknown =>
-/// reserved risk. Before a retry the forwarder calls
+/// first-party server failure or an unknown outcome follows the attempt's
+/// frozen settlement rule. New attempts hold the unused reservation briefly
+/// while waiting for attributable usage. Before a retry the forwarder calls
 /// [`ValueAttemptGuard::settle_now`] instead, so the retry's admission never
 /// races a still-pending row. Settlement is idempotent with usage-log
 /// settlement.
@@ -576,8 +591,8 @@ impl ValueAttemptGuard {
     /// Settles the attempt now (awaited) and disarms the drop hook. Used
     /// before a retry so the next attempt's admission sees this row settled
     /// (no stale concurrency slot or reservation). Returns whether the
-    /// attempt has explicit evidence of no execution. Unknown outcomes keep
-    /// their conservative debit; the next admission checks remaining capacity.
+    /// attempt has explicit evidence of no execution. The next admission
+    /// accounts for both evidenced usage and outstanding risk.
     pub(crate) async fn settle_now(mut self) -> bool {
         let outcome = self.outcome();
         let request_id = std::mem::take(&mut self.request_id);
@@ -2049,8 +2064,7 @@ impl ServerStateInner {
             Ok(Ok(true)) => {
                 tracing::debug!(%request_id, ?outcome, "USD attempt settled without a usage log");
                 self.value_watermark_dirty.notify_one();
-                // A sent attempt with an unknown outcome is charged its
-                // reservation; a USD trial budget must see that charge.
+                // Mirror terminal evidence to the one-time trial budget.
                 if let Err(error) = self.sync_market_trial_value(Some(request_id), false).await {
                     tracing::error!(%error, %request_id, "USD trial usage could not be mirrored; Market admission is paused until restart re-derives it");
                     self.mark_quota_usage_degraded();
@@ -2086,6 +2100,7 @@ impl ServerStateInner {
                 );
                 self.value_watermark_dirty.notify_one();
             }
+            Ok(Ok(_)) if started_before_ms == 0 => return,
             Ok(Ok(_)) => {}
             Ok(Err(error)) => tracing::warn!(%error, "USD quota sweeper failed; will retry"),
             Err(error) => tracing::warn!(%error, "USD quota sweeper task panicked"),
@@ -2682,6 +2697,108 @@ impl ServerStateInner {
         }
         Ok(result)
     }
+    pub(crate) async fn review_legacy_quota_credit(
+        &self,
+        share_id: &str,
+        email: &str,
+        actor: String,
+        digest: Option<String>,
+        reason: Option<String>,
+    ) -> anyhow::Result<Value> {
+        let config = self.config_snapshot().await;
+        let shares = self.shares.read().await;
+        let grant = shares
+            .get(share_id)
+            .and_then(|share| share.user_grants.get(email))
+            .filter(|g| g.active && g.policy.value_quota.is_some())
+            .with_context(|| {
+                format!(
+                    "{VALUE_QUOTA_NOT_ACTIVE}: active USD-equivalent grant required for {email}"
+                )
+            })?;
+        anyhow::ensure!(
+            grant.manager != ShareGrantManager::RouterShareMarket,
+            "{VALUE_QUOTA_TARGET_INVALID}: Share Market managed users are read-only"
+        );
+        let identity = grant_scope(&config, share_id, email, grant)?;
+        let w = window(grant, now_ms_i64())?;
+        let epoch = grant
+            .value_metering
+            .as_ref()
+            .context("VALUE_QUOTA_BINDING_UNAVAILABLE")?
+            .quota_policy_epoch
+            .clone();
+        let dir = self.config_dir.clone();
+        anyhow::ensure!(
+            digest.is_some() == reason.is_some() && !actor.trim().is_empty(),
+            "{VALUE_QUOTA_TARGET_INVALID}: provide an actor and pair the reviewed digest with a reason"
+        );
+        let apply = digest.is_some();
+        let receipt = tokio::task::spawn_blocking(move || {
+            ledger::legacy_credit::review(
+                &dir,
+                &identity,
+                &w,
+                &epoch,
+                &actor,
+                digest.as_deref().zip(reason.as_deref()),
+            )
+        })
+        .await
+        .context("legacy credit review failed")??;
+        drop(shares);
+        if apply {
+            self.value_watermark_dirty.notify_one();
+        }
+        Ok(receipt)
+    }
+
+    pub(crate) async fn value_quota_breakdown(
+        &self,
+        share_id: &str,
+        email: &str,
+    ) -> anyhow::Result<Value> {
+        let config = self.config_snapshot().await;
+        let grant = self
+            .shares
+            .read()
+            .await
+            .get(share_id)
+            .and_then(|share| share.user_grants.get(email))
+            .filter(|grant| grant.active && grant.policy.value_quota.is_some())
+            .cloned()
+            .with_context(|| {
+                format!(
+                    "{VALUE_QUOTA_NOT_ACTIVE}: active USD-equivalent grant required for {email}"
+                )
+            })?;
+        let identity = grant_scope(&config, share_id, email, &grant)?;
+        let dir = self.config_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            let now = now_ms_i64();
+            let w = window(&grant, now)?;
+            let binding = grant
+                .value_metering
+                .as_ref()
+                .context("VALUE_QUOTA_BINDING_UNAVAILABLE")?;
+            ledger::active_revision(&dir, &identity)?;
+            let data = ledger::breakdown::read(&dir, &identity, &w)?;
+            let status = project_value_status(
+                &grant,
+                binding,
+                &identity.email,
+                &w,
+                data.pricing_revision,
+                data.status,
+                Some(data.unpriced),
+                now,
+            );
+            Ok(serde_json::json!({"scope":identity,"status":status,"rows":data.rows}))
+        })
+        .await
+        .context("quota breakdown task failed")?
+    }
+
     pub(crate) fn value_quota_diagnostics(&self, share_id: &str) -> anyhow::Result<Value> {
         ledger::diagnostics(&self.config_dir, share_id)
     }

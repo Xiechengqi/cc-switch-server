@@ -1319,6 +1319,55 @@ pub(crate) struct ControlClientLogTailResponse {
     content: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct QuotaBreakdownRequest {
+    share_id: String,
+    email: String,
+}
+pub(crate) async fn control_legacy_quota_credit(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    verify_control_request(&state, "/_ctl/legacy_quota_credit", &headers, &body).await?;
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Input {
+        share_id: String,
+        email: String,
+        actor: String,
+        preview_digest: Option<String>,
+        reason: Option<String>,
+    }
+    let req: Input = serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
+    state
+        .review_legacy_quota_credit(
+            &req.share_id,
+            &req.email,
+            req.actor,
+            req.preview_digest,
+            req.reason,
+        )
+        .await
+        .map(Json)
+        .map_err(ApiError::value_usage_edit)
+}
+pub(crate) async fn control_value_quota_breakdown(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Json<Value>, ApiError> {
+    verify_control_request(&state, "/_ctl/value_quota_breakdown", &headers, &body).await?;
+    let req: QuotaBreakdownRequest =
+        serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
+    state
+        .value_quota_breakdown(&req.share_id, &req.email)
+        .await
+        .map(Json)
+        .map_err(ApiError::value_usage_edit)
+}
+
 pub(crate) async fn control_preview_share_capabilities(
     State(state): State<ServerState>,
     headers: HeaderMap,
