@@ -437,6 +437,10 @@ fn apply_stream_usage_fields(
     let next_stream_status = stream_status
         .map(str::to_string)
         .or_else(|| log.stream_status.clone());
+    let same_terminal = log.completed_at_ms > 0
+        && log.stream_status.is_some()
+        && log.stream_status == next_stream_status
+        && log.usage_state != UsageState::Pending;
     router_visible_changed |= log.stream_status != next_stream_status;
     log.stream_status = next_stream_status;
 
@@ -451,7 +455,9 @@ fn apply_stream_usage_fields(
         log.end_to_end_duration_ms = 0;
         log.outcome = UsageOutcome::Pending;
     } else {
-        log.completed_at_ms = crate::infra::time::now_ms();
+        if !same_terminal {
+            log.completed_at_ms = crate::infra::time::now_ms();
+        }
         log.end_to_end_duration_ms = log.completed_at_ms.saturating_sub(log.started_at_ms);
         log.outcome = if next_usage_state == UsageState::Interrupted {
             UsageOutcome::Interrupted

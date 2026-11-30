@@ -1020,6 +1020,7 @@ struct NegotiatedShareCapabilities {
     market_trials: bool,
     value_quotas: bool,
     cache_creation_ttl: bool,
+    service_terminal: bool,
     share_termination: bool,
     provider_identity: bool,
     buddy_quota_presentation: bool,
@@ -20383,6 +20384,10 @@ impl ServerStateInner {
                         market_trials: capability.market_trials(),
                         value_quotas: capability.value_quotas(),
                         cache_creation_ttl: capability.cache_creation_ttl(),
+                        service_terminal: capability
+                            .capabilities
+                            .iter()
+                            .any(|v| v == "shareServiceTerminalV1"),
                         share_termination: capability.share_termination(),
                         provider_identity: capability.provider_identity(),
                         buddy_quota_presentation: capability.buddy_quota_presentation(),
@@ -24824,7 +24829,42 @@ pub(crate) async fn share_request_log_entry(
         .or_else(|| log.requested_model.clone())
         .or_else(|| log.actual_model.clone())
         .unwrap_or_default();
+    let capabilities = state.router_log_capabilities().await;
+    let service_terminal = if log.completed_at_ms > 0
+        && log.outcome != UsageOutcome::Pending
+        && log.usage_state != UsageState::Pending
+        && capabilities.is_some_and(|caps| caps.service_terminal)
+    {
+        let outcome = match log.stream_status.as_deref() {
+            Some("upstream_error" | "provider_failed" | "transport_error" | "protocol_error") => {
+                UsageOutcome::UpstreamError
+            }
+            Some("timeout") => UsageOutcome::Timeout,
+            Some("client_error") => UsageOutcome::ClientError,
+            Some("client_cancelled" | "interrupted" | "incomplete" | "cancelled" | "canceled") => {
+                UsageOutcome::Interrupted
+            }
+            Some("failed" | "error") if log.outcome == UsageOutcome::Success => {
+                UsageOutcome::Interrupted
+            }
+            _ => log.outcome,
+        };
+        i64::try_from(log.completed_at_ms)
+            .ok()
+            .map(
+                |completed_at_ms| crate::domain::sharing::router_contract::ShareServiceTerminal {
+                    completed_at_ms,
+                    outcome: outcome.as_str().to_string(),
+                    failure_kind: log.failure_kind.clone().filter(|s| {
+                        s.len() <= 96 && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    }),
+                },
+            )
+    } else {
+        None
+    };
     Some(ShareRequestLogEntry {
+        service_terminal,
         started_at_ms: i64::try_from(log.started_at_ms).ok(),
         quota_attribution: log.quota_attribution.clone(),
         export_sequence: log.router_export_sequence,
@@ -24862,13 +24902,13 @@ pub(crate) async fn share_request_log_entry(
         output_tokens: clamp_u64_to_u32(log.output_tokens.unwrap_or(0)),
         cache_read_tokens: clamp_u64_to_u32(log.cache_read_tokens.unwrap_or(0)),
         cache_creation_tokens: clamp_u64_to_u32(log.cache_creation_tokens.unwrap_or(0)),
-        cache_creation_5m_tokens: if state.router_supports_cache_creation_ttl().await {
+        cache_creation_5m_tokens: if capabilities.is_some_and(|caps| caps.cache_creation_ttl) {
             log.cache_creation_details
                 .and_then(|d| u32::try_from(d.five_minutes).ok())
         } else {
             None
         },
-        cache_creation_1h_tokens: if state.router_supports_cache_creation_ttl().await {
+        cache_creation_1h_tokens: if capabilities.is_some_and(|caps| caps.cache_creation_ttl) {
             log.cache_creation_details
                 .and_then(|d| u32::try_from(d.one_hour).ok())
         } else {
@@ -36862,6 +36902,7 @@ mod tests {
         });
         let legacy =
             serde_json::to_value(share_request_log_entry(&state, &log).await.unwrap()).unwrap();
+        assert!(legacy.get("serviceTerminal").is_none());
         assert!(legacy.get("cacheCreation5mTokens").is_none());
         assert_eq!(legacy["cacheCreationTokens"], 30);
         let config = state.config_snapshot().await;
@@ -36879,6 +36920,36 @@ mod tests {
             serde_json::to_value(share_request_log_entry(&state, &log).await.unwrap()).unwrap();
         assert_eq!(extended["cacheCreation5mTokens"], 10);
         assert_eq!(extended["cacheCreation1hTokens"], 20);
+        assert!(extended.get("serviceTerminal").is_none());
+        state
+            .record_router_quota_capability(
+                &config,
+                client::RouterShareCapabilities {
+                    share_contract_version: 7,
+                    capabilities: vec!["shareServiceTerminalV1".into()],
+                },
+            )
+            .await;
+        let terminal = share_request_log_entry(&state, &log)
+            .await
+            .unwrap()
+            .service_terminal
+            .unwrap();
+        assert_eq!(terminal.outcome, "success");
+        assert_eq!(terminal.completed_at_ms as u128, log.completed_at_ms);
+        log.stream_status = Some("upstream_error".into());
+        let streamed = share_request_log_entry(&state, &log)
+            .await
+            .unwrap()
+            .service_terminal
+            .unwrap();
+        assert_eq!(streamed.outcome, "upstream_error");
+        log.usage_state = UsageState::Pending;
+        assert!(share_request_log_entry(&state, &log)
+            .await
+            .unwrap()
+            .service_terminal
+            .is_none());
     }
 
     #[tokio::test]

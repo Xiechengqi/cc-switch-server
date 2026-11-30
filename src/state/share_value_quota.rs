@@ -781,20 +781,20 @@ impl ServerStateInner {
         )
         .await;
     }
-    pub(crate) async fn router_supports_cache_creation_ttl(&self) -> bool {
+    pub(super) async fn router_log_capabilities(&self) -> Option<NegotiatedShareCapabilities> {
         let config = self.config_snapshot().await;
         self.router_quota_capability
             .read()
             .await
             .as_ref()
-            .is_some_and(|(base, id, at, c)| {
-                c.cache_creation_ttl
-                    && at.elapsed() < Duration::from_secs(300)
+            .filter(|(base, id, at, _)| {
+                at.elapsed() < Duration::from_secs(300)
                     && config.router_api_base() == Some(base.as_str())
                     && config
                         .registered_router_identity()
                         .is_some_and(|identity| identity.installation_id == *id)
             })
+            .map(|(_, _, _, caps)| *caps)
     }
     /// Owner calibration. `set` doubles as the window reconcile: it resolves
     /// stale pending attempts, rebuilds checkpoints and clears the scoped

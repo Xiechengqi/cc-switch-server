@@ -3884,7 +3884,8 @@ async fn forward_with_attempt_inner(
                 return Err(ProxyError::bad_gateway(error));
             }
         };
-        let mut status = upstream.status();
+        let provider_status = upstream.status();
+        let mut status = provider_status;
         if let Some(guard) = &value_attempt_guard {
             guard.mark_upstream_status(status.as_u16());
         }
@@ -4440,6 +4441,9 @@ async fn forward_with_attempt_inner(
                         stream_status: adapter_request
                             .stream_requested
                             .then(|| "rate_limited".to_string()),
+                        failure_kind: request_context
+                            .failure_kind
+                            .or_else(|| Some("upstream_rate_limited".into())),
                         ..request_context
                     },
                 )
@@ -7578,6 +7582,19 @@ async fn forward_with_attempt_inner(
                 usage,
                 UsageLogContext {
                     is_streaming: adapter_request.stream_requested,
+                    failure_kind: request_context.failure_kind.or_else(|| {
+                        if claude_thread_commit_error.is_none() && status == provider_status {
+                            match status {
+                                StatusCode::UNAUTHORIZED => Some("upstream_auth_rejected".into()),
+                                StatusCode::TOO_MANY_REQUESTS => {
+                                    Some("upstream_rate_limited".into())
+                                }
+                                _ => None,
+                            }
+                        } else {
+                            None
+                        }
+                    }),
                     error_message: claude_thread_commit_error
                         .as_ref()
                         .map(|error| error.client_message().to_string())
