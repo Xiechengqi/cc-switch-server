@@ -6546,6 +6546,8 @@ async fn web_runtime_context(
         "mode": "local-admin","workspaceRole":leased_role,
         "localOwner":principal.source == session::WebPrincipalSource::LocalOwner, "leaseId":grant.as_ref().map(|g|&g.lease_id),
         "marketListed": listed_owner.is_some(), "leaseExpiresAt":grant.as_ref().map(|g|g.expires_at),
+        // Only the tenant sees whom the lease signs in; the owner never learns it here.
+        "tenantEmail":grant.as_ref().filter(|_|tenant).map(|g|&g.tenant_email),
         "appMode": "server",
         "platform": "server",
         "status": "authenticated",

@@ -458,12 +458,26 @@ impl Workspace {
         let j = self.journal.read().expect("lease journal");
         j.purging || self.boot_lease.as_deref() != j.grant.as_ref().map(|g| g.lease_id.as_str())
     }
+    #[cfg(test)]
     pub fn apply(
         &self,
         command: Command,
         verified_owner: &str,
         now: i64,
         cleanup_safe: bool,
+    ) -> anyhow::Result<()> {
+        self.apply_on_host(command, verified_owner, now, cleanup_safe, None)
+    }
+    /// Applies a Router lease command. `own_subdomain` is this Client's
+    /// tunnel subdomain: a lease may hand the tenant that very name (the
+    /// Router's physical-host lease) instead of a `rent-` alias.
+    pub fn apply_on_host(
+        &self,
+        command: Command,
+        verified_owner: &str,
+        now: i64,
+        cleanup_safe: bool,
+        own_subdomain: Option<&str>,
     ) -> anyhow::Result<()> {
         let mut current = self.journal.write().expect("lease journal");
         if let Some(owner) = &current.owner {
@@ -517,11 +531,13 @@ impl Workspace {
                 ensure!(
                     grant.expires_at > now
                         && grant.tenant_email.len() <= 254
-                        && grant
+                        && (grant
                             .alias
                             .strip_prefix("rent-")
                             .is_some_and(|tail| tail.len() == 20
                                 && tail.bytes().all(|c| c.is_ascii_hexdigit()))
+                            || own_subdomain
+                                .is_some_and(|own| own.eq_ignore_ascii_case(&grant.alias)))
                         && grant.tenant_email.contains('@')
                         && !grant.tenant_email.chars().any(char::is_control),
                     "invalid grant"
@@ -604,6 +620,50 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_lease_may_hand_the_tenant_this_clients_own_subdomain_only() {
+        let tmp = std::env::temp_dir().join(format!("cc-market-{}", rand::random::<u64>()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("accounts.key"), b"owner-test-key").unwrap();
+        let w = Workspace::open(tmp.clone()).unwrap();
+        let seller = "owner@test.net";
+        let begin = |alias: &str| Command {
+            sequence: 2,
+            action: Operation::Begin {
+                grant: Grant {
+                    buyer_id: None,
+                    lease_id: "ee983484-2e81-499a-b3d4-10708cde2747".into(),
+                    alias: alias.into(),
+                    tenant_email: "buyer@test.net".into(),
+                    expires_at: 100,
+                },
+            },
+        };
+        w.apply(
+            Command {
+                sequence: 1,
+                action: Operation::List {
+                    owner_email: seller.into(),
+                },
+            },
+            seller,
+            5,
+            true,
+        )
+        .unwrap();
+        // Another Client's name, or a physical name the Router did not
+        // confirm as ours, is not a grant this Client can serve.
+        assert!(w
+            .apply_on_host(begin("figode"), seller, 5, true, Some("jotfro"))
+            .is_err());
+        assert!(w
+            .apply_on_host(begin("figode"), seller, 5, true, None)
+            .is_err());
+        w.apply_on_host(begin("figode"), seller, 5, true, Some("FIGODE"))
+            .unwrap();
+        assert_eq!(w.view().grant.unwrap().alias, "figode");
+        std::fs::remove_dir_all(tmp).ok();
+    }
     #[test]
     fn lost_replies_crashes_and_late_cleanup_do_not_cross_rentals() {
         let tmp = std::env::temp_dir().join(format!("cc-market-{}", rand::random::<u64>()));

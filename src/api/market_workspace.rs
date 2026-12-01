@@ -207,12 +207,14 @@ pub(super) async fn control(
             }
             let writer = state.clone();
             let owner = owner.to_owned();
+            let own_subdomain = state.config_snapshot().await.client.tunnel_subdomain;
             tokio::task::spawn_blocking(move || {
-                writer.market_workspace.apply(
+                writer.market_workspace.apply_on_host(
                     command,
                     &owner,
                     chrono::Utc::now().timestamp(),
                     clear,
+                    own_subdomain.as_deref(),
                 )
             })
             .await
@@ -305,7 +307,9 @@ pub(super) async fn control(
         json!({"capability":"marketLeaseV1","exclusiveManagement":true,"upgradeBusy":state.client_update_in_progress().await,"awaitingReturn":journal.awaiting_return,"ownerRental":true,"ownerEmail":owner,"listedOwner":journal.owner,
         "sequence":journal.last.as_ref().map_or(0,|c|c.sequence), "grant":journal.grant,
         "runningLease":state.market_workspace.boot_lease,"switching":state.market_workspace.switch_required(),
-        "events":journal.events.iter().take(ACCESS_EVENT_BATCH).collect::<Vec<_>>(),"fenced":journal.fenced,"cleanupSafe":clear,"hardware":hardware,"version":env!("CARGO_PKG_VERSION")}),
+        "events":journal.events.iter().take(ACCESS_EVENT_BATCH).collect::<Vec<_>>(),"fenced":journal.fenced,"cleanupSafe":clear,"hardware":hardware,"version":env!("CARGO_PKG_VERSION"),
+        // This Client accepts a grant naming its own tunnel subdomain.
+        "physicalHostLease":true}),
     ))
 }
 
