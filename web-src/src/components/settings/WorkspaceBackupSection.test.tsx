@@ -78,7 +78,10 @@ describe("WorkspaceBackupSection", () => {
 
   it("exports the workspace as a zip download", async () => {
     mocks.jsonFetch.mockResolvedValue({ backups: [], restorable: true });
-    mocks.apiFetch.mockResolvedValueOnce(new Response(new Blob(["zip"]), { status: 200 }));
+    // A string body: Node's Response cannot read jsdom's Blob, which lacks stream().
+    mocks.apiFetch.mockResolvedValueOnce(
+      new Response("zip", { status: 200, headers: { "content-type": "application/zip" } }),
+    );
     const createObjectURL = vi.fn(() => "blob:workspace");
     Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
     const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

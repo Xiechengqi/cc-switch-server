@@ -3,7 +3,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import i18n from "@/i18n";
-import { SERVER_DEFAULT_SETTINGS } from "@/lib/serverDefaultSettings";
 import {
   OWNER_SCOPE,
   WorkspaceScope,
@@ -13,10 +12,24 @@ import { SettingsPage, type SettingsTab } from "./SettingsPage";
 
 // Host-only panels record every mount: in tenant scope none may mount, which
 // is what keeps their host endpoints from being fetched at all.
+// Hook results stay referentially stable across renders, as the real hooks do.
+// A fresh object per render would re-create ShareSettingsTab's save callbacks,
+// re-run its onSaveStateChange effect and re-render the page without end.
 const mocks = vi.hoisted(() => ({
   hostMounted: [] as string[],
   clientTunnelQuery: vi.fn(),
   signOut: vi.fn(),
+  settingsHook: {
+    isLoading: false,
+    isSaving: false,
+    configDir: "/host/config",
+    updateSettings: vi.fn(),
+    saveSettings: vi.fn(async () => null),
+    autoSaveSettings: vi.fn(async () => null),
+    resetSettings: vi.fn(),
+  },
+  configureTunnel: { mutateAsync: vi.fn(), isPending: false },
+  emptyQuery: { data: undefined },
 }));
 const { hostPanel, sharedPanel } = vi.hoisted(() => ({
   hostPanel: (name: string) =>
@@ -43,25 +56,22 @@ vi.mock("framer-motion", () => ({
   },
 }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
-vi.mock("@/hooks/useSettings", () => ({
-  useSettings: () => ({
-    settings: SERVER_DEFAULT_SETTINGS,
-    isLoading: false,
-    isSaving: false,
-    configDir: "/host/config",
-    updateSettings: vi.fn(),
-    saveSettings: vi.fn(async () => null),
-    autoSaveSettings: vi.fn(async () => null),
-    resetSettings: vi.fn(),
-  }),
-}));
-vi.mock("@/lib/query", async (original) => ({
-  ...(await original<object>()),
-  useSettingsQuery: () => ({ data: SERVER_DEFAULT_SETTINGS }),
-  useClientTunnelQuery: (enabled?: boolean) => mocks.clientTunnelQuery(enabled),
-  useShareHealthQuery: () => ({ data: undefined }),
-  useConfigureTunnelMutation: () => ({ mutateAsync: vi.fn(), isPending: false }),
-}));
+vi.mock("@/hooks/useSettings", async () => {
+  const { SERVER_DEFAULT_SETTINGS: settings } = await import("@/lib/serverDefaultSettings");
+  const result = { ...mocks.settingsHook, settings };
+  return { useSettings: () => result };
+});
+vi.mock("@/lib/query", async (original) => {
+  const { SERVER_DEFAULT_SETTINGS: settings } = await import("@/lib/serverDefaultSettings");
+  const settingsQuery = { data: settings };
+  return {
+    ...(await original<object>()),
+    useSettingsQuery: () => settingsQuery,
+    useClientTunnelQuery: (enabled?: boolean) => mocks.clientTunnelQuery(enabled),
+    useShareHealthQuery: () => mocks.emptyQuery,
+    useConfigureTunnelMutation: () => mocks.configureTunnel,
+  };
+});
 
 vi.mock("@/components/settings/ServerSecuritySettings", () => ({
   ServerSecuritySettings: hostPanel("security"),
@@ -185,7 +195,7 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
   mocks.hostMounted = [];
   mocks.clientTunnelQuery.mockReset();
-  mocks.clientTunnelQuery.mockReturnValue({ data: undefined });
+  mocks.clientTunnelQuery.mockReturnValue(mocks.emptyQuery);
   mocks.signOut.mockReset();
   fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
