@@ -20,7 +20,7 @@ async fn kimi_r7_profiles(state: &ServerState, label: &str, endpoint: &str) -> S
         .await
         .unwrap();
     let mut providers = ProviderStore::default();
-    for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+    for app in [AppKind::Claude, AppKind::Codex] {
         let mut stored = base.clone();
         stored.app = app;
         stored.resource.profile_id = Some(
@@ -117,7 +117,6 @@ async fn kimi_r7_invalid(cases: Vec<Value>) {
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             let label = format!("kimi-r7-invalid-{route:?}-{streaming}");
@@ -196,7 +195,6 @@ async fn kimi_r7_valid(recover: bool, diagnostics: bool) {
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             for (n,(controls,requested,effective)) in [
@@ -237,7 +235,7 @@ async fn kimi_r7_valid(recover: bool, diagnostics: bool) {
             }
         }
     }
-    assert_eq!(tokens.load(Ordering::SeqCst), if recover { 64 } else { 0 });
+    assert_eq!(tokens.load(Ordering::SeqCst), if recover { 48 } else { 0 });
     server.abort();
 }
 
@@ -259,89 +257,28 @@ async fn r7_kimi_same_account_recovery_keeps_controls_device_and_diagnostics() {
 #[tokio::test]
 async fn r7_kimi_gemini_native_control_aliases_and_dynamic_budget() {
     let (endpoint, seen, tokens, server) = kimi_r7_fixture(false).await;
-    let route = ProxyRoute::Gemini;
-    for streaming in [false, true] {
-        let label = format!("kimi-r7-gemini-native-{streaming}");
-        let state = forwarder_test_state(&label);
-        let id = kimi_r7_profiles(&state, &label, &endpoint).await;
-        for (controls, effort) in [
-            (
-                json!({"generationConfig":{"thinkingConfig":{"thinkingBudget":-1},"maxOutputTokens":128}}),
-                Some("max"),
-            ),
-            (
-                json!({"generation_config":{"thinking_config":{"thinking_budget":0},"max_output_tokens":128}}),
-                None,
-            ),
-            (
-                json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"LOW"},"maxOutputTokens":128}}),
-                Some("low"),
-            ),
-            (
-                json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"MEDIUM"}},"generation_config":{"thinking_config":{"thinking_level":"high"},"max_output_tokens":128}}),
-                Some("high"),
-            ),
-        ] {
-            let (path, body) = kimi_r7_input(route, streaming, &controls);
-            let response = Box::pin(forward_for_test_surface(
-                state.clone(),
-                route,
-                id.clone(),
-                path,
-                HeaderMap::new(),
-                body,
-            ))
-            .await
-            .unwrap();
-            assert!(
-                String::from_utf8_lossy(&collect_response_body(response).await).contains("hello")
-            );
-            let observations = std::mem::take(&mut *seen.lock().unwrap());
-            assert_eq!(observations.len(), 1);
-            let wire = &observations[0].1;
-            assert_eq!(
-                wire["thinking"]["type"],
-                if effort.is_some() {
-                    "enabled"
-                } else {
-                    "disabled"
-                }
-            );
-            assert_eq!(
-                wire.pointer("/thinking/effort").and_then(Value::as_str),
-                effort
-            );
-            assert_eq!(wire["max_completion_tokens"], 128);
-        }
-        for controls in [
-            json!({"generationConfig":{"thinkingConfig":{"thinkingBudget":1024}}}),
-            json!({"generation_config":{"thinking_config":{"thinking_budget":-2}}}),
-            json!({"generationConfig":{"thinkingConfig":{"thinkingBudget":"0"}}}),
-            json!({"generationConfig":{"thinkingConfig":{"thinkingBudget":0,"thinkingLevel":"HIGH"}}}),
-            json!({"generationConfig":{"thinkingConfig":[]}}),
-            json!({"generationConfig":false}),
-            json!({"generationConfig":{"maxOutputTokens":128},"generation_config":{"max_output_tokens":256}}),
-        ] {
-            let (path, body) = kimi_r7_input(route, streaming, &controls);
-            let error = Box::pin(forward_for_test_surface(
-                state.clone(),
-                route,
-                id.clone(),
-                path,
-                HeaderMap::new(),
-                body,
-            ))
-            .await
-            .unwrap_err();
-            assert_eq!(
-                error.status,
-                StatusCode::BAD_REQUEST,
-                "{controls}: {error:?}"
-            );
-            assert!(seen.lock().unwrap().is_empty());
-        }
+    for stream in [false, true] {
+        let state = forwarder_test_state("kimi-retired-gemini");
+        let id = kimi_r7_profiles(&state, "kimi-retired-gemini", &endpoint).await;
+        let (path, body) = kimi_r7_input(
+            ProxyRoute::Gemini,
+            stream,
+            &json!({"generationConfig":{"thinkingConfig":{"thinkingBudget":-1}}}),
+        );
+        let error = Box::pin(forward_for_test_surface(
+            state,
+            ProxyRoute::Gemini,
+            id,
+            path,
+            HeaderMap::new(),
+            body,
+        ))
+        .await
+        .unwrap_err();
+        assert!(error.status.is_client_error());
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(tokens.load(Ordering::SeqCst), 0);
     }
-    assert_eq!(tokens.load(Ordering::SeqCst), 0);
     server.abort();
 }
 
@@ -362,7 +299,6 @@ async fn r7_kimi_non_k3_efforts_do_not_borrow_k3_alias_equivalence() {
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             let (path, body) = kimi_r7_input(
@@ -545,11 +481,7 @@ async fn kimi_k3_chat_metering_preserves_unknown_zero_and_authoritative_root() {
             counted,
         ),
     ] {
-        for route in [
-            ProxyRoute::CodexResponses,
-            ProxyRoute::Gemini,
-            ProxyRoute::CodexChatCompletions,
-        ] {
+        for route in [ProxyRoute::CodexResponses, ProxyRoute::CodexChatCompletions] {
             let first = json!({"id":"chatcmpl_kimi","model":"k3","choices":[{"index":0,"delta":{"content":"prefix"}}]});
             let mut finish = json!({"id":"chatcmpl_kimi","model":"k3","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]});
             if let Some(usage) = choice {

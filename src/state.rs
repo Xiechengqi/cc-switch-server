@@ -1023,6 +1023,7 @@ struct NegotiatedShareCapabilities {
     service_terminal: bool,
     share_termination: bool,
     provider_identity: bool,
+    gemini_ingress: bool,
     buddy_quota_presentation: bool,
     resource_value_quotas: bool,
     quota_unit_conversion: bool,
@@ -4373,7 +4374,7 @@ fn provider_bundle_views_from_store(
 ) -> anyhow::Result<Vec<ProviderBundleView>> {
     let mut grouped = BTreeMap::<String, Vec<ProviderView>>::new();
     for stored in store.list(None) {
-        if !is_explicit_bundle_surface(&stored.provider) {
+        if !is_explicit_bundle_surface(&stored.provider) || !stored.has_current_client_profile() {
             continue;
         }
         grouped
@@ -4659,6 +4660,11 @@ fn apply_provider_write_drafts_with_binding_mode(
             provider_type_id: provider_type.as_str().to_string(),
             resource: resource.clone(),
         };
+        if !candidate.supports_client_app() {
+            return Err(ProviderCommandError::Invalid(
+                "This Provider does not support the Gemini API".into(),
+            ));
+        }
         validate_and_resolve_provider_binding(&mut candidate, existing.as_ref(), accounts)?;
         provider = candidate.provider.clone();
         let unchanged = existing
@@ -5419,6 +5425,25 @@ fn provider_share_projection_signature(
     ))
 }
 
+fn share_gemini_provider<'a>(
+    share: &Share,
+    providers: &'a ProviderStore,
+) -> Option<&'a StoredProvider> {
+    let id = share
+        .bindings
+        .iter()
+        .find(|b| b.app == AppKind::Gemini)
+        .map(|b| &b.provider_id)
+        .or_else(|| {
+            (share.bindings.is_empty() && share.app == AppKind::Gemini)
+                .then_some(&share.provider_id)
+        })?;
+    providers
+        .providers
+        .iter()
+        .find(|p| p.app == AppKind::Gemini && &p.provider.id == id)
+}
+
 fn share_bundle_id(providers: &ProviderStore, share: &Share) -> Option<String> {
     share.bindings.iter().find_map(|binding| {
         providers.providers.iter().find_map(|stored| {
@@ -5457,7 +5482,7 @@ fn missing_family_share_bindings(
         .collect::<BTreeSet<_>>();
     family_surfaces
         .iter()
-        .filter(|stored| !bound.contains(&stored.app))
+        .filter(|stored| stored.supports_client_app() && !bound.contains(&stored.app))
         .map(|stored| ShareBinding {
             app: stored.app,
             provider_id: stored.provider.id.clone(),
@@ -5497,7 +5522,9 @@ fn apply_bundle_surface_support(
     let mut next_revision = 0u64;
     let mut needs_write = false;
     for stored in &store.providers {
-        if provider_bundle_id(&stored.provider) != Some(bundle_id) {
+        if !stored.has_current_client_profile()
+            || provider_bundle_id(&stored.provider) != Some(bundle_id)
+        {
             continue;
         }
         next_revision = next_revision.max(stored.resource.revision);
@@ -5513,7 +5540,9 @@ fn apply_bundle_surface_support(
     }
     next_revision = next_revision.saturating_add(1);
     for stored in &mut store.providers {
-        if provider_bundle_id(&stored.provider) != Some(bundle_id) {
+        if !stored.has_current_client_profile()
+            || provider_bundle_id(&stored.provider) != Some(bundle_id)
+        {
             continue;
         }
         set_surface_enabled(&mut stored.provider, enabled.contains(&stored.app));
@@ -10785,6 +10814,7 @@ impl ServerStateInner {
         store
             .list(app)
             .iter()
+            .filter(|stored| stored.has_current_client_profile())
             .map(|stored| {
                 ProviderView::from_stored_with_order_and_runtime(
                     stored,
@@ -20390,6 +20420,10 @@ impl ServerStateInner {
                             .any(|v| v == "shareServiceTerminalV1"),
                         share_termination: capability.share_termination(),
                         provider_identity: capability.provider_identity(),
+                        gemini_ingress: capability
+                            .capabilities
+                            .iter()
+                            .any(|c| c == "geminiIngressV1"),
                         buddy_quota_presentation: capability.buddy_quota_presentation(),
                         resource_value_quotas: capability.resource_value_quotas(),
                         quota_unit_conversion: capability.quota_unit_conversion(),
@@ -20414,7 +20448,8 @@ impl ServerStateInner {
             let changed = previous.as_ref().map(|(base, id, _, c)| (base, id, *c))
                 != value.as_ref().map(|(base, id, _, c)| (base, id, *c))
                 || previous.as_ref().is_some_and(|(_, _, at, c)| {
-                    c.buddy_quota_presentation && at.elapsed() >= Duration::from_secs(300)
+                    (c.buddy_quota_presentation || c.gemini_ingress)
+                        && at.elapsed() >= Duration::from_secs(300)
                 });
             *previous = value;
             changed
@@ -20457,6 +20492,22 @@ impl ServerStateInner {
             })
     }
 
+    pub(crate) async fn router_supports_gemini_ingress(&self) -> bool {
+        let config = self.config_snapshot().await;
+        self.router_quota_capability
+            .read()
+            .await
+            .as_ref()
+            .is_some_and(|(base, id, at, c)| {
+                c.gemini_ingress
+                    && at.elapsed() < Duration::from_secs(300)
+                    && config.router_api_base() == Some(base.as_str())
+                    && config
+                        .registered_router_identity()
+                        .is_some_and(|identity| identity.installation_id == *id)
+            })
+    }
+
     pub(crate) async fn router_supports_provider_identity(&self) -> bool {
         let config = self.config_snapshot().await;
         self.router_quota_capability
@@ -20475,6 +20526,7 @@ impl ServerStateInner {
 
     /// Omit new nested fields for strict old Router readers, including runtime/claim paths.
     pub(crate) async fn project_router_provider_identity(&self, descriptor: &mut ShareDescriptor) {
+        project_gemini_ingress(descriptor, self.router_supports_gemini_ingress().await);
         project_provider_identity_capability(
             descriptor,
             self.router_supports_provider_identity().await,
@@ -20992,6 +21044,14 @@ impl ServerStateInner {
         };
         let providers = self.providers.read().await.clone();
         let Some(bundle_id) = share_bundle_id(&providers, &share) else {
+            if support.gemini
+                && !share_gemini_provider(&share, &providers)
+                    .is_some_and(StoredProvider::supports_client_app)
+            {
+                return Ok(Err(SharePatchError::Invalid(
+                    "Share has no eligible Gemini Provider".into(),
+                )));
+            }
             let owned_share_id = share_id.to_string();
             return self
                 .try_mutate_share_quota_with_value_initializations(
@@ -21017,7 +21077,10 @@ impl ServerStateInner {
         let family_surfaces = providers
             .providers
             .iter()
-            .filter(|stored| provider_bundle_id(&stored.provider) == Some(bundle_id.as_str()))
+            .filter(|stored| {
+                stored.supports_client_app()
+                    && provider_bundle_id(&stored.provider) == Some(bundle_id.as_str())
+            })
             .cloned()
             .collect::<Vec<_>>();
         if family_surfaces.is_empty() {
@@ -22754,6 +22817,39 @@ pub async fn pending_router_log_count(state: &ServerState) -> usize {
         })
 }
 
+fn project_gemini_ingress(descriptor: &mut ShareDescriptor, negotiated: bool) {
+    if negotiated {
+        return;
+    }
+    descriptor.bindings.remove(&AppKind::Gemini);
+    descriptor.support.gemini = false;
+    descriptor.app_runtimes.gemini = None;
+    descriptor.app_availability.gemini = None;
+    descriptor.app_providers.gemini.clear();
+    descriptor.model_health.gemini.clear();
+    for provider in descriptor
+        .app_providers
+        .claude
+        .iter_mut()
+        .chain(&mut descriptor.app_providers.codex)
+    {
+        provider.supported_apps.retain(|app| app != "gemini");
+    }
+    if descriptor.app_type == "gemini" {
+        descriptor.provider_id = None;
+        descriptor.upstream_provider = None;
+        if let Some((app, id)) = descriptor.bindings.iter().next() {
+            descriptor.app_type = app.as_str().into();
+            descriptor.provider_id = Some(id.clone());
+            descriptor.upstream_provider = match app {
+                AppKind::Claude => descriptor.app_runtimes.claude.clone(),
+                AppKind::Codex => descriptor.app_runtimes.codex.clone(),
+                AppKind::Gemini => None,
+            };
+        }
+    }
+}
+
 fn project_provider_identity_capability(descriptor: &mut ShareDescriptor, supported: bool) {
     if !supported {
         for provider in descriptor
@@ -24286,6 +24382,7 @@ fn build_router_share_upsert_ops_with_policy<'a>(
         let unpriced_policy_supported = state.value_unpriced_policy_router_negotiated().await;
         let conversions_supported = state.quota_conversion_router_negotiated().await;
         let provider_identity_supported = state.router_supports_provider_identity().await;
+        let gemini_ingress_supported = state.router_supports_gemini_ingress().await;
         let buddy_quota_supported = state.router_supports_buddy_quota_presentation().await;
         let termination_archive_since_ms = if state.router_supports_share_termination().await {
             crate::repository::server_sqlite::market_termination::archive_since(&state.config_dir)?
@@ -24306,7 +24403,16 @@ fn build_router_share_upsert_ops_with_policy<'a>(
         let unsupported = shares
             .iter()
             .filter_map(|share| {
-                let reason = if !conversions_supported
+                let enabled = crate::domain::sharing::shares::share_enabled_apps(share);
+                let only_gemini = enabled.len() == 1 && enabled.contains(&AppKind::Gemini);
+                let reason = if only_gemini
+                    && !share_gemini_provider(share, &providers)
+                        .is_some_and(StoredProvider::supports_client_app)
+                {
+                    "GEMINI_PROVIDER_UNSUPPORTED"
+                } else if only_gemini && !gemini_ingress_supported {
+                    "GEMINI_INGRESS_ROUTER_UPGRADE_REQUIRED"
+                } else if !conversions_supported
                     && share
                         .user_grants
                         .values()
@@ -24388,6 +24494,7 @@ fn build_router_share_upsert_ops_with_policy<'a>(
                             &mut descriptor,
                             provider_identity_supported,
                         );
+                        project_gemini_ingress(&mut descriptor, gemini_ingress_supported);
                         project_buddy_quota_capability(&mut descriptor, buddy_quota_supported);
                         let fingerprint = static_descriptor_fingerprint(&descriptor, &providers)?;
                         // v8 read-only capabilities also describe ordinary users, so
@@ -25349,6 +25456,99 @@ mod tests {
             .swap(false, AtomicOrdering::AcqRel));
         configure_registered_test_router(&state, "http://127.0.0.1:8", "other-install").await;
         assert!(!state.router_supports_buddy_quota_presentation().await);
+    }
+
+    #[tokio::test]
+    async fn gemini_ingress_capability_republishes_after_a_heartbeat_gap() {
+        let state = test_state();
+        configure_registered_test_router(&state, "http://127.0.0.1:9", "gemini-install").await;
+        let config = state.config_snapshot().await;
+        for _ in 0..2 {
+            assert!(!state.router_supports_gemini_ingress().await);
+            state
+                .record_router_quota_capability(
+                    &config,
+                    client::RouterShareCapabilities {
+                        share_contract_version: 13,
+                        capabilities: vec!["geminiIngressV1".into()],
+                    },
+                )
+                .await;
+            assert!(state.router_supports_gemini_ingress().await);
+            assert!(state
+                .router_provider_identity_sync_pending
+                .swap(false, AtomicOrdering::AcqRel));
+            state
+                .router_quota_capability
+                .write()
+                .await
+                .as_mut()
+                .unwrap()
+                .2 -= Duration::from_secs(301);
+        }
+    }
+
+    #[test]
+    fn gemini_ingress_negotiation_projects_the_primary_and_fingerprint_of_a_mixed_share() {
+        let mut descriptor = ShareDescriptor {
+            app_type: "gemini".into(),
+            provider_id: Some("g".into()),
+            bindings: BTreeMap::from([
+                (AppKind::Claude, "c".into()),
+                (AppKind::Gemini, "g".into()),
+            ]),
+            ..Default::default()
+        };
+        descriptor.support.claude = true;
+        descriptor.support.gemini = true;
+        descriptor.app_runtimes.claude = Some(ShareUpstreamProvider {
+            app: "claude".into(),
+            ..Default::default()
+        });
+        descriptor.app_runtimes.gemini = Some(ShareUpstreamProvider {
+            app: "gemini".into(),
+            ..Default::default()
+        });
+        descriptor.upstream_provider = descriptor.app_runtimes.gemini.clone();
+        descriptor.app_providers.claude.push(ShareAppProvider {
+            supported_apps: vec!["claude".into(), "gemini".into()],
+            ..Default::default()
+        });
+        descriptor.app_providers.gemini.push(ShareAppProvider {
+            id: "g".into(),
+            app: "gemini".into(),
+            provider_type: Some("gemini".into()),
+            is_current: true,
+            enabled: true,
+            gemini_ingress: Some(crate::domain::providers::gemini_ingress::GeminiIngress {
+                profile_id: "gemini.google_api_key".into(),
+                driver_id: "http.gemini_native".into(),
+            }),
+            ..Default::default()
+        });
+        let store = ProviderStore::default();
+        let original = static_descriptor_fingerprint(&descriptor, &store).unwrap();
+        project_gemini_ingress(&mut descriptor, true);
+        assert_eq!(
+            original,
+            static_descriptor_fingerprint(&descriptor, &store).unwrap()
+        );
+        project_gemini_ingress(&mut descriptor, false);
+        assert_ne!(
+            original,
+            static_descriptor_fingerprint(&descriptor, &store).unwrap()
+        );
+        assert_eq!(descriptor.app_type, "claude");
+        assert_eq!(descriptor.provider_id.as_deref(), Some("c"));
+        assert_eq!(descriptor.upstream_provider.unwrap().app, "claude");
+        assert!(descriptor.support.claude && !descriptor.support.gemini);
+        assert_eq!(descriptor.bindings.len(), 1);
+        assert!(descriptor.app_runtimes.gemini.is_none());
+        assert!(descriptor.app_providers.gemini.is_empty());
+        assert_eq!(
+            descriptor.app_providers.claude[0].supported_apps,
+            ["claude"]
+        );
     }
 
     #[test]

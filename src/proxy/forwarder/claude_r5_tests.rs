@@ -316,23 +316,19 @@ async fn claude_r5_refusal_keeps_terminal_semantics_on_all_compatibility_routes(
         .clone();
     state
         .mutate_providers_immediate(move |providers| {
-            providers.upsert(AppKind::Codex, provider.clone());
-            providers.upsert(AppKind::Gemini, provider);
+            providers.upsert(AppKind::Codex, provider);
         })
         .await
         .unwrap();
-    for app in [AppKind::Codex, AppKind::Gemini] {
-        state
-            .override_provider_runtime_endpoint_for_test(app, &id, url.clone())
-            .await
-            .unwrap();
-    }
+    state
+        .override_provider_runtime_endpoint_for_test(AppKind::Codex, &id, url.clone())
+        .await
+        .unwrap();
     for streaming in [false, true] {
         for route in [
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexResponses,
             ProxyRoute::CodexChatCompletions,
-            ProxyRoute::Gemini,
         ] {
             let input = match route {
                 ProxyRoute::CodexResponses => {
@@ -398,7 +394,7 @@ async fn claude_r5_refusal_keeps_terminal_semantics_on_all_compatibility_routes(
         }
     }
     let observed = observed.lock().unwrap();
-    assert_eq!(observed.len(), 8, "refusal must not trigger any replay");
+    assert_eq!(observed.len(), 6, "refusal must not trigger any replay");
     for (headers, body) in observed.iter() {
         assert_eq!(headers["authorization"], "Bearer compressed-sse-access");
         assert_eq!(body["model"], "claude-sonnet-4-6");

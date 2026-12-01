@@ -26,7 +26,6 @@ const specs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_GLOBAL_OAUTH_GEMINI_PROVIDER_ID",
     }),
   }),
   global_pat: Object.freeze({
@@ -37,7 +36,6 @@ const specs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_GLOBAL_PAT_GEMINI_PROVIDER_ID",
     }),
   }),
   cn_oauth: Object.freeze({
@@ -48,7 +46,6 @@ const specs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_CN_OAUTH_GEMINI_PROVIDER_ID",
     }),
   }),
 });
@@ -135,7 +132,7 @@ function accountFor(rail) {
 
 function providerIdsFor(rail) {
   return Object.fromEntries(
-    ["claude", "codex", "gemini"].map((app) => [app, `${rail}-${app}-provider`]),
+    ["claude", "codex"].map((app) => [app, `${rail}-${app}-provider`]),
   );
 }
 
@@ -146,7 +143,7 @@ function shareIdFor(rail) {
 function providerView(rail, app, { bindingMismatch = false, scopeFault = "", revisionOffset = 0 } = {}) {
   const account = accountFor(rail);
   const fault = scopeFault.startsWith(`${app}_`) ? scopeFault.slice(app.length + 1) : "";
-  const revision = { claude: 17, codex: 19, gemini: 23 }[app] + revisionOffset;
+  const revision = { claude: 17, codex: 19 }[app] + revisionOffset;
   return {
     app,
     revision: ["missing_view_revision", "legacy_top_level_only"].includes(fault)
@@ -212,7 +209,7 @@ async function startMockServer(
   const providerIds = providerIdsFor(rail);
   const seen = [];
   const reads = { accounts: 0, providers: 0, shares: 0 };
-  const catalogReads = { claude: 0, codex: 0, gemini: 0 };
+  const catalogReads = { claude: 0, codex: 0 };
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, "http://127.0.0.1");
@@ -285,7 +282,6 @@ async function startMockServer(
               scopeFault,
               revisionOffset: driftProviderRevision && reads.providers > 1 ? 1 : 0,
             }),
-            providerView(rail, "gemini", { bindingMismatch, scopeFault }),
             {
               ...providerView(rail, "claude"),
               app: "claude",
@@ -320,12 +316,7 @@ async function startMockServer(
                   providerId: providerIds.codex,
                   providerType: "qoder_cosy",
                 },
-                {
-                  app: "gemini",
-                  providerId: providerIds.gemini,
-                  providerType: "qoder_cosy",
-                },
-                ...(["duplicate_claude", "duplicate_codex", "duplicate_gemini"].includes(shareFault)
+                ...(["duplicate_claude", "duplicate_codex"].includes(shareFault)
                   ? [{
                       app: shareFault.slice("duplicate_".length),
                       providerId: "qoder-other-provider",
@@ -464,39 +455,6 @@ async function startMockServer(
         }
         return;
       }
-      const gemini = /^\/v1beta\/models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(
-        url.pathname,
-      );
-      if (request.method === "POST" && gemini) {
-        assert.equal(decodeURIComponent(gemini[1]), model);
-        const key = invalidToolApp === "gemini" && invalidToolMode === (gemini[2] === "streamGenerateContent" ? "stream" : "nonstream")
-          ? "wrong-key"
-          : "qoder-acceptance";
-        const payload = {
-          candidates: [
-            {
-              content: {
-                role: "model",
-                parts: [
-                  { functionCall: { name: "lookup", args: { key } } },
-                ],
-              },
-              finishReason: "STOP",
-            },
-          ],
-          usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1, totalTokenCount: 4 },
-        };
-        if (gemini[2] === "streamGenerateContent") {
-          assert.equal(url.search, "?alt=sse");
-          sendSse(response, [
-            payload,
-            ...(postTerminalErrorApp === "gemini" ? [{ error: { code: 500 } }] : []),
-          ]);
-        } else {
-          sendJson(response, 200, payload);
-        }
-        return;
-      }
       sendJson(response, 404, { error: "unhandled harness route" });
     } catch (error) {
       sendJson(response, 500, { error: error instanceof Error ? error.message : "harness error" });
@@ -562,8 +520,8 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
         const receipt = JSON.parse(fs.readFileSync(receiptFile, "utf8"));
         assert.equal(fs.statSync(receiptFile).mode & 0o777, 0o600);
         assert.deepEqual(fs.readdirSync(directory), ["receipt.json"]);
-        assert.equal(receipt.schemaVersion, 2);
-        assert.equal(receipt.harnessRevision, 2);
+        assert.equal(receipt.schemaVersion, 3);
+        assert.equal(receipt.harnessRevision, 3);
         assert.equal(receipt.verificationState, "contract_verified");
         assert.equal(receipt.liveState, "live_pending");
         assert.equal(receipt.acceptanceChecks.fresh_catalog, "pass");
@@ -591,9 +549,9 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
               [binding.providerRevision, /^[a-f0-9]{64}$/.test(binding.runtimeFingerprintDigest)],
             ]),
           ),
-          { claude: [17, true], codex: [19, true], gemini: [23, true] },
+          { claude: [17, true], codex: [19, true] },
         );
-        assert.deepEqual(Object.keys(receipt.catalogs).sort(), ["claude", "codex", "gemini"]);
+        assert.deepEqual(Object.keys(receipt.catalogs).sort(), ["claude", "codex"]);
         for (const snapshot of Object.values(receipt.catalogs)) {
           assert.equal(snapshot.source, "qoder_live_model_catalog");
           assert.equal(snapshot.stale, false);
@@ -605,8 +563,6 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
           "claude_stream",
           "codex_nonstream",
           "codex_stream",
-          "gemini_nonstream",
-          "gemini_stream",
         ]);
         for (const value of Object.values(receipt.bodyHashes)) {
           assert.match(value, /^[a-f0-9]{64}$/);
@@ -623,7 +579,6 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
         assert.deepEqual(receipt.surfaceChecks, {
           claude: { nonstream: "pass", stream: "pass", tool: "pass" },
           codex: { nonstream: "pass", stream: "pass", tool: "pass" },
-          gemini: { nonstream: "pass", stream: "pass", tool: "pass" },
         });
         assert.deepEqual(
           Object.fromEntries(
@@ -632,7 +587,7 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
               [check.terminalCount, check.eof],
             ]),
           ),
-          { claude: [1, true], codex: [1, true], gemini: [1, true] },
+          { claude: [1, true], codex: [1, true] },
         );
         for (const field of oracle.receiptSchema.requiredFields) assert.ok(field in receipt, field);
         assertNoForbiddenReceiptFields(receipt);
@@ -642,8 +597,8 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
         assert.doesNotMatch(serialized, /Call lookup with key qoder-acceptance/);
         assert.deepEqual(mock.reads, { accounts: 2, providers: 2, shares: 2 });
         const catalogRequests = mock.seen.filter((entry) => entry.path === "/v1/models");
-        assert.equal(catalogRequests.length, 6);
-        for (const app of ["claude", "codex", "gemini"]) {
+        assert.equal(catalogRequests.length, 4);
+        for (const app of ["claude", "codex"]) {
           const scoped = catalogRequests.filter(
             (entry) => new URLSearchParams(entry.search).get("app") === app,
           );
@@ -657,7 +612,7 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
         assert.equal(mock.seen.filter((entry) => entry.path === "/v1/responses").length, 2);
         assert.equal(
           mock.seen.filter((entry) => /generateContent/i.test(entry.path)).length,
-          2,
+          0,
         );
       } finally {
         await mock.close();
@@ -669,7 +624,7 @@ test("Qoder real harness keeps Global OAuth, Global PAT, and CN OAuth receipts i
 
 test("Qoder rails reject final catalog changes before private receipt publication", async (t) => {
   for (const rail of Object.keys(specs)) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       for (const kind of ["remove", "add", "capability", "stale", "source", "future"]) {
         await t.test(`${rail}/${app}/${kind}`, async () => {
           const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-final-catalog-${rail}-`));
@@ -695,7 +650,7 @@ test("Qoder rails reject final catalog changes before private receipt publicatio
 
 test("Qoder rails reject invalid IDs in each complete App catalog", async (t) => {
   for (const rail of Object.keys(specs)) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       for (const kind of ["missing", "blank", "duplicate", "nonstring"]) {
         await t.test(`${rail}/${app}/${kind}`, async () => {
           const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-catalog-id-${rail}-`));
@@ -712,7 +667,7 @@ test("Qoder rails reject invalid IDs in each complete App catalog", async (t) =>
             assert.equal(result.code, 1, `${result.stdout}\n${result.stderr}`);
             assert.equal(fs.existsSync(receiptFile), false);
             assert.equal(mock.seen.filter((entry) => entry.path === "/v1/models").length,
-              ["claude", "codex", "gemini"].indexOf(app) + 1);
+              ["claude", "codex"].indexOf(app) + 1);
           } finally {
             await mock.close();
             fs.rmSync(directory, { recursive: true, force: true });
@@ -725,7 +680,7 @@ test("Qoder rails reject invalid IDs in each complete App catalog", async (t) =>
 
 test("Qoder rails accept reordered model rows with identical catalog content", async (t) => {
   for (const rail of Object.keys(specs)) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       await t.test(`${rail}/${app}`, async () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-catalog-reorder-${rail}-`));
         const receiptFile = path.join(directory, "receipt.json");
@@ -752,7 +707,7 @@ test("Qoder rails accept reordered model rows with identical catalog content", a
 
 test("Qoder rails reject each surface catalog if it expires before receipt publication", async (t) => {
   for (const rail of Object.keys(specs)) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       await t.test(`${rail}/${app}`, async () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-expiring-${rail}-${app}-`));
         const receiptFile = path.join(directory, "receipt.json");
@@ -1078,7 +1033,6 @@ test("Qoder rails reject ambiguous or inactive Shares before catalog access", as
     for (const shareFault of [
       "duplicate_claude",
       "duplicate_codex",
-      "duplicate_gemini",
       "primary_conflict",
       "disabled",
       "paused",
@@ -1104,7 +1058,7 @@ test("Qoder rails reject ambiguous or inactive Shares before catalog access", as
   }
 });
 
-test("Qoder rails reject incomplete or inconsistent three-Surface revision scope before catalogs", async (t) => {
+test("Qoder rails reject incomplete or inconsistent two-Surface revision scope before catalogs", async (t) => {
   const providerFaults = [
     "missing_view_revision",
     "missing_runtime_revision",
@@ -1114,7 +1068,7 @@ test("Qoder rails reject incomplete or inconsistent three-Surface revision scope
   ];
   for (const rail of Object.keys(specs)) {
     for (const scopeFault of [
-      ...["claude", "codex", "gemini"].flatMap((app) => providerFaults.map((fault) => `${app}_${fault}`)),
+      ...["claude", "codex"].flatMap((app) => providerFaults.map((fault) => `${app}_${fault}`)),
       "missing_share_revision",
     ]) {
       await t.test(`${rail}/${scopeFault}`, async () => {
@@ -1292,7 +1246,7 @@ test("Qoder control-plane gate cancels an unfinished chunked body at its byte li
 });
 
 test("Qoder real harness rejects an error after a success terminal on every surface", async (t) => {
-  for (const app of ["claude", "codex", "gemini"]) {
+  for (const app of ["claude", "codex"]) {
     await t.test(app, async () => {
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-terminal-${app}-`));
       const receiptFile = path.join(directory, "receipt.json");
@@ -1349,7 +1303,7 @@ test("Qoder real harness accepts one final DONE marker after Codex completion", 
 });
 
 test("Qoder real harness rejects wrong tool arguments on every surface and mode", async (t) => {
-  for (const app of ["claude", "codex", "gemini"]) {
+  for (const app of ["claude", "codex"]) {
     for (const mode of ["nonstream", "stream"]) {
       await t.test(`${app}/${mode}`, async () => {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), `qoder-tool-${app}-${mode}-`));

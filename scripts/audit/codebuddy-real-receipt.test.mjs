@@ -32,7 +32,6 @@ const specs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: `CC_SWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
       codex: `CC_SWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
-      gemini: `CC_SWITCH_${productUpper}_INTL_GEMINI_PROVIDER_ID`,
     }),
     shareEnv: `CC_SWITCH_${productUpper}_INTL_SHARE_ID`,
     modelEnv: `CC_SWITCH_${productUpper}_INTL_MODEL`,
@@ -43,7 +42,6 @@ const specs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: `CC_SWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
       codex: `CC_SWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
-      gemini: `CC_SWITCH_${productUpper}_CN_GEMINI_PROVIDER_ID`,
     }),
     shareEnv: `CC_SWITCH_${productUpper}_CN_SHARE_ID`,
     modelEnv: `CC_SWITCH_${productUpper}_CN_MODEL`,
@@ -82,7 +80,7 @@ function fixture(site) {
   const model = site === "intl" ? "default-model" : "default";
   const accountId = `${product}-${site}-fixture-account`;
   const providerIds = Object.fromEntries(
-    ["claude", "codex", "gemini"].map((app) => [
+    ["claude", "codex"].map((app) => [
       app,
       `${product}-${site}-${app}-provider`,
     ]),
@@ -90,7 +88,6 @@ function fixture(site) {
   const providers = {
     claude: { providerRevision: 17, runtimeFingerprint: `runtime-${site}-claude` },
     codex: { providerRevision: 19, runtimeFingerprint: `runtime-${site}-codex` },
-    gemini: { providerRevision: 23, runtimeFingerprint: `runtime-${site}-gemini` },
   };
   const fetchedAtMs = Date.now();
   const modelData = [
@@ -102,7 +99,7 @@ function fixture(site) {
     },
   ];
   const catalogs = Object.fromEntries(
-    ["claude", "codex", "gemini"].map((app) => [
+    ["claude", "codex"].map((app) => [
       app,
       {
         source: `${product}_live_model_catalog`,
@@ -193,7 +190,7 @@ function expectedDecisions() {
 
 function bodyHashes(value) {
   return Object.fromEntries(
-    contract.realAcceptance.requiredBodyHashes.map((name) => [
+    contract.currentRealAcceptance.requiredBodyHashes.map((name) => [
       name,
       digest(`${product}-fixture:${value.site}`, name),
     ]),
@@ -203,40 +200,39 @@ function bodyHashes(value) {
 function receipt(value, overrides = {}) {
   const hashes = bodyHashes(value);
   const scopedGenerations = generations(value);
-  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v2`, {
+  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v3`, {
     site: value.site,
     targetCommit,
-    harnessRevision: 3,
+    harnessRevision: 4,
     model: value.model,
     generations: scopedGenerations,
     catalogs: value.catalogs,
     bodyHashes: hashes,
   });
   const measurements = Object.fromEntries(
-    contract.realAcceptance.requiredMeasurements.map((name) => [name, 1]),
+    contract.currentRealAcceptance.requiredMeasurements.map((name) => [name, 1]),
   );
   Object.assign(measurements, {
-    catalogRuns: 3,
+    catalogRuns: 2,
     claudeRuns: 2,
     codexRuns: 2,
-    geminiRuns: 2,
     recoveryRuns: 2,
-    terminalEofRuns: 6,
+    terminalEofRuns: 4,
   });
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     providerFamily: `${product}`,
     site: value.site,
     verificationState: "contract_verified",
     liveState: "live_pending",
     targetCommit,
-    harnessRevision: 3,
+    harnessRevision: 4,
     recordedAt: new Date().toISOString(),
     scopeDigest,
     model: value.model,
     catalogs: value.catalogs,
     checks: Object.fromEntries(
-      contract.realAcceptance.requiredChecks.map((name) => [name, "pass"]),
+      contract.currentRealAcceptance.requiredChecks.map((name) => [name, "pass"]),
     ),
     bodyHashes: hashes,
     measurements,
@@ -344,7 +340,7 @@ async function startMockServer(value, { bindingMismatch = false, duplicateShareA
   let accountReads = 0;
   let providerReads = 0;
   let shareReads = 0;
-  const catalogReads = { claude: 0, codex: 0, gemini: 0 };
+  const catalogReads = { claude: 0, codex: 0 };
   const accountFlags = { hasApiKey: false, needsRelogin: false };
   if (accountFault) {
     if (accountFault.variant === "missing") {
@@ -415,7 +411,7 @@ async function startMockServer(value, { bindingMismatch = false, duplicateShareA
         response.write("x".repeat(4 * 1024 * 1024 + 1));
         return;
       }
-      const providers = ["claude", "codex", "gemini"].map((app) =>
+      const providers = ["claude", "codex"].map((app) =>
         providerView(value, app, { bindingMismatch, scopeFault }),
       );
       if (drift === "provider" && providerReads > 1) {
@@ -451,11 +447,6 @@ async function startMockServer(value, { bindingMismatch = false, duplicateShareA
               {
                 app: "codex",
                 providerId: value.providerIds.codex,
-                providerType: `${product}_oauth`,
-              },
-              {
-                app: "gemini",
-                providerId: value.providerIds.gemini,
                 providerType: `${product}_oauth`,
               },
               ...(duplicateShareApp ? [{
@@ -580,14 +571,14 @@ test(product === "codebuddy" ? "CodeBuddy Intl and CN fixture receipts stay cont
       assert.match(result.stdout, /verificationState=contract_verified/);
       assert.match(result.stdout, /liveState=live_pending/);
       assert.doesNotMatch(result.stdout, /live_verified/);
-      assert.equal(server.seen.length, 12);
+      assert.equal(server.seen.length, 10);
       for (const controlPath of ["/api/accounts", "/api/providers", "/api/shares"]) {
         assert.equal(server.seen.filter((entry) => entry.path === controlPath).length, 2);
       }
       const catalogRequests = server.seen.filter((entry) => entry.path === "/v1/models");
-      assert.equal(catalogRequests.length, 6);
+      assert.equal(catalogRequests.length, 4);
       const selected = fixture(site);
-      for (const app of ["claude", "codex", "gemini"]) {
+      for (const app of ["claude", "codex"]) {
         const scoped = catalogRequests.filter(
           (entry) => new URLSearchParams(entry.search).get("app") === app,
         );
@@ -613,7 +604,7 @@ test(product === "codebuddy" ? "CodeBuddy Intl and CN fixture receipts stay cont
 
 test(`${productLabel} sites reject final catalog changes before private receipt acceptance`, async (t) => {
   for (const site of ["intl", "cn"]) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       for (const kind of ["remove", "add", "capability", "stale", "source", "future"]) {
         await t.test(`${site}/${app}/${kind}`, async () => {
           await withHarness(site, {
@@ -632,7 +623,7 @@ test(`${productLabel} sites reject final catalog changes before private receipt 
 
 test(`${productLabel} sites reject invalid IDs in each full App catalog`, async (t) => {
   for (const site of ["intl", "cn"]) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       for (const kind of ["missing", "blank", "duplicate", "nonstring"]) {
         await t.test(`${site}/${app}/${kind}`, async () => withHarness(site, {
           mutateFixture(value) {
@@ -656,7 +647,7 @@ test(`${productLabel} sites reject invalid IDs in each full App catalog`, async 
 
 test(`${productLabel} sites accept catalog row reordering without content drift`, async (t) => {
   for (const site of ["intl", "cn"]) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       await t.test(`${site}/${app}`, async () => withHarness(site, {
         mutateFixture(value) {
           const modelData = [
@@ -921,10 +912,10 @@ test(`${productLabel} image policy rejects previous harness and obsolete disable
   }
 });
 
-test(product === "codebuddy" ? "CodeBuddy receipt scope binds all six body hashes" : "WorkBuddy receipt scope binds all six body hashes", async () => {
+test(product === "codebuddy" ? "CodeBuddy receipt scope binds all four body hashes" : "WorkBuddy receipt scope binds all four body hashes", async () => {
   const value = fixture("cn");
   const tampered = bodyHashes(value);
-  tampered.gemini_stream = "f".repeat(64);
+  tampered.codex_stream = "f".repeat(64);
   await withHarness(
     "cn",
     { receipt: { bodyHashes: tampered } },
@@ -949,7 +940,7 @@ test(product === "codebuddy" ? "CodeBuddy Provider binding mismatch fails before
 
 test(`${productLabel} Intl and CN reject ambiguous Share bindings for every App`, async (t) => {
   for (const site of ["intl", "cn"]) {
-    for (const app of ["claude", "codex", "gemini"]) {
+    for (const app of ["claude", "codex"]) {
       await t.test(`${site}/${app}`, async () => {
         await withHarness(site, { server: { duplicateShareApp: app } }, async ({ result, server }) => {
           assert.equal(result.code, 1, result.stdout);
@@ -987,7 +978,7 @@ test(`${productLabel} Intl and CN require explicitly active Shares before catalo
   }
 });
 
-test(`${productLabel} sites reject incomplete or inconsistent three-Surface revision scope before catalogs`, async (t) => {
+test(`${productLabel} sites reject incomplete or inconsistent two-Surface revision scope before catalogs`, async (t) => {
   const providerFaults = [
     "missing_view_revision",
     "missing_runtime_revision",
@@ -997,7 +988,7 @@ test(`${productLabel} sites reject incomplete or inconsistent three-Surface revi
   ];
   for (const site of ["intl", "cn"]) {
     for (const scopeFault of [
-      ...["claude", "codex", "gemini"].flatMap((app) => providerFaults.map((fault) => `${app}_${fault}`)),
+      ...["claude", "codex"].flatMap((app) => providerFaults.map((fault) => `${app}_${fault}`)),
       "missing_share_revision",
     ]) {
       await t.test(`${site}/${scopeFault}`, async () => {
@@ -1006,7 +997,7 @@ test(`${productLabel} sites reject incomplete or inconsistent three-Surface revi
           mutateFixture: (value) => {
             for (const provider of Object.values(value.providers)) provider.providerRevision = 0;
             if (scopeFault === "missing_share_revision") value.shareRevision = 0;
-            for (const app of ["claude", "codex", "gemini"]) {
+            for (const app of ["claude", "codex"]) {
               if (scopeFault === `${app}_blank_runtime_fingerprint`) {
                 value.providers[app].runtimeFingerprint = "   ";
               }
@@ -1112,7 +1103,7 @@ test(`${productLabel} rejects the other product's receipt family and identity di
       assert.equal(result.stderr.trim(), `[FAIL] ${productLabel} acceptance failed (details redacted)`);
     }));
     await t.test(`${site}/scope`, () => withHarness(site, {
-      receipt: { scopeDigest: digest(`cc-switch-server:${otherProduct}-real-scope:v2`, {}) },
+      receipt: { scopeDigest: digest(`cc-switch-server:${otherProduct}-real-scope:v3`, {}) },
     }, async ({ result }) => {
       assert.equal(result.code, 1);
       assert.equal(result.stderr.trim(), `[FAIL] ${productLabel} acceptance failed (details redacted)`);

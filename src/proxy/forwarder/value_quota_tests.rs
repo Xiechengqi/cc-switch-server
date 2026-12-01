@@ -371,7 +371,14 @@ async fn value_quota_native_text_surfaces_admit_before_send_and_settle_exactly()
                             )
                             .await
                             .unwrap_err();
-                            assert_eq!(error.error_code(), "quota_unavailable", "{action}");
+                            let expected = if action == "embedContent"
+                                && (protocol.is_none() || protocol == Some("gemini_native"))
+                            {
+                                "quota_unavailable"
+                            } else {
+                                "cc_switch_invalid_request"
+                            };
+                            assert_eq!(error.error_code(), expected, "{action}");
                             assert_eq!(calls.load(Ordering::SeqCst), 0);
                             let status =
                                 ledger::status(&state.config_dir, &scope, &window).unwrap();

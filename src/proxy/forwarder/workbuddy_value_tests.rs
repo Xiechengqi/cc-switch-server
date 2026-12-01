@@ -286,7 +286,6 @@ fn workbuddy_value_four_routes_meter_before_send_and_use_raw_evidence() {
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexResponses,
             ProxyRoute::CodexChatCompletions,
-            ProxyRoute::Gemini,
         ] {
             for streaming in [false, true] {
                 let (state, provider, fixture, server, _) = workbuddy_value_setup(

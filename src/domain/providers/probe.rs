@@ -24,6 +24,11 @@ pub fn profile_supports_probe(
     profile: &ProfileSpec,
     custom_binding: Option<&CustomBindingInput>,
 ) -> bool {
+    if profile.app == AppKind::Gemini
+        && !super::gemini_ingress::GeminiIngress::allows_profile(profile.profile_id.as_str())
+    {
+        return false;
+    }
     let driver_id = match &profile.driver_binding {
         DriverBinding::Fixed { driver_id } => driver_id.clone(),
         DriverBinding::Custom { .. } => {

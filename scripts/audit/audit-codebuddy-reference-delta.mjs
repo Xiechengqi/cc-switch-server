@@ -950,6 +950,12 @@ assert(
   "CodeBuddy profiles lost managed-account ownership",
 );
 
+const current = contract.currentRealAcceptance;
+assert(current.receiptSchemaVersion === 3 && current.harnessRevision === 4, "Buddy two-surface receipt revision");
+for (const key of ["requiredChecks", "requiredBodyHashes", "requiredMeasurements", "requiredDecisions"]) {
+  const retained = contract.realAcceptance[key].filter((name) => !name.startsWith("gemini"));
+  assert(JSON.stringify(current[key]) === JSON.stringify(retained), `Buddy active receipt ${key}`);
+}
 const acceptance = contract.realAcceptance;
 assert(
   acceptance?.receiptSchemaVersion === 2 &&
@@ -981,7 +987,7 @@ for (const [relativePath, anchors] of [
   [
     "scripts/smoke/codebuddy-real-receipt.mjs",
     [
-      "const HARNESS_REVISION = 3",
+      "const HARNESS_REVISION = 4",
       "codebuddy_live_model_catalog",
       "sameAccountFirst401",
       "const expectedLive = fixtureMode ? \"live_pending\" : \"live_verified\"",
@@ -991,7 +997,7 @@ for (const [relativePath, anchors] of [
     "scripts/audit/codebuddy-real-receipt.test.mjs",
     [
       "CodeBuddy Intl and CN fixture receipts stay contract-only",
-      "CodeBuddy receipt scope binds all six body hashes",
+      "CodeBuddy receipt scope binds all four body hashes",
       "CodeBuddy Provider binding mismatch fails before receipt acceptance",
     ],
   ],
@@ -1171,7 +1177,7 @@ assert(checkinPolicy?.referenceContract === "assets/contract/codebuddy-reference
   "WorkBuddy protocol lost account-maintenance scope");
 
 console.log(
-  `codebuddy reference delta audit ok (${expectedLegacyFields.length} legacy fields, ${sourceSnapshotById.size} dirty-worktree-excluded snapshots, ${observationIds.size} immutable observations, ${reviewedRejections.size} rejection boundaries, ${capabilities.size} capabilities, ${enhancements.size + contract.incrementalEnhancementExtensions.length} enhancements, ${acceptance.requiredChecks.length} real checks, receipt v${acceptance.receiptSchemaVersion}${
+  `codebuddy reference delta audit ok (${expectedLegacyFields.length} legacy fields, ${sourceSnapshotById.size} dirty-worktree-excluded snapshots, ${observationIds.size} immutable observations, ${reviewedRejections.size} rejection boundaries, ${capabilities.size} capabilities, ${enhancements.size + contract.incrementalEnhancementExtensions.length} enhancements, ${current.requiredChecks.length} active real checks, receipt v${current.receiptSchemaVersion}${
     checkSources ? ", external objects verified" : ", external check optional"
   })`,
 );

@@ -232,11 +232,6 @@ async fn r5_timing_static_provider_types_observe_all_four_protocols_in_real_forw
             "claude.openrouter",
         ),
         (ProviderType::OpenRouter, AppKind::Codex, "codex.openrouter"),
-        (
-            ProviderType::OpenRouter,
-            AppKind::Gemini,
-            "gemini.openrouter",
-        ),
     ];
     let mut expected = 0;
     for (kind, app, profile) in cases {
@@ -347,7 +342,7 @@ async fn r5_timing_kimi_and_agy_cover_all_declared_app_surfaces() {
         };
         let base = state.providers.read().await.providers[0].clone();
         let apps: &[AppKind] = if kind == ProviderType::KimiCode {
-            &[AppKind::Claude, AppKind::Codex, AppKind::Gemini]
+            &[AppKind::Claude, AppKind::Codex]
         } else {
             &[AppKind::Claude, AppKind::Gemini]
         };
@@ -492,7 +487,6 @@ async fn r5_timing_trae_three_rails_cover_four_routes_without_counting_queue_fra
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexResponses,
             ProxyRoute::CodexChatCompletions,
-            ProxyRoute::Gemini,
         ] {
             let state = forwarder_test_state(&format!("r5-timing-{}-{route:?}", kind.as_str()));
             let id = r5_timing_install_trae(&state, kind, route.app(), &endpoint).await;
@@ -515,7 +509,7 @@ async fn r5_timing_trae_three_rails_cover_four_routes_without_counting_queue_fra
             }
         }
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 24);
+    assert_eq!(calls.load(Ordering::SeqCst), 18);
     server.abort();
 }
 
@@ -704,7 +698,6 @@ async fn r5_timing_copilot_native_chat_endpoint_covers_four_downstream_routes() 
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             let fixture = if streaming {
@@ -825,7 +818,7 @@ async fn r5_timing_web_local_count_has_semantic_delivery_and_no_upstream_send() 
 
 #[tokio::test]
 async fn copilot_chat_tool_ids_and_late_usage_reach_messages_and_gemini() {
-    for route in [ProxyRoute::ClaudeMessages, ProxyRoute::Gemini] {
+    for route in [ProxyRoute::ClaudeMessages] {
         for truncated in [false, true] {
             let (address, probe, server) =
                 spawn_copilot_upstream(CopilotInferenceFixture::ParallelTools { truncated }, 0)
@@ -929,11 +922,7 @@ async fn copilot_chat_tool_ids_and_late_usage_reach_messages_and_gemini() {
 #[tokio::test]
 async fn copilot_catalog_chat_terminal_and_tool_names_reach_each_bridge() {
     use ChatToolCase::*;
-    for route in [
-        ProxyRoute::ClaudeMessages,
-        ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
-    ] {
+    for route in [ProxyRoute::ClaudeMessages, ProxyRoute::CodexResponses] {
         for case in [Split, Conflict, Missing, AfterStop, ChangedId] {
             let (address, probe, server) =
                 spawn_copilot_upstream(CopilotInferenceFixture::ChatContract(case), 0).await;
@@ -1299,11 +1288,6 @@ async fn sse_line_endings_preserve_static_provider_output_and_usage() {
             (
                 ProviderType::Gemini,
                 "gemini.google_api_key",
-                ProxyRoute::Gemini,
-            ),
-            (
-                ProviderType::OpenRouter,
-                "gemini.openrouter",
                 ProxyRoute::Gemini,
             ),
             (

@@ -199,6 +199,26 @@ async fn codebuddy_workbuddy_signed_models_use_live_catalog_and_real_gemini_limi
                         )
                         .await
                         .unwrap();
+                    if app_kind == AppKind::Gemini {
+                        assert!(response.status().is_client_error());
+                        let response = router
+                            .oneshot(
+                                router_ingress_request(
+                                    Request::builder()
+                                        .uri("/v1beta/models")
+                                        .body(Body::empty())
+                                        .unwrap(),
+                                    "buddy-gemini-models",
+                                    Some("buddy-share"),
+                                )
+                                .await,
+                            )
+                            .await
+                            .unwrap();
+                        assert!(response.status().is_client_error());
+                        server.abort();
+                        continue;
+                    }
                     assert_eq!(
                         response.status(),
                         StatusCode::OK,
@@ -232,35 +252,6 @@ async fn codebuddy_workbuddy_signed_models_use_live_catalog_and_real_gemini_limi
                                 json!(["text", "image"])
                             }
                         );
-                    }
-                    if app_kind == AppKind::Gemini {
-                        let response = router
-                            .oneshot(
-                                router_ingress_request(
-                                    Request::builder()
-                                        .uri("/v1beta/models")
-                                        .body(Body::empty())
-                                        .unwrap(),
-                                    "buddy-gemini-models",
-                                    Some("buddy-share"),
-                                )
-                                .await,
-                            )
-                            .await
-                            .unwrap();
-                        assert_eq!(response.status(), StatusCode::OK);
-                        let body: Value = serde_json::from_slice(
-                            &axum::body::to_bytes(response.into_body(), 65536)
-                                .await
-                                .unwrap(),
-                        )
-                        .unwrap();
-                        if !empty {
-                            assert_eq!(body["models"][0]["inputTokenLimit"], 64000);
-                            assert_eq!(body["models"][0]["outputTokenLimit"], 8192);
-                        } else {
-                            assert_eq!(body["models"], json!([]));
-                        }
                     }
                     server.abort();
                 }

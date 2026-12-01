@@ -7,7 +7,7 @@ async fn trae_r7_prepared_catalog_transition(change: &str) {
         &[ProviderType::TraeSolo, ProviderType::TraeRaw]
     };
     for &kind in rails {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             let label = format!("trae-r7-epoch-{change}-{kind:?}-{app:?}");
             let state = forwarder_test_state(&label);
             let (origin, observed, server) = trae_r6_origin().await;

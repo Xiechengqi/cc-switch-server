@@ -221,7 +221,8 @@ pub fn bundle_share_preflight(
         .providers
         .iter()
         .filter(|stored| {
-            is_explicit_bundle_surface(&stored.provider)
+            stored.has_current_client_profile()
+                && is_explicit_bundle_surface(&stored.provider)
                 && stored_bundle_id(&stored.provider) == Some(bundle_id)
         })
         .collect::<Vec<_>>();
@@ -331,7 +332,9 @@ pub fn shared_credential_source_for_bindings(
                 .find(|stored| {
                     stored.app == binding.app && stored.provider.id == binding.provider_id
                 })
-                .map(|stored| surface_enabled(&stored.provider))
+                .map(|stored| {
+                    stored.has_current_client_profile() && surface_enabled(&stored.provider)
+                })
                 .unwrap_or(true)
         })
         .collect::<Vec<_>>();
@@ -437,6 +440,7 @@ pub fn capacity_pool_id_for_bindings(
                     providers.providers.iter().any(|stored| {
                         stored.app == binding.app
                             && stored.provider.id == binding.provider_id
+                            && stored.has_current_client_profile()
                             && surface_enabled(&stored.provider)
                     })
                 })
@@ -791,7 +795,7 @@ mod tests {
             providers: vec![
                 static_provider(AppKind::Claude, "claude-openrouter", "shared-key"),
                 static_provider(AppKind::Codex, "codex-openrouter", "shared-key"),
-                static_provider(AppKind::Gemini, "gemini-openrouter", "different-key"),
+                static_provider(AppKind::Codex, "other-openrouter", "different-key"),
             ],
             ..ProviderStore::default()
         };
@@ -812,17 +816,17 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        let gemini = resolve_provider_credential_source(
+        let other = resolve_provider_credential_source(
             &providers,
             &accounts,
-            AppKind::Gemini,
-            "gemini-openrouter",
+            AppKind::Codex,
+            "other-openrouter",
         )
         .unwrap()
         .unwrap();
 
         assert_eq!(claude, codex);
-        assert_ne!(claude, gemini);
+        assert_ne!(claude, other);
     }
 
     #[test]

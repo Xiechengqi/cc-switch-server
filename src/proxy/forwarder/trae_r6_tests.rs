@@ -133,7 +133,6 @@ async fn trae_r6_explicit_off_is_rejected_before_generation_on_all_rails_and_sur
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexChatCompletions,
             ProxyRoute::CodexResponses,
-            ProxyRoute::Gemini,
         ] {
             for stream in [false, true] {
                 for control in ["off", "off_alias", "off_bool"] {
@@ -181,7 +180,6 @@ async fn trae_r6_requested_and_effective_diagnostics_match_final_wire_controls()
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexChatCompletions,
             ProxyRoute::CodexResponses,
-            ProxyRoute::Gemini,
         ] {
             for stream in [false, true] {
                 for (control, expected) in [
@@ -247,7 +245,6 @@ async fn trae_r6_diagnostics_survive_one_same_identity_auth_refresh() {
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexChatCompletions,
             ProxyRoute::CodexResponses,
-            ProxyRoute::Gemini,
         ] {
             for stream in [false, true] {
                 let (origin, captured, refreshes, server) = trae_r6_origin_mode("401").await;
@@ -308,7 +305,6 @@ async fn trae_r6_unsent_unsupported_level_has_no_invented_effective_value() {
             ProxyRoute::ClaudeMessages,
             ProxyRoute::CodexChatCompletions,
             ProxyRoute::CodexResponses,
-            ProxyRoute::Gemini,
         ] {
             for stream in [false, true] {
                 let (origin, captured, _, server) = trae_r6_origin_mode("limited").await;
@@ -337,7 +333,6 @@ async fn trae_r6_reference_solo_dialect_does_not_become_unproven_success() {
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for stream in [false, true] {
             let (origin, captured, _, server) = trae_r6_origin_mode("dialect").await;
@@ -366,7 +361,6 @@ async fn trae_r6_solo_function_entitlement_and_image_boundaries_stay_closed() {
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for stream in [false, true] {
             for case in ["fixed_function", "unknown_group_model", "image"] {

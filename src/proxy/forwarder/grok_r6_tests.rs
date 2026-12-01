@@ -60,23 +60,23 @@ async fn grok_r6_http_preserves_schema_business_keys_on_all_surfaces() {
     let provider = execution.stored.provider.clone();
     state
         .mutate_providers_immediate(move |providers| {
-            providers.upsert(AppKind::Claude, provider.clone());
-            providers.upsert(AppKind::Gemini, provider);
+            providers.upsert(AppKind::Claude, provider);
         })
         .await
         .unwrap();
-    for app in [AppKind::Claude, AppKind::Gemini] {
-        state
-            .override_provider_runtime_endpoint_for_test(app, &id, format!("http://{address}/v1"))
-            .await
-            .unwrap();
-    }
+    state
+        .override_provider_runtime_endpoint_for_test(
+            AppKind::Claude,
+            &id,
+            format!("http://{address}/v1"),
+        )
+        .await
+        .unwrap();
     let schema = grok_r6_business_schema();
     for route in [
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             let attempt = claude_timing_attempt(&state, route, &id).await;
@@ -130,7 +130,7 @@ async fn grok_r6_http_preserves_schema_business_keys_on_all_surfaces() {
             }
         }
     }
-    assert_eq!(observations.lock().unwrap().len(), 8);
+    assert_eq!(observations.lock().unwrap().len(), 6);
     server.abort();
 }
 

@@ -951,6 +951,8 @@ pub struct ShareUpstreamModel {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareAppProvider {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini_ingress: Option<crate::domain::providers::gemini_ingress::GeminiIngress>,
     pub id: String,
     pub name: String,
     pub app: String,
@@ -1216,7 +1218,21 @@ pub fn descriptor_for_share_with_accounts_and_usage(
         }
     }
 
+    bindings.retain(|app, id| {
+        *app != AppKind::Gemini
+            || providers
+                .providers
+                .iter()
+                .any(|p| p.app == *app && &p.provider.id == id && p.supports_client_app())
+    });
+    let primary_app = if bindings.contains_key(&share.app) {
+        share.app
+    } else {
+        bindings.keys().next().copied().unwrap_or(share.app)
+    };
+    let primary_id = bindings.get(&primary_app).cloned();
     let mut enabled_apps = crate::domain::sharing::shares::share_enabled_apps(share);
+    enabled_apps.retain(|app| bindings.contains_key(app));
     for (app, provider_id) in &bindings {
         let Some(provider) = providers
             .providers
@@ -1258,7 +1274,7 @@ pub fn descriptor_for_share_with_accounts_and_usage(
                 usage,
                 runtime_plan.as_deref(),
             );
-            if *app == share.app {
+            if *app == primary_app {
                 primary_upstream = Some(upstream.clone());
             }
             match app {
@@ -1319,6 +1335,7 @@ pub fn descriptor_for_share_with_accounts_and_usage(
             if crate::domain::providers::bundle::bundle_id(&stored.provider)
                 != Some(bundle_id.as_str())
                 || bindings.contains_key(&stored.app)
+                || !stored.supports_client_app()
             {
                 continue;
             }
@@ -1369,7 +1386,6 @@ pub fn descriptor_for_share_with_accounts_and_usage(
                     app_availability.codex = Some(availability);
                 }
                 AppKind::Gemini if app_providers.gemini.is_empty() => {
-                    app_runtimes.gemini = Some(upstream);
                     app_providers.gemini.push(app_provider(AppProviderInput {
                         app: stored.app.as_str(),
                         provider: stored,
@@ -1380,7 +1396,6 @@ pub fn descriptor_for_share_with_accounts_and_usage(
                         is_current: false,
                         enabled: surface_enabled(&stored.provider),
                     }));
-                    app_availability.gemini = Some(availability);
                 }
                 _ => {}
             }
@@ -1493,8 +1508,8 @@ pub fn descriptor_for_share_with_accounts_and_usage(
             .tunnel_subdomain
             .clone()
             .unwrap_or_else(|| share.id.replace('_', "-")),
-        app_type: app_key(share.app).to_string(),
-        provider_id: Some(share.provider_id.clone()),
+        app_type: app_key(primary_app).to_string(),
+        provider_id: primary_id,
         bindings,
         token_limit: share.token_limit.map(|value| value as i64).unwrap_or(-1),
         parallel_limit: share.parallel_limit.map(i64::from).unwrap_or(-1),
@@ -1747,6 +1762,7 @@ fn app_provider(input: AppProviderInput<'_>) -> ShareAppProvider {
         provider_model_policy_metadata(provider, runtime_plan);
     let model_probe = provider_model_probe(provider, runtime_plan);
     ShareAppProvider {
+        gemini_ingress: provider.gemini_ingress(),
         id: provider.provider.id.clone(),
         name: provider.provider.name.clone(),
         app: app.to_string(),
@@ -2513,7 +2529,7 @@ mod tests {
 
         assert_eq!(descriptor.contract_version, 7);
         assert_eq!(provider.bundle_id.as_deref(), Some("p1"));
-        assert_eq!(provider.supported_apps, ["claude", "codex", "gemini"]);
+        assert_eq!(provider.supported_apps, ["claude", "codex"]);
         assert_eq!(provider.model_policy_scope, Some(ModelPolicyScope::Global));
         assert_eq!(
             provider.model_policy_source,
@@ -2596,7 +2612,7 @@ mod tests {
 
         for product in [ProviderType::WorkBuddyOAuth, ProviderType::CodeBuddyOAuth] {
             for site in [CodeBuddySite::Cn, CodeBuddySite::Intl] {
-                for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+                for app in [AppKind::Claude, AppKind::Codex] {
                     for (email, metadata, expected_label) in [
                         (None, json!({"nickname":"中文昵称"}), "中文昵称"),
                         (
@@ -2815,10 +2831,7 @@ mod tests {
         assert!(descriptor.app_providers.codex.first().unwrap().enabled);
         let claude_provider = descriptor.app_providers.claude.first().unwrap();
         assert!(!claude_provider.enabled);
-        assert_eq!(
-            claude_provider.supported_apps,
-            ["claude", "codex", "gemini"]
-        );
+        assert_eq!(claude_provider.supported_apps, ["claude", "codex"]);
         assert!(!claude_provider.is_current);
     }
 

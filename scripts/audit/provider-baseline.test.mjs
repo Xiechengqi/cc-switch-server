@@ -88,7 +88,8 @@ test("first-class Server Profiles are committed additions, not candidates", () =
   const unmappedFirstClassProfiles = registry.profiles
     .filter(
       (profile) =>
-        (profile.visibility === "visible" || profile.compatibilityProviderType === "gemini_cli") &&
+        (profile.visibility === "visible" || profile.compatibilityProviderType === "gemini_cli" ||
+          (profile.app === "gemini" && profile.creationPolicy === "existing_only")) &&
         profile.formComposition !== "custom" &&
         profile.formComposition !== "legacy" &&
         !mappedProfileIds.has(profile.profileId),
@@ -103,7 +104,7 @@ test("first-class Server Profiles are committed additions, not candidates", () =
 
 test("every required Provider type/app pair has a creatable Profile or recipe", () => {
   const registry = contract("provider-registry.json");
-  assert.equal(requiredProviderProfilePairs().length, 61);
+  assert.equal(requiredProviderProfilePairs().length, 49);
   assert.doesNotThrow(() => assertRequiredProviderCoverage(registry));
 
   const missing = structuredClone(registry);

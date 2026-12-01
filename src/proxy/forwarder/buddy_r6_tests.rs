@@ -3,7 +3,7 @@
 async fn buddy_r6_prepared_catalog_change_sends_no_generation(change: &str) {
     for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let (address, fixture, server) =
                     spawn_codebuddy_upstream(site, vec![CodeBuddyGenerationReply::Success]).await;
                 let name = format!("r6-buddy-{product:?}-{site:?}-{app:?}-{change}");

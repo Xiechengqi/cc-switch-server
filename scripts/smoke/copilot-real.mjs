@@ -14,12 +14,10 @@ const requestedModel = (process.env.CC_SWITCH_COPILOT_MODEL || "").trim();
 const providerIds = Object.freeze({
   claude: (process.env.CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID || "").trim(),
   codex: (process.env.CC_SWITCH_COPILOT_CODEX_PROVIDER_ID || "").trim(),
-  gemini: (process.env.CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID || "").trim(),
 });
 const providerSurfaces = Object.freeze([
   { app: "claude", providerId: providerIds.claude },
   { app: "codex", providerId: providerIds.codex },
-  { app: "gemini", providerId: providerIds.gemini },
 ]);
 const evidenceFile = (process.env.EVIDENCE_FILE || "").trim();
 const configuredTimeoutMs = Number(process.env.CC_SWITCH_REAL_TIMEOUT_MS || 120_000);
@@ -32,7 +30,6 @@ const checks = {
   quota: "not-run",
   claude: "not-run",
   codex: "not-run",
-  gemini: "not-run",
 };
 let selectedModel = requestedModel;
 
@@ -85,8 +82,8 @@ function writeEvidence(status, verificationState, notes = "") {
       EVIDENCE_STAGE: "github-copilot-real",
       EVIDENCE_STATUS: status,
       EVIDENCE_VERIFICATION_STATE: verificationState,
-      EVIDENCE_VERIFICATION_SCOPE: "bound_github_copilot_account_three_surfaces",
-      EVIDENCE_TARGET: "github-copilot-three-surface",
+      EVIDENCE_VERIFICATION_SCOPE: "bound_github_copilot_account_two_surfaces",
+      EVIDENCE_TARGET: "github-copilot-two-surface",
       EVIDENCE_SOURCE: "scripts/smoke/copilot-real.mjs",
       EVIDENCE_PROVIDER: "router-share-binding",
       EVIDENCE_PROVIDER_TYPE: "github_copilot",
@@ -98,7 +95,6 @@ function writeEvidence(status, verificationState, notes = "") {
       COPILOT_QUOTA_STATUS: checks.quota,
       COPILOT_CLAUDE_STATUS: checks.claude,
       COPILOT_CODEX_STATUS: checks.codex,
-      COPILOT_GEMINI_STATUS: checks.gemini,
     },
   });
 }
@@ -112,7 +108,6 @@ const missingInputs = [
   ["GITHUB_COPILOT_TEST_ACCOUNT", accountSelector],
   ["CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID", providerIds.claude],
   ["CC_SWITCH_COPILOT_CODEX_PROVIDER_ID", providerIds.codex],
-  ["CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID", providerIds.gemini],
 ]
   .filter(([, value]) => !isUsable(value))
   .map(([name]) => name);
@@ -338,7 +333,7 @@ async function validateCatalogs() {
     return leftRank - rightRank || leftId.localeCompare(rightId);
   });
   if (ranked.length === 0) {
-    fail("the three bound Copilot Provider catalogs have no common entitled model");
+    fail("the two bound Copilot Provider catalogs have no common entitled model");
   }
   selectedModel = ranked[0];
 
@@ -346,11 +341,11 @@ async function validateCatalogs() {
   const domains = new Set(selected.map((candidate) => candidate.domain));
   const origins = new Set(selected.map((candidate) => candidate.origin));
   if (domains.size !== 1 || origins.size !== 1) {
-    fail("the three Copilot Provider catalogs disagree on GitHub domain or API origin");
+    fail("the two Copilot Provider catalogs disagree on GitHub domain or API origin");
   }
   checks.models = "pass";
   console.log(
-    `[PASS] Copilot model entitlement across three Providers (model=${selectedModel}, domain=${selected[0].domain}, origin=${selected[0].origin})`,
+    `[PASS] Copilot model entitlement across two Providers (model=${selectedModel}, domain=${selected[0].domain}, origin=${selected[0].origin})`,
   );
 }
 
@@ -417,7 +412,7 @@ async function validateControlPlane() {
   }
   checks.bindings = "pass";
   console.log(
-    `[PASS] Copilot Claude/Codex/Gemini Providers bind one Account generation (${account.id}@${account.authIdentityGeneration})`,
+    `[PASS] Copilot Claude/Codex Providers bind one Account generation (${account.id}@${account.authIdentityGeneration})`,
   );
   return account;
 }
@@ -622,52 +617,7 @@ async function validateCodex() {
   console.log("[PASS] Copilot Codex non-stream/stream tool, usage, terminal");
 }
 
-function geminiToolBody(key) {
-  return {
-    contents: [{ role: "user", parts: [{ text: `Call lookup with key ${key}. Do not answer in prose.` }] }],
-    tools: [{ functionDeclarations: [{ name: toolName, description: toolDescription, parameters: toolSchema }] }],
-    toolConfig: { functionCallingConfig: { mode: "ANY", allowedFunctionNames: [toolName] } },
-    generationConfig: { maxOutputTokens: 96 },
-  };
-}
 
-function geminiParts(payload) {
-  return payload?.candidates?.flatMap((candidate) => candidate?.content?.parts || []) || [];
-}
-
-async function validateGemini() {
-  const modelPath = encodeURIComponent(selectedModel);
-  const result = await requireJson(
-    shareUrl,
-    `/v1beta/models/${modelPath}:generateContent`,
-    { method: "POST", body: JSON.stringify(geminiToolBody("copilot-gemini")) },
-    "Copilot Gemini non-stream",
-  );
-  if (!geminiParts(result).some((part) => part?.functionCall?.name === toolName)) {
-    fail("Gemini non-stream result is missing the forced lookup tool");
-  }
-  if (!result.usageMetadata || !nonNegativeNumber(result.usageMetadata.totalTokenCount)) {
-    fail("Gemini non-stream result is missing usageMetadata");
-  }
-  const frames = await collectSse(
-    `/v1beta/models/${modelPath}:streamGenerateContent?alt=sse`,
-    geminiToolBody("copilot-gemini-stream"),
-    "Copilot Gemini stream",
-  );
-  const payloads = frames.map((frame) => frame.payload).filter(Boolean);
-  if (!payloads.some((payload) => geminiParts(payload).some((part) => part?.functionCall?.name === toolName))) {
-    fail("Gemini stream is missing the forced lookup tool lifecycle");
-  }
-  const terminals = payloads.filter((payload) =>
-    payload?.candidates?.some((candidate) => typeof candidate?.finishReason === "string"),
-  );
-  if (terminals.length !== 1) fail("Gemini stream must emit exactly one finishReason terminal");
-  if (!payloads.some((payload) => payload?.usageMetadata)) {
-    fail("Gemini stream is missing usageMetadata");
-  }
-  checks.gemini = "pass";
-  console.log("[PASS] Copilot Gemini non-stream/stream tool, usage, terminal");
-}
 
 async function main() {
   const account = await validateControlPlane();
@@ -675,8 +625,7 @@ async function main() {
   await validateQuota(account);
   await validateClaude();
   await validateCodex();
-  await validateGemini();
-  writeEvidence("pass", "live_verified", "bound Copilot models/quota and three surfaces passed");
+  writeEvidence("pass", "live_verified", "bound Copilot models/quota and two surfaces passed");
   console.log(`[PASS] GitHub Copilot real-account gate complete (model=${selectedModel})`);
 }
 

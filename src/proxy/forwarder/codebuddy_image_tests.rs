@@ -63,7 +63,6 @@ fn buddy_images_reach_four_surfaces_both_sites_and_products_without_changing_dat
                     ProxyRoute::ClaudeMessages,
                     ProxyRoute::CodexResponses,
                     ProxyRoute::CodexChatCompletions,
-                    ProxyRoute::Gemini,
                 ] {
                     for streaming in [false, true] {
                         let (address, fixture, server) =
@@ -211,7 +210,6 @@ fn buddy_fixed_text_models_reject_images_without_silent_substitution_or_refresh(
                     ProxyRoute::ClaudeMessages,
                     ProxyRoute::CodexResponses,
                     ProxyRoute::CodexChatCompletions,
-                    ProxyRoute::Gemini,
                 ] {
                     let (address, fixture, server) = spawn_codebuddy_upstream(site, vec![]).await;
                     *fixture.catalog_override.lock().unwrap() = Some(buddy_image_catalog(site));
@@ -289,7 +287,6 @@ fn buddy_tool_result_images_survive_native_round_trips() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let site = CodeBuddySite::Cn;
                 let (address, fixture, server) =
@@ -401,7 +398,6 @@ fn buddy_malformed_images_fail_before_inference_and_never_lose_image_semantics()
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let site = CodeBuddySite::Cn;
                 let (address, fixture, server) = spawn_codebuddy_upstream(site, vec![]).await;
@@ -489,7 +485,6 @@ fn buddy_image_inputs_obey_request_memory_before_catalog_or_inference() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let site = CodeBuddySite::Cn;
                 let (address, fixture, server) = spawn_codebuddy_upstream(site, vec![]).await;

@@ -999,5 +999,9 @@
       "otherProviderRequests",
       "otherSiteRequests"
     ]
+  },
+  "currentReceiptRevision": {
+    "schemaVersion": 3,
+    "harnessRevision": 3
   }
 }

@@ -2639,6 +2639,20 @@ async fn forward_with_attempt_inner(
         }
         request_context.attempt_count = Some(attempt_context.attempt().saturating_add(1));
         request_context.session_id = session_id_from_request(route, &headers, &body);
+        if route == ProxyRoute::Gemini {
+            if let Some(share_id) = request_context.share_id.as_deref() {
+                let providers = state.providers.read().await;
+                let shares = state.shares.read().await;
+                let (stored, _) = select_share_provider(&providers, &shares, app, share_id)?;
+                validate_gemini_action(stored, gemini_path.as_deref())?;
+            } else if let Some(execution) = attempt_context.execution.as_ref() {
+                validate_gemini_action(&execution.stored, gemini_path.as_deref())?;
+            } else {
+                return Err(ProxyError::bad_request(
+                    "Gemini inference requires a Provider binding",
+                ));
+            }
+        }
         let share_invocation_guard = if let Some(share_id) = request_context.share_id.clone() {
             let (invocation, guard) = state
                 .validate_and_acquire_share_invocation_with_value_text(
@@ -2652,7 +2666,9 @@ async fn forward_with_attempt_inner(
                 .map_err(share_rejection_to_proxy_error)?;
             let share_name = invocation.share_name;
             request_context.share_name = Some(share_name);
-            begin_share_quota_usage(&state, app, &mut request_context).await?;
+            if route != ProxyRoute::Gemini {
+                begin_share_quota_usage(&state, app, &mut request_context).await?;
+            }
             Some(guard)
         } else {
             None
@@ -2691,6 +2707,12 @@ async fn forward_with_attempt_inner(
                 ));
             }
         };
+        if route == ProxyRoute::Gemini {
+            validate_gemini_action(&execution.stored, gemini_path.as_deref())?;
+            if share_invocation_guard.is_some() {
+                begin_share_quota_usage(&state, app, &mut request_context).await?;
+            }
+        }
         // USD enforcement is distinct from durable unit-independent evidence.
         let value_enforced = if let Some(share_id) = request_context.share_id.as_deref() {
             state
@@ -5026,10 +5048,11 @@ async fn forward_with_attempt_inner(
             let prime_generation = public_gemini_generation
                 || (status.is_success()
                     && upstream_format == UpstreamFormat::OpenAiChat
-                    && matches!(
-                        stored.provider_type,
-                        ProviderType::OllamaCloud | ProviderType::OpenRouter
-                    ));
+                    && (route == ProxyRoute::Gemini
+                        || matches!(
+                            stored.provider_type,
+                            ProviderType::OllamaCloud | ProviderType::OpenRouter
+                        )));
             let inspect_anthropic_semantics = status.is_success()
                 && (response_semantics::semantic_guard_enabled() || mandatory_semantic_contract)
                 && route == ProxyRoute::ClaudeMessages
@@ -33839,12 +33862,33 @@ fn validated_session_id(value: &str) -> Option<String> {
     .then(|| value.to_string())
 }
 
-fn select_share_provider(
-    providers: &ProviderStore,
+fn validate_gemini_action(stored: &StoredProvider, path: Option<&str>) -> Result<(), ProxyError> {
+    let binding = stored
+        .gemini_ingress()
+        .ok_or_else(|| ProxyError::bad_request("This Provider does not support the Gemini API"))?;
+    let action = path
+        .and_then(|path| {
+            path.split('?')
+                .next()?
+                .strip_prefix("models/")?
+                .rsplit_once(':')
+        })
+        .filter(|(model, _)| !model.is_empty())
+        .map(|(_, action)| action);
+    if !action.is_some_and(|action| binding.accepts_action(action)) {
+        return Err(ProxyError::bad_request(
+            "This Gemini method is unsupported by the bound Provider",
+        ));
+    }
+    Ok(())
+}
+
+fn select_share_provider<'a>(
+    providers: &'a ProviderStore,
     shares: &ShareStore,
     app: AppKind,
     share_id: &str,
-) -> Result<(StoredProvider, Option<String>), ProxyError> {
+) -> Result<(&'a StoredProvider, Option<String>), ProxyError> {
     let share = shares
         .shares
         .iter()
@@ -33853,12 +33897,6 @@ fn select_share_provider(
     if !share.enabled || share.status != "active" {
         return Err(ProxyError::bad_request(format!(
             "share is not active: {share_id}"
-        )));
-    }
-    if !crate::domain::sharing::shares::share_app_api_enabled(share, app) {
-        return Err(ProxyError::bad_request(format!(
-            "share has disabled the {} API",
-            app.as_str()
         )));
     }
     let provider_id = share
@@ -33873,13 +33911,18 @@ fn select_share_provider(
                 app
             ))
         })?;
+    if !crate::domain::sharing::shares::share_app_api_enabled(share, app) {
+        return Err(ProxyError::bad_request(format!(
+            "share has disabled the {} API",
+            app.as_str()
+        )));
+    }
     let stored = providers
         .providers
         .iter()
         .find(|item| {
             item.app == app && item.provider.id == provider_id && surface_enabled(&item.provider)
         })
-        .cloned()
         .ok_or_else(|| {
             ProxyError::not_found(format!("enabled Share provider not found: {provider_id}"))
         })?;
@@ -33907,21 +33950,21 @@ fn select_share_execution(
         message: format!("[{}] {error}", error.code()),
     })?;
     let (stored, share_name) = select_share_provider(providers, shares, app, share_id)?;
-    super::router::ensure_codex_oauth_binding(&stored, accounts)?;
-    ensure_provider_account_does_not_need_relogin(&stored, accounts)?;
+    super::router::ensure_codex_oauth_binding(stored, accounts)?;
+    ensure_provider_account_does_not_need_relogin(stored, accounts)?;
     let share = shares
         .shares
         .iter()
         .find(|share| share.id == share_id)
         .ok_or_else(|| ProxyError::not_found(format!("share not found: {share_id}")))?;
     super::router::ensure_provider_account_usage_available_for_share(
-        &stored,
+        stored,
         accounts,
         share,
         current_time_ms(),
     )?;
     let execution =
-        ProviderExecution::from_store(providers, stored)?.with_quota_source_fence(accounts);
+        ProviderExecution::from_store(providers, stored.clone())?.with_quota_source_fence(accounts);
     execution.ensure_operation_supported(ProviderOperation::Forward)?;
     Ok((execution, share_name))
 }

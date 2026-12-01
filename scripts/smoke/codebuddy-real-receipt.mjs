@@ -40,7 +40,7 @@ const contract = JSON.parse(
     "utf8",
   ),
 );
-const HARNESS_REVISION = 3;
+const HARNESS_REVISION = 4;
 const RECEIPT_MAX_AGE_MS = 24 * 60 * 60 * 1_000;
 // Match src/proxy/codebuddy_runtime.rs::CODEBUDDY_MODEL_CATALOG_TTL_MS.
 const CATALOG_MAX_AGE_MS = 8 * 60 * 1_000;
@@ -52,7 +52,6 @@ const siteSpecs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: `CC_SWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
       codex: `CC_SWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
-      gemini: `CC_SWITCH_${productUpper}_INTL_GEMINI_PROVIDER_ID`,
     }),
     shareEnv: `CC_SWITCH_${productUpper}_INTL_SHARE_ID`,
     modelEnv: `CC_SWITCH_${productUpper}_INTL_MODEL`,
@@ -63,7 +62,6 @@ const siteSpecs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: `CC_SWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
       codex: `CC_SWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
-      gemini: `CC_SWITCH_${productUpper}_CN_GEMINI_PROVIDER_ID`,
     }),
     shareEnv: `CC_SWITCH_${productUpper}_CN_SHARE_ID`,
     modelEnv: `CC_SWITCH_${productUpper}_CN_MODEL`,
@@ -191,8 +189,8 @@ if (missingInputs.length > 0) {
 if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(model)) {
   fail(`${spec.modelEnv} must be one exact bounded model id`);
 }
-if (new Set(Object.values(providerIds)).size !== 3) {
-  fail("CodeBuddy Claude, Codex, and Gemini Provider IDs must be distinct");
+if (new Set(Object.values(providerIds)).size !== Object.keys(providerIds).length) {
+  fail("CodeBuddy Claude and Codex Provider IDs must be distinct");
 }
 
 function safeOrigin(value, label, { share = false } = {}) {
@@ -732,12 +730,12 @@ function validateReceipt(receipt, context) {
     fail("CodeBuddy receipt contained secret-like material");
   }
   if (
-    receipt.schemaVersion !== contract.realAcceptance.receiptSchemaVersion ||
+    receipt.schemaVersion !== contract.currentRealAcceptance.receiptSchemaVersion ||
     receipt.providerFamily !== product ||
     receipt.site !== site ||
     receipt.targetCommit !== context.targetCommit ||
     receipt.harnessRevision !== HARNESS_REVISION ||
-    receipt.harnessRevision !== contract.imageInputExtension.harnessRevision ||
+    receipt.harnessRevision !== contract.currentRealAcceptance.harnessRevision ||
     receipt.model !== model
   ) {
     fail("CodeBuddy receipt identity does not match the selected site and target");
@@ -757,13 +755,13 @@ function validateReceipt(receipt, context) {
   if (!sameCanonical(receipt.catalogs, context.catalogs)) {
     fail("CodeBuddy receipt catalogs do not match the fresh bound snapshots");
   }
-  validateNamedPasses(receipt, "checks", contract.realAcceptance.requiredChecks, "check");
+  validateNamedPasses(receipt, "checks", contract.currentRealAcceptance.requiredChecks, "check");
 
   const hashKeys = Object.keys(receipt.bodyHashes || {}).sort();
-  if (!sameCanonical(hashKeys, [...contract.realAcceptance.requiredBodyHashes].sort())) {
+  if (!sameCanonical(hashKeys, [...contract.currentRealAcceptance.requiredBodyHashes].sort())) {
     fail("CodeBuddy receipt body hash set is incomplete");
   }
-  for (const name of contract.realAcceptance.requiredBodyHashes) {
+  for (const name of contract.currentRealAcceptance.requiredBodyHashes) {
     if (!/^[a-f0-9]{64}$/.test(receipt.bodyHashes[name])) {
       fail(`CodeBuddy receipt body hash ${name} is invalid`);
     }
@@ -773,20 +771,19 @@ function validateReceipt(receipt, context) {
   if (
     !sameCanonical(
       measurementKeys,
-      [...contract.realAcceptance.requiredMeasurements].sort(),
+      [...contract.currentRealAcceptance.requiredMeasurements].sort(),
     )
   ) {
     fail("CodeBuddy receipt measurement set is incomplete");
   }
   const minimums = {
-    catalogRuns: 3,
+    catalogRuns: 2,
     claudeRuns: 2,
     codexRuns: 2,
-    geminiRuns: 2,
     recoveryRuns: 2,
-    terminalEofRuns: 6,
+    terminalEofRuns: 4,
   };
-  for (const name of contract.realAcceptance.requiredMeasurements) {
+  for (const name of contract.currentRealAcceptance.requiredMeasurements) {
     const minimum = minimums[name] || 1;
     if (!Number.isSafeInteger(receipt.measurements[name]) || receipt.measurements[name] < minimum) {
       fail(`CodeBuddy receipt measurement ${name} is invalid`);
@@ -798,7 +795,7 @@ function validateReceipt(receipt, context) {
   if (
     !sameCanonical(
       Object.keys(receipt.decisions || {}).sort(),
-      [...contract.realAcceptance.requiredDecisions].sort(),
+      [...contract.currentRealAcceptance.requiredDecisions].sort(),
     ) ||
     !sameCanonical(receipt.decisions, expectedDecisions())
   ) {
@@ -814,7 +811,7 @@ function validateReceipt(receipt, context) {
   ) {
     fail("CodeBuddy receipt did not prove isolation and secret safety");
   }
-  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v2`, {
+  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v3`, {
     site,
     targetCommit: context.targetCommit,
     harnessRevision: HARNESS_REVISION,

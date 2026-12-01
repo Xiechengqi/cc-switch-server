@@ -104,6 +104,11 @@ pub(crate) async fn share_router_runtime(
         })
         .await
         .map_err(ApiError::internal)?;
+    if !response.support.gemini {
+        response
+            .manual_model_health
+            .retain(|observation| observation.app_type != "gemini");
+    }
     response.model_health_degraded_threshold_ms = Some(
         web_provider_health_check_config(&state)
             .await
@@ -135,7 +140,11 @@ pub(crate) async fn share_router_model_health(
     let provider = providers
         .providers
         .iter()
-        .find(|provider| provider.app == app && provider.provider.id == provider_id)
+        .find(|provider| {
+            provider.app == app
+                && provider.provider.id == provider_id
+                && provider.supports_client_app()
+        })
         .cloned()
         .ok_or_else(|| ApiError::new(StatusCode::SERVICE_UNAVAILABLE, "provider not found"))?;
     let accounts = state.accounts_snapshot().await;
@@ -254,7 +263,11 @@ async fn share_router_model_health_batch_inner(
         let Some(provider) = providers
             .providers
             .iter()
-            .find(|provider| provider.app == app && provider.provider.id == provider_id)
+            .find(|provider| {
+                provider.app == app
+                    && provider.provider.id == provider_id
+                    && provider.supports_client_app()
+            })
             .cloned()
         else {
             tracing::warn!(

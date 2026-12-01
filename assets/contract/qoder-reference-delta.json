@@ -1199,5 +1199,34 @@
       "productionCodeChanged": false,
       "cnPatEnabled": false
     }
-  ]
+  ],
+  "currentRealAcceptance": {
+    "receiptSchemaVersion": 3,
+    "harnessRevision": 3,
+    "scopeBindings": [
+      "target_commit",
+      "credential_rail_and_site",
+      "account_auth_and_token_generations",
+      "two_surface_provider_revisions_and_runtime_digests",
+      "share_revision_and_binding_digest",
+      "exact_model",
+      "two_fresh_catalog_snapshots",
+      "four_request_body_hashes"
+    ],
+    "requiredChecks": [
+      "login_or_pat_import",
+      "refresh_rotation_or_job_token_exchange",
+      "fresh_catalog",
+      "authoritative_empty_catalog",
+      "quota",
+      "claude_nonstream_stream_tool_usage",
+      "codex_nonstream_stream_tool_usage",
+      "same_account_first_401_recovery",
+      "second_401_terminal",
+      "unique_terminal_then_eof",
+      "three_decoy_zero_request_counts",
+      "site_rail_and_generation_digest",
+      "secret_scan"
+    ]
+  }
 }

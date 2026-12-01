@@ -152,10 +152,10 @@ function assertCodeBuddyEvidenceFreeze(registry) {
     }
   }
   const profiles = registry.profiles.filter(
-    (profile) => profile.compatibilityProviderType === "codebuddy_oauth",
+    (profile) => profile.compatibilityProviderType === "codebuddy_oauth" && profile.creationPolicy === "create_allowed",
   );
-  if (profiles.length !== 3 || profiles.some((profile) => profile.maturity !== "experimental")) {
-    throw new Error("CodeBuddy profiles must remain experimental on all three surfaces");
+  if (profiles.map(p => p.app).sort().join(",") !== "claude,codex" || profiles.some((profile) => profile.maturity !== "experimental")) {
+    throw new Error("CodeBuddy profiles must remain experimental on Claude and Codex");
   }
   const conformance = registry.conformance?.find(
     (entry) => entry.driverId === "special.codebuddy_oauth",

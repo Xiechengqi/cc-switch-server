@@ -1,6 +1,6 @@
 # Kimi Code 单账号反代
 
-本文定义 cc-switch-server 的 `kimi_code` Provider 边界。目标是把一个 Kimi Code 账号通过 Claude、Codex 或 Gemini Surface 暴露给 Router Share；不实现账号池、轮询、权重、配额溢出、错误切号或跨 Provider failover。
+本文定义 cc-switch-server 的 `kimi_code` Provider 边界。目标是把一个 Kimi Code 账号通过 Claude 或 Codex Surface 暴露给 Router Share；不实现账号池、轮询、权重、配额溢出、错误切号或跨 Provider failover。
 
 ## 固定身份
 
@@ -44,7 +44,6 @@ Kimi refresh 使用固定 token endpoint、client ID、Kimi CLI User-Agent 和�
 - Claude Messages：`/coding/v1/messages?beta=true`。
 - Claude count_tokens：`/coding/v1/messages/count_tokens?beta=true`。
 - Codex Responses/Chat：桥接到 `/coding/v1/chat/completions`。
-- Gemini generateContent/streamGenerateContent：桥接到 `/coding/v1/chat/completions`。
 - 模型目录：`/coding/v1/models`。
 
 最终身份头包括 Bearer token、`KimiCLI/1.37.0`、`X-Msh-Platform: kimi_cli`、CLI version、设备名、设备型号、OS 版本和设备 ID。
@@ -64,7 +63,7 @@ Kimi refresh 使用固定 token endpoint、client ID、Kimi CLI User-Agent 和�
 
 - K3 reasoning effort 只允许规范化后的 `low`、`high`、`max`，缺省为 `max`；启用 thinking 时固定 `thinking.keep=all`。
 - `kimi_code` 在通用格式桥前校验源请求的 thinking、reasoning、output_config 和输出 token 同义项。坏容器/类型、未知或空 effort、启用与关闭冲突、不同输出上限返回 400，零生成/刷新。K3 的 minimal/low、medium/high、xhigh/max 可合并；其他模型的两个不同档位不按 K3 规则视为等价。
-- 正的精确 thinking token budget 返回 400，并引导选择 effort，不再近似成离散档位。零预算明确关闭；Gemini `thinkingBudget=-1` 表示动态启用。驼峰/下划线字段逐项校验，冲突不按优先级丢弃；省略仍使用既有模型默认。
+- 正的精确 thinking token budget 返回 400，并引导选择 effort，不再近似成离散档位。零预算明确关闭。驼峰/下划线字段逐项校验，冲突不按优先级丢弃；省略仍使用既有模型默认。
 - `requested_reasoning_effort` 保留合法源档位，`effective_reasoning_effort` 只从最终准备的 Kimi body 读取，并在每次准备前清空；这些字段不证明上游已经执行。schema/default、工具正文和 signed history 中的同名业务字段不参与源控制解析。
 - Claude Messages 使用 Kimi 所有的 `clear_thinking_20251015` edit；Chat bridge 只在 Kimi thinking 合同下回填 reasoning history。
 - signed thinking replay 必须同时匹配 App、Provider revision/runtime、Account identity generation、token refresh generation、Share、签名用户哈希、session 和 model family。缓存只接受带签名 thinking 与 tool-use 的完整 assistant turn，单条/总容量、block 数量和 TTL 都有上限。
@@ -85,7 +84,7 @@ Kimi Chat 的 function parameters（含 legacy functions）在已有四入站桥
 本仓离线 Kimi 回归覆盖 device poll 串行化、slow-down、稳定设备身份、JWT principal、账号 Profile round-trip、header 最终覆盖、三个 App 的精确 endpoint、权威/空/stale/协议漂移模型目录、模型 allowlist、K3 effort、signature-only/placeholder/parallel-tool thinking replay、同账号单次 401 和 Provider/Account/token 代际漂移。真实 Kimi Code 账号仍需分别验证：
 
 - device 登录与 refresh-token 轮换；
-- Claude/Codex/Gemini 三个 Surface 的非流和流式文本；
+- Claude/Codex 两个 Surface 的非流和流式文本；
 - tools、图片、首个 401、第二个 401、429 和中途断流；
 - `kimi-for-coding`、`kimi-for-coding-highspeed`、`k3` 与未知模型拒绝；
 - 日志、控制面和持久化文件不泄露 token。

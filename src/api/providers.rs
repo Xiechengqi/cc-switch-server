@@ -6287,7 +6287,7 @@ mod tests {
                 } else {
                     "default-model"
                 };
-                for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+                for app in [AppKind::Claude, AppKind::Codex] {
                     let catalog = json!({"code":0,"data":{
                         "models":[{"id":default_model,"supportsReasoning":false},{"id":"glm-5.2","supportsReasoning":false},{"id":"hy3","supportsReasoning":true,"reasoning":{"effort":"high"}},{"id":"unreviewed-model"}],
                         "agents":[{"name":"cli","models":["unreviewed-model","hy3","glm-5.2"]}]
@@ -6575,7 +6575,7 @@ mod tests {
     #[tokio::test]
     async fn buddy_probe_reports_a_committed_truncated_stream_without_hiding_the_model() {
         for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for finish_reason in ["stop", "length"] {
                     let (origin, observations, server) =
                         serve_buddy_provider_api_fixture_with_finish(
@@ -6745,7 +6745,7 @@ mod tests {
     async fn codebuddy_provider_test_is_local_on_dry_run_and_reaches_strict_driver_for_all_surfaces(
     ) {
         for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 run_codebuddy_provider_test_for_app_surface(app, product).await;
             }
         }
@@ -7066,7 +7066,7 @@ mod tests {
 
     #[tokio::test]
     async fn trae_provider_test_reaches_solo_driver_for_all_three_app_surfaces() {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             run_trae_provider_test_for_app_surface(app).await;
         }
     }
@@ -9476,7 +9476,7 @@ mod tests {
             .unwrap();
         state
             .mutate_providers_immediate(move |providers| {
-                providers.upsert(
+                providers.upsert_with_resource(
                     AppKind::Gemini,
                     Provider {
                         id: "ag-fence-provider".to_string(),
@@ -9494,6 +9494,16 @@ mod tests {
                             ..Default::default()
                         }),
                         extra: Default::default(),
+                    },
+                    crate::domain::providers::store::ProviderResourceMetadata {
+                        profile_schema_revision: Some(1),
+                        profile_id: Some(
+                            crate::domain::providers::registry::ProfileId::parse(
+                                "gemini.antigravity_oauth",
+                            )
+                            .unwrap(),
+                        ),
+                        ..Default::default()
                     },
                 );
             })
@@ -9885,7 +9895,7 @@ mod tests {
                         "agy-bound-model-account",
                     ),
                 ] {
-                    providers.upsert(
+                    providers.upsert_with_resource(
                         AppKind::Gemini,
                         Provider {
                             id: id.to_string(),
@@ -9903,6 +9913,20 @@ mod tests {
                                 ..Default::default()
                             }),
                             extra: Default::default(),
+                        },
+                        crate::domain::providers::store::ProviderResourceMetadata {
+                            profile_schema_revision: Some(1),
+                            profile_id: Some(
+                                crate::domain::providers::registry::ProfileId::parse(
+                                    if provider_type == "agy_oauth" {
+                                        "gemini.antigravity_cli"
+                                    } else {
+                                        "gemini.antigravity_oauth"
+                                    },
+                                )
+                                .unwrap(),
+                            ),
+                            ..Default::default()
                         },
                     );
                 }

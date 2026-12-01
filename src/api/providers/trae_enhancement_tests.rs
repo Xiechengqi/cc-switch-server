@@ -120,22 +120,6 @@ async fn trae_four_entrypoints_reject_lost_or_conflicting_controls_before_networ
                     json!({"tool_choice":{"type":"any","disable_parallel_tool_use":"true"}}),
                 ],
             ),
-            (
-                AppKind::Gemini,
-                proxy::ProxyRoute::Gemini,
-                vec![
-                    json!({"generationConfig":{"maxOutputTokens":0}}),
-                    json!({"generationConfig":{"maxOutputTokens":32,"max_output_tokens":16}}),
-                    json!({"generationConfig":{"responseMimeType":"application/json"}}),
-                    json!({"generationConfig":{"responseSchema":{"type":"object"}}}),
-                    json!({"generationConfig":{"candidateCount":2}}),
-                    json!({"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH","thinkingBudget":0}}}),
-                    json!({"toolConfig":{"functionCallingConfig":{"mode":"INVALID"}}}),
-                    json!({"toolConfig":{"functionCallingConfig":{"mode":"VALIDATED"}}}),
-                    json!({"toolConfig":{"functionCallingConfig":{"mode":"ANY","allowedFunctionNames":["unknown"]}}}),
-                    json!({"toolConfig":{"functionCallingConfig":{"mode":"AUTO","allowedFunctionNames":[]}}}),
-                ],
-            ),
         ] {
             let state = provider_api_test_state(&format!(
                 "trae-control-rejection-{provider_type:?}-{route:?}"
@@ -474,12 +458,6 @@ async fn trae_raw_images_survive_all_four_client_bridges_and_solo_rejects_them()
                 "/messages/0/content/1/source/data",
             ),
             (
-                AppKind::Gemini,
-                proxy::ProxyRoute::Gemini,
-                json!({"contents":[{"role":"user","parts":[{"text":"describe"},{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}]}),
-                "/contents/0/parts/1/inlineData/data",
-            ),
-            (
                 AppKind::Codex,
                 proxy::ProxyRoute::CodexChatCompletions,
                 json!({"model":"DeepSeek-V4-Pro-Official","messages":[{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"picture","arguments":"{}"}}]},{"role":"tool","tool_call_id":"c","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}]}),
@@ -496,12 +474,6 @@ async fn trae_raw_images_survive_all_four_client_bridges_and_solo_rejects_them()
                 proxy::ProxyRoute::ClaudeMessages,
                 json!({"model":"DeepSeek-V4-Pro-Official","max_tokens":32,"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"picture","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]}]}),
                 "/messages/1/content/0/content/0/source/data",
-            ),
-            (
-                AppKind::Gemini,
-                proxy::ProxyRoute::Gemini,
-                json!({"contents":[{"role":"model","parts":[{"functionCall":{"id":"c","name":"picture","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"id":"c","name":"picture","response":{"ok":true},"parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]}}]}]}),
-                "/contents/1/parts/0/functionResponse/parts/0/inlineData/data",
             ),
         ] {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -585,7 +557,6 @@ async fn trae_all_channels_four_protocols_stream_and_nonstream_two_tool_roundtri
             (AppKind::Codex, proxy::ProxyRoute::CodexChatCompletions),
             (AppKind::Codex, proxy::ProxyRoute::CodexResponses),
             (AppKind::Claude, proxy::ProxyRoute::ClaudeMessages),
-            (AppKind::Gemini, proxy::ProxyRoute::Gemini),
         ] {
             for stream in [false, true] {
                 let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -896,7 +867,7 @@ async fn trae_raw_discovery_uses_cn_catalog_and_intl_stops_before_network_io() {
 #[tokio::test]
 async fn trae_raw_provider_tests_require_explicit_models_without_global_defaults() {
     for provider_type in [ProviderType::TraeRaw, ProviderType::TraeIntl] {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             let state =
                 provider_api_test_state(&format!("trae-raw-probe-{provider_type:?}-{app:?}"));
             let dir = state.config_dir.clone();

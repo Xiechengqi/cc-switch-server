@@ -784,15 +784,7 @@ async fn web_invoke_dispatch(
         }
         "get_share_connect_info" => {
             let id = web_arg_share_id(&args)?;
-            let config = state.config.read().await.clone();
-            let share = state
-                .shares
-                .read()
-                .await
-                .get(&id)
-                .cloned()
-                .ok_or_else(|| ApiError::not_found("share not found"))?;
-            Ok(json!(connect_info_for_share(&config, &share)?))
+            Ok(json!(share_connect_info_by_id(state, &id).await?))
         }
         "create_share" => {
             let input = web_share_upsert_input(state, &args).await?;

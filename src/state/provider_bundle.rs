@@ -24,7 +24,8 @@ impl ServerStateInner {
                 .providers
                 .iter()
                 .filter(|stored| {
-                    is_explicit_bundle_surface(&stored.provider)
+                    stored.has_current_client_profile()
+                        && is_explicit_bundle_surface(&stored.provider)
                         && provider_bundle_id(&stored.provider) == Some(draft.id.as_str())
                 })
                 .cloned()
@@ -54,7 +55,8 @@ impl ServerStateInner {
                 .providers
                 .iter()
                 .filter(|stored| {
-                    is_explicit_bundle_surface(&stored.provider)
+                    stored.has_current_client_profile()
+                        && is_explicit_bundle_surface(&stored.provider)
                         && provider_bundle_id(&stored.provider) == Some(draft.id.as_str())
                 })
                 .collect::<Vec<_>>();
@@ -246,11 +248,14 @@ fn apply_bundle_candidate(
     }) {
         return Err(provider_management_id_conflict(&bundle_id));
     }
+    // Keep retired siblings as identity references for existing shares. Only the
+    // current family surfaces participate in an edit or a preflight.
     let existing = store
         .providers
         .iter()
         .filter(|stored| {
-            is_explicit_bundle_surface(&stored.provider)
+            stored.has_current_client_profile()
+                && is_explicit_bundle_surface(&stored.provider)
                 && provider_bundle_id(&stored.provider) == Some(bundle_id.as_str())
         })
         .cloned()
@@ -288,13 +293,14 @@ fn apply_bundle_candidate(
         }
         _ => {}
     }
-    if existing.iter().any(|stored| {
-        stored
-            .provider
-            .extra
-            .get("familyId")
-            .and_then(Value::as_str)
-            != Some(family_id.as_str())
+    if store.providers.iter().any(|stored| {
+        provider_bundle_id(&stored.provider) == Some(bundle_id.as_str())
+            && stored
+                .provider
+                .extra
+                .get("familyId")
+                .and_then(Value::as_str)
+                != Some(family_id.as_str())
     }) {
         return Err(ProviderCommandError::Conflict {
             code: "cc_switch_provider_bundle_family_conflict",
@@ -436,7 +442,8 @@ fn rebind_preview(
         .providers
         .iter()
         .filter(|stored| {
-            is_explicit_bundle_surface(&stored.provider)
+            stored.has_current_client_profile()
+                && is_explicit_bundle_surface(&stored.provider)
                 && provider_bundle_id(&stored.provider) == Some(draft.id.as_str())
         })
         .cloned()

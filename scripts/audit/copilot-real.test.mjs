@@ -13,7 +13,6 @@ const modelId = "gpt-4.1";
 const providerIds = Object.freeze({
   claude: "copilot-claude-provider",
   codex: "copilot-codex-provider",
-  gemini: "copilot-gemini-provider",
 });
 
 function runScript(overrides = {}) {
@@ -33,7 +32,6 @@ function runScript(overrides = {}) {
         GITHUB_COPILOT_TOKEN_FIXTURE: "",
         CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: "",
         CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: "",
-        CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID: "",
         CC_SWITCH_COPILOT_MODEL: "",
         EVIDENCE_FILE: "",
         CC_SWITCH_REAL_TIMEOUT_MS: "5000",
@@ -165,7 +163,7 @@ async function startMockServer({ failAccountsWith = "" } = {}) {
       if (request.method === "GET" && url.pathname === "/api/providers") {
         sendJson(response, 200, {
           ok: true,
-          providers: [providerView("claude"), providerView("codex"), providerView("gemini")],
+          providers: [providerView("claude"), providerView("codex")],
         });
         return;
       }
@@ -244,28 +242,6 @@ async function startMockServer({ failAccountsWith = "" } = {}) {
         }
         return;
       }
-      const geminiMatch = /^\/v1beta\/models\/([^/:]+):(generateContent|streamGenerateContent)$/.exec(
-        url.pathname,
-      );
-      if (request.method === "POST" && geminiMatch) {
-        assert.equal(decodeURIComponent(geminiMatch[1]), modelId);
-        const payload = {
-          candidates: [
-            {
-              content: { role: "model", parts: [{ functionCall: { name: "lookup", args: { key: "copilot-gemini" } } }] },
-              finishReason: "STOP",
-            },
-          ],
-          usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 3, totalTokenCount: 8 },
-        };
-        if (geminiMatch[2] === "streamGenerateContent") {
-          assert.equal(url.search, "?alt=sse");
-          sendSse(response, [payload]);
-        } else {
-          sendJson(response, 200, payload);
-        }
-        return;
-      }
       sendJson(response, 404, { error: `unhandled ${request.method} ${url.pathname}${url.search}` });
     } catch (error) {
       sendJson(response, 500, { error: error instanceof Error ? error.message : String(error) });
@@ -294,28 +270,26 @@ function fullEnv(url) {
     GITHUB_COPILOT_GITHUB_DOMAIN: "github.example.test",
     CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: providerIds.claude,
     CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: providerIds.codex,
-    CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID: providerIds.gemini,
   };
 }
 
-test("Copilot real gate verifies one Account generation across three protocol surfaces", async () => {
+test("Copilot real gate verifies one Account generation across two protocol surfaces", async () => {
   const mock = await startMockServer();
   try {
     const result = await runScript(fullEnv(mock.url));
     assert.equal(result.signal, null);
     assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
-    assert.match(result.stdout, /Copilot Claude\/Codex\/Gemini Providers bind one Account generation/);
-    assert.match(result.stdout, /Copilot model entitlement across three Providers/);
+    assert.match(result.stdout, /Copilot Claude\/Codex Providers bind one Account generation/);
+    assert.match(result.stdout, /Copilot model entitlement across two Providers/);
     assert.match(result.stdout, /Copilot premium quota/);
     assert.match(result.stdout, /Copilot Claude non-stream\/stream tool, usage, terminal/);
     assert.match(result.stdout, /Copilot Codex non-stream\/stream tool, usage, terminal/);
-    assert.match(result.stdout, /Copilot Gemini non-stream\/stream tool, usage, terminal/);
     assert.match(result.stdout, /GitHub Copilot real-account gate complete/);
     assert.equal(result.stderr, "");
-    assert.equal(mock.seen.filter((entry) => entry.path.endsWith("/fetch-models")).length, 3);
+    assert.equal(mock.seen.filter((entry) => entry.path.endsWith("/fetch-models")).length, 2);
     assert.equal(mock.seen.filter((entry) => entry.path === "/v1/messages").length, 2);
     assert.equal(mock.seen.filter((entry) => entry.path === "/v1/responses").length, 2);
-    assert.equal(mock.seen.filter((entry) => /generateContent/i.test(entry.path)).length, 2);
+    assert.equal(mock.seen.filter((entry) => /generateContent/i.test(entry.path)).length, 0);
   } finally {
     await mock.close();
   }

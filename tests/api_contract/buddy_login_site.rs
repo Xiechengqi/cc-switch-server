@@ -64,7 +64,7 @@ async fn buddy_login_site_round_trip_preserves_account_identity_runtime_and_lega
                 let saved = json_body(saved).await;
                 assert_eq!(saved["buddyLoginSite"], json!(preference));
                 revision = saved["revision"].as_u64().unwrap();
-                for app in ["claude", "codex", "gemini"] {
+                for app in ["claude", "codex"] {
                     let before = &initial["surfaces"][app];
                     let after = &saved["surfaces"][app];
                     assert!(before["runtime"]["runtimeFingerprint"].is_string());
@@ -167,7 +167,7 @@ async fn buddy_login_site_round_trip_preserves_account_identity_runtime_and_lega
                     &state.config_dir,
                 )
                 .unwrap();
-            assert_eq!(persisted.providers.len(), 3);
+            assert_eq!(persisted.providers.len(), 2);
             assert!(persisted
                 .providers
                 .iter()

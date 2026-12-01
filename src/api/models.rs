@@ -22,6 +22,15 @@ pub(in crate::api) async fn gemini_models_response(
     }
     let (provider_id, _share_guard) =
         super::validate_router_share_surface(state, headers, AppKind::Gemini).await?;
+    let binding = state
+        .providers
+        .read()
+        .await
+        .providers
+        .iter()
+        .find(|p| p.app == AppKind::Gemini && p.provider.id == provider_id)
+        .and_then(StoredProvider::gemini_ingress)
+        .ok_or_else(|| ProxyError::bad_request("This Provider does not support the Gemini API"))?;
     let openai_models =
         super::proxy_models_for_selection(state, Some(AppKind::Gemini), Some(&provider_id))
             .await
@@ -33,7 +42,7 @@ pub(in crate::api) async fn gemini_models_response(
             .data;
     let models = openai_models
         .into_iter()
-        .map(gemini_model_from_openai)
+        .map(|model| gemini_model_from_openai(model, binding.generation_methods()))
         .collect::<Vec<_>>();
     if path == "models" {
         return Ok(Some(Json(GeminiModelsResponse { models }).into_response()));
@@ -47,7 +56,10 @@ pub(in crate::api) async fn gemini_models_response(
     Ok(Some(Json(model).into_response()))
 }
 
-pub(in crate::api) fn gemini_model_from_openai(model: OpenAiModel) -> GeminiModel {
+pub(in crate::api) fn gemini_model_from_openai(
+    model: OpenAiModel,
+    methods: &[&str],
+) -> GeminiModel {
     let id = model.id.trim_start_matches("models/").to_string();
     GeminiModel {
         name: gemini_model_name(&id),
@@ -56,10 +68,7 @@ pub(in crate::api) fn gemini_model_from_openai(model: OpenAiModel) -> GeminiMode
         description: format!("cc-switch provider model {id}"),
         input_token_limit: model.context_window,
         output_token_limit: model.max_output_tokens,
-        supported_generation_methods: vec![
-            "generateContent".to_string(),
-            "streamGenerateContent".to_string(),
-        ],
+        supported_generation_methods: methods.iter().map(|method| (*method).to_owned()).collect(),
     }
 }
 
@@ -348,16 +357,19 @@ mod tests {
 
     #[test]
     fn gemini_model_response_wraps_openai_model_id() {
-        let model = gemini_model_from_openai(OpenAiModel {
-            id: "gemini-2.5-pro".to_string(),
-            object: "model",
-            owned_by: "gemini".to_string(),
-            reasoning_efforts: None,
-            input_modalities: None,
-            context_window: None,
-            supports_tools: None,
-            max_output_tokens: None,
-        });
+        let model = gemini_model_from_openai(
+            OpenAiModel {
+                id: "gemini-2.5-pro".to_string(),
+                object: "model",
+                owned_by: "gemini".to_string(),
+                reasoning_efforts: None,
+                input_modalities: None,
+                context_window: None,
+                supports_tools: None,
+                max_output_tokens: None,
+            },
+            &["generateContent", "streamGenerateContent"],
+        );
 
         assert_eq!(model.name, "models/gemini-2.5-pro");
         assert!(model

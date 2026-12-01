@@ -1249,7 +1249,7 @@ async fn install_chat_terminal_provider(
     let app = AppKind::Gemini;
     let mut stored = stored_provider(
         app,
-        ProviderType::OpenRouter,
+        ProviderType::Codex,
         json!({
             "env":{"OPENAI_API_KEY":"test-key"},"apiKey":"test-key",
             "modelMapping":{"mode":"single","upstreamModel":"fixture-model"}
@@ -1257,7 +1257,11 @@ async fn install_chat_terminal_provider(
         None,
     );
     stored.resource.profile_id =
-        Some(crate::domain::providers::registry::ProfileId::parse("gemini.openrouter").unwrap());
+        Some(crate::domain::providers::registry::ProfileId::parse("gemini.custom_http").unwrap());
+    stored.resource.custom_binding = Some(
+        serde_json::from_value(json!({"upstreamProtocol":"open_ai_chat","authScheme":"bearer"}))
+            .unwrap(),
+    );
     stored.resource.profile_schema_revision = Some(1);
     let id = stored.provider.id.clone();
     let mut providers = ProviderStore {

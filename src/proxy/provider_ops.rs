@@ -85,6 +85,11 @@ impl ProviderExecution {
             .provider_type
             .ensure_active()
             .map_err(|error| ProxyError::bad_request(error.to_string()))?;
+        if !stored.supports_client_app() {
+            return Err(ProxyError::bad_request(
+                "This Provider does not support the Gemini API",
+            ));
+        }
         let plan = store
             .runtime_plan(stored.app, &stored.provider.id)
             .ok_or_else(|| ProxyError {
@@ -94,6 +99,14 @@ impl ProviderExecution {
                     stored.provider.id
                 ),
             })?;
+        if stored.app == AppKind::Gemini
+            && !stored.gemini_ingress().is_some_and(|binding| {
+                binding.profile_id == plan.profile_id.as_str()
+                    && binding.driver_id == plan.driver_id.as_str()
+            })
+        {
+            return Err(ProxyError::conflict("Gemini execution binding changed"));
+        }
         if plan.provider_revision != stored.resource.revision
             || plan.provider_key.app != stored.app
             || plan.provider_key.provider_id != stored.provider.id
@@ -3124,15 +3137,7 @@ mod tests {
                 api_format: "openai_chat",
                 endpoint: "https://api.kimi.com/coding/v1/chat/completions",
             },
-            Case {
-                app: AppKind::Gemini,
-                profile_id: "gemini.kimi_code",
-                route: ProxyRoute::Gemini,
-                gemini_path: Some("models/gemini-3.5-flash:generateContent"),
-                body: br#"{"contents":[{"role":"user","parts":[{"text":"ping"}]}]}"#,
-                api_format: "openai_chat",
-                endpoint: "https://api.kimi.com/coding/v1/chat/completions",
-            },
+
         ]
         .into_iter()
         .enumerate()

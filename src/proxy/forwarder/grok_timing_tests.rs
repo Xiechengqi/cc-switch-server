@@ -83,22 +83,22 @@ async fn grok_core03_http_json_and_sse_cover_three_apps_and_all_inference_surfac
     let provider = execution.stored.provider.clone();
     state
         .mutate_providers_immediate(move |providers| {
-            providers.upsert(AppKind::Claude, provider.clone());
-            providers.upsert(AppKind::Gemini, provider);
+            providers.upsert(AppKind::Claude, provider);
         })
         .await
         .unwrap();
-    for app in [AppKind::Claude, AppKind::Gemini] {
-        state
-            .override_provider_runtime_endpoint_for_test(app, &id, format!("http://{address}/v1"))
-            .await
-            .unwrap();
-    }
+    state
+        .override_provider_runtime_endpoint_for_test(
+            AppKind::Claude,
+            &id,
+            format!("http://{address}/v1"),
+        )
+        .await
+        .unwrap();
     for route in [
         ProxyRoute::ClaudeMessages,
         ProxyRoute::CodexChatCompletions,
         ProxyRoute::CodexResponses,
-        ProxyRoute::Gemini,
     ] {
         for streaming in [false, true] {
             let attempt = claude_timing_attempt(&state, route, &id).await;
@@ -142,7 +142,7 @@ async fn grok_core03_http_json_and_sse_cover_three_apps_and_all_inference_surfac
             assert!(after["milestonesMs"]["downstream_write_completed"].is_null());
         }
     }
-    assert_eq!(calls.load(Ordering::SeqCst), 8);
+    assert_eq!(calls.load(Ordering::SeqCst), 6);
     server.abort();
 }
 

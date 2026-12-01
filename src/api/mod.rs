@@ -927,6 +927,7 @@ fn inference_router(state: ServerState) -> Router<ServerState> {
         )
         .route("/v1/videos/:request_id", get(proxy_grok_video_status))
         .route("/videos/:request_id", get(proxy_grok_video_status))
+        .route("/v1/models/*path", post(proxy_gemini_model_action))
         .route("/v1beta/*path", any(proxy_gemini))
         .route("/gemini/v1/*path", any(proxy_gemini))
         .route("/gemini/v1beta/*path", any(proxy_gemini))
@@ -1555,6 +1556,7 @@ pub(super) async fn validate_router_share_surface(
         .ok_or_else(|| proxy::ProxyError::conflict("Share binding changed during validation"))?;
     let provider_enabled = state.providers.read().await.providers.iter().any(|stored| {
         stored.app == app
+            && stored.supports_client_app()
             && stored.provider.id == provider_id
             && crate::domain::providers::bundle::surface_enabled(&stored.provider)
     });
@@ -1590,6 +1592,18 @@ async fn proxy_models_for_selection(
     provider_id: Option<&str>,
 ) -> Result<Json<OpenAiModelsResponse>, ApiError> {
     let providers = state.providers.read().await.clone();
+    if app == Some(AppKind::Gemini)
+        && !providers.providers.iter().any(|stored| {
+            stored.app == AppKind::Gemini
+                && Some(stored.provider.id.as_str()) == provider_id
+                && stored.supports_client_app()
+                && crate::domain::providers::bundle::surface_enabled(&stored.provider)
+        })
+    {
+        return Err(ApiError::bad_request(
+            "This Provider does not support the Gemini API",
+        ));
+    }
     // Discovery and generation share the same exact managed-account catalog.
     // Never expose configured aliases when entitlement could not be verified.
     if let Some(provider) = providers.providers.iter().find(|provider| {
@@ -2587,10 +2601,11 @@ async fn proxy_models_or_manifest(
     Query(query): Query<ModelsDispatchQuery>,
 ) -> Result<Response, InferenceApiError> {
     let request_id = inference_request_id(&headers);
-    if query
-        .client_version
-        .as_deref()
-        .is_some_and(|version| !version.trim().is_empty())
+    if query.app.is_none_or(|app| app == AppKind::Codex)
+        && query
+            .client_version
+            .as_deref()
+            .is_some_and(|version| !version.trim().is_empty())
     {
         return proxy::forward_codex_models_manifest(
             state,
@@ -3755,19 +3770,68 @@ mod grok_catalog_provider_tests {
     }
 
     #[tokio::test]
-    async fn gemini_cursor_api_key_models_use_only_the_exact_encrypted_provider_scope() {
-        const PROVIDER_ID: &str = "gemini-cursor-api-key-catalog";
-        const SHARE_ID: &str = "share-gemini-cursor-catalog";
+    async fn signed_share_cannot_discover_or_invoke_retired_gemini() {
+        const SHARE: &str = "retired-gemini";
+        let state = catalog_test_state(SHARE);
+        configure_test_router(&state).await;
+        configure_test_share_with_provider_type(
+            &state,
+            SHARE,
+            AppKind::Gemini,
+            ProviderType::GrokOAuth,
+        )
+        .await;
+        assert!(state
+            .provider_runtime_plan(AppKind::Gemini, "retired-gemini-provider")
+            .await
+            .is_none());
+        let app = app_router(state);
+        for (method, path) in [
+            (Method::GET, "/v1beta/models"),
+            (Method::GET, "/gemini/v1/models/demo"),
+            (Method::GET, "/v1/models?app=gemini"),
+            (Method::GET, "/v1/models?app=gemini&client_version=0.99.0"),
+            (Method::POST, "/v1beta/models/demo:generateContent"),
+            (
+                Method::POST,
+                "/gemini/v1beta/models/demo:streamGenerateContent",
+            ),
+            (Method::POST, "/v1/models/demo:countTokens"),
+        ] {
+            let req = router_ingress_request(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+                "retired-gemini-client",
+                Some(SHARE),
+            )
+            .await;
+            let response = app.clone().oneshot(req).await.unwrap();
+            assert!(
+                response.status().is_client_error(),
+                "{path}: {}",
+                response.status()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_cursor_api_key_models_use_only_the_exact_encrypted_provider_scope() {
+        const PROVIDER_ID: &str = "claude-cursor-api-key-catalog";
+        const SHARE_ID: &str = "share-claude-cursor-catalog";
         const API_KEY: &str = "cursor-catalog-plaintext-secret";
 
-        let state = cursor_catalog_test_state("gemini-exact-scope");
+        let state = cursor_catalog_test_state("claude-exact-scope");
         configure_test_router(&state).await;
         let stored = state
             .upsert_provider_command(
-                AppKind::Gemini,
+                AppKind::Claude,
                 Provider {
                     id: PROVIDER_ID.to_string(),
-                    name: "Gemini Cursor API Key catalog".to_string(),
+                    name: "Claude Cursor API Key catalog".to_string(),
                     settings_config: json!({}),
                     category: None,
                     meta: Some(ProviderMeta {
@@ -3776,9 +3840,9 @@ mod grok_catalog_provider_tests {
                     }),
                     extra: Default::default(),
                 },
-                Some(ProfileId::parse("gemini.cursor_api_key").unwrap()),
+                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
                 None,
-                Some("gemini-cursor-api-key-catalog-create".to_string()),
+                Some("claude-cursor-api-key-catalog-create".to_string()),
                 std::collections::BTreeMap::from([(
                     "/settingsConfig/apiKey".to_string(),
                     CredentialPatch::Replace {
@@ -3794,7 +3858,7 @@ mod grok_catalog_provider_tests {
         let committed_provider = committed
             .providers
             .iter()
-            .find(|provider| provider.app == AppKind::Gemini && provider.provider.id == PROVIDER_ID)
+            .find(|provider| provider.app == AppKind::Claude && provider.provider.id == PROVIDER_ID)
             .unwrap();
         assert_eq!(
             committed_provider.resource.revision,
@@ -3818,7 +3882,7 @@ mod grok_catalog_provider_tests {
         let account_count_before = state.accounts_snapshot().await.accounts.len();
         let account_snapshot = state
             .cursor_account_snapshot(
-                crate::domain::providers::registry::ProviderKey::new(AppKind::Gemini, PROVIDER_ID)
+                crate::domain::providers::registry::ProviderKey::new(AppKind::Claude, PROVIDER_ID)
                     .unwrap(),
                 true,
             )
@@ -3850,14 +3914,14 @@ mod grok_catalog_provider_tests {
         configure_test_share_binding(
             &state,
             SHARE_ID,
-            AppKind::Gemini,
+            AppKind::Claude,
             PROVIDER_ID.to_string(),
             ProviderType::CursorApiKey,
         )
         .await;
 
         let runtime_plan = state
-            .provider_runtime_plan(AppKind::Gemini, PROVIDER_ID)
+            .provider_runtime_plan(AppKind::Claude, PROVIDER_ID)
             .await
             .unwrap();
         assert_eq!(runtime_plan.driver_id.as_str(), "special.cursor");
@@ -3876,7 +3940,7 @@ mod grok_catalog_provider_tests {
         ));
         let key_hash = hex::encode(sha2::Sha256::digest(API_KEY.as_bytes()));
         let exact_scope = crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-            AppKind::Gemini.as_str(),
+            AppKind::Claude.as_str(),
             PROVIDER_ID,
             stored.resource.revision,
             stored.resource.credential_generation,
@@ -3971,10 +4035,10 @@ mod grok_catalog_provider_tests {
                 router_ingress_request(
                     Request::builder()
                         .method(Method::GET)
-                        .uri("/v1beta/models")
+                        .uri("/v1/models?app=claude")
                         .body(Body::empty())
                         .unwrap(),
-                    "gemini-cursor-models",
+                    "claude-cursor-models",
                     Some(SHARE_ID),
                 )
                 .await,
@@ -3988,13 +4052,13 @@ mod grok_catalog_provider_tests {
                 .unwrap(),
         )
         .unwrap();
-        let names = body["models"]
+        let names = body["data"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|model| model["name"].as_str().unwrap())
+            .map(|model| model["id"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert!(names.contains(&"models/cursor-exact-model"));
+        assert!(names.contains(&"cursor-exact-model"));
         assert!(!names
             .iter()
             .any(|name| name.contains("cursor-cross-scope-model")));
@@ -4012,10 +4076,10 @@ mod grok_catalog_provider_tests {
                 router_ingress_request(
                     Request::builder()
                         .method(Method::GET)
-                        .uri("/v1beta/models")
+                        .uri("/v1/models?app=claude")
                         .body(Body::empty())
                         .unwrap(),
-                    "gemini-cursor-models-empty",
+                    "claude-cursor-models-empty",
                     Some(SHARE_ID),
                 )
                 .await,
@@ -4029,7 +4093,7 @@ mod grok_catalog_provider_tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(body["models"], json!([]));
+        assert_eq!(body["data"], json!([]));
         assert_eq!(
             upstream_requests.load(std::sync::atomic::Ordering::SeqCst),
             0
@@ -4054,9 +4118,9 @@ mod grok_catalog_provider_tests {
         };
         state
             .upsert_provider_command(
-                AppKind::Gemini,
+                AppKind::Claude,
                 provider(),
-                Some(ProfileId::parse("gemini.cursor_api_key").unwrap()),
+                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
                 None,
                 Some("cursor-catalog-rotation-initial".to_string()),
                 std::collections::BTreeMap::from([(
@@ -4073,12 +4137,12 @@ mod grok_catalog_provider_tests {
         let stored = old
             .providers
             .iter()
-            .find(|stored| stored.app == AppKind::Gemini && stored.provider.id == PROVIDER_ID)
+            .find(|stored| stored.app == AppKind::Claude && stored.provider.id == PROVIDER_ID)
             .unwrap();
-        let runtime = old.runtime_plan(AppKind::Gemini, PROVIDER_ID).unwrap();
+        let runtime = old.runtime_plan(AppKind::Claude, PROVIDER_ID).unwrap();
         let key_hash = hex::encode(sha2::Sha256::digest(b"cursor-old-api-key"));
         let old_scope = crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-            AppKind::Gemini.as_str(),
+            AppKind::Claude.as_str(),
             PROVIDER_ID,
             stored.resource.revision,
             stored.resource.credential_generation,
@@ -4096,9 +4160,9 @@ mod grok_catalog_provider_tests {
             .await;
         state
             .upsert_provider_command(
-                AppKind::Gemini,
+                AppKind::Claude,
                 provider(),
-                Some(ProfileId::parse("gemini.cursor_api_key").unwrap()),
+                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
                 None,
                 Some("cursor-catalog-rotation-new".to_string()),
                 std::collections::BTreeMap::from([(
@@ -4115,7 +4179,7 @@ mod grok_catalog_provider_tests {
         let used = append_cursor_api_key_models(
             &state,
             &old,
-            Some(AppKind::Gemini),
+            Some(AppKind::Claude),
             Some(PROVIDER_ID),
             &mut data,
         )
@@ -6714,6 +6778,22 @@ async fn proxy_grok_video_status(
     .map_err(|error| InferenceApiError::proxy(InferenceSurface::OpenAi, ingress_request_id, error))
 }
 
+async fn proxy_gemini_model_action(
+    state: State<ServerState>,
+    Path(path): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, InferenceApiError> {
+    proxy_gemini(
+        Method::POST,
+        state,
+        Path(format!("models/{path}")),
+        headers,
+        body,
+    )
+    .await
+}
+
 async fn proxy_gemini(
     method: Method,
     State(state): State<ServerState>,
@@ -6731,6 +6811,16 @@ async fn proxy_gemini(
         {
             return Ok(response);
         }
+    }
+    if method != Method::POST {
+        return Err(InferenceApiError::proxy(
+            InferenceSurface::Gemini,
+            request_id,
+            proxy::ProxyError {
+                status: StatusCode::METHOD_NOT_ALLOWED,
+                message: "Gemini inference requires POST".into(),
+            },
+        ));
     }
     proxy::forward(state, ProxyRoute::Gemini, Some(path), headers, body)
         .await

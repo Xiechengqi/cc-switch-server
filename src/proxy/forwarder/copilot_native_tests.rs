@@ -617,7 +617,6 @@ async fn copilot_native_endpoints_bridge_all_declared_downstream_routes_and_tool
             (AppKind::Claude, ProxyRoute::ClaudeMessages),
             (AppKind::Codex, ProxyRoute::CodexResponses),
             (AppKind::Codex, ProxyRoute::CodexChatCompletions),
-            (AppKind::Gemini, ProxyRoute::Gemini),
         ] {
             for stream in [false, true] {
                 let (addr, probe, server) =
@@ -1003,9 +1002,7 @@ async fn copilot_messages_non_streaming_limit_applies_to_final_budget_and_bridge
             false,
             Some(8),
         ),
-        (ProxyRoute::Gemini, None, Some(8), false, Some(8)),
         (ProxyRoute::CodexResponses, Some(9), Some(8), false, None),
-        (ProxyRoute::Gemini, Some(9), Some(8), true, Some(9)),
     ] {
         let name = format!("copilot-budget-{route:?}-{budget:?}-{limit:?}-{stream}");
         let mut caps = json!({"type":"chat","limits":{"max_output_tokens":32}});
@@ -1086,8 +1083,6 @@ async fn copilot_catalog_messages_bridge_bounds_only_defaults_and_checks_explici
         (ProxyRoute::CodexResponses, 8, 12, false, None, Some(8)),
         (ProxyRoute::CodexResponses, 12, 8, false, None, Some(8)),
         (ProxyRoute::CodexResponses, 12, 8, true, None, Some(12)),
-        (ProxyRoute::Gemini, 8, 0, true, None, Some(8)),
-        (ProxyRoute::Gemini, 8, 12, false, Some(9), None),
         (
             ProxyRoute::CodexChatCompletions,
             8,

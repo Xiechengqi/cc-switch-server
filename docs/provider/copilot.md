@@ -16,7 +16,7 @@ Provider 固定绑定一个 `GitHubCopilot` ManagedAccount。GitHub OAuth token 
 | --- | --- | --- |
 | Anthropic Messages | `/v1/messages` | Claude Messages |
 | OpenAI Responses | `/responses` | Codex Responses |
-| OpenAI Chat | `/chat/completions` | Chat、Gemini bridge |
+| OpenAI Chat | `/chat/completions` | OpenAI Chat |
 
 多协议模型优先原生；若不支持下游原生协议，使用已审查转换。旧目录模型没有 supported_endpoints 时保留既有 Chat 合同，但前提仍是模型存在于 fresh authenticated catalog。显式空数组、null 或错误类型不属于字段缺失，不能开放 legacy Chat。未知路径、绝对 URL、query、空/被禁模型或只有 stale 缓存，均不触发协议猜测或网络试错。
 

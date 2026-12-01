@@ -1,5 +1,8 @@
 # Cursor AgentService acceptance
 
+Cursor OAuth and API Key expose Anthropic Messages, OpenAI Chat and Responses. Gemini-format examples below describe converter fixtures for historical records. New and stored Cursor configurations use the Claude or Codex client API.
+
+
 Cursor Provider profiles remain `experimental` until OAuth and API-key credentials pass separate real-account runs. Public model discovery, forward, and Provider test are `fixture_verified`; local tests never set `live_verified`.
 
 ## Evidence and public discovery
@@ -120,7 +123,7 @@ Metrics: `cursor_tool_resolution_total`, `cursor_tool_retry_total`, `cursor_resp
 
 Cold-resume replay fence: once a response/tool-call ID has been consumed in the exact Cursor session scope, a later parked session cannot consume the same ID again before the claim expires. A batch containing one consumed ID is rejected atomically; fresh IDs in that batch are not claimed, and the acquired parked owner is closed before a new upstream run. The client receives `cursor_continuation_in_progress`; claim-capacity exhaustion remains a separate retryable 503. This local fence does not assert a new Cursor wire guarantee and does not replace OAuth/API-key real receipts.
 
-Run every row independently for OAuth and API key: Anthropic Messages, OpenAI Chat, OpenAI Responses, and Gemini ingress; non-stream text; stream text and terminal event; Agent/Ask/Plan modes; arbitrary `-fast` model; reasoning; data-URI image; remote image; declared auto/required/named tool call; required-tool retry; invalid schema; tool result continuation; completed `previous_response_id`; `store=false`; compact; input-token estimate; client cancellation; first-frame timeout; inter-frame timeout; 401 recovery; second 401; 403; 429 with `Retry-After`; 5xx before output; disconnect after output; malformed and oversized Connect frame; invalid gzip; missing/malformed/failed Connect terminal before business completion; nonzero gRPC trailer before business completion; concurrent limit saturation; same-conversation conflict; parked/completed state after server restart; API-key rotation; alias and namespaced model discovery; collision handling; log and error redaction.
+Run every row independently for OAuth and API key: Anthropic Messages, OpenAI Chat, and OpenAI Responses ingress; non-stream text; stream text and terminal event; Agent/Ask/Plan modes; arbitrary `-fast` model; reasoning; data-URI image; remote image; declared auto/required/named tool call; required-tool retry; invalid schema; tool result continuation; completed `previous_response_id`; `store=false`; compact; input-token estimate; client cancellation; first-frame timeout; inter-frame timeout; 401 recovery; second 401; 403; 429 with `Retry-After`; 5xx before output; disconnect after output; malformed and oversized Connect frame; invalid gzip; missing/malformed/failed Connect terminal before business completion; nonzero gRPC trailer before business completion; concurrent limit saturation; same-conversation conflict; parked/completed state after server restart; API-key rotation; alias and namespaced model discovery; collision handling; log and error redaction.
 
 Expected invariants: 401 recovery retains the original principal; 429 and saturation never select another identity; malformed frames, gzip failures, and nonzero trailers observed before a business completion never produce a successful response; restart returns `409 cursor_session_lost` for parked tool continuation and `409 cursor_response_state_lost` for completed Responses continuation; Cursor usage records set `usageEstimated=true`; no access token, refresh token, exchange token, API key, or private runtime endpoint appears in logs or evidence.
 
@@ -140,7 +143,7 @@ node scripts/smoke/cursor-sdk-differential.mjs
 
 `CC_SWITCH_SHARE_URL` 必须是 Router 暴露的 Share URL；该验收不会调用 Server 的 `15721` 推理路径。
 
-The script exercises Anthropic, Chat, Responses, and Gemini Server ingress. Composer-api supplies the Chat/Responses SDK oracle for equivalent canonical prompts. The script records only semantic summaries: HTTP status class, content presence, terminal event presence, finish reasons, and declared tool names. It does not print credentials or full response bodies.
+The script exercises Anthropic Messages, OpenAI Chat and Responses Server ingress. Composer-api supplies the Chat/Responses SDK oracle for equivalent canonical prompts. The script records only semantic summaries: HTTP status class, content presence, terminal event presence, finish reasons, and declared tool names. It does not print credentials or full response bodies.
 
 
 ## R4 process ownership (2026-10-27)

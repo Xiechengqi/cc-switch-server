@@ -559,6 +559,7 @@ impl ProviderRuntimeIndex {
         let mut plans = BTreeMap::new();
         for stored in &store.providers {
             if stored.provider_type.is_retired()
+                || !stored.supports_client_app()
                 || !super::bundle::surface_enabled(&stored.provider)
             {
                 continue;
@@ -606,6 +607,10 @@ pub fn compile_runtime_plan_with_defaults(
     accounts: &AccountStore,
     defaults: &ProviderRuntimeDefaults,
 ) -> anyhow::Result<ProviderRuntimePlan> {
+    anyhow::ensure!(
+        stored.has_current_client_profile(),
+        "This Provider does not support the Gemini API"
+    );
     let mut warnings = Vec::new();
     let mut configuration_state = RuntimeConfigurationState::Ready;
     let (profile_id, profile_schema_revision, driver_id, profile_policy) = if let Some(profile_id) =
@@ -1933,7 +1938,7 @@ mod tests {
         let defaults = ProviderRuntimeDefaults::default();
         let accounts = AccountStore::default();
         for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let mut stored =
                     provider(&format!("{}.{}", app.as_str(), product.as_str()), product);
                 stored.app = app;
@@ -2315,7 +2320,7 @@ mod tests {
     fn buddy_probe_models_follow_single_policy_and_use_auto_without_global_modifiers() {
         let defaults = ProviderRuntimeDefaults::default();
         for product in [ProviderType::WorkBuddyOAuth, ProviderType::CodeBuddyOAuth] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let mut stored =
                     provider(&format!("{}.{}", app.as_str(), product.as_str()), product);
                 stored.app = app;
@@ -2505,11 +2510,19 @@ mod tests {
             store
                 .providers
                 .iter()
-                .filter(|stored| !stored.provider_type.is_retired())
+                .filter(|stored| !stored.provider_type.is_retired() && stored.supports_client_app())
                 .count()
         );
         for profile in &provider_registry().profiles {
             let provider_id = format!("profile-{}", profile.profile_id.as_str().replace('.', "-"));
+            if profile.app == AppKind::Gemini
+                && !super::super::gemini_ingress::GeminiIngress::allows_profile(
+                    profile.profile_id.as_str(),
+                )
+            {
+                assert!(index.get(profile.app, &provider_id).is_none());
+                continue;
+            }
             if profile
                 .compatibility_provider_type
                 .is_some_and(ProviderType::is_retired)
@@ -2567,6 +2580,9 @@ mod tests {
             let mut stored = provider_for_profile(profile, index, &mut accounts);
             stored.provider.settings_config["modelMapping"] = json!({"mode": "passthrough"});
 
+            if !stored.has_current_client_profile() {
+                continue;
+            }
             let plan = compile_runtime_plan(&stored, &accounts).unwrap();
 
             assert_eq!(

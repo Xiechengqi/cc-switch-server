@@ -1438,7 +1438,6 @@ mod tests {
             surfaces: vec![
                 grok_surface(AppKind::Claude, "claude.grok_oauth"),
                 grok_surface(AppKind::Codex, "codex.grok_oauth"),
-                grok_surface(AppKind::Gemini, "gemini.grok_oauth"),
             ],
             credential_patches: BTreeMap::new(),
             expected_revision: None,
@@ -1647,8 +1646,6 @@ mod tests {
         draft.surfaces[0].model_policy = Some(ModelPolicyKind::Single);
         draft.surfaces[0].upstream_model = Some("claude-model".to_string());
         draft.surfaces[1].model_policy = Some(ModelPolicyKind::Passthrough);
-        draft.surfaces[2].model_policy = Some(ModelPolicyKind::Single);
-        draft.surfaces[2].upstream_model = Some("gemini-model".to_string());
 
         assert!(draft.validate().is_ok());
         assert_eq!(
@@ -1664,13 +1661,6 @@ mod tests {
                 .unwrap()
                 .settings_config["modelMapping"],
             json!({"mode": "passthrough"})
-        );
-        assert_eq!(
-            draft
-                .provider_for_surface(&draft.surfaces[2])
-                .unwrap()
-                .settings_config["modelMapping"],
-            json!({"mode": "single", "upstreamModel": "gemini-model"})
         );
     }
 

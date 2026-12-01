@@ -3760,3 +3760,7 @@ DeepSeek 34、Ollama 36/1 ignored、Antigravity 166、Gemini 192、Claude 370、
 操作视图仍242=9 historical+233 fixture+0 live，11个粗粒度gate不变。真实订阅/Router/Share/OAuth/模型权限仍live_pending；离线readiness原始blocked_inputs、failures=0，RUN_TESTS=0 的内嵌gate未运行、真实输入缺失、部署未测如实保留。独立测试不改写该脚本状态。汇总 /tmp/cc-r7-final-validation.json，完整候选 /tmp/cc-r7-final-candidate.json，日志 /tmp/cc-r7-final-*；最终详细判定见增强计划§26.12。
 
 验证后仅回填本计划/协议证据的结果文字；代码、契约资产与测试断言无变化。未进行UI自动化、部署或真实账号调用；无外部参考修改、reset、commit或push，已有R6与其他工作均保留。
+
+## Gemini 客户端接口的供应商范围
+
+创建、Share 目录与请求执行共用四个 Profile。Antigravity IDE、Agy CLI 和 Google Gemini API Key 各有固定 Driver，Custom 使用显式选定的 Google、Anthropic Messages、OpenAI Chat 或 Responses 上游。两端通过 `geminiIngressV1` 同步 Profile 与 Driver。历史转换夹具描述各协议的报文行为，当前可调用范围以注册表的 Family Surface 和签名绑定为准。Qoder、GitHub Copilot、CodeBuddy、WorkBuddy 的当前账号验收覆盖 Claude 和 Codex。Qoder 使用 receipt v3 / harness 3，Buddy 使用 receipt v3 / harness 4。

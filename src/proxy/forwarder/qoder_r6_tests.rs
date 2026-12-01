@@ -88,7 +88,6 @@ fn qoder_r6_diagnostics_follow_final_wire_controls_without_inventing_toggle_effo
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     // Expected values are fixed from the audited existing wire,
@@ -222,7 +221,6 @@ fn qoder_r6_same_account_auth_recovery_retains_prepared_diagnostics_and_mapping(
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     let (address, fixture, server) = spawn_qoder_upstream(
@@ -309,7 +307,6 @@ fn qoder_r6_failed_preparation_does_not_claim_an_effective_effort() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     let (address, fixture, server) =
@@ -367,7 +364,6 @@ fn qoder_r6_exact_budgets_invalid_and_conflicting_controls_do_not_generate() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     for case in ["budget", "bad_type", "unknown", "conflict"] {
@@ -503,26 +499,19 @@ fn qoder_r6_gemini_dynamic_budget_does_not_invent_an_effort() {
                 let (path, body) = qoder_r6_request(route, streaming, "gm51model", None);
                 let mut body: Value = serde_json::from_slice(&body).unwrap();
                 body["generationConfig"] = json!({"thinkingConfig":{"thinkingBudget":-1}});
-                let response = qoder_r6_forward(
+                let response = super::super::forward_for_test_surface(
                     state.clone(),
                     route,
-                    &id,
+                    id,
                     path,
+                    qoder_headers("r6-share", "owner@example.com", "r6-session"),
                     Bytes::from(body.to_string()),
                 )
                 .await
-                .unwrap();
-                assert_eq!(response.status(), StatusCode::OK);
-                drop(collect(response).await);
-                let sent = fixture.generation_observations();
-                assert_eq!(sent.len(), 1);
-                let config = &sent[0].decoded_body.as_ref().unwrap()["model_config"];
-                assert!(config.get("reasoning_effort").is_none());
-                assert!(config.get("is_reasoning").is_none());
-                let usage = state.usage_snapshot().await;
-                let log = usage.logs.last().unwrap();
-                assert_eq!(log.requested_reasoning_effort, None);
-                assert_eq!(log.effective_reasoning_effort, None);
+                .unwrap_err();
+                assert_eq!(response.status, StatusCode::BAD_REQUEST);
+                assert!(fixture.generation_observations().is_empty());
+                assert_eq!(fixture.count(&fixture.model_requests), 0);
                 server.abort();
             }
         }
@@ -541,7 +530,6 @@ fn qoder_r6_unreviewed_catalog_thinking_does_not_authorize_disable() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     for requested in [None, Some("none")] {

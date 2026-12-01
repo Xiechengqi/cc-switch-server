@@ -10,7 +10,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const oracle = JSON.parse(
   fs.readFileSync(path.join(repoRoot, "assets/contract/qoder-cli-oracle.json"), "utf8"),
 );
-const HARNESS_REVISION = 2;
+const HARNESS_REVISION = 3;
 const CATALOG_MAX_AGE_MS = 2 * 60 * 60 * 1_000;
 
 const railSpecs = Object.freeze({
@@ -22,7 +22,6 @@ const railSpecs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_GLOBAL_OAUTH_GEMINI_PROVIDER_ID",
     }),
   }),
   global_pat: Object.freeze({
@@ -33,7 +32,6 @@ const railSpecs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_GLOBAL_PAT_GEMINI_PROVIDER_ID",
     }),
   }),
   cn_oauth: Object.freeze({
@@ -44,7 +42,6 @@ const railSpecs = Object.freeze({
     providerEnvs: Object.freeze({
       claude: "CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
       codex: "CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
-      gemini: "CC_SWITCH_QODER_CN_OAUTH_GEMINI_PROVIDER_ID",
     }),
   }),
 });
@@ -859,70 +856,6 @@ async function validateCodex(model) {
   };
 }
 
-function geminiBody() {
-  return {
-    contents: [{ role: "user", parts: [{ text: smokeText }] }],
-    tools: [
-      {
-        functionDeclarations: [
-          { name: toolName, description: toolDescription, parameters: toolSchema },
-        ],
-      },
-    ],
-    toolConfig: {
-      functionCallingConfig: { mode: "ANY", allowedFunctionNames: [toolName] },
-    },
-    generationConfig: { maxOutputTokens: 64 },
-  };
-}
-
-async function validateGemini(model) {
-  const modelPath = encodeURIComponent(model);
-  const body = geminiBody();
-  const nonstream = await requireJson(
-    shareUrl,
-    `/v1beta/models/${modelPath}:generateContent`,
-    { method: "POST", body: JSON.stringify(body) },
-    "Qoder Gemini non-stream",
-  );
-  if (!Array.isArray(nonstream?.candidates) || nonstream.candidates.length === 0) {
-    fail("Qoder Gemini non-stream response has no candidate");
-  }
-  const nonstreamTool = nonstream.candidates
-    .flatMap((candidate) => candidate?.content?.parts || [])
-    .find((part) => part?.functionCall?.name === toolName)?.functionCall;
-  if (!nonstreamTool) {
-    fail("Qoder Gemini non-stream response is missing the lookup tool call");
-  }
-  requireToolArguments(nonstreamTool.args, "Qoder Gemini non-stream");
-  requireUsage(nonstream.usageMetadata, "Qoder Gemini non-stream response");
-  const frames = await collectSse(
-    `/v1beta/models/${modelPath}:streamGenerateContent?alt=sse`,
-    body,
-    "Qoder Gemini stream",
-  );
-  const terminals = frames.filter((frame) =>
-    frame.payload?.candidates?.some((candidate) => usable(candidate?.finishReason)),
-  );
-  if (terminals.length !== 1) fail("Qoder Gemini stream must emit one finishReason terminal");
-  const streamTool = frames
-    .flatMap((frame) => frame.payload?.candidates || [])
-    .flatMap((candidate) => candidate?.content?.parts || [])
-    .find((part) => part?.functionCall?.name === toolName)?.functionCall;
-  if (!streamTool) {
-    fail("Qoder Gemini stream is missing the lookup tool lifecycle");
-  }
-  requireToolArguments(streamTool.args, "Qoder Gemini stream");
-  return {
-    terminalCount: terminals.length,
-    eof: true,
-    bodyHashes: {
-      nonstream: digest("cc-switch-server:qoder-gemini-nonstream-body:v1", body),
-      stream: digest("cc-switch-server:qoder-gemini-stream-body:v1", body),
-    },
-  };
-}
-
 function assertReceiptSafe(receipt) {
   const forbidden = new Set(oracle.receiptSchema.forbiddenFields);
   const visit = (value) => {
@@ -943,8 +876,8 @@ function assertReceiptSafe(receipt) {
     if (!own(receipt, field)) fail(`receipt is missing required field ${field}`);
   }
   if (
-    receipt.schemaVersion !== oracle.receiptSchema.schemaVersion ||
-    receipt.harnessRevision !== oracle.receiptSchema.harnessRevision
+    receipt.schemaVersion !== oracle.currentReceiptRevision.schemaVersion ||
+    receipt.harnessRevision !== oracle.currentReceiptRevision.harnessRevision
   ) {
     fail("receipt schema or harness revision drifted");
   }
@@ -1121,7 +1054,6 @@ async function main() {
   const surfaceResults = {
     claude: await validateClaude(catalog.model),
     codex: await validateCodex(catalog.model),
-    gemini: await validateGemini(catalog.model),
   };
   const terminalChecks = Object.fromEntries(
     Object.entries(surfaceResults).map(([app, result]) => [
@@ -1183,7 +1115,7 @@ async function main() {
     authIdentityGeneration: finalAccount.authIdentityGeneration,
     tokenRefreshGeneration: finalAccount.tokenRefreshGeneration,
   });
-  const scopeDigest = digest("cc-switch-server:qoder-real-scope:v2", {
+  const scopeDigest = digest("cc-switch-server:qoder-real-scope:v3", {
     targetCommit,
     harnessRevision: HARNESS_REVISION,
     rail,
@@ -1195,7 +1127,7 @@ async function main() {
     catalogs: catalog.snapshots,
   });
   const receipt = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     harnessRevision: HARNESS_REVISION,
     providerType: "qoder_cosy",
     verificationState,
@@ -1208,7 +1140,6 @@ async function main() {
       quota: "pass",
       claude_nonstream_stream_tool_usage: "pass",
       codex_nonstream_stream_tool_usage: "pass",
-      gemini_nonstream_stream_tool_usage: "pass",
       same_account_first_401_recovery: "not_observed",
       second_401_terminal: "not_observed",
       unique_terminal_then_eof: "pass",
@@ -1262,7 +1193,6 @@ async function main() {
     surfaceChecks: {
       claude: { nonstream: "pass", stream: "pass", tool: "pass" },
       codex: { nonstream: "pass", stream: "pass", tool: "pass" },
-      gemini: { nonstream: "pass", stream: "pass", tool: "pass" },
     },
     terminalChecks,
     targetCommit,

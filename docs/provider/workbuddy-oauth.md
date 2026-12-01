@@ -2,7 +2,7 @@
 
 > 状态：权威实现合同。本地 `fixture_verified` 与真实 `live_pending` 分开管理；没有真实账号回执时不宣称厂商接受性。
 
-WorkBuddy 是腾讯办公 Agent 产品，与编程产品 CodeBuddy 分开注册。`workbuddy_oauth` 使用 `family.workbuddy_oauth`、`claude.workbuddy_oauth` / `codex.workbuddy_oauth` / `gemini.workbuddy_oauth` 和 `special.workbuddy_oauth`。固定绑定一个个人 Account，站点仅 `cn` / `intl`；不引入账号池、站点切换、跨 Provider/Account fallback 或桌面任务编排。每日签到是下述显式授权的中国站个人账号控制面扩展，独立于推理。
+WorkBuddy 是腾讯办公 Agent 产品，与编程产品 CodeBuddy 分开注册。`workbuddy_oauth` 使用 `family.workbuddy_oauth`、`claude.workbuddy_oauth` / `codex.workbuddy_oauth` 和 `special.workbuddy_oauth`。固定绑定一个个人 Account，站点仅 `cn` / `intl`；不引入账号池、站点切换、跨 Provider/Account fallback 或桌面任务编排。每日签到是下述显式授权的中国站个人账号控制面扩展，独立于推理。
 
 连接探针维持 1 token 输出上限。Codex 的预期输出上限终态仅在本次探针设置了上限、`response.incomplete` 的状态/原因为 incomplete / max_output_tokens 且 usage 证明达到该上限时视为健康；其他 incomplete、错误或真实断流仍失败。此检查不改生产推理的 partial-response 语义，详见 [CodeBuddy 测试合同](codebuddy-oauth.md#2026-11-02-自动模型测试与账号展示)。
 
@@ -26,7 +26,7 @@ WorkBuddy 是腾讯办公 Agent 产品，与编程产品 CodeBuddy 分开注册�
 
 Account ID 使用独立 `workbuddy-` 命名空间，稳定身份是 product × site × uid × enterprise。旧 CodeBuddy ID 与绑定保持；domain 同站品牌轮换不触发跨产品合并。相同 refresh token 在两个产品之间只允许一个 owner，避免旋转刷新竞态。导入要求显式 providerType、accessToken、refreshToken、profile.site/domain/uid；`productPlatform` 必须与产品和站点匹配。Server 不能解密桌面 `$wbEncrypted` 导出，应重新原生登录。extraHeaders 和任意 endpoint 覆盖不参与身份。
 
-Claude Messages、OpenAI Chat / Responses、Gemini stream/nonstream 使用共同 canonical bridge，文本、工具、推理和图片输入能力由精确实时目录决定。公开 `/v1/models` 和管理发现复用相同 runtime、空目录语义、128 项 singleflight、8 分钟 fresh / 24 小时 transient-only stale；产品 Profile / Driver 进入 fingerprint，Account providerType 进入身份 digest。认证/协议错误 fail closed。只允许一次业务输出提交前的同账号 401 恢复；错误、取消、DONE+EOF、实际 usage 与内存边界见 [CodeBuddy 合同](codebuddy-oauth.md)。图片输入须由实际模型的 `supportsImages=true` 授权；图片生成、企业和未受审模型保持关闭。
+Claude Messages 和 OpenAI Chat / Responses 的 stream/nonstream 使用共同 canonical bridge，文本、工具、推理和图片输入能力由精确实时目录决定。公开 `/v1/models` 和管理发现复用相同 runtime、空目录语义、128 项 singleflight、8 分钟 fresh / 24 小时 transient-only stale；产品 Profile / Driver 进入 fingerprint，Account providerType 进入身份 digest。认证/协议错误 fail closed。只允许一次业务输出提交前的同账号 401 恢复；错误、取消、DONE+EOF、实际 usage 与内存边界见 [CodeBuddy 合同](codebuddy-oauth.md)。图片输入须由实际模型的 `supportsImages=true` 授权；图片生成、企业和未受审模型保持关闭。
 
 `auto` 使用绑定账号的有效 CLI 目录：站点默认 ID 只有在目录启用且能力相容时优先，否则按 CLI 上游顺序选择满足请求能力的 reviewed 模型；显式 ID 不替换，空目录生成前拒绝。单模型健康检查遵循配置的上游模型，避免全局 GPT 模型/effort 覆盖；透传模式保留显式测试覆盖，未配置则为 `auto`。成功返回的检查结果及健康记录显示实际解析的模型，内部响应元数据不增加上游或下游 wire header。
 
@@ -74,7 +74,7 @@ Router 新字段须显式协商，旧 reader 省略；具体字段、刷新和�
 ## 2026-11-04 目录默认推理与 Claude CLI 兼容
 
 两类 Buddy Driver revision 4 均采用 Registry 的 `buddy_upstream_default_v1`，覆盖 Claude、
-Codex Chat/Responses、Gemini 及流/非流。忽略客户端请求级推理档位、预算和开关（含 none、
+Codex Chat/Responses 的流式与非流式。忽略客户端请求级推理档位、预算和开关（含 none、
 thinking.disabled 和合法冲突），在最终模型选定后显式发送精确目录默认档位。结构/类型
 非法仍 400；默认按 defaultEffort → 旧 effort → 唯一档位解析，不猜菜单首项。明确非推理
 模型省略参数，未知/多档无默认的固定模型在出站前 502，auto 按既有约束跳过该候选。

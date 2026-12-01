@@ -593,6 +593,12 @@ mod tests {
 
     fn manual_fixture(app: AppKind, kind: ProviderType) -> (Share, ProviderStore, UsageStore) {
         let mut provider = test_provider(app, "manual-provider", kind);
+        if app == AppKind::Gemini {
+            provider.resource.profile_id = Some(
+                crate::domain::providers::registry::ProfileId::parse("gemini.google_api_key")
+                    .unwrap(),
+            );
+        }
         provider.provider.meta = None;
         provider.provider.settings_config = json!({
             "testModel":"health-model", "modelMapping":{"mode":"passthrough"},

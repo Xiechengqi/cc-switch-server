@@ -105,8 +105,7 @@
       "label": "OpenRouter",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": true,
       "coverageClass": "core",
@@ -119,8 +118,7 @@
       "label": "GitHub Copilot",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": true,
       "coverageClass": "core",
@@ -171,8 +169,7 @@
       "label": "Kimi OAuth",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -185,8 +182,7 @@
       "label": "Qoder OAuth",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -199,8 +195,7 @@
       "label": "CodeBuddy OAuth",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -213,8 +208,7 @@
       "label": "WorkBuddy OAuth",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -240,8 +234,7 @@
       "label": "Trae CN Solo",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -254,8 +247,7 @@
       "label": "Trae CN raw_chat",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -268,8 +260,7 @@
       "label": "Trae Intl raw_chat",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",
@@ -282,8 +273,7 @@
       "label": "Cursor OAuth",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": true,
       "coverageClass": "core",
@@ -296,8 +286,7 @@
       "label": "Cursor API key",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": true,
       "coverageClass": "core",
@@ -387,8 +376,7 @@
       "label": "Grok/xAI OAuth reverse proxy",
       "apps": [
         "claude",
-        "codex",
-        "gemini"
+        "codex"
       ],
       "required": false,
       "coverageClass": "server_extension",

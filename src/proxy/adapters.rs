@@ -702,7 +702,13 @@ pub fn all_capabilities() -> Vec<AdapterCapability> {
     [AppKind::Claude, AppKind::Codex, AppKind::Gemini]
         .into_iter()
         .flat_map(|app| {
-            all_provider_types().map(move |provider_type| capability_for(app, provider_type))
+            all_provider_types()
+                .filter(move |provider_type| {
+                    app != AppKind::Gemini
+                        || crate::domain::providers::matrix::ui_provider_types(app)
+                            .contains(provider_type)
+                })
+                .map(move |provider_type| capability_for(app, provider_type))
         })
         .collect()
 }
@@ -7291,11 +7297,12 @@ mod tests {
     }
 
     #[test]
-    fn exposes_all_provider_type_capabilities_for_each_app() {
+    fn exposes_only_current_named_gemini_capabilities() {
         let capabilities = all_capabilities();
         assert_eq!(
             capabilities.len(),
-            3 * crate::domain::providers::matrix::all_provider_types().len()
+            2 * crate::domain::providers::matrix::all_provider_types().len()
+                + crate::domain::providers::matrix::ui_provider_types(AppKind::Gemini).len()
         );
         assert!(capabilities.iter().any(|item| {
             item.app == AppKind::Gemini && item.provider_type == ProviderType::AntigravityOAuth
@@ -7303,7 +7310,7 @@ mod tests {
         assert!(capabilities.iter().any(|item| {
             item.app == AppKind::Codex && item.provider_type == ProviderType::GrokOAuth
         }));
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             assert!(capabilities.iter().any(|item| {
                 item.app == app
                     && item.provider_type == ProviderType::QoderCosy

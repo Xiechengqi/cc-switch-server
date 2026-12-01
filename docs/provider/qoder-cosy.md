@@ -1,8 +1,11 @@
 # Qoder COSY 单账号反代
 
+当前 Claude 与 Codex 两个 Profile 覆盖三个凭据 rail。`gemini.qoder_cosy` 仅用于读取历史记录。当前验收使用 receipt v3 / harness 3，完整要求见 `currentRealAcceptance`。
+
+
 本文定义 cc-switch-server 的 `qoder_cosy` Provider 边界。一个 Qoder Provider 固定绑定一个 Qoder Account；Server 不实现账号池、轮询、权重、按配额/并发选号、自动切站，或 OAuth/PAT/其他 Provider 之间的 fallback。
 
-当前 `special.qoder_cosy` Driver contract revision 为 **3**。`assets/contract/qoder-reference-delta.json` 把该 revision 与三个 Registry Profile、生产入口、官方 CLI oracle、生成 coverage、三 rail conformance 和真实验收状态映射在一起；`scripts/audit/audit-qoder-reference-delta.mjs` 对这些来源做交叉校验。新增图片/历史 reasoning/采样证据另存 `assets/contract/qoder-capability-extension.json`，不重写原 oracle。`supported` 只表示实现入口存在，`fixture_verified` 与 `live_pending` 仍分别表达离线合同证据和缺失的真实证据，三者不得互相替代。
+当前 `special.qoder_cosy` Driver contract revision 为 **3**。`assets/contract/qoder-reference-delta.json` 把该 revision 与历史快照中的三个 Profile、当时的生产入口、官方 CLI oracle、生成 coverage、三 rail conformance 和真实验收状态映射在一起；`scripts/audit/audit-qoder-reference-delta.mjs` 对这些来源做交叉校验。新增图片/历史 reasoning/采样证据另存 `assets/contract/qoder-capability-extension.json`，不重写原 oracle。`supported` 只表示实现入口存在，`fixture_verified` 与 `live_pending` 仍分别表达离线合同证据和缺失的真实证据，三者不得互相替代。
 
 Provider 生命周期边界已收敛到 `src/proxy/providers/qoder/`：它持有精确 `qoder_cosy` Account 绑定、Share/用户/session conversation scope、live catalog model、payload preparation、generation fence 与 Qoder throttle 分类。COSY codec/terminal 仍由 `proxy::qoder` 持有，runtime cache/payload primitive 仍由 `proxy::qoder_runtime` 持有；Share/Account lease、usage、共享 attempt budget、终态和是否执行同账号 pre-commit 401 replay 继续由 forwarder 持有。该结构迁移不改变 endpoint、header、签名、wire、恢复次数或跨边界 fail-closed 规则。
 
@@ -63,7 +66,7 @@ Global/CN alias 表集中维护，但只有对应 live-enabled route 才会发�
 - 请求使用 reviewed COSY body encoding、AES/WAF/signature 和固定 signature path。签名 timestamp 必须位于验证时钟正负五分钟内；请求 id 必须是规范 UUID v4 nonce。
 - oracle schema v2 独立冻结三 rail 的精确 origin/path/profile、完整 required/forbidden signed-header 集、encoding/signature vectors、cli2api/server projection 与 accepted-difference 原因。canonical synthetic Chat 保存去随机 UUID 后的完整 server body；Global/CN 都由生产 builder 生成后做整棵 JSON exact equality，任意额外、缺失、改型或移位字段都会失败。
 - session single-flight 创建并按 runtime、Account 代次、进程内账号实例和请求身份摘要隔离缓存；摘要覆盖实际凭据、profile、机器 token、有效期和测试端点，不保留明文。返回缓存结果及发起 generation 前复核当前绑定，防止同 ID 重建或未涨代次的凭据/机器身份变化复用旧 session 与目录。conversation id 还包含 Share、签名用户与模型，复用的外部 session id 不能跨 scope 命中。
-- Claude Messages、OpenAI Responses/Chat 和 Gemini 三类输入归一到同一 COSY conversation contract，再按原 Surface 输出。声明工具、reasoning、usage 和 terminal 事件使用同一个 model capability 与严格 SSE 状态机。
+- Claude Messages 和 OpenAI Responses/Chat 输入归一到同一 COSY conversation contract，再按原 Surface 输出。声明工具、reasoning、usage 和 terminal 事件使用同一个 model capability 与严格 SSE 状态机。
 - COSY 的 Messages 兼容帧接受 `thinking_delta.thinking` 和已有的 `text` 写法，两个非空字段冲突时返回协议错误。拒答和上下文超限分别映射到过滤和长度终态。Responses 的合法过滤及长度截断使用 `incomplete_details.reason=content_filter/max_output_tokens`，保留正文与用量，续接索引只记录身份匹配的完整结果。
 - 同一代累计用量按已观察到的输入、输出和上游显式总数合并。首帧输入 8、输出 0，末帧只报告输出 3 时，流式和非流式总数均为 11。末帧显式总数 15 时保留 15。[COSY 解码与用量](../../src/proxy/qoder.rs) · [三种凭据和四入口回归](../../src/proxy/forwarder/qoder_http_tests.rs)
 - Codex Responses 的 `previous_response_id` 在转换为 Chat 前从原始请求校验：缺失或 `null` 沿用普通请求；畸形类型、空值、首尾空白或超过 512 字节返回 400；未知、过期、已领取或身份不符的精确 ID 返回 409 `response_context_unavailable`，且不发送 Qoder 生成请求。已缓存 ID 只在同一 runtime、Share、用户、上游模型键及原始下游模型名内续接原 COSY session；单模型映射不能让不同客户端模型名串接。缓存限 2 小时、1024 项、8 MiB 总量、64 KiB 单项，先只读现有 session/catalog，再原子领取；不跨账号、站点或凭据 rail 回退。
@@ -96,19 +99,19 @@ Global/CN alias 表集中维护，但只有对应 live-enabled route 才会发�
 
 oracle `verification` 是既有验证计数单源：65 项离线 Rust Qoder 聚焦测试覆盖 Global/CN lifecycle exact HTTP、refresh rotation/receipt/error taxonomy、capability、公开 alias、权威空目录、坏目录、quota oracle、完整 payload/header、context/reasoning、clock skew、nonce/machine identity、三 credential rails × 三 Surfaces、EOF/唯一终态、响应 envelope、工具历史、Device Flow 容量、session/provider/account generation fencing、Provider facade scope、pre/post-commit 401，以及连续两次 401 只恢复原绑定账号一次；9 项 Node mutation 还冻结 bounded compatibility、安全边界、coherent projection、accepted reason、actual/signature path、header set、encoding/signature vector 与计数漂移；7 项 loopback real-harness fixture 验证 harness 合同。生成 coverage 直接读取 65/9/7，不再维护手写副本。CORE-N2 的独立容量 fixture 使当前 Qoder 关键词测试为 74/74、request-memory 关键词测试为 24/24，不改写 oracle 的历史 65/9/7 元数据。
 
-`scripts/smoke/qoder-real.mjs` 按 `global_oauth`、`global_pat`、`cn_oauth` 一次只运行一条 rail。控制面仅对通过生产 `QoderAccountProfile::parse` 验证的 `qoder_cosy` Account 发布脱敏 `qoderCredentialScope.site/credentialRail`；验收器要求它与所选站点及 rail 精确相等，缺失或不匹配时在数据面请求前失败，账号 ID 前缀和 token 形状不能代替 profile 证据。schema-v2 receipt 绑定当前 target commit/harness、Account auth/token generation、三个 Surface Provider revision/runtime digest、Share revision、site/rail、exact model、三份 fresh catalog snapshot 和六个请求 body hash，再验收 quota、三 Surface non-stream/stream/tool/usage/唯一终态；文件写在仓库外并强制为 0600。`acceptanceChecks` 对每项分别写 `pass`、`binding_only` 或 `not_observed`；当前 harness 没有实际执行登录/轮换、权威空目录和受控两段 401，因此即使连接真实服务也只能写 `partial_live_verified/live_pending`，不能单独提升整条 rail。`scripts/audit/qoder-real.test.mjs` 的 loopback 结果固定为 `contract_verified/live_pending`，同样不能替代真实 receipt。
+`scripts/smoke/qoder-real.mjs` 按 `global_oauth`、`global_pat`、`cn_oauth` 一次只运行一条 rail。控制面仅对通过生产 `QoderAccountProfile::parse` 验证的 `qoder_cosy` Account 发布脱敏 `qoderCredentialScope.site/credentialRail`；验收器要求它与所选站点及 rail 精确相等，缺失或不匹配时在数据面请求前失败，账号 ID 前缀和 token 形状不能代替 profile 证据。schema-v2 receipt 绑定当前 target commit/harness、Account auth/token generation、两个 Surface Provider revision/runtime digest、Share revision、site/rail、exact model、两份 fresh catalog snapshot 和六个请求 body hash，再验收 quota、两 Surface non-stream/stream/tool/usage/唯一终态；文件写在仓库外并强制为 0600。`acceptanceChecks` 对每项分别写 `pass`、`binding_only` 或 `not_observed`；当前 harness 没有实际执行登录/轮换、权威空目录和受控两段 401，因此即使连接真实服务也只能写 `partial_live_verified/live_pending`，不能单独提升整条 rail。`scripts/audit/qoder-real.test.mjs` 的 loopback 结果固定为 `contract_verified/live_pending`，同样不能替代真实 receipt。
 
-三条 rail 的私有验收器直接核对 Share 原始 `bindings`：Claude、Codex、Gemini 各须恰好一条精确 `qoder_cosy` Provider 绑定，主字段须与对应的唯一主绑定一致，且 `enabled=true/status=active`。重复、冲突、停用或缺少明确启用状态的 Share 在目录请求前拒绝；主字段不会合成为额外 binding。控制面复核仍不是跨 API 原子快照。
+三条 rail 的私有验收器直接核对 Share 原始 `bindings`：Claude、Codex 各须恰好一条精确 `qoder_cosy` Provider 绑定，主字段须与对应的唯一主绑定一致，且 `enabled=true/status=active`。重复、冲突、停用或缺少明确启用状态的 Share 在目录请求前拒绝；主字段不会合成为额外 binding。控制面复核仍不是跨 API 原子快照。
 
-三个 Surface 的 Provider 均按 Server 真实投影校验：顶层 `revision` 与 runtime `providerRevision` 必须明确存在、是非负安全整数且相等，runtime `runtimeFingerprint` 必须为非空白字符串；Share `configRevision` 也必须明确为非负安全整数。缺失、不一致、旧 mock 使用的虚构顶层 `providerRevision` 或空白 fingerprint，都在三份目录请求前失败且不会发布 receipt；不以 `0` 回退补齐作用域。此门槛只约束本仓库私有证据，不构成真实 COSY 接受性或跨 API 原子快照。
+两个 Surface 的 Provider 均按 Server 真实投影校验：顶层 `revision` 与 runtime `providerRevision` 必须明确存在、是非负安全整数且相等，runtime `runtimeFingerprint` 必须为非空白字符串；Share `configRevision` 也必须明确为非负安全整数。缺失、不一致、旧 mock 使用的虚构顶层 `providerRevision` 或空白 fingerprint，都在两份目录请求前失败且不会发布 receipt；不以 `0` 回退补齐作用域。此门槛只约束本仓库私有证据，不构成真实 COSY 接受性或跨 API 原子快照。
 
-三条 rail 的 Account 凭据布尔投影也必须明确匹配：Global PAT 要求 `hasApiKey=true`、`hasAccessToken=false`、`hasRefreshToken=false`；Global/CN OAuth 要求 `hasApiKey=false`、`hasAccessToken=true`、`hasRefreshToken=true`；全部要求 `needsRelogin=false`。缺字段、`null` 或字符串 `"false"` 不能代替布尔值，错误在 Provider 与三份目录请求前拒绝且不发布 receipt。此门槛不改变生产认证路由或三 rail 的 `live_pending` 状态。
+三条 rail 的 Account 凭据布尔投影也必须明确匹配：Global PAT 要求 `hasApiKey=true`、`hasAccessToken=false`、`hasRefreshToken=false`；Global/CN OAuth 要求 `hasApiKey=false`、`hasAccessToken=true`、`hasRefreshToken=true`；全部要求 `needsRelogin=false`。缺字段、`null` 或字符串 `"false"` 不能代替布尔值，错误在 Provider 与两份目录请求前拒绝且不发布 receipt。此门槛不改变生产认证路由或三 rail 的 `live_pending` 状态。
 
-三份 fresh catalog 分别以 `app`、`expectedShareId` 和对应 App 的 `expectedProviderId` 请求签名 Router ingress 的 `/v1/models`。普通 `providerId` 查询参数不决定该入口选择的 Provider；服务端先按签名 Share 与 App 选出绑定，再拒绝与预期 Share/Provider 不符的目录。此检查只证明目录请求的路由绑定，不证明厂商 entitlement 或后续数据面与目录是跨 API 原子快照。
+两份 fresh catalog 分别以 `app`、`expectedShareId` 和对应 App 的 `expectedProviderId` 请求签名 Router ingress 的 `/v1/models`。普通 `providerId` 查询参数不决定该入口选择的 Provider；服务端先按签名 Share 与 App 选出绑定，再拒绝与预期 Share/Provider 不符的目录。此检查只证明目录请求的路由绑定，不证明厂商 entitlement 或后续数据面与目录是跨 API 原子快照。
 
-三份目录还必须在 receipt 发布前分别满足两小时新鲜窗口和最多五分钟的未来时钟偏差；validator 在模型获取、准备写文件及临时文件完成后排他发布之前使用同一时间谓词。若三 Surface 请求或临时文件写入期间任一目录过期，即使其获取时有效，也不发布 receipt。这是私有 happy-path 证据门槛，不修改生产 COSY 目录 TTL、wire 或 rail/site 选择；末次检查并非跨 API 原子事务，也不消除检查与硬链接发布之间的极短时钟窗口。
+两份目录还必须在 receipt 发布前分别满足两小时新鲜窗口和最多五分钟的未来时钟偏差；validator 在模型获取、准备写文件及临时文件完成后排他发布之前使用同一时间谓词。若两 Surface 请求或临时文件写入期间任一目录过期，即使其获取时有效，也不发布 receipt。这是私有 happy-path 证据门槛，不修改生产 COSY 目录 TTL、wire 或 rail/site 选择；末次检查并非跨 API 原子事务，也不消除检查与硬链接发布之间的极短时钟窗口。
 
-三条 rail 在末次 Account、三个 Provider 与 Share 绑定复核后，还会通过同一签名 Share 和各 App 的 Provider 栅栏重读 Claude、Codex、Gemini 三份目录。每份完整目录的模型 ID 都须为非空字符串、无首尾空白且唯一；目录按 ID 排序后计算完整 `data` 摘要，末次摘要与 receipt 绑定的初次摘要各自一致。纯行顺序变化可接受，能力字段等内容变化仍拒绝。当前目录也必须保持合法来源、非 stale、包含选定模型；初次及末次共六份时间戳在发布前同一时刻复核新鲜性。模型撤下、添加、目录失效、来源漂移或超前时钟都会拒绝发布。分次读取不是跨控制面与上游的原子快照，离线 fixture 不证明真实 Qoder 账号 entitlement。
+三条 rail 在末次 Account、三个 Provider 与 Share 绑定复核后，还会通过同一签名 Share 和各 App 的 Provider 栅栏重读 Claude、Codex 两份目录。每份完整目录的模型 ID 都须为非空字符串、无首尾空白且唯一；目录按 ID 排序后计算完整 `data` 摘要，末次摘要与 receipt 绑定的初次摘要各自一致。纯行顺序变化可接受，能力字段等内容变化仍拒绝。当前目录也必须保持合法来源、非 stale、包含选定模型；初次及末次共四份时间戳在发布前同一时刻复核新鲜性。模型撤下、添加、目录失效、来源漂移或超前时钟都会拒绝发布。分次读取不是跨控制面与上游的原子快照，离线 fixture 不证明真实 Qoder 账号 entitlement。
 
 私有 receipt 发布需要 Linux `/proc/self/fd` 支持；缺失时在任何控制面请求前失败关闭。发布器打开已解析的仓库外父目录，并用该目录描述符锚定临时文件与排他硬链接。写入前、链接前及链接后都比对当前配置路径与所持目录 inode，并复核真实位置仍在仓库外；若链接后发现父目录漂移，仅撤销本次创建的链接。这样即使配置路径的符号链接在写入或链接时改指仓库内，也不会把 receipt 写进仓库。目录 inode 本身被并发移动、元数据被恶意复原或末次检查之后再次发生漂移，不由此获得原子保证。
 
@@ -120,7 +123,7 @@ oracle `verification` 是既有验证计数单源：65 项离线 Rust Qoder 聚�
 
 QD-N2 已把只读 TokenRouter 交叉核对刷新到 `7faf9469bc6957716923b5b4a98665c0fb9715e0`。已提交 Qoder 文档没有变化，handler 差异只适配共享错误 helper 的签名，没有新增 origin、header、签名、payload、terminal 或恢复 wire，因此本轮不修改生产实现；官方 CLI oracle 继续是第一来源。参考仓库的其他 Provider、调度、计费和 UI 增量不属于 Qoder wire 证据。
 
-Qoder reference delta 已迁为 append-only schema v2：原 schema-v1 文件及 11 个内容字段分别由不可变摘要固定；TokenRouter snapshot 绑定 `7faf9469bc6957716923b5b4a98665c0fb9715e0` 与 tree `b205061c4f0d9b53fbffb0242f34796e10b18251`，并声明只读取干净工作树的 committed Git objects。11 条 observation 把 QD-01～03、QD-N1/N2、CORE-N1/N2、LIVE-N1 和 QD-R1～R3 映射到 source path/symbol/digest、处置理由及本仓库 committed baseline/implementation object。QD-OBS-0011 只把参考的 4 MiB 控制面读取、500 MiB 默认 SSE line ceiling 与非流事件数组作为 retained-state 差分信号；`CORE-N2-QODER=fixture_verified` 由本仓库独立 sticky budget 与 committed fixture 支持。QD-R1～R3 明确拒绝账号池/轮换/affinity 或跨边界 fallback、商业控制面，以及外仓运行时依赖、伪 live 与宽松 terminal；默认 audit 自包含，`--check-sources` 才读取 TokenRouter 冻结对象。
+Qoder reference delta 已迁为 append-only schema v3：原 schema-v1 文件及 11 个内容字段分别由不可变摘要固定；TokenRouter snapshot 绑定 `7faf9469bc6957716923b5b4a98665c0fb9715e0` 与 tree `b205061c4f0d9b53fbffb0242f34796e10b18251`，并声明只读取干净工作树的 committed Git objects。11 条 observation 把 QD-01～03、QD-N1/N2、CORE-N1/N2、LIVE-N1 和 QD-R1～R3 映射到 source path/symbol/digest、处置理由及本仓库 committed baseline/implementation object。QD-OBS-0011 只把参考的 4 MiB 控制面读取、500 MiB 默认 SSE line ceiling 与非流事件数组作为 retained-state 差分信号；`CORE-N2-QODER=fixture_verified` 由本仓库独立 sticky budget 与 committed fixture 支持。QD-R1～R3 明确拒绝账号池/轮换/affinity 或跨边界 fallback、商业控制面，以及外仓运行时依赖、伪 live 与宽松 terminal；默认 audit 自包含，`--check-sources` 才读取 TokenRouter 冻结对象。
 
 2026-09-28 的 TokenRouter 最新 HEAD `6d676f1d100e11f2f068949f5779e960c862079c` / tree `4b830127433aa21c8534891526b3617bf90d2b80` 要求当时会话使用不可用的 `project-doc` skill；工作树中的 `UD AGENTS.md` 也被排除。`QODER-SKILL-GATE-2026-09-28` 仅冻结当时的仓库元数据，并明确标记 `businessFilesRead=false`、`businessAnalysisPerformed=false`、`productionCodeChanged=false`，不能冒充业务补审。该历史记录的最近可信 snapshot 为 `tokenrouter-2026-09-19`，不描述当前工作树的门禁状态。
 
@@ -128,7 +131,7 @@ Qoder reference delta 已迁为 append-only schema v2：原 schema-v1 文件及 
 
 最终整体 review 补齐用量别名边界：TokenRouter 当前已提交 Qoder 解析器在 `prompt_tokens`/`completion_tokens` 为零时取非零 `input_tokens`/`output_tokens`，目标原把已出现的零主字段固定为最终值。目标现在对所有出现的计数字段保持严格校验，再仅为零主字段使用非零别名；主字段非零、全部为零及显式总数一致性规则不变。Chat choice 和 `message_delta` 共用规范化入口，流式/非流式均受益；离线回归不改变三条真实 rail 的 `live_pending`。
 
-CORE-N2 精确启用 `qoder_cosy`：Global OAuth、Global PAT、CN OAuth 和 Claude/Codex/Gemini 三 Surface 共享请求生命周期预算，覆盖 canonical/runtime/catalog/prepared payload、COSY 编码签名、错误响应、SSE decoder/canonical event、非流聚合与下游 retained state。耗尽为稳定 503/同码流终态和 `CapacityShed`，不 replay、refresh 或记为网络故障；真实 rail 状态不变，仍分别为 `live_pending`。
+CORE-N2 精确启用 `qoder_cosy`：Global OAuth、Global PAT、CN OAuth 和 Claude/Codex 两 Surface 共享请求生命周期预算，覆盖 canonical/runtime/catalog/prepared payload、COSY 编码签名、错误响应、SSE decoder/canonical event、非流聚合与下游 retained state。耗尽为稳定 503/同码流终态和 `CapacityShed`，不 replay、refresh 或记为网络故障；真实 rail 状态不变，仍分别为 `live_pending`。
 
 ## CLI 升级门禁
 

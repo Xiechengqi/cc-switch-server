@@ -79,17 +79,18 @@ async fn claude_core03_timing_real_json_and_sse_cover_all_declared_surfaces() {
         .clone();
     state
         .mutate_providers_immediate(move |providers| {
-            providers.upsert(AppKind::Codex, provider.clone());
-            providers.upsert(AppKind::Gemini, provider);
+            providers.upsert(AppKind::Codex, provider);
         })
         .await
         .unwrap();
-    for app in [AppKind::Codex, AppKind::Gemini] {
-        state
-            .override_provider_runtime_endpoint_for_test(app, &id, format!("http://{address}"))
-            .await
-            .unwrap();
-    }
+    state
+        .override_provider_runtime_endpoint_for_test(
+            AppKind::Codex,
+            &id,
+            format!("http://{address}"),
+        )
+        .await
+        .unwrap();
     let mut expected_requests = 0;
     for streaming in [false, true] {
         let cases = [
@@ -107,18 +108,6 @@ async fn claude_core03_timing_real_json_and_sse_cover_all_declared_surfaces() {
                 ProxyRoute::CodexResponses,
                 None,
                 json!({"model":"claude-sonnet-4-6", "stream":streaming,"input":"hello"}),
-            ),
-            (
-                ProxyRoute::Gemini,
-                Some(format!(
-                    "models/claude-sonnet-4-6:{}",
-                    if streaming {
-                        "streamGenerateContent"
-                    } else {
-                        "generateContent"
-                    }
-                )),
-                json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}]}),
             ),
         ];
         for (route, path, body) in cases {

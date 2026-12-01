@@ -1168,7 +1168,7 @@ fn qoder_catalog_scenes_gate_inference_on_every_credential_rail_and_surface() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for scene in ["app-only", "chat-denied", "chat-enabled"] {
                     let name = format!("qoder-scenes-{}-{}-{scene}", rail.label(), app.as_str());
                     let (address, fixture, server) =
@@ -1374,7 +1374,7 @@ fn qoder_http_fixture_covers_all_credential_rails_and_client_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for stream_requested in [false, true] {
                     let name = format!(
                         "qoder-{}-{}-{}",
@@ -2148,7 +2148,7 @@ fn qoder_stream_read_failure_preserves_observed_usage_without_success() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-read-failure-{}-{}", rail.label(), app.as_str());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::UsageThenReadFailure])
@@ -2352,7 +2352,7 @@ fn qoder_r4_review_discovery_capacity_is_local_and_zero_outbound_on_every_rail_s
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-r4-flight-{}-{}", rail.label(), app.as_str());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::Success]).await;
@@ -2488,7 +2488,7 @@ fn qoder_r4_review_optional_alias_pressure_keeps_completed_response_successful()
 #[test]
 fn qoder_request_memory_rejects_all_surfaces_before_any_upstream_request() {
     run_qoder_async_test(async {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             let name = format!("qoder-memory-pre-network-{}", app.as_str());
             let (address, fixture, server) = spawn_qoder_upstream(
                 QoderFixtureRail::GlobalOauth,
@@ -2963,7 +2963,7 @@ fn qoder_malformed_sse_wrapper_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-malformed-wrapper-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::MalformedWrapper]).await;
@@ -3071,7 +3071,7 @@ fn qoder_r4_declared_history_survives_choice_on_every_rail_and_surface() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-r4-history-{}-{app:?}", rail.label());
                 let (address, fixture, server) = spawn_qoder_upstream(
                     rail,
@@ -3199,7 +3199,7 @@ fn qoder_undeclared_forced_tool_fails_before_generation_on_all_rails_and_surface
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-undeclared-choice-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::Success]).await;
@@ -3255,7 +3255,7 @@ fn qoder_invalid_tool_index_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-invalid-tool-index-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::InvalidToolIndex]).await;
@@ -3295,7 +3295,7 @@ fn qoder_conflicting_tool_alias_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-conflicting-tool-alias-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::ConflictingToolAlias])
@@ -3336,7 +3336,7 @@ fn qoder_duplicate_choice_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-duplicate-choice-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::DuplicateChoice]).await;
@@ -3376,7 +3376,7 @@ fn qoder_invalid_semantic_text_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for stream in [false, true] {
                     let name = format!(
                         "qoder-invalid-semantic-text-{}-{app:?}-{stream}",
@@ -3422,7 +3422,7 @@ fn qoder_heartbeat_only_success_status_fails_before_commit_on_every_bound_surfac
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for stream in [false, true] {
                     let name = format!("qoder-empty-stream-{}-{app:?}-{stream}", rail.label());
                     let (address, fixture, server) =
@@ -3464,7 +3464,7 @@ fn qoder_invalid_usage_total_fails_all_bound_rails_and_surfaces() {
             QoderFixtureRail::CnOauth,
             QoderFixtureRail::Pat,
         ] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("qoder-invalid-usage-total-{}-{app:?}", rail.label());
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::InvalidUsageTotal]).await;
@@ -3904,7 +3904,6 @@ fn qoder_core03_three_rails_four_surfaces_stream_and_nonstream() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 for streaming in [false, true] {
                     let (address, fixture, server) =
@@ -4237,7 +4236,6 @@ fn qoder_cache_usage_across_credentials_and_client_protocols() {
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
                 ProxyRoute::ClaudeMessages,
-                ProxyRoute::Gemini,
             ] {
                 for stream in [false, true] {
                     for (case, cache) in [
@@ -4381,7 +4379,6 @@ fn qoder_semantic_terminals_and_sparse_usage_match_across_rails_and_surfaces() {
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
                 ProxyRoute::ClaudeMessages,
-                ProxyRoute::Gemini,
             ] {
                 for stream in [false, true] {
                     for (reason, field, finish) in [

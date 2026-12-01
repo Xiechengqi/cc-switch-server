@@ -186,10 +186,10 @@ describe("Provider Bundle card data", () => {
   });
 
   it("selects only the configured test Surface", () => {
-    const view = bundle("family.grok_oauth", {
-      claude: resource("claude", "claude.grok_oauth", {}),
-      codex: resource("codex", "codex.grok_oauth", {}),
-      gemini: resource("gemini", "gemini.grok_oauth", {}),
+    const view = bundle("family.custom_http", {
+      claude: resource("claude", "claude.custom_http", {}),
+      codex: resource("codex", "codex.custom_http", {}),
+      gemini: resource("gemini", "gemini.custom_http", {}),
     });
     view.testApp = "gemini";
 

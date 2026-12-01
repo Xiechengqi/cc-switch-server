@@ -38,7 +38,7 @@ describe("Buddy probe model selection", () => {
       draft.modelPolicy = "single";
       draft.upstreamModel = "auto";
       draft.testModel = "gpt-test@low";
-      for (const app of ["claude", "codex", "gemini"] as const) {
+      for (const { app } of draft.surfaces) {
         draft.surfaceTestModels[app] = "other@low";
         expect(bundleProbeModel(draft, app, "global@low")).toMatchObject({ fixedModel: "auto", effectiveModel: "auto" });
       }
@@ -316,7 +316,7 @@ describe("Provider Bundle drafts", () => {
     grok.surfaces.find((surface) => surface.app === "codex")!.enabled = false;
     expect(automaticBundleProbeApp(grok.surfaces)).toBe("claude");
     grok.surfaces.find((surface) => surface.app === "claude")!.enabled = false;
-    expect(automaticBundleProbeApp(grok.surfaces)).toBe("gemini");
+    expect(automaticBundleProbeApp(grok.surfaces)).toBeUndefined();
   });
 
   it("creates all Copilot surfaces with one managed-account binding", () => {
@@ -339,11 +339,6 @@ describe("Provider Bundle drafts", () => {
         profileId: "codex.github_copilot",
         enabled: true,
       },
-      {
-        app: "gemini",
-        profileId: "gemini.github_copilot",
-        enabled: true,
-      },
     ]);
     expect(supportsPerAppModelPolicy(family)).toBe(true);
     expect(requiresPerAppModelPolicy(family)).toBe(false);
@@ -353,7 +348,6 @@ describe("Provider Bundle drafts", () => {
     ).toEqual([
       { app: "claude", upstreamModel: "claude-sonnet-5" },
       { app: "codex", upstreamModel: "gpt-5.5" },
-      { app: "gemini", upstreamModel: "gemini-3.5-flash" },
     ]);
 
     draft.accountId = "copilot-account";
@@ -365,7 +359,7 @@ describe("Provider Bundle drafts", () => {
     });
     expect(write.modelPolicyScope).toBe("per_app");
     expect(write.modelPolicy).toBeUndefined();
-    expect(write.surfaces).toHaveLength(3);
+    expect(write.surfaces).toHaveLength(2);
     expect(write.surfaces.every((surface) => surface.enabled)).toBe(true);
 
     const global = changeModelPolicyScope(draft, "global");
@@ -495,8 +489,6 @@ describe("Provider Bundle drafts", () => {
     draft.surfaces[0]!.modelPolicy = "single";
     draft.surfaces[0]!.upstreamModel = "claude-model";
     draft.surfaces[1]!.modelPolicy = "passthrough";
-    draft.surfaces[2]!.modelPolicy = "single";
-    draft.surfaces[2]!.upstreamModel = "gemini-model";
 
     expect(supportsPerAppModelPolicy(family)).toBe(true);
     expect(perAppModelPoliciesDiffer(draft)).toBe(true);
@@ -517,11 +509,6 @@ describe("Provider Bundle drafts", () => {
           app: "codex",
           modelPolicy: "passthrough",
           upstreamModel: undefined,
-        },
-        {
-          app: "gemini",
-          modelPolicy: "single",
-          upstreamModel: "gemini-model",
         },
       ],
     });
@@ -1148,7 +1135,7 @@ describe("Trae raw channel configuration", () => {
     const draft = createProviderBundleDraft(family);
     expect(draft.modelPolicy).toBe("passthrough");
     expect(draft.upstreamModel).toBe("");
-    for (const app of ["claude", "codex", "gemini"] as const) {
+    for (const { app } of draft.surfaces) {
       expect(bundleProbeModel(draft, app, "unrelated-global-model").effectiveModel).toBeUndefined();
     }
     const initial = toProviderBundleWriteDraft(draft);

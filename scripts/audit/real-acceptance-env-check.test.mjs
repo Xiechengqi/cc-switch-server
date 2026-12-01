@@ -57,7 +57,6 @@ function clearedCodeBuddyEnv() {
       `CODEBUDDY_${site}_TEST_ACCOUNT`,
       `CC_SWITCH_CODEBUDDY_${site}_CLAUDE_PROVIDER_ID`,
       `CC_SWITCH_CODEBUDDY_${site}_CODEX_PROVIDER_ID`,
-      `CC_SWITCH_CODEBUDDY_${site}_GEMINI_PROVIDER_ID`,
       `CC_SWITCH_CODEBUDDY_${site}_SHARE_ID`,
       `CC_SWITCH_CODEBUDDY_${site}_MODEL`,
       `CODEBUDDY_${site}_REAL_RECEIPT_FILE`,
@@ -74,7 +73,6 @@ function codeBuddySiteEnv(site) {
     [`CODEBUDDY_${prefix}_TEST_ACCOUNT`]: `codebuddy-${site}-account`,
     [`CC_SWITCH_CODEBUDDY_${prefix}_CLAUDE_PROVIDER_ID`]: `codebuddy-${site}-claude`,
     [`CC_SWITCH_CODEBUDDY_${prefix}_CODEX_PROVIDER_ID`]: `codebuddy-${site}-codex`,
-    [`CC_SWITCH_CODEBUDDY_${prefix}_GEMINI_PROVIDER_ID`]: `codebuddy-${site}-gemini`,
     [`CC_SWITCH_CODEBUDDY_${prefix}_SHARE_ID`]: `codebuddy-${site}-share`,
     [`CC_SWITCH_CODEBUDDY_${prefix}_MODEL`]: site === "intl" ? "default-model" : "default",
     [`CODEBUDDY_${prefix}_REAL_RECEIPT_FILE`]: `/tmp/codebuddy-${site}.json`,
@@ -178,21 +176,17 @@ function runEnvCheck(overrides) {
       GITHUB_COPILOT_TEST_ACCOUNT: "",
       CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: "",
       CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: "",
-      CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID: "",
       QODER_GLOBAL_OAUTH_TEST_ACCOUNT: "",
       CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID: "",
       CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID: "",
-      CC_SWITCH_QODER_GLOBAL_OAUTH_GEMINI_PROVIDER_ID: "",
       CC_SWITCH_QODER_GLOBAL_OAUTH_SHARE_ID: "",
       QODER_GLOBAL_PAT_TEST_ACCOUNT: "",
       CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID: "",
       CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID: "",
-      CC_SWITCH_QODER_GLOBAL_PAT_GEMINI_PROVIDER_ID: "",
       CC_SWITCH_QODER_GLOBAL_PAT_SHARE_ID: "",
       QODER_CN_OAUTH_TEST_ACCOUNT: "",
       CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID: "",
       CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID: "",
-      CC_SWITCH_QODER_CN_OAUTH_GEMINI_PROVIDER_ID: "",
       CC_SWITCH_QODER_CN_OAUTH_SHARE_ID: "",
       AMAZON_Q_TEST_ACCOUNT: "",
       CC_SWITCH_AMAZON_Q_CLAUDE_PROVIDER_ID: "",
@@ -499,7 +493,7 @@ test("Cursor OAuth and API-key receipt inputs remain independently gated", () =>
   assert.equal(apiKey.longTailInputsPresent.cursorApiKeyReceiptFile, true);
 });
 
-test("Copilot external gate requires one account, control plane, Share, and three Provider IDs", () => {
+test("Copilot external gate requires one account, control plane, Share, and two Provider IDs", () => {
   const blocked = runEnvCheck({
     STAGE: "AB7",
     GITHUB_COPILOT_TEST_ACCOUNT: "copilot-test-account",
@@ -517,12 +511,10 @@ test("Copilot external gate requires one account, control plane, Share, and thre
     ROUTER_API_TOKEN: "router-token",
     CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: "provider-claude",
     CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: "provider-codex",
-    CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID: "provider-gemini",
   });
   assert.equal(ready.checks.copilotGateStatus, "inputs-ready");
   assert.equal(ready.longTailInputsPresent.githubCopilotClaudeProviderId, true);
   assert.equal(ready.longTailInputsPresent.githubCopilotCodexProviderId, true);
-  assert.equal(ready.longTailInputsPresent.githubCopilotGeminiProviderId, true);
 });
 
 test("Qoder external gates keep the three credential rails independent", () => {
@@ -538,7 +530,6 @@ test("Qoder external gates keep the three credential rails independent", () => {
     QODER_GLOBAL_OAUTH_TEST_ACCOUNT: "qoder-global-oauth-account",
     CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID: "qoder-global-oauth-claude",
     CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID: "qoder-global-oauth-codex",
-    CC_SWITCH_QODER_GLOBAL_OAUTH_GEMINI_PROVIDER_ID: "qoder-global-oauth-gemini",
     CC_SWITCH_QODER_GLOBAL_OAUTH_SHARE_ID: "qoder-global-oauth-share",
   });
   assert.equal(globalOauth.checks.qoderGlobalOauthGateStatus, "inputs-ready");
@@ -550,12 +541,10 @@ test("Qoder external gates keep the three credential rails independent", () => {
     QODER_GLOBAL_PAT_TEST_ACCOUNT: "qoder-global-pat-account",
     CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID: "qoder-global-pat-claude",
     CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID: "qoder-global-pat-codex",
-    CC_SWITCH_QODER_GLOBAL_PAT_GEMINI_PROVIDER_ID: "qoder-global-pat-gemini",
     CC_SWITCH_QODER_GLOBAL_PAT_SHARE_ID: "qoder-global-pat-share",
     QODER_CN_OAUTH_TEST_ACCOUNT: "qoder-cn-oauth-account",
     CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID: "qoder-cn-oauth-claude",
     CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID: "qoder-cn-oauth-codex",
-    CC_SWITCH_QODER_CN_OAUTH_GEMINI_PROVIDER_ID: "qoder-cn-oauth-gemini",
     CC_SWITCH_QODER_CN_OAUTH_SHARE_ID: "qoder-cn-oauth-share",
   });
   assert.equal(globalPatAndCn.checks.qoderGlobalOauthGateStatus, "blocked-inputs");

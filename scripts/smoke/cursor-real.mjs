@@ -173,7 +173,7 @@ if (missingInputs.length > 0) {
   );
   process.exit(0);
 }
-if (!["claude", "codex", "gemini"].includes(app)) {
+if (!["claude", "codex"].includes(app)) {
   fail("CURSOR_REAL_PROVIDER_APP is unsupported");
 }
 if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}-fast$/.test(model)) {

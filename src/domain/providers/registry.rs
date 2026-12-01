@@ -905,6 +905,18 @@ pub fn validate_registry(registry: &ProviderRegistry) -> anyhow::Result<()> {
     }
     for profile in &registry.profiles {
         validate_registry_id(profile.profile_id.as_str(), "profile")?;
+        if profile.app == AppKind::Gemini {
+            let active =
+                super::gemini_ingress::GeminiIngress::allows_profile(profile.profile_id.as_str());
+            if (profile.visibility == ProfileVisibility::Visible) != active
+                || (profile.creation_policy == CreationPolicy::CreateAllowed) != active
+            {
+                bail!(
+                    "Gemini Profile {} disagrees with the client protocol contract",
+                    profile.profile_id
+                );
+            }
+        }
         if !profile
             .profile_id
             .as_str()
@@ -1848,63 +1860,21 @@ mod tests {
 
     #[test]
     fn required_provider_type_app_pairs_have_a_creatable_profile_or_recipe() {
-        let required = [
-            (ProviderType::Claude, AppKind::Claude),
-            (ProviderType::ClaudeAuth, AppKind::Claude),
-            (ProviderType::ClaudeOAuth, AppKind::Claude),
-            (ProviderType::Codex, AppKind::Codex),
-            (ProviderType::CodexOAuth, AppKind::Claude),
-            (ProviderType::CodexOAuth, AppKind::Codex),
-            (ProviderType::Gemini, AppKind::Gemini),
-            (ProviderType::OpenRouter, AppKind::Claude),
-            (ProviderType::OpenRouter, AppKind::Codex),
-            (ProviderType::OpenRouter, AppKind::Gemini),
-            (ProviderType::GitHubCopilot, AppKind::Claude),
-            (ProviderType::GitHubCopilot, AppKind::Codex),
-            (ProviderType::GitHubCopilot, AppKind::Gemini),
-            (ProviderType::DeepSeekAccount, AppKind::Claude),
-            (ProviderType::KiroOAuth, AppKind::Claude),
-            (ProviderType::KiroOAuth, AppKind::Codex),
-            (ProviderType::CursorOAuth, AppKind::Claude),
-            (ProviderType::CursorOAuth, AppKind::Codex),
-            (ProviderType::CursorOAuth, AppKind::Gemini),
-            (ProviderType::CursorApiKey, AppKind::Claude),
-            (ProviderType::CursorApiKey, AppKind::Codex),
-            (ProviderType::CursorApiKey, AppKind::Gemini),
-            (ProviderType::AntigravityOAuth, AppKind::Claude),
-            (ProviderType::AntigravityOAuth, AppKind::Gemini),
-            (ProviderType::AgyOAuth, AppKind::Claude),
-            (ProviderType::AgyOAuth, AppKind::Gemini),
-            (ProviderType::OllamaCloud, AppKind::Claude),
-            (ProviderType::OllamaCloud, AppKind::Codex),
-            (ProviderType::AwsBedrock, AppKind::Claude),
-            (ProviderType::Nvidia, AppKind::Claude),
-            (ProviderType::Nvidia, AppKind::Codex),
-            (ProviderType::DeepSeekApi, AppKind::Claude),
-            (ProviderType::DeepSeekApi, AppKind::Codex),
-            (ProviderType::GrokOAuth, AppKind::Claude),
-            (ProviderType::GrokOAuth, AppKind::Codex),
-            (ProviderType::GrokOAuth, AppKind::Gemini),
-            (ProviderType::KimiCode, AppKind::Claude),
-            (ProviderType::KimiCode, AppKind::Codex),
-            (ProviderType::KimiCode, AppKind::Gemini),
-            (ProviderType::QoderCosy, AppKind::Claude),
-            (ProviderType::QoderCosy, AppKind::Codex),
-            (ProviderType::QoderCosy, AppKind::Gemini),
-            (ProviderType::CodeBuddyOAuth, AppKind::Claude),
-            (ProviderType::CodeBuddyOAuth, AppKind::Codex),
-            (ProviderType::CodeBuddyOAuth, AppKind::Gemini),
-            (ProviderType::WorkBuddyOAuth, AppKind::Claude),
-            (ProviderType::WorkBuddyOAuth, AppKind::Codex),
-            (ProviderType::WorkBuddyOAuth, AppKind::Gemini),
-            (ProviderType::OpenCodeZen, AppKind::Claude),
-            (ProviderType::OpenCodeZen, AppKind::Codex),
-            (ProviderType::TraeSolo, AppKind::Claude),
-            (ProviderType::TraeSolo, AppKind::Codex),
-            (ProviderType::TraeSolo, AppKind::Gemini),
-        ];
-
-        assert_eq!(required.len(), 53);
+        let requirements: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../assets/contract/server-provider-requirements.json"
+        ))
+        .unwrap();
+        let mut required = Vec::new();
+        for item in requirements["providerTypes"].as_array().unwrap() {
+            let provider_type: ProviderType = serde_json::from_value(item["id"].clone()).unwrap();
+            for app in item["apps"].as_array().unwrap() {
+                required.push((
+                    provider_type,
+                    serde_json::from_value::<AppKind>(app.clone()).unwrap(),
+                ));
+            }
+        }
+        assert_eq!(required.len(), 49);
 
         for (provider_type, app) in required {
             let profiles = provider_registry()
@@ -1979,6 +1949,14 @@ mod tests {
     fn model_policy_capabilities_lock_native_and_web_session_profiles_and_configure_others() {
         let mut single_only_profiles = Vec::new();
         for profile in &provider_registry().profiles {
+            if profile.app == AppKind::Gemini
+                && !super::super::gemini_ingress::GeminiIngress::allows_profile(
+                    profile.profile_id.as_str(),
+                )
+            {
+                assert_eq!(profile.creation_policy, CreationPolicy::ExistingOnly);
+                continue;
+            }
             if profile.form_composition == FormComposition::Legacy {
                 assert!(profile.allowed_model_policies.is_empty());
                 assert!(profile.default_upstream_model.is_none());

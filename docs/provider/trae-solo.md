@@ -1,5 +1,8 @@
 # Trae SOLO / raw_chat 单账号反代
 
+Trae SOLO、CN raw_chat 和 Intl raw_chat 当前开放 Anthropic Messages、OpenAI Chat Completions 和 OpenAI Responses。下文带日期的早期协议审查记录保留了当时的 Gemini 转换测试。
+
+
 > **状态：本地实现，`fixture_verified / live_pending`。** 本文是 CN SOLO、CN raw_chat、Intl raw_chat 三条单账号通道的权威合同，覆盖固定端点 OAuth/refresh、四协议入口、流式、工具、推理、图片边界、续接与资源预算。第 1–6 节描述 SOLO 基线，第 7 节补充本次三通道增强。仓库尚无真实 Trae 脱敏 receipt，不能据本地 fixture 声称 `live_verified`。不实现 IDE MITM、插件注入、桌面流量劫持、账号池或跨账号回退。
 
 一个 Trae Provider Bundle 固定绑定一个同 ProviderType 的 Account：`trae_solo`、`trae_raw_chat` 或 `trae_raw_chat_intl`。初始请求、refresh、首次 eligible 401 恢复、目录与额度查询始终停留在该账号及其 auth/token generation；任何错误都不能改选账号、Provider 或 host。
@@ -60,10 +63,10 @@ Claude Messages、OpenAI Chat/Responses 与 Gemini 输入先进入本仓库 cano
 
 ## 5. Registry 与代码落点
 
-SOLO 基线包含一个 family/driver/空 option schema/conformance，以及 Claude、Codex、Gemini 三个 managed-account profile；raw_chat 的独立注册项见第 7 节：
+SOLO 基线包含一个 family/driver/空 option schema/conformance，以及 Claude、Codex 两个可调用的 managed-account profile；raw_chat 的独立注册项见第 7 节：
 
 - family `family.trae_solo`，driver `special.trae_solo`；
-- profiles `claude.trae_solo`、`codex.trae_solo`、`gemini.trae_solo`；
+- profiles `claude.trae_solo`、`codex.trae_solo`；
 - endpoint policy 固定，model policy 支持 single/passthrough；
 - stream/tools 为 true，images 为 false，maturity 为 Experimental；
 - conformance 在离线合同完成前为 `live_pending`，之后最多升为 `fixture_verified`，没有真实 receipt 不得声明 live success。
@@ -89,7 +92,7 @@ SOLO 基线包含一个 family/driver/空 option schema/conformance，以及 Cla
 | CN raw_chat | `trae_raw_chat` | `Cloud-IDE-JWT`，UA `Trae CN/3.4.3`，版本码 `20260212`；独立 `model_list` | 可选提示词模拟；保留 image_url |
 | Intl raw_chat | `trae_raw_chat_intl` | Agent `https://core-normal.traeapi.us`；Bearer、UA `TraeClient/TTNet`、版本 `3.6.2` / `20260924`、country `us` | 可选提示词模拟；保留 image_url |
 
-raw_chat 独立 family / driver / 三 App profile，使用 `/api/ide/v1/llm_raw_chat`，模型写 `model_name`，生成参数写 `parameters`。CN / Intl 使用不同 ProviderType 与账号 ID 域隔离，既不能替换账号站点，也不能自动从 SOLO 回退 raw_chat。两条 raw 通道采用 passthrough 模型策略，客户端必须提交精确上游模型名；CN 仍必须在该账号的 raw 目录内，精确匹配且不接受 SOLO 的 auto/模糊别名。raw 健康测试也必须在请求或 Provider 中显式配置模型名，不继承 Claude/Codex/Gemini 的全局默认测试模型。Intl 暂无经过审查的可用实时目录接口，Discovery 明确 unsupported，不采用 CN 目录或静态表冒充可用权限。
+raw_chat 独立 family、driver 和 Claude/Codex profile，使用 `/api/ide/v1/llm_raw_chat`，模型写 `model_name`，生成参数写 `parameters`。CN / Intl 使用不同 ProviderType 与账号 ID 域隔离，既不能替换账号站点，也不能自动从 SOLO 回退 raw_chat。两条 raw 通道采用 passthrough 模型策略，客户端必须提交精确上游模型名；CN 仍必须在该账号的 raw 目录内，精确匹配且不接受 SOLO 的 auto/模糊别名。raw 健康测试也必须在请求或 Provider 中显式配置模型名，不继承 Claude/Codex 的全局默认测试模型。Intl 暂无经过审查的可用实时目录接口，Discovery 明确 unsupported，不采用 CN 目录或静态表冒充可用权限。
 
 raw OAuth client id 为 `ono9krqynydwx5`。CN OAuth 固定 `https://api.trae.com.cn`，Intl OAuth 固定 `https://grow-normal.trae.ai`，浏览器分别固定 `www.trae.cn` / `www.trae.ai`。旧 Intl 导入账号可通过 raw 的 `devicePrivateKeyPem` 选择性提供 P-256 SEC1/PKCS8 PEM 设备私钥；配置后必须正确签名，否则拒绝，不降级重试。签名为 ECDSA-SHA256 DER/base64，覆盖 METHOD、固定 PATH、client id、refresh token、毫秒整数 timestamp、随机 nonce；设备信息取同一账号的持久化 profile。设备证明 key 的变动推进身份代次；私钥按敏感字段加密落盘，公开 Account 视图同时移除敏感键并清除反射到其他文本中的原值。同 UID/enterprise/machine/device 的重新登录保留已有私钥，换设备不继承。轮换 receipt 仍先于 GetUserInfo 身份闭合持久化，单次恢复只限同账号认证失败。浏览器登录现按第 2 节的官网合同统一使用 IDE PKCE；参考 Hub 未提供对应浏览器登录闭环证据，真实浏览器授权接受性仍待验收。
 
@@ -100,15 +103,15 @@ SOLO 和 raw 共用以下语义：
 - 支持 LF/CRLF/CR、多行 data、传输控制字段、碎片化 UTF-8；SOLO 接受受限的 `Processing_*` 排队通知和空工具身份占位，已确认的非空身份禁止变化。
 - 历史工具结果按精确 call ID 回填 name；孤立结果、重复 ID、缺失回执或冲突名称拒绝。空结果保持为空。缺参数仅在明确空 properties 且无额外约束的零参 Schema 下补 `{}`。
 - 工具调用成功终态统一为 `tool_calls`，严格等待唯一 done 后的 EOF 校验；拒绝 EOF 假成功和重复 finalize。raw 也接受显式 `data: [DONE]`，不把无终态 EOF 合成成功。
-- `max_tokens` / `max_completion_tokens` / `max_output_tokens` 统一映射，冲突、非正数或超过目录上限拒绝；temperature、top_p、stop 有明确验证；n 只允许 1。四入口在通用转换前验证源控制，保留显式别名并删除桥接推导的默认上限/思考档位。不支持的 reasoning 档位、max 模式与 seed（包括 0）拒绝。精确 thinking token budget 没有已审上游语义，Anthropic `thinking.budget_tokens`、正数 Gemini `thinkingBudget` 与 `reasoning_budget_tokens` 明确拒绝，调用方应改用 effort/level。`none` / disabled / Gemini budget=0 只省略档位，不能解释为保证关闭模型推理。
+- `max_tokens` / `max_completion_tokens` / `max_output_tokens` 统一映射，冲突、非正数或超过目录上限拒绝；temperature、top_p、stop 有明确验证；n 只允许 1。三个生成入口在通用转换前验证源控制，保留显式别名并删除桥接推导的默认上限/思考档位。不支持的 reasoning 档位、max 模式与 seed（包括 0）拒绝。精确 thinking token budget 没有已审上游语义，Anthropic `thinking.budget_tokens`、`reasoning_budget_tokens` 明确拒绝，调用方应改用 effort/level。`none` / disabled 只省略档位，不能解释为保证关闭模型推理。
 - 结构化输出没有经过审查的上游证据；显式 `json_object` / `json_schema` 请求返回参数错误。仅支持普通 text；不静默丢弃结构化约束。
-- Anthropic 工具选择必须为 auto/any/none/tool；Gemini 支持 AUTO/ANY/NONE，显式 allowedFunctionNames 必须为非空、唯一且已声明的精确名称。未知模式、缺名称、非法并行开关、冲突别名与不能保证的 VALIDATED 模式返回 400，不降为 auto。
-- raw 图片保留 HTTP(S) URL 或合法 image MIME/base64 data URI，URL 不允许嵌入凭据，Server 不主动下载媒体。四入口的消息图片与工具回执显式图片块均在转换前验证，base64 使用固定大小缓冲验证；SOLO 图片、文件 ID、非图片媒体明确拒绝。任意工具 JSON/字符串保持不透明，不递归当作媒体解释。
+- Anthropic 工具选择必须为 auto/any/none/tool。未知模式、缺名称、非法并行开关、冲突别名与不能保证的 VALIDATED 模式返回 400，不降为 auto。
+- raw 图片保留 HTTP(S) URL 或合法 image MIME/base64 data URI，URL 不允许嵌入凭据，Server 不主动下载媒体。三个生成入口的消息图片与工具回执显式图片块均在转换前验证，base64 使用固定大小缓冲验证；SOLO 图片、文件 ID、非图片媒体明确拒绝。任意工具 JSON/字符串保持不透明，不递归当作媒体解释。
 - Responses 在通用转换前恢复 `previous_response_id`，缓存保留完整输入消息、成功正文、工具调用及可重放推理摘要，当前 instructions 只作用于本次请求；按调用者/Share、Provider revision/runtime、账号实例和身份代次隔离。使用现有 10 分钟 TTL、2000 项/64 MiB、单项 8 MiB/200 items 上限。Share 需开启 previous-response cache；未知、过期、错作用域、被禁用的引用返回明确冲突。只在严格终态且下游协议转换成功后写缓存，不缓存中断/失败；合法 token 刷新保持同一已确认对话身份。
 - 响应头、错误响应体和排队等待共用首段语义输出总期限，Transport 心跳不延长该期限。提交后每 15 秒发协议兼容心跳；心跳不推进上游 idle deadline。取消下游会释放上游响应、内存预算和在途 guard。缓存、解析、聚合、工具参数及协议转换纳入同一个 RequestMemoryBudget，耗尽返回稳定容量错误，不刷新重试。
-- usage 检查非负整数和 details 范围，归一 prompt/completion/total、cached tokens、reasoning tokens，保留 cache creation 口径。Gemini 将 inclusive output 拆为 candidates 与 thoughts，二者不重复计数；额度、风控、模型错误均不消耗认证刷新预算。
+- usage 检查非负整数和 details 范围，归一 prompt/completion/total、cached tokens、reasoning tokens，保留 cache creation 口径。额度、风控、模型错误均不消耗认证刷新预算。
 
-管理入口同时覆盖 SOLO、CN raw_chat、Intl raw_chat，账号不能跨类型绑定；Web 功能开关说明工具模拟的性质。离线验收矩阵包括三通道 × Chat/Responses/Messages/Gemini × 流/非流 × 连续两轮工具调用/回执，另验证源控制拒绝路径、工具回执图片、完整文本续接、账号删除重建隔离、国际目录不发网、慢响应头/错误体/组合排队期限、15 秒心跳与 idle、取消释放、失败不缓存、刷新设备签名与私钥加密脱敏。真实模型权限、图片理解、国际设备注册状态和真实 token 轮换仍须凭据与上游 receipt 验收，不能由 fixture 推导。
+管理入口同时覆盖 SOLO、CN raw_chat、Intl raw_chat，账号不能跨类型绑定；Web 功能开关说明工具模拟的性质。离线验收矩阵包括三通道 × Chat/Responses/Messages × 流/非流 × 连续两轮工具调用/回执，另验证源控制拒绝路径、工具回执图片、完整文本续接、账号删除重建隔离、国际目录不发网、慢响应头/错误体/组合排队期限、15 秒心跳与 idle、取消释放、失败不缓存、刷新设备签名与私钥加密脱敏。真实模型权限、图片理解、国际设备注册状态和真实 token 轮换仍须凭据与上游 receipt 验收，不能由 fixture 推导。
 
 ## 8. 实施与整体 review 验收（2026-11-06）
 
@@ -167,7 +170,7 @@ R5 公共切片：三rail在各自实际发送、headers与既有解码器产出
 
 `assets/contract/r6-trae.json` 冻结首选 Hub `f7b75787680c7aded6b277aee05ddfc7fbac4ba8` 的四份提交态源码及测试摘要。参考行式 SOLO 字节来自 mock，不是独立厂商录制；正式 forwarder 重放得到明确失败，单次生成且不换 function。缺同端点/function/客户端的独立样本前，不启用新 decoder 方言。模型组关系和 SOLO 内联图片同样保留证据门禁；既有 `solo_work_lite`、精确目录与 SOLO images=false 不变。
 
-三条 rail 的显式关闭（`none`/`off`、false、Claude disabled、Gemini 零预算）现在在生成前返回 unsupported control，避免将“省略字段”冒充上游关闭。调用方若接受上游默认，可省略该控制；省略不保证关闭。开启/档位保持既有映射，坏类型、冲突和不可用档位零生成；raw 图片与显式工具政策保持。
+三条 rail 的显式关闭（`none`/`off`、false、Claude disabled）现在在生成前返回 unsupported control，避免将“省略字段”冒充上游关闭。调用方若接受上游默认，可省略该控制；省略不保证关闭。开启/档位保持既有映射，坏类型、冲突和不可用档位零生成；raw 图片与显式工具政策保持。
 
 复用既有 `requested_reasoning_effort` / `effective_reasoning_effort`：请求值来自归一化控制，实际值取最终 prepared payload 的顶层 SOLO 或 raw parameters 字段；同身份 401 恢复保持一致。它们描述准备结果，不证明已发包或上游执行；未观察到档位保持空，不补成 disabled/default。只记录有限枚举，不泄露未知字符串或正文，不改变 Router/Web 契约。
 

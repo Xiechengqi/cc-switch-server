@@ -13,11 +13,11 @@
   "currentSourceEvidence": [
     {
       "path": "src/api/mod.rs",
-      "sha256": "8f792d183e234e2b188a546f10ced94dcb8cc6b8e65bfd0105aa59266d0adcbe"
+      "sha256": "a4145473b6614b8816105977083bcaddda5b24779b79d51ee05c2ed2902b2ae5"
     },
     {
       "path": "src/api/providers.rs",
-      "sha256": "81a338d31db53b81f9bad69b00ce024b982833dc2bbb7a458582e9a62a1541db"
+      "sha256": "f717f10e430b3d32616f6791ee5cce71807dda04b0e450e574ef109696752469"
     },
     {
       "path": "src/domain/providers/credentials.rs",
@@ -33,7 +33,7 @@
     },
     {
       "path": "src/domain/providers/runtime.rs",
-      "sha256": "2dc6ad0ff0929d1037ddcb538e494cf56139c1e656e26f8051f4fe88fd51b40f"
+      "sha256": "e7937eafcd3eed3aae1d49095a4f887b92d7a04278060e90c12f0a9732c26695"
     },
     {
       "path": "src/domain/providers/store.rs",

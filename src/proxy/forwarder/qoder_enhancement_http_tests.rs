@@ -69,7 +69,6 @@ fn qoder_text_tool_recovery_is_explicit_on_every_surface_and_rail() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let app = route.app();
                 let (address, fixture, server) =
@@ -154,7 +153,6 @@ fn qoder_enhanced_tools_fail_stream_and_nonstream_on_every_surface_and_rail() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let app = route.app();
                 for reply in [
@@ -255,7 +253,6 @@ fn qoder_enhanced_images_reach_cosy_unchanged_on_every_surface_and_rail() {
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
                 ProxyRoute::CodexChatCompletions,
-                ProxyRoute::Gemini,
             ] {
                 let (address, fixture, server) =
                     spawn_qoder_upstream(rail, vec![QoderGenerationReply::Success]).await;

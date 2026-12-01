@@ -1275,7 +1275,6 @@ fn buddy_auto_catalog_selection_reaches_four_surfaces_and_fails_closed_after_rev
                     ProxyRoute::ClaudeMessages,
                     ProxyRoute::CodexResponses,
                     ProxyRoute::CodexChatCompletions,
-                    ProxyRoute::Gemini,
                 ] {
                     for stream in [false, true] {
                         let (address, fixture, server) =
@@ -1424,7 +1423,7 @@ fn buddy_auto_catalog_selection_reaches_four_surfaces_and_fails_closed_after_rev
 fn codebuddy_http_fixture_covers_both_sites_all_surfaces_and_response_modes() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for stream_requested in [false, true] {
                     for (cache_case, reply, cache_read_tokens, cache_write_tokens) in [
                         ("cache", CodeBuddyGenerationReply::Success, 3, 2),
@@ -1510,7 +1509,7 @@ fn codebuddy_http_fixture_covers_both_sites_all_surfaces_and_response_modes() {
 fn codebuddy_whitespace_fragments_reach_both_sites_and_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name =
                         format!("codebuddy-whitespace-{}-{app:?}-{streaming}", site.as_str());
@@ -1561,7 +1560,7 @@ fn codebuddy_whitespace_fragments_reach_both_sites_and_all_surfaces() {
 fn codebuddy_mixed_sse_line_endings_reach_all_surfaces_without_losing_usage() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for stream_requested in [false, true] {
                     let name = format!(
                         "codebuddy-mixed-lines-{}-{}-{}",
@@ -1619,7 +1618,7 @@ fn codebuddy_mixed_sse_line_endings_reach_all_surfaces_without_losing_usage() {
 fn codebuddy_usage_tail_without_choices_reaches_both_sites_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-usage-no-choices-{}-{}-{streaming}",
@@ -1750,7 +1749,7 @@ fn codebuddy_catalog_refetches_for_same_generation_credential_and_profile_change
 #[test]
 fn codebuddy_request_memory_rejects_all_surfaces_before_any_upstream_request() {
     run_codebuddy_async_test(async {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             let name = format!("codebuddy-memory-pre-network-{}", app.as_str());
             let (address, fixture, server) = spawn_codebuddy_upstream(
                 CodeBuddySite::Intl,
@@ -1840,7 +1839,7 @@ fn codebuddy_nonstream_content_reasoning_and_tool_aggregate_is_memory_bounded() 
 #[test]
 fn codebuddy_stream_bridge_memory_exhaustion_emits_one_redacted_terminal() {
     run_codebuddy_async_test(async {
-        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+        for app in [AppKind::Claude, AppKind::Codex] {
             let name = format!("codebuddy-memory-stream-tools-{}", app.as_str());
             let (address, fixture, server) = spawn_codebuddy_upstream(
                 CodeBuddySite::Intl,
@@ -2177,7 +2176,7 @@ fn codebuddy_both_sites_reject_business_error_with_choices_before_success() {
 fn codebuddy_known_limit_code_on_http_401_never_refreshes_the_bound_account() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-http-401-limit-{}-{}-{streaming}",
@@ -2226,7 +2225,7 @@ fn codebuddy_terminal_authorization_codes_on_http_401_never_refresh() {
     run_codebuddy_async_test(async {
         for code in [12_005, 11_212, 11_216, 12_153] {
             for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-                for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+                for app in [AppKind::Claude, AppKind::Codex] {
                     for streaming in [false, true] {
                         let name = format!(
                             "codebuddy-http-401-terminal-{code}-{}-{}-{streaming}",
@@ -2282,7 +2281,7 @@ fn codebuddy_terminal_authorization_codes_on_http_401_never_refresh() {
 fn codebuddy_both_sites_reject_invalid_choice_index_on_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-choice-index-{}-{app:?}-{streaming}",
@@ -2329,7 +2328,7 @@ fn codebuddy_both_sites_reject_invalid_choice_index_on_all_surfaces() {
 fn codebuddy_both_sites_reject_duplicate_choice_on_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-duplicate-choice-{}-{app:?}-{streaming}",
@@ -2376,7 +2375,7 @@ fn codebuddy_both_sites_reject_duplicate_choice_on_all_surfaces() {
 fn codebuddy_both_sites_reject_invalid_tool_index_on_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name =
                         format!("codebuddy-tool-index-{}-{app:?}-{streaming}", site.as_str());
@@ -2421,7 +2420,7 @@ fn codebuddy_both_sites_reject_invalid_tool_index_on_all_surfaces() {
 fn codebuddy_both_sites_reject_invalid_tool_calls_shape_on_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name =
                         format!("codebuddy-tool-shape-{}-{app:?}-{streaming}", site.as_str());
@@ -2466,7 +2465,7 @@ fn codebuddy_both_sites_reject_invalid_tool_calls_shape_on_all_surfaces() {
 fn codebuddy_both_sites_reject_unhandled_legacy_function_call_on_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-legacy-call-{}-{app:?}-{streaming}",
@@ -2567,7 +2566,7 @@ fn codebuddy_stream_rejects_business_after_finish_reason_before_done_on_both_sit
 fn codebuddy_invalid_usage_shape_fails_both_sites_and_all_surfaces() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 for streaming in [false, true] {
                     let name = format!(
                         "codebuddy-invalid-usage-{}-{app:?}-{streaming}",
@@ -2851,7 +2850,7 @@ fn codebuddy_downstream_cancel_releases_upstream_before_and_after_done_marker() 
     run_codebuddy_async_test(async {
         for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
             for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-                for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+                for app in [AppKind::Claude, AppKind::Codex] {
                     for reply in [
                         CodeBuddyGenerationReply::StallBeforeDone,
                         CodeBuddyGenerationReply::StallAfterDone,
@@ -3019,7 +3018,7 @@ fn codebuddy_final_terminal_chunk_commits_success_without_an_extra_downstream_po
 fn codebuddy_r4_discovery_capacity_rejection_is_local_and_sends_no_requests() {
     run_codebuddy_async_test(async {
         for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
-            for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for app in [AppKind::Claude, AppKind::Codex] {
                 let name = format!("codebuddy-r4-flight-{}-{}", site.as_str(), app.as_str());
                 let (address, fixture, server) =
                     spawn_codebuddy_upstream(site, vec![CodeBuddyGenerationReply::Success]).await;
@@ -3158,7 +3157,6 @@ fn codebuddy_core03_both_sites_four_surfaces_stream_and_nonstream() {
                     ProxyRoute::ClaudeMessages,
                     ProxyRoute::CodexResponses,
                     ProxyRoute::CodexChatCompletions,
-                    ProxyRoute::Gemini,
                 ] {
                     for streaming in [false, true] {
                         let (address, fixture, server) =
@@ -3572,7 +3570,6 @@ fn codebuddy_intl_cli_cache_and_reasoning_match_captured_usage() {
             for route in [
                 ProxyRoute::ClaudeMessages,
                 ProxyRoute::CodexResponses,
-                ProxyRoute::Gemini,
                 ProxyRoute::CodexChatCompletions,
             ] {
                 for stream in [false, true] {

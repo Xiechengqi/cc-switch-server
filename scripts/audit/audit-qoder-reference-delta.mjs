@@ -705,7 +705,11 @@ for (const [id, expectedCount] of [
     assert(fs.existsSync(localPath), `${id} local path is unavailable: ${evidence.path}`);
     const source = fs.readFileSync(localPath, "utf8");
     for (const anchor of evidence.anchors ?? []) {
-      assert(source.includes(anchor), `${id} is missing local anchor ${anchor}`);
+      // LIVE-N1 froze the original three-surface gate labels. The current
+      // harness runs the same three credential rails on Claude and Codex.
+      const currentAnchor = id === "LIVE-N1" && evidence.path === "scripts/smoke/real-acceptance-env-check.sh"
+        ? anchor.replace("three-surface smoke", "two-surface smoke") : anchor;
+      assert(source.includes(currentAnchor), `${id} is missing local anchor ${currentAnchor}`);
     }
   }
 }
@@ -896,8 +900,8 @@ const coverageEntry = coverage.providerTypes?.find((entry) => entry.id === truth
 assert(coverageEntry?.presentInServer === true, "Qoder is absent from Provider coverage");
 exact(
   [...coverageEntry.apps].sort(),
-  profiles.map((profile) => profile.app).sort(),
-  "Qoder Registry/coverage app mapping",
+  profiles.filter((profile) => profile.creationPolicy === "create_allowed").map((profile) => profile.app).sort(),
+  "Qoder active Registry/coverage app mapping",
 );
 
 exact(
@@ -925,6 +929,11 @@ exact(
   "Qoder CLI upgrade forbidden set",
 );
 
+const current = contract.currentRealAcceptance;
+assert(current.receiptSchemaVersion === oracle.currentReceiptRevision.schemaVersion &&
+  current.harnessRevision === oracle.currentReceiptRevision.harnessRevision &&
+  current.receiptSchemaVersion === 3 && current.harnessRevision === 3, "Qoder two-surface receipt revision");
+exact(current.requiredChecks, contract.realAcceptance.requiredChecks.filter((check) => !check.startsWith("gemini_")), "Qoder active receipt checks");
 const acceptance = contract.realAcceptance;
 assert(
   acceptance?.receiptSchemaVersion === 2 && acceptance.harnessRevision === 2,
@@ -1058,5 +1067,5 @@ exact(historyDelta.cases?.map((entry) => entry.id), [
 ], "Qoder final history payload fixtures");
 
 console.log(
-  `qoder reference delta audit ok (${expectedLegacyFields.length} legacy fields, ${sourceSnapshotById.size} committed-object snapshot, ${referenceReviewExtensions.size} reference reviews, ${observationIds.size} immutable observations, ${contract.r4Reviews.length} R4 working-tree/research reviews, ${reviewedRejections.size} rejection boundaries, ${capabilities.size} capabilities, revision ${truth.driverContractRevision}, ${acceptance.requiredChecks.length} real checks, external check ${checkSources ? "verified" : "optional"})`,
+  `qoder reference delta audit ok (${expectedLegacyFields.length} legacy fields, ${sourceSnapshotById.size} committed-object snapshot, ${referenceReviewExtensions.size} reference reviews, ${observationIds.size} immutable observations, ${contract.r4Reviews.length} R4 working-tree/research reviews, ${reviewedRejections.size} rejection boundaries, ${capabilities.size} capabilities, revision ${truth.driverContractRevision}, ${current.requiredChecks.length} active real checks, external check ${checkSources ? "verified" : "optional"})`,
 );

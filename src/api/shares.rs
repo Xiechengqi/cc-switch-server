@@ -354,6 +354,11 @@ fn validate_share_provider_reference(
         .iter()
         .find(|stored| stored.app == app && stored.provider.id == provider_id)
         .ok_or_else(|| ApiError::not_found("share Provider not found"))?;
+    if !stored.supports_client_app() {
+        return Err(ApiError::bad_request(
+            "This Provider does not support the Gemini API",
+        ));
+    }
     if stored.provider_type != provider_type {
         return Err(ApiError::bad_request(format!(
             "share providerType {} does not match Provider {}",
@@ -776,15 +781,23 @@ pub(in crate::api) async fn share_connect_info(
     Path(id): Path<String>,
 ) -> Result<Json<ShareConnectInfoResponse>, ApiError> {
     require_session(&state, &headers).await?;
+    Ok(Json(share_connect_info_by_id(&state, &id).await?))
+}
+
+pub(in crate::api) async fn share_connect_info_by_id(
+    state: &ServerState,
+    id: &str,
+) -> Result<ShareConnectInfoResponse, ApiError> {
     let config = state.config.read().await.clone();
     let share = state
         .shares
         .read()
         .await
-        .get(&id)
+        .get(id)
         .cloned()
         .ok_or_else(|| ApiError::not_found("share not found"))?;
-    Ok(Json(connect_info_for_share(&config, &share)?))
+    let providers = state.providers.read().await;
+    connect_info_for_share(&config, &share, &providers)
 }
 
 pub(in crate::api) async fn update_share_subdomain(
@@ -1124,9 +1137,10 @@ pub(in crate::api) fn emit_tunnel_event(
     );
 }
 
-pub(in crate::api) fn connect_info_for_share(
+fn connect_info_for_share(
     config: &ServerConfig,
     share: &Share,
+    providers: &ProviderStore,
 ) -> Result<ShareConnectInfoResponse, ApiError> {
     let share_slug = share
         .tunnel_subdomain
@@ -1181,7 +1195,19 @@ pub(in crate::api) fn connect_info_for_share(
         ),
     ]
     .into_iter()
-    .filter(|(app, _, _)| share.bindings.iter().any(|binding| binding.app == *app))
+    .filter(|(app, _, _)| {
+        let Some(binding) = share.bindings.iter().find(|binding| binding.app == *app) else {
+            return false;
+        };
+        *app != AppKind::Gemini
+            || (crate::domain::sharing::shares::share_app_api_enabled(share, *app)
+                && providers.providers.iter().any(|p| {
+                    p.app == *app
+                        && p.provider.id == binding.provider_id
+                        && p.supports_client_app()
+                        && crate::domain::providers::bundle::surface_enabled(&p.provider)
+                }))
+    })
     .map(|(app, title, values)| {
         let env = values
             .into_iter()
@@ -1240,7 +1266,8 @@ mod tests {
         }))
         .expect("minimal Share fixture must deserialize");
 
-        let response = connect_info_for_share(&config, &share).expect("connect info");
+        let response =
+            connect_info_for_share(&config, &share, &Default::default()).expect("connect info");
         assert_eq!(response.subdomain, "codex-pro--client-alpha");
         assert_eq!(
             response.tunnel_url,

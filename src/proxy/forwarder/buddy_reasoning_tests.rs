@@ -112,7 +112,6 @@ fn buddy_reasoning_all_surfaces_override_native_efforts_and_explicit_disable() {
                     ProxyRoute::ClaudeMessages,
                     ProxyRoute::CodexChatCompletions,
                     ProxyRoute::CodexResponses,
-                    ProxyRoute::Gemini,
                 ] {
                     let (address, fixture, server) =
                         spawn_codebuddy_upstream(site, vec![CodeBuddyGenerationReply::Success])

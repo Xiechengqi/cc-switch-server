@@ -95,17 +95,17 @@ check_grok_external_gate() {
 check_copilot_external_gate() {
   local missing=()
   local var
-  for var in GITHUB_COPILOT_TEST_ACCOUNT SERVER_URL CC_SWITCH_SERVER_TOKEN CC_SWITCH_SHARE_URL ROUTER_API_TOKEN CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID CC_SWITCH_COPILOT_CODEX_PROVIDER_ID CC_SWITCH_COPILOT_GEMINI_PROVIDER_ID; do
+  for var in GITHUB_COPILOT_TEST_ACCOUNT SERVER_URL CC_SWITCH_SERVER_TOKEN CC_SWITCH_SHARE_URL ROUTER_API_TOKEN CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID CC_SWITCH_COPILOT_CODEX_PROVIDER_ID; do
     if ! env_present "$var"; then
       missing+=("$var")
     fi
   done
   if [[ "${#missing[@]}" -eq 0 ]]; then
     COPILOT_GATE_STATUS="inputs-ready"
-    echo "[EXTERNAL-READY] GitHub Copilot three-surface inputs present; live smoke has not run"
+    echo "[EXTERNAL-READY] GitHub Copilot two-surface inputs present; live smoke has not run"
   else
     COPILOT_GATE_STATUS="blocked-inputs"
-    echo "[EXTERNAL-BLOCKED] GitHub Copilot three-surface smoke missing $(join_missing "${missing[@]}")"
+    echo "[EXTERNAL-BLOCKED] GitHub Copilot two-surface smoke missing $(join_missing "${missing[@]}")"
   fi
   for var in GITHUB_COPILOT_GITHUB_DOMAIN GITHUB_COPILOT_TOKEN_FIXTURE CC_SWITCH_COPILOT_MODEL; do
     if env_present "$var"; then

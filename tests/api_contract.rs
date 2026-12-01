@@ -336,8 +336,7 @@ fn grok_provider_bundle_draft(bundle_id: &str, account_id: &str, client_request_
         },
         "surfaces": [
             surface("claude", "claude.grok_oauth"),
-            surface("codex", "codex.grok_oauth"),
-            surface("gemini", "gemini.grok_oauth")
+            surface("codex", "codex.grok_oauth")
         ],
         "clientRequestId": client_request_id
     })
@@ -8328,10 +8327,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(created.status(), StatusCode::OK);
     let created = json_body(created).await["bundle"].clone();
     assert_eq!(created["revision"], 1);
-    assert_eq!(
-        created["supportedApps"],
-        json!(["claude", "codex", "gemini"])
-    );
+    assert_eq!(created["supportedApps"], json!(["claude", "codex"]));
     assert_eq!(created["enabledApps"], created["supportedApps"]);
     // The legacy draft's manual Claude choice cannot override the automatic
     // Codex priority or carry its model override across interfaces.
@@ -8340,9 +8336,9 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(created["credentialConfigured"], true);
     assert_eq!(
         created["surfaces"].as_object().map(|value| value.len()),
-        Some(3)
+        Some(2)
     );
-    for provider_app in ["claude", "codex", "gemini"] {
+    for provider_app in ["claude", "codex"] {
         assert_eq!(
             created["surfaces"][provider_app]["provider"]["id"],
             "bundle-grok"
@@ -8362,7 +8358,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
         let app = match provider_app {
             "claude" => AppKind::Claude,
             "codex" => AppKind::Codex,
-            _ => AppKind::Gemini,
+            _ => unreachable!(),
         };
         assert_eq!(
             created["surfaces"][provider_app]["runtime"]["testModel"],
@@ -8387,7 +8383,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
         .unwrap();
     assert_eq!(replay.status(), StatusCode::OK);
     assert_eq!(json_body(replay).await["bundle"]["revision"], 1);
-    assert_eq!(providers_snapshot(&state).await.providers.len(), 3);
+    assert_eq!(providers_snapshot(&state).await.providers.len(), 2);
 
     let mut mismatched_replay = draft.clone();
     mismatched_replay["name"] = json!("Changed replay");
@@ -8732,7 +8728,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
 
     let mut share_input =
         test_share_input("share-bundle-grok", "bundle-grok", ProviderType::GrokOAuth);
-    share_input.bindings = [AppKind::Claude, AppKind::Codex, AppKind::Gemini]
+    share_input.bindings = [AppKind::Claude, AppKind::Codex]
         .into_iter()
         .map(|provider_app| ShareBinding {
             app: provider_app,
@@ -10309,6 +10305,121 @@ async fn custom_bundle_rebind_rejects_invalid_or_implicit_actions_without_writes
 }
 
 #[tokio::test]
+async fn retired_gemini_sibling_keeps_mixed_share_editable_and_other_apps_routable() {
+    const ID: &str = "legacy-mixed-grok";
+    const SHARE: &str = "legacy-mixed-share";
+    let state = test_state();
+    configure_share_router_identity(&state).await;
+    state
+        .mutate_accounts_immediate(|accounts| {
+            accounts.upsert(test_account_input("mixed-account", ProviderType::GrokOAuth));
+        })
+        .await
+        .unwrap();
+    let mut draft = grok_provider_bundle_draft(ID, "mixed-account", "mixed-create");
+    let create = state
+        .upsert_provider_bundle_command(serde_json::from_value(draft.clone()).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    state
+        .mutate_providers_immediate(|providers| {
+            let old = providers
+                .providers
+                .iter()
+                .find(|p| p.app == AppKind::Claude && p.provider.id == ID)
+                .unwrap()
+                .clone();
+            let mut resource = old.resource;
+            resource.profile_id = Some(ProfileId::parse("gemini.grok_oauth").unwrap());
+            resource.create_request_id = Some("mixed-create:gemini".into());
+            providers.upsert_with_resource(AppKind::Gemini, old.provider, resource);
+        })
+        .await
+        .unwrap();
+    state
+        .mutate_shares_immediate(|shares| {
+            let mut input =
+                test_share_input_for_app(SHARE, AppKind::Gemini, ID, ProviderType::GrokOAuth);
+            input.tunnel_subdomain = Some("legacymixed".into());
+            input.bindings = [AppKind::Claude, AppKind::Codex, AppKind::Gemini]
+                .into_iter()
+                .map(|app| ShareBinding {
+                    app,
+                    provider_id: ID.into(),
+                    provider_type: ProviderType::GrokOAuth,
+                })
+                .collect();
+            shares.upsert(input).unwrap();
+        })
+        .await
+        .unwrap();
+    draft.as_object_mut().unwrap().remove("clientRequestId");
+    draft["expectedRevision"] = json!(create.revision);
+    draft["name"] = json!("Edited mixed bundle");
+    let updated = state
+        .upsert_provider_bundle_command(serde_json::from_value(draft).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(updated.revision, create.revision + 1);
+    let preflight = state.provider_bundle_share_preflight(ID).await.unwrap();
+    assert!(preflight.can_share);
+    assert_eq!(preflight.enabled_apps, [AppKind::Claude, AppKind::Codex]);
+    let providers = state.providers_snapshot().await;
+    let accounts = state.accounts_snapshot().await;
+    state.mutate_shares(|shares| {
+        cc_switch_server::domain::sharing::subscription_identity::validate_share_subscription_binding(SHARE, &providers, &accounts, shares).unwrap();
+        let descriptor = cc_switch_server::domain::sharing::router_contract::descriptor_for_share(shares.get(SHARE).unwrap(), &providers);
+        assert!(descriptor.support.claude && descriptor.support.codex && !descriptor.support.gemini);
+        assert_ne!(descriptor.app_type, "gemini");
+    }).await;
+    for app in [AppKind::Claude, AppKind::Codex] {
+        assert!(state.provider_runtime_plan(app, ID).await.is_some());
+        let (_, lease) = state
+            .validate_and_acquire_share_invocation(SHARE, app, Some("owner@example.com"), 1)
+            .await
+            .unwrap();
+        drop(lease);
+    }
+    assert!(state
+        .provider_runtime_plan(AppKind::Gemini, ID)
+        .await
+        .is_none());
+    let app = app_router(state);
+    let token = setup_and_login(&app).await;
+    let connection = app
+        .clone()
+        .oneshot(json_request(
+            Method::GET,
+            &format!("/api/shares/{SHARE}/connect-info"),
+            Value::Null,
+            Some(&token),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(connection.status(), StatusCode::OK);
+    let connection = json_body(connection).await;
+    let snippets: Vec<_> = connection["snippets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["app"].as_str().unwrap())
+        .collect();
+    assert_eq!(snippets, ["claude", "codex"]);
+    let req = router_ingress_request(
+        Request::builder()
+            .uri("/v1beta/models")
+            .body(Body::empty())
+            .unwrap(),
+        Some(SHARE),
+        "mixed-retired-list",
+    )
+    .await;
+    assert!(app.oneshot(req).await.unwrap().status().is_client_error());
+}
+
+#[tokio::test]
 async fn provider_bundle_share_save_is_atomic_and_server_derived() {
     let state = test_state();
     state
@@ -10383,7 +10494,7 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
     assert_eq!(status, StatusCode::OK, "response body: {created_share}");
     assert_eq!(created_share["configRevision"], 1);
     assert!(created_share.get("acl").is_none());
-    assert_eq!(created_share["bindings"].as_array().map(Vec::len), Some(3));
+    assert_eq!(created_share["bindings"].as_array().map(Vec::len), Some(2));
     assert!(created_share["bindings"]
         .as_array()
         .unwrap()
@@ -10399,19 +10510,19 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
     );
     let share_id = created_share["id"].as_str().unwrap().to_string();
 
-    let mut disable_gemini = draft.clone();
-    disable_gemini
+    let mut disable_codex = draft.clone();
+    disable_codex
         .as_object_mut()
         .unwrap()
         .remove("clientRequestId");
-    disable_gemini["expectedRevision"] = json!(1);
-    disable_gemini["surfaces"][2]["enabled"] = json!(false);
+    disable_codex["expectedRevision"] = json!(1);
+    disable_codex["surfaces"][1]["enabled"] = json!(false);
     let bundle_update = app
         .clone()
         .oneshot(json_request(
             Method::PATCH,
             "/api/provider-bundles/bundle-share-grok",
-            disable_gemini,
+            disable_codex,
             Some(&token),
         ))
         .await
@@ -10448,7 +10559,7 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
         .share_in_flight
         .try_acquire(&share_id, None)
         .expect("test request should acquire the Share slot");
-    // Disabling a Bundle surface updates enabledApps but preserves the three
+    // Disabling a Bundle surface updates enabledApps but preserves the two
     // stable bindings, so the policy save does not need the binding-mutation
     // lock and may complete while an already-routed request drains.
     let reconciled = app
@@ -10467,11 +10578,10 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
     assert_eq!(status, StatusCode::OK, "response body: {reconciled}");
     assert_eq!(reconciled["configRevision"], 2);
     assert_eq!(reconciled["status"], "paused");
-    assert_eq!(reconciled["bindings"].as_array().map(Vec::len), Some(3));
+    assert_eq!(reconciled["bindings"].as_array().map(Vec::len), Some(2));
     assert_eq!(reconciled["bindings"][0]["app"], "claude");
     assert_eq!(reconciled["bindings"][1]["app"], "codex");
-    assert_eq!(reconciled["bindings"][2]["app"], "gemini");
-    assert_eq!(reconciled["enabledApps"], json!(["claude", "codex"]));
+    assert_eq!(reconciled["enabledApps"], json!(["claude"]));
     assert_eq!(reconciled["description"], "Saved while paused");
     assert_eq!(reconciled["freeAccess"], true);
     assert_eq!(reconciled["tokenLimit"], 250);
@@ -10485,18 +10595,18 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
         "calendarMonth"
     );
 
-    let mut enable_gemini = draft;
-    enable_gemini
+    let mut enable_codex = draft;
+    enable_codex
         .as_object_mut()
         .unwrap()
         .remove("clientRequestId");
-    enable_gemini["expectedRevision"] = json!(2);
+    enable_codex["expectedRevision"] = json!(2);
     let bundle_update = app
         .clone()
         .oneshot(json_request(
             Method::PATCH,
             "/api/provider-bundles/bundle-share-grok",
-            enable_gemini,
+            enable_codex,
             Some(&token),
         ))
         .await
@@ -10531,7 +10641,7 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
         .await
         .unwrap();
     assert_eq!(unchanged.config_revision, 2);
-    assert_eq!(unchanged.bindings.len(), 3);
+    assert_eq!(unchanged.bindings.len(), 2);
     assert_eq!(unchanged.description.as_deref(), Some("Saved while paused"));
 
     let stale = app

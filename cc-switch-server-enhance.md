@@ -1,5 +1,7 @@
 # cc-switch-server 反代增强增量分析与实施计划
 
+> **Gemini 客户端 API（2026-12-01）**　Antigravity IDE OAuth、Agy CLI OAuth、Google Gemini API Key 和 Custom 开放 Gemini 入口。Custom 可选 Gemini Native、Anthropic Messages、OpenAI Chat Completions 或 OpenAI Responses 上游。Server 和 Router 通过 `geminiIngressV1` 协商签名绑定。下文历次审查中的三端矩阵保留当时的覆盖记录，当前供应商验收范围见[协议证据](PROTOCOL_EVIDENCE.md)和[供应商覆盖表](docs/provider/coverage.md)。
+
 > **§36 实施与整体复核（2026-11-30）**　Qoder、公共 SSE、GitHub Copilot、Grok direct 的七项增强已实施。隔离副本 4,983 项 Rust 测试通过。实际工作树另有 5 项 Share 金额与 SQLite 失败，移除本轮改动后逐项复现。[七项落地](#enhance-subscriptions-20261130) · [继续取证的操作](#enhance-subscriptions-20261130-evidence) · [整体验证](#enhance-subscriptions-20261130-checks)
 
 > **§35 修复前对照与增强计划（2026-11-29，Server `4d8e53c`）**　19 个参考仓、23 类账号、304 组本地回环。优先处理 Qoder 的终态、续接与计量，以及多个入口的 SSE 行尾兼容。[七项计划与验收](#enhance-all-accounts-order-4d8e53c) · [全部账号与 Profile 对照](#enhance-all-accounts-matrix-4d8e53c) · [输入与实测结果](#enhance-all-accounts-probes-4d8e53c)
