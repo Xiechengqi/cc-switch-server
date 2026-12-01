@@ -54,6 +54,12 @@ import {
   writeAdminVersionInfoCache,
   type AdminVersionInfo,
 } from "@/lib/server-legacy-api";
+import { jsonFetch } from "@/lib/runtime";
+import {
+  useMarketWorkspaceQuery,
+  type MarketWorkspaceView,
+} from "@/lib/query/marketWorkspace";
+import { useIsTenant } from "@/lib/workspaceScope";
 
 const SERVER_OFFICIAL_WEBSITE = "https://tokenswitch.org";
 const SERVER_GITHUB_URL = "https://github.com/Xiechengqi/tokenswitch-client";
@@ -312,8 +318,16 @@ function buildVersionCardSubtitle(
   });
 }
 
+/**
+ * Version card for both roles. A tenant runs the same restart / rollback /
+ * upgrade commands, but cannot read the owner's upgrade log stream, so the
+ * upgrade is followed through `/web-api/market/workspace` instead.
+ */
 export function ServerVersionSettings() {
   const { t } = useTranslation();
+  const tenant = useIsTenant();
+  const workspace = useMarketWorkspaceQuery(tenant);
+  const tenantUpgradeRunning = workspace.data?.upgrade?.status === "running";
   const [open, setOpen] = useState(false);
   const [info, setInfo] = useState<AdminVersionInfo | null>(null);
   const [loading, setLoading] = useState(true);
@@ -664,6 +678,52 @@ export function ServerVersionSettings() {
     ],
   );
 
+  // Tenant upgrades: poll the lease's task status, and reload once a new
+  // process answers in case the restart lands before "success" is seen.
+  const trackTenantUpgrade = useCallback(
+    async (
+      taskId: string,
+      previous: { processId: number; processInstanceId: string },
+      signal: AbortSignal,
+    ) => {
+      while (!signal.aborted && !streamFinishedRef.current) {
+        await abortableDelay(2000, signal).catch(() => undefined);
+        if (signal.aborted) return;
+        try {
+          const view = await jsonFetch<MarketWorkspaceView>(
+            "/web-api/market/workspace",
+            { signal },
+          );
+          const status =
+            view.upgrade?.taskId === taskId ? view.upgrade.status : null;
+          if (status === "success" || status === "failed") {
+            applyUpgradeDone({ status });
+            return;
+          }
+        } catch {
+          // The Client may be restarting.
+        }
+        try {
+          const runtime = await loadRuntimeVersionInfo();
+          if (
+            (runtime.processInstanceId &&
+              previous.processInstanceId &&
+              runtime.processInstanceId !== previous.processInstanceId) ||
+            (runtime.processId > 0 &&
+              previous.processId > 0 &&
+              runtime.processId !== previous.processId)
+          ) {
+            window.location.reload();
+            return;
+          }
+        } catch {
+          // The Client may be restarting.
+        }
+      }
+    },
+    [applyUpgradeDone],
+  );
+
   const handleUpgrade = useCallback(
     async (restartAfter: boolean) => {
       setUpgradeConfirmOpen(false);
@@ -675,15 +735,40 @@ export function ServerVersionSettings() {
       setUpgradeOutcome("running");
       setUpgradeLogOpen(true);
       try {
-        const { taskId } = await startServerUpgrade({ restartAfter });
-        streamUpgrade(taskId);
+        // A tenant upgrade always restarts the Client (the backend ignores the flag).
+        const { taskId } = await startServerUpgrade({
+          restartAfter: tenant || restartAfter,
+        });
+        if (tenant) {
+          closeUpgradeStream();
+          streamFinishedRef.current = false;
+          const controller = new AbortController();
+          streamRef.current = controller;
+          void trackTenantUpgrade(
+            taskId,
+            {
+              processId: info?.processId ?? 0,
+              processInstanceId: info?.processInstanceId ?? "",
+            },
+            controller.signal,
+          );
+        } else {
+          streamUpgrade(taskId);
+        }
       } catch (reason) {
         toast.error(reason instanceof Error ? reason.message : String(reason));
         setBusy(null);
         setUpgradeOutcome("failed");
       }
     },
-    [streamUpgrade],
+    [
+      closeUpgradeStream,
+      info?.processId,
+      info?.processInstanceId,
+      streamUpgrade,
+      tenant,
+      trackTenantUpgrade,
+    ],
   );
 
   const handleRestart = useCallback(async () => {
@@ -741,7 +826,11 @@ export function ServerVersionSettings() {
   const restartPending = info?.restartPending ?? false;
   const rollbackAvailable = info?.rollbackAvailable ?? false;
   const upgradeDisabled =
-    busy !== null || loading || restartPending || info?.upgradeCapable === false;
+    busy !== null ||
+    loading ||
+    restartPending ||
+    tenantUpgradeRunning ||
+    info?.upgradeCapable === false;
 
   const showUpdateCompareSubtitle = Boolean(
     info?.latest?.commitId && info?.latest?.updateAvailable,
@@ -956,7 +1045,7 @@ export function ServerVersionSettings() {
                   variant="outline"
                   size="sm"
                   className="h-9"
-                  disabled={busy !== null}
+                  disabled={busy !== null || tenantUpgradeRunning}
                   onClick={() => setRollbackConfirmOpen(true)}
                 >
                   {busy === "rollback" ? (
@@ -986,7 +1075,12 @@ export function ServerVersionSettings() {
                 variant={restartPending ? "default" : "outline"}
                 size="sm"
                 className="h-9"
-                disabled={busy !== null || loading || !info?.processInstanceId}
+                disabled={
+                  busy !== null ||
+                  loading ||
+                  tenantUpgradeRunning ||
+                  !info?.processInstanceId
+                }
                 onClick={() => setRestartConfirmOpen(true)}
               >
                 {busy === "restart" ? (
@@ -1040,7 +1134,9 @@ export function ServerVersionSettings() {
         title={t("settings.serverVersion.upgradeConfirmTitle")}
         message={t("settings.serverVersion.upgradeConfirmMessage")}
         confirmText={t("settings.serverVersion.upgrade")}
-        checkboxLabel={t("settings.serverVersion.restartAfterUpgrade")}
+        checkboxLabel={
+          tenant ? undefined : t("settings.serverVersion.restartAfterUpgrade")
+        }
         checkboxDefaultChecked
         onConfirm={handleUpgrade}
         onCancel={() => setUpgradeConfirmOpen(false)}

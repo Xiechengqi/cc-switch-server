@@ -13,15 +13,44 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import {
+  DEFAULT_UPGRADE_POLICY,
   useSaveUpgradePolicyMutation,
   useUpgradePolicyQuery,
 } from "@/lib/query/upgradePolicy";
+import {
+  useMarketWorkspaceQuery,
+  useSaveTenantUpgradePolicyMutation,
+} from "@/lib/query/marketWorkspace";
+import { useIsTenant } from "@/lib/workspaceScope";
+import { useHostLock } from "@/components/settings/HostLocked";
 import type { UpgradePolicy } from "@/types";
 
+/**
+ * The owner edits the installation policy; a tenant edits the lease's policy
+ * through `/web-api/market/upgrade-policy`. Router-owner delegation stays with
+ * the host, so a tenant sees that switch locked.
+ */
 export function ServerUpgradePolicySettings() {
   const { t } = useTranslation();
-  const { policy, isLoading } = useUpgradePolicyQuery();
-  const saveMutation = useSaveUpgradePolicyMutation();
+  const tenant = useIsTenant();
+  const owner = useUpgradePolicyQuery();
+  const ownerSave = useSaveUpgradePolicyMutation();
+  const workspace = useMarketWorkspaceQuery(tenant);
+  const tenantSave = useSaveTenantUpgradePolicyMutation();
+  const delegateLock = useHostLock(tenant);
+  const policy: UpgradePolicy = tenant
+    ? {
+        delegateUpgradeToRouterOwner: false,
+        autoUpgradeEnabled:
+          workspace.data?.autoUpgradeEnabled ??
+          DEFAULT_UPGRADE_POLICY.autoUpgradeEnabled,
+        autoUpgradeCheckIntervalMinutes:
+          workspace.data?.autoUpgradeCheckIntervalMinutes ??
+          DEFAULT_UPGRADE_POLICY.autoUpgradeCheckIntervalMinutes,
+      }
+    : owner.policy;
+  const isLoading = tenant ? workspace.isPending : owner.isLoading;
+  const saveMutation = tenant ? tenantSave : ownerSave;
   const busy = saveMutation.isPending;
   const controlsDisabled = busy || isLoading;
   const [intervalDraft, setIntervalDraft] = useState(
@@ -85,10 +114,12 @@ export function ServerUpgradePolicySettings() {
                       "开启后，Router Web 中 Router owner 可对这台 server 执行强制升级。",
                   })}
                 </p>
+                {delegateLock.hint}
               </div>
               <Switch
                 checked={policy.delegateUpgradeToRouterOwner}
-                disabled={controlsDisabled}
+                disabled={controlsDisabled || delegateLock.locked}
+                {...delegateLock.lockProps}
                 onCheckedChange={(checked) =>
                   void updatePolicy({ delegateUpgradeToRouterOwner: checked })
                 }

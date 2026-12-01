@@ -1,4 +1,5 @@
-import { useWorkspaceCommand } from "@/lib/workspaceCommands";
+import { useWorkspaceCommand } from "@/lib/workspaceScope";
+import { useHostLock } from "@/components/settings/HostLocked";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -53,7 +54,9 @@ export const CursorOAuthSection: React.FC<CursorOAuthSectionProps> = ({
   showLoggedInAccounts = false,
 }) => {
   const { t } = useTranslation();
-  const canImportLocal = useWorkspaceCommand("cursor_import_local_auth");
+  // Reading the host machine's Cursor login is host-only: a tenant sees the
+  // button locked in place.
+  const importLock = useHostLock(!useWorkspaceCommand("cursor_import_local_auth"));
   const [copied, setCopied] = React.useState(false);
   const {
     authStatus,
@@ -250,16 +253,17 @@ export const CursorOAuthSection: React.FC<CursorOAuthSectionProps> = ({
                   defaultValue: "使用 Cursor 登录",
                 })}
           </Button>
-          {canImportLocal && <Button
+          <Button
             type="button"
             onClick={importCursorLocalAuth}
             className="w-full"
             variant="secondary"
-            disabled={isImportingCursorLocalAuth}
+            disabled={importLock.locked || isImportingCursorLocalAuth}
             title={t("cursorOauth.importLocalServerTitle", {
               defaultValue:
                 "从运行 tokenswitch-client 的这台机器读取 Cursor IDE 或 cursor-agent 登录状态",
             })}
+            {...importLock.lockProps}
           >
             {isImportingCursorLocalAuth ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -269,7 +273,8 @@ export const CursorOAuthSection: React.FC<CursorOAuthSectionProps> = ({
             {t("cursorOauth.importLocalServer", {
               defaultValue: "从本机 Cursor 导入",
             })}
-          </Button>}
+          </Button>
+          {importLock.hint}
         </div>
       )}
 

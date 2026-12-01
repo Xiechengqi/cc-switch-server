@@ -42,7 +42,8 @@ import {
   type ServerSettingsSection,
   type ServerView,
 } from "@/lib/serverView";
-import { TenantSettings } from "@/components/settings/TenantSettings";
+import { WorkspaceChatButton } from "@/components/WorkspaceChatButton";
+import { useIsTenant } from "@/lib/workspaceScope";
 import { cn } from "@/lib/utils";
 import { ProviderBundlesPage } from "@/server/providers/bundles/ProviderBundlesPage";
 
@@ -53,17 +54,14 @@ type View = ServerView;
 interface ServerAppProps {
   onSignOut?: (options?: { clearPasswordCache?: boolean }) => void;
   enableWebTerminal?: boolean;
-  workspaceOnly?: boolean;
-  fillParent?: boolean;
 }
 
 export default function ServerApp({
   onSignOut,
   enableWebTerminal = true,
-  workspaceOnly = false,
-  fillParent = false,
 }: ServerAppProps = {}) {
   const { t } = useTranslation();
+  const tenant = useIsTenant();
   useOauthQuotaRefreshBridge();
   useProviderHealthRefreshBridge();
   const [currentView, setCurrentView] = useState<View>(() =>
@@ -125,18 +123,15 @@ export default function ServerApp({
   }, []);
 
   const handleBack = useCallback(() => {
-    if (currentView === "settings" && !workspaceOnly) {
+    if (currentView === "settings") {
       settingsPageRef.current?.requestClose();
       return;
     }
     setCurrentView("providers");
-  }, [currentView, workspaceOnly]);
+  }, [currentView]);
 
   const content = (() => {
     if (currentView === "settings") {
-      if (workspaceOnly) return <div className={cn(PAGE_SHELL_PADDING_X,"h-full overflow-auto")}>
-        <TenantSettings initialTab={settingsDefaultTab}/>
-      </div>;
       return (
         <SettingsPage
           ref={settingsPageRef}
@@ -152,7 +147,7 @@ export default function ServerApp({
       return (
         <SharePage
           defaultApp="claude"
-          onOpenShareSettings={workspaceOnly ? undefined : () => openSettings("share")}
+          onOpenShareSettings={() => openSettings("share")}
         />
       );
     }
@@ -182,7 +177,7 @@ export default function ServerApp({
         )}
       >
         <ProviderBundlesPage
-          onOpenShareSettings={workspaceOnly ? undefined : () => openSettings("share")}
+          onOpenShareSettings={() => openSettings("share")}
           toolbarActions={
             <div className="flex shrink-0 items-center gap-1">
               <Button
@@ -211,6 +206,7 @@ export default function ServerApp({
                   <Terminal className="h-4 w-4" />
                 </Button>
               ) : null}
+              {tenant ? <WorkspaceChatButton /> : null}
               <Button
                 variant="ghost"
                 size="icon"
@@ -230,7 +226,7 @@ export default function ServerApp({
     <div
       className={cn(
         "flex flex-col overflow-hidden bg-background text-foreground selection:bg-primary/30",
-        fillParent ? "min-h-0 flex-1" : "h-screen",
+        "h-screen",
         !bareTerminal && APP_VIEWPORT_PADDING_Y,
         !bareTerminal && PAGE_HEADER_CONTENT_GAP,
       )}

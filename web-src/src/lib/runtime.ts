@@ -62,6 +62,8 @@ export interface WebRuntimeContext {
   marketListed?: boolean;
   leaseExpiresAt?: number;
   workspaceRole?: "tenant" | null;
+  /** Tenant sign-in email; sent only to the tenant of the current lease. */
+  tenantEmail?: string | null;
   mode: "local-admin" | "share" | "client-login";
   appMode?: string;
   platform?: string;

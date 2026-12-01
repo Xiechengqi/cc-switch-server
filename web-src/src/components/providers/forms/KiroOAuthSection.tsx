@@ -1,4 +1,5 @@
-import { useWorkspaceCommand } from "@/lib/workspaceCommands";
+import { useWorkspaceCommand } from "@/lib/workspaceScope";
+import { useHostLock } from "@/components/settings/HostLocked";
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -53,7 +54,12 @@ export const KiroOAuthSection: React.FC<KiroOAuthSectionProps> = ({
   showLoggedInAccounts = false,
 }) => {
   const { t } = useTranslation();
-  const canImportLocal = useWorkspaceCommand("kiro_import_local_credentials");
+  // Reading the host machine's Kiro credentials is host-only: a tenant sees
+  // the button locked in place.
+  const importLock = useHostLock(
+    !useWorkspaceCommand("kiro_import_local_credentials"),
+    "sm:col-span-2",
+  );
   const [copied, setCopied] = React.useState(false);
   const [copiedCode, setCopiedCode] = React.useState(false);
   const [importMode, setImportMode] = React.useState<
@@ -463,12 +469,13 @@ export const KiroOAuthSection: React.FC<KiroOAuthSectionProps> = ({
             <KeyRound className="mr-2 h-4 w-4" />
             {t("kiroOauth.importApiKey", { defaultValue: "API Key" })}
           </Button>
-          {canImportLocal && <Button
+          <Button
             type="button"
             variant="ghost"
             size="sm"
             onClick={importLocalCredentials}
-            disabled={isImporting}
+            disabled={importLock.locked || isImporting}
+            {...importLock.lockProps}
           >
             {isImporting ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -476,7 +483,8 @@ export const KiroOAuthSection: React.FC<KiroOAuthSectionProps> = ({
               <Upload className="mr-2 h-4 w-4" />
             )}
             {t("kiroOauth.importLocal", { defaultValue: "本机 Kiro" })}
-          </Button>}
+          </Button>
+          {importLock.hint}
         </div>
       )}
 

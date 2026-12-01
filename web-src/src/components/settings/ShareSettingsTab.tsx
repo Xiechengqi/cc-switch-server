@@ -35,6 +35,8 @@ import {
   normalizeShareRouterDomain,
 } from "@/utils/shareRouter";
 import { getTunnelConfigFromSettings } from "@/utils/shareUtils";
+import { HOST_LOCKED_KEY, HostLockedNotice } from "@/components/settings/HostLocked";
+import { useIsTenant } from "@/lib/workspaceScope";
 
 export interface ShareSettingsSaveState {
   canSave: boolean;
@@ -88,8 +90,11 @@ function ShareSettingsAccordionItem({
 
 export function ShareSettingsTab({ onSaveStateChange }: ShareSettingsTabProps) {
   const { t } = useTranslation();
+  // The Client tunnel and the default Router belong to the host. A tenant sees
+  // both sections locked in place; their queries and mutations never run.
+  const tenant = useIsTenant();
   const { data: settings } = useSettingsQuery();
-  const { data: clientTunnel } = useClientTunnelQuery();
+  const { data: clientTunnel } = useClientTunnelQuery(!tenant);
   const { data: health } = useShareHealthQuery();
   const configureTunnelMutation = useConfigureTunnelMutation();
 
@@ -110,7 +115,8 @@ export function ShareSettingsTab({ onSaveStateChange }: ShareSettingsTabProps) {
   }, [tunnelConfig.domain]);
 
   const routerDisplay = formatShareRouterDisplay(tunnelConfig.domain);
-  const routerDirty = routerDomain.trim() !== tunnelConfig.domain.trim();
+  const routerDirty =
+    !tenant && routerDomain.trim() !== tunnelConfig.domain.trim();
   const healthOverview = useMemo(
     () => formatShareHealthOverview(health, t),
     [health, t],
@@ -146,14 +152,15 @@ export function ShareSettingsTab({ onSaveStateChange }: ShareSettingsTabProps) {
         }),
       );
     }
-    if (clientFormState?.dirty && clientFormState.canSave) {
+    if (!tenant && clientFormState?.dirty && clientFormState.canSave) {
       tasks.push(clientFormState.save());
     }
     await Promise.all(tasks);
-  }, [clientFormState, handleSaveRouter, routerDirty, t]);
+  }, [clientFormState, handleSaveRouter, routerDirty, t, tenant]);
 
   const canSave =
-    routerDirty || (clientFormState?.dirty === true && clientFormState.canSave);
+    routerDirty ||
+    (!tenant && clientFormState?.dirty === true && clientFormState.canSave);
 
   const isSaving =
     configureTunnelMutation.isPending || clientFormState?.isSaving === true;
@@ -182,17 +189,25 @@ export function ShareSettingsTab({ onSaveStateChange }: ShareSettingsTabProps) {
           title={t("settings.share.sections.client.title", {
             defaultValue: "Client",
           })}
-          description={t("settings.share.sections.client.description", {
-            defaultValue:
-              "配置 Client Tunnel 的 Owner 邮箱、子域名与启停状态。当前：{{status}}",
-            status: clientStatusLabel,
-          })}
+          description={
+            tenant
+              ? t(HOST_LOCKED_KEY)
+              : t("settings.share.sections.client.description", {
+                  defaultValue:
+                    "配置 Client Tunnel 的 Owner 邮箱、子域名与启停状态。当前：{{status}}",
+                  status: clientStatusLabel,
+                })
+          }
         >
-          <ClientTunnelSettingsPanel
-            embedded
-            hideSaveButton
-            onFormStateChange={setClientFormState}
-          />
+          {tenant ? (
+            <HostLockedNotice />
+          ) : (
+            <ClientTunnelSettingsPanel
+              embedded
+              hideSaveButton
+              onFormStateChange={setClientFormState}
+            />
+          )}
         </ShareSettingsAccordionItem>
 
         <ShareSettingsAccordionItem
@@ -207,31 +222,35 @@ export function ShareSettingsTab({ onSaveStateChange }: ShareSettingsTabProps) {
             value: routerDisplay,
           })}
         >
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              {t("settings.share.defaultRouter.description", {
-                defaultValue:
-                  "新建 share 时默认使用此路由节点。已创建的 share 仍绑定创建时的节点。",
-              })}
-            </p>
+          {tenant ? (
+            <HostLockedNotice />
+          ) : (
+            <div className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                {t("settings.share.defaultRouter.description", {
+                  defaultValue:
+                    "新建 share 时默认使用此路由节点。已创建的 share 仍绑定创建时的节点。",
+                })}
+              </p>
 
-            <div className="space-y-2">
-              <Label htmlFor="settings-share-router">
-                {t("share.tunnel.region", { defaultValue: "路由节点" })}
-              </Label>
-              <ShareRouterSelector
-                value={routerDomain}
-                onChange={(value) => {
-                  setRouterDomain(value);
-                  setRouterDomainError(null);
-                }}
-                selectId="settings-share-router"
-                customInputId="settings-share-router-custom"
-                disabled={configureTunnelMutation.isPending}
-                error={routerDomainError}
-              />
+              <div className="space-y-2">
+                <Label htmlFor="settings-share-router">
+                  {t("share.tunnel.region", { defaultValue: "路由节点" })}
+                </Label>
+                <ShareRouterSelector
+                  value={routerDomain}
+                  onChange={(value) => {
+                    setRouterDomain(value);
+                    setRouterDomainError(null);
+                  }}
+                  selectId="settings-share-router"
+                  customInputId="settings-share-router-custom"
+                  disabled={configureTunnelMutation.isPending}
+                  error={routerDomainError}
+                />
+              </div>
             </div>
-          </div>
+          )}
         </ShareSettingsAccordionItem>
 
         <ShareSettingsAccordionItem

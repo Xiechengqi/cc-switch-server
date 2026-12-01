@@ -19,6 +19,8 @@ import {
   FlaskConical,
   Gauge,
   ShieldCheck,
+  Database,
+  Store,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -51,6 +53,15 @@ import { ServerUpgradePolicySettings } from "@/components/settings/ServerUpgrade
 import { ServerVersionSettings } from "@/components/settings/ServerVersionSettings";
 import { ServerConfigDirSettings } from "@/components/settings/ServerConfigDirSettings";
 import { ServerStorageSettings } from "@/components/settings/ServerStorageSettings";
+import { TenantSessionSettings } from "@/components/settings/TenantSessionSettings";
+import { WorkspaceBackupSection } from "@/components/settings/WorkspaceBackupSection";
+import { TenantApiTokenPanel } from "@/components/settings/TenantApiTokenPanel";
+import {
+  HostLockedCard,
+  HostLockedNotice,
+} from "@/components/settings/HostLocked";
+import { useWorkspaceScope } from "@/lib/workspaceScope";
+import { SERVER_STORAGE_SETTINGS_SECTION } from "@/lib/serverView";
 import {
   ShareSettingsTab,
   type ShareSettingsSaveState,
@@ -87,6 +98,8 @@ export const SettingsPage = forwardRef<
   ref,
 ) {
   const { t } = useTranslation();
+  const scope = useWorkspaceScope();
+  const tenant = scope.role === "tenant";
   const {
     settings,
     isLoading,
@@ -327,14 +340,35 @@ export const SettingsPage = forwardRef<
                     transition={{ duration: 0.3 }}
                     className="space-y-6"
                   >
+                    {!tenant && scope.marketListed ? (
+                      <div
+                        role="note"
+                        className="flex items-start gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-900/60 dark:bg-sky-950/40 dark:text-sky-100"
+                      >
+                        <Store
+                          className="mt-0.5 h-4 w-4 shrink-0 text-sky-600 dark:text-sky-300"
+                          aria-hidden="true"
+                        />
+                        <p className="min-w-0 leading-6">{t("lease.listed")}</p>
+                      </div>
+                    ) : null}
                     <LanguageSettings
                       value={settings.language}
                       onChange={(lang) => handleAutoSave({ language: lang })}
                     />
                     <ThemeSettings />
-                    <ServerSecuritySettings />
+                    {tenant ? <TenantSessionSettings /> : <ServerSecuritySettings />}
                     <ServerVersionSettings />
-                    <ServerStorageSettings />
+                    {tenant ? (
+                      <HostLockedCard
+                        id={SERVER_STORAGE_SETTINGS_SECTION}
+                        icon={Database}
+                        iconClassName="text-sky-500"
+                        title={t("settings.serverStorage.title")}
+                      />
+                    ) : (
+                      <ServerStorageSettings />
+                    )}
                     <ServerUpgradePolicySettings />
                   </motion.div>
                 ) : (
@@ -433,9 +467,11 @@ export const SettingsPage = forwardRef<
                           </div>
                         </AccordionTrigger>
                         <AccordionContent className="px-6 pb-6 pt-4 border-t border-border/50">
-                          <ServerConfigDirSettings
-                            configDir={configDir}
-                          />
+                          {tenant ? (
+                            <HostLockedNotice />
+                          ) : (
+                            <ServerConfigDirSettings configDir={configDir} />
+                          )}
                         </AccordionContent>
                       </AccordionItem>
 
@@ -462,13 +498,17 @@ export const SettingsPage = forwardRef<
                           </div>
                         </AccordionTrigger>
                         <AccordionContent className="px-6 pb-6 pt-4 border-t border-border/50">
-                          <BackupListSection
-                            backupIntervalHours={settings.backupIntervalHours}
-                            backupRetainCount={settings.backupRetainCount}
-                            onSettingsChange={(updates) =>
-                              handleAutoSave(updates)
-                            }
-                          />
+                          {tenant ? (
+                            <WorkspaceBackupSection />
+                          ) : (
+                            <BackupListSection
+                              backupIntervalHours={settings.backupIntervalHours}
+                              backupRetainCount={settings.backupRetainCount}
+                              onSettingsChange={(updates) =>
+                                handleAutoSave(updates)
+                              }
+                            />
+                          )}
                         </AccordionContent>
                       </AccordionItem>
 
@@ -512,7 +552,7 @@ export const SettingsPage = forwardRef<
                           </div>
                         </AccordionTrigger>
                         <AccordionContent className="px-6 pb-6 pt-4 border-t border-border/50">
-                          <LogConfigPanel />
+                          {tenant ? <HostLockedNotice /> : <LogConfigPanel />}
                         </AccordionContent>
                       </AccordionItem>
 
@@ -536,7 +576,7 @@ export const SettingsPage = forwardRef<
                           </div>
                         </AccordionTrigger>
                         <AccordionContent className="px-6 pb-6 pt-4 border-t border-border/50">
-                          <ApiManagementPanel />
+                          {tenant ? <TenantApiTokenPanel /> : <ApiManagementPanel />}
                         </AccordionContent>
                       </AccordionItem>
                     </Accordion>

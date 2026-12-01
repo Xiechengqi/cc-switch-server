@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Network } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 
-import { LeaseWorkspace } from "@/components/LeaseWorkspace";
 import ServerApp from "@/ServerApp";
 import { ClientWebLoginPage } from "@/components/ClientWebLoginPage";
 import { LoginPanel } from "@/components/LoginPanel";
@@ -12,7 +11,7 @@ import { isRemoteWebMode } from "@/lib/api/auth";
 import { getWebRuntimeContext, WebRuntimeContext, writeToken } from "@/lib/runtime";
 import { clearRouterSessionTokens, SERVER_AUTH_EXPIRED_EVENT } from "@/lib/routerAuth";
 import { initializeEmbeddedAuth, isTenantHost } from "@/lib/embeddedAuth";
-import { WorkspaceCommands } from "@/lib/workspaceCommands";
+import { OWNER_SCOPE, WorkspaceScope, type WorkspaceScopeValue } from "@/lib/workspaceScope";
 
 export default function App() {
   const { t } = useTranslation();
@@ -68,11 +67,25 @@ export default function App() {
       window.removeEventListener("focus", refresh);
     };
   }, [context?.mode, context?.marketListed, refreshContext]);
-  const signOut = () => {
+  const signOut = useCallback(() => {
     writeToken(null);
     clearRouterSessionTokens();
     window.dispatchEvent(new CustomEvent(SERVER_AUTH_EXPIRED_EVENT));
-  };
+  }, []);
+  // Both roles get the same console; panels read the scope to switch to the
+  // tenant endpoints or to lock host-only controls in place.
+  const scope = useMemo<WorkspaceScopeValue>(() => {
+    if (context?.workspaceRole === "tenant")
+      return {
+        role: "tenant",
+        commands: new Set(context.commands?.map((c) => c.name)),
+        leaseId: context.leaseId,
+        leaseExpiresAt: context.leaseExpiresAt,
+        tenantEmail: context.tenantEmail ?? null,
+        onSignOut: signOut,
+      };
+    return context?.marketListed ? { ...OWNER_SCOPE, marketListed: true } : OWNER_SCOPE;
+  }, [context, signOut]);
   if (error)
     return (
       <EmptyState title={t("common.error")} value={error}>
@@ -112,33 +125,15 @@ export default function App() {
     );
   }
   const tenant = context.workspaceRole === "tenant";
-  const app = (
-    <ServerApp
-      onSignOut={tenant ? signOut : () => void refreshContext().catch(() => {})}
-      workspaceOnly={tenant}
-      fillParent={tenant || context.marketListed}
-      enableWebTerminal={!tenant && context.runtime?.enableWebTerminal !== false}
-    />
-  );
-  if (tenant)
-    return (
-      <WorkspaceCommands.Provider value={new Set(context.commands?.map((c) => c.name))}>
-        <LeaseWorkspace
-          key={context.leaseId}
-          leaseId={context.leaseId}
-          expiresAt={context.leaseExpiresAt}
-          onSignOut={signOut}
-        >
-          {app}
-        </LeaseWorkspace>
-      </WorkspaceCommands.Provider>
-    );
-  if (!context.marketListed) return app;
   return (
-    <div className="flex h-dvh min-h-0 flex-col">
-      <aside className="shrink-0 border-b bg-muted px-4 py-2 text-sm">{t("lease.listed")}</aside>
-      {app}
-    </div>
+    <WorkspaceScope.Provider value={scope}>
+      {/* A new lease remounts the console so no state leaks between tenants. */}
+      <ServerApp
+        key={tenant ? `lease:${context.leaseId ?? ""}` : "owner"}
+        onSignOut={tenant ? signOut : () => void refreshContext().catch(() => {})}
+        enableWebTerminal={!tenant && context.runtime?.enableWebTerminal !== false}
+      />
+    </WorkspaceScope.Provider>
   );
 }
 function EmptyState({
