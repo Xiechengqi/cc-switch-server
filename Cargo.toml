@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 
+[profile.release]
+opt-level = "s"
+
 [dependencies]
 anyhow = "1"
 aes = "0.8"
