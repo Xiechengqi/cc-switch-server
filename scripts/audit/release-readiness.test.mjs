@@ -12,28 +12,48 @@ const repoRoot = path.resolve(
 );
 const readinessScript = path.join(repoRoot, "scripts/release-readiness.sh");
 
-test("release Rust regressions inherit the established 64 MiB test-thread stack", () => {
+test("static checks and Rust regressions run independently and preserve the release gates", () => {
   const workflow = fs.readFileSync(
     path.join(repoRoot, ".github/workflows/_build-release-assets.yml"),
     "utf8",
-  );
-  const validationJob = workflow
-    .split(/^  validate:\r?\n/m)[1]
-    ?.split(/^  \S/m)[0];
-  assert.ok(validationJob, "the release validation job must exist");
-  const jobEnvironment = validationJob.match(
-    /^    env:\r?\n((?:^      [^\r\n]*\r?\n)+)/m,
-  )?.[1] || "";
+  ).replaceAll("\r\n", "\n");
+  function job(name) {
+    const body = workflow.split(`\n  ${name}:\n`)[1]?.split(/^  \S/m)[0];
+    assert.ok(body, `missing release job ${name}`);
+    return body;
+  }
+  const staticJob = job("validate");
+  const rustJob = job("rust-regressions");
+  assert.doesNotMatch(staticJob, /^    needs:/m);
+  assert.doesNotMatch(rustJob, /^    needs:/m);
+  assert.match(job("build"), /^    needs: web$/m);
+  assert.match(staticJob, /^        run: scripts\/static-checks\.sh$/m);
+  assert.doesNotMatch(staticJob, /cargo test /);
+  const cacheKey = (body) => {
+    const match = body.match(/^          shared-key: (\S+)$/m);
+    assert.ok(match, "Rust dependencies must be cached");
+    return match[1];
+  };
+  assert.notEqual(cacheKey(staticJob), cacheKey(rustJob));
+  const jobEnvironment = rustJob.match(/^    env:\n((?:^      [^\n]*\n)+)/m)?.[1] || "";
   assert.match(jobEnvironment, /^      RUST_MIN_STACK: "67108864"$/m);
 
-  for (const filter of ["domain::providers::registry::tests", "amazon_q", "web_session"]) {
+  for (const filter of [
+    "domain::providers::registry::tests", "amazon_q", "web_session", "market_termination",
+    "market_lease::", "market_workspace_roles", "identity_recovery", "model_health_refresh_",
+    "local_initialization_", "blocked_identity_records_reason_", "client_control_readiness_",
+    "registration_cannot_silently_replace_a_known_client_identity", "workspace_nonces",
+    "repository::server_sqlite::schema::tests", "opening_usd", "domain::usage::value_pricing::",
+    "value_quota", "capability", "workbuddy_value", "opencode_zen",
+  ]) {
     assert.ok(
-      validationJob.includes(`          cargo test ${filter} --lib\n`),
+      rustJob.includes(`          cargo test --locked ${filter} --lib\n`),
       `the ${filter} regression must continue to run in the configured job`,
     );
   }
-  assert.ok(validationJob.includes("cargo test --locked opening_usd --lib"),
-    "opening USD usage, rollback, and retry regressions must run in release validation");
+  assert.match(rustJob, /^          cargo test --locked codex_websocket_large_upload --lib -- --test-threads=1$/m);
+  assert.match(rustJob, /^          bun-version: \d+\.\d+\.\d+$/m);
+  assert.match(rustJob, /^        run: CC_SWITCH_ZEN_TEST_BUN=.+ cargo test --locked zen_bun_ --lib -- --include-ignored$/m);
   for (const script of [
     "scripts/audit/validate-local.sh",
     "scripts/release-readiness.sh",

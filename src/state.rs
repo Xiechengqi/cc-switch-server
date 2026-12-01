@@ -25474,7 +25474,6 @@ mod tests {
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering as AtomicOrdering};
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     use crate::cli::Cli;
     use crate::clients::router::tunnel::TunnelRuntimeStatus;
@@ -25857,6 +25856,22 @@ mod tests {
             .stop(&tunnel::client_tunnel_key(), "connected")
             .await;
         assert!(!client_control_tunnel_ready(&state).await);
+    }
+
+    #[test]
+    fn client_control_readiness_fixtures_can_hold_independent_directory_locks() {
+        let open = || {
+            let dir = create_test_config_dir("state-test");
+            let lock = crate::infra::storage::acquire_data_directory_lock(&dir).unwrap();
+            (dir, lock)
+        };
+        let other = std::thread::spawn(open);
+        let (first, first_lock) = open();
+        let (second, second_lock) = other.join().unwrap();
+        assert_ne!(first, second);
+        drop((first_lock, second_lock));
+        fs::remove_dir_all(first).unwrap();
+        fs::remove_dir_all(second).unwrap();
     }
 
     #[tokio::test]
@@ -33459,7 +33474,7 @@ mod tests {
 
     #[test]
     fn native_refresh_quarantine_retention_bounds_json_files() {
-        let config_dir = provider_restore_test_dir("quarantine-retention");
+        let config_dir = create_test_config_dir("quarantine-retention");
         let quarantine_dir = config_dir.join(NATIVE_REFRESH_QUARANTINE_DIR);
         fs::create_dir_all(&quarantine_dir).unwrap();
         for index in 0..(NATIVE_REFRESH_QUARANTINE_MAX_FILES + 6) {
@@ -34705,12 +34720,7 @@ mod tests {
 
     #[test]
     fn server_backup_restore_validator_rejects_malformed_typed_stores() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let config_dir =
-            std::env::temp_dir().join(format!("cc-switch-server-restore-validation-{nanos}"));
+        let config_dir = create_test_config_dir("restore-validation");
         let stage_dir = config_dir.join("stage");
         fs::create_dir_all(&stage_dir).unwrap();
 
@@ -34992,7 +35002,7 @@ mod tests {
 
     #[test]
     fn restore_validator_allows_staged_independent_subscription_share() {
-        let config_dir = provider_restore_test_dir("subscription-reference-composition");
+        let config_dir = create_test_config_dir("subscription-reference-composition");
         let stage_dir = config_dir.join("restore-stage");
         fs::create_dir_all(&stage_dir).unwrap();
 
@@ -35085,7 +35095,7 @@ mod tests {
 
     #[test]
     fn s2_backup_restore_validates_key_and_runtime_before_live_replacement() {
-        let config_dir = provider_restore_test_dir("s2-key-runtime");
+        let config_dir = create_test_config_dir("s2-key-runtime");
         let backed_up_provider = write_s2_static_provider(
             &config_dir,
             "provider-from-backup",
@@ -35241,7 +35251,7 @@ mod tests {
 
     #[test]
     fn s2_provider_only_backup_without_matching_key_fails_before_live_replacement() {
-        let config_dir = provider_restore_test_dir("s2-missing-key");
+        let config_dir = create_test_config_dir("s2-missing-key");
         write_s2_static_provider(
             &config_dir,
             "provider-from-backup",
@@ -35279,14 +35289,17 @@ mod tests {
         fs::remove_dir_all(config_dir).unwrap();
     }
 
-    fn provider_restore_test_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let config_dir = std::env::temp_dir().join(format!("cc-switch-server-{name}-{nanos}"));
-        fs::create_dir_all(&config_dir).unwrap();
-        config_dir
+    fn create_test_config_dir(label: &str) -> PathBuf {
+        let root = std::env::temp_dir();
+        loop {
+            let nonce = rand::random::<u64>();
+            let dir = root.join(format!("cc-switch-server-{label}-{nonce:016x}"));
+            match fs::create_dir(&dir) {
+                Ok(()) => return dir,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create test config directory {}: {error}", dir.display()),
+            }
+        }
     }
 
     fn write_s2_static_provider(config_dir: &Path, provider_id: &str, secret: &str) -> Vec<u8> {
@@ -37089,12 +37102,8 @@ mod tests {
     }
 
     fn test_state() -> ServerState {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let config_dir = std::env::temp_dir().join(format!("cc-switch-server-state-test-{nanos}"));
-        test_state_at(config_dir)
+        // Restart tests keep this directory after dropping the first state and its lock.
+        test_state_at(create_test_config_dir("state-test"))
     }
 
     #[tokio::test]
@@ -37442,7 +37451,7 @@ mod tests {
             ),
         ];
         for (name, contents, expected) in cases {
-            let config_dir = provider_restore_test_dir(&format!("grok-media-task-{name}"));
+            let config_dir = create_test_config_dir(&format!("grok-media-task-{name}"));
             std::fs::write(grok_media_tasks_path(&config_dir), contents).unwrap();
             let error = match try_test_state_at(config_dir.clone()) {
                 Ok(_) => panic!("invalid Grok media task store must fail startup"),
@@ -37453,7 +37462,7 @@ mod tests {
             std::fs::remove_dir_all(config_dir).unwrap();
         }
 
-        let config_dir = provider_restore_test_dir("grok-media-task-excessive-ttl");
+        let config_dir = create_test_config_dir("grok-media-task-excessive-ttl");
         let (key, mut binding) = grok_media_task_binding_for_test("video-long", 1_000);
         binding.expires_at_ms = binding
             .created_at_ms
@@ -37483,7 +37492,7 @@ mod tests {
     fn grok_media_task_schemas_v1_through_v3_migrate_to_video_kind_and_full_owner_key() {
         for schema_version in 1..=3 {
             let config_dir =
-                provider_restore_test_dir(&format!("grok-media-task-v{schema_version}-full-owner"));
+                create_test_config_dir(&format!("grok-media-task-v{schema_version}-full-owner"));
             let (_, binding) =
                 grok_media_task_binding_for_test(&format!("video-v{schema_version}"), 1_000);
             let mut binding_value = serde_json::to_value(&binding).unwrap();
@@ -37517,12 +37526,7 @@ mod tests {
 
     #[tokio::test]
     async fn grok_media_tasks_persist_across_restart_and_isolate_share_and_user_scope() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let config_dir =
-            std::env::temp_dir().join(format!("cc-switch-server-grok-media-task-{nanos}"));
+        let config_dir = create_test_config_dir("grok-media-task");
         let state = test_state_at(config_dir.clone());
         let binding = state
             .remember_grok_media_task(
