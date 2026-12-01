@@ -42,6 +42,11 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             tokenswitch_client::admin::run_password_command(&cli, command)
         }
         Command::Init(args) => tokenswitch_client::setup::run_cli_init(&cli, args).await,
+        Command::Resume { no_start } => tokenswitch_client::self_update::shutdown::run_resume(
+            &cli.resolved_config_dir()?,
+            cli.config_dir.is_some(),
+            no_start,
+        ),
         Command::SelfUpdateHelper { spec } => {
             tokenswitch_client::self_update::restart::run_update_helper(&spec)
         }
@@ -49,8 +54,15 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 }
 
 async fn serve(cli: Cli, log_capture: Arc<LogCapture>) -> anyhow::Result<()> {
-    let _startup =
-        tokenswitch_client::infra::startup::StartupGuard::begin(&cli.resolved_config_dir()?);
+    use tokenswitch_client::self_update::shutdown;
+    // A shutdown from the Router keeps the Client down across restarts by
+    // any supervisor until `tokenswitch-client resume` clears the latch.
+    let config_dir = cli.resolved_config_dir()?;
+    match shutdown::read_latch(&config_dir) {
+        shutdown::LatchState::Absent => {}
+        latch => return shutdown::park(&config_dir, latch).await,
+    }
+    let _startup = tokenswitch_client::infra::startup::StartupGuard::begin(&config_dir);
     tokenswitch_client::metrics::init()?;
     tokenswitch_client::provider_identity::spawn_antigravity_version_updater();
     tokenswitch_client::state::enable_fresh_install_sqlite_authority();

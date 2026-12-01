@@ -1243,6 +1243,87 @@ async fn control_apply_share_settings_rejects_replayed_nonce() {
 }
 
 #[tokio::test]
+async fn control_process_shutdown_requires_signature_and_is_idempotent() {
+    use tokenswitch_client::self_update::shutdown::{
+        read_latch, write_latch, LatchState, ShutdownActorRole, ShutdownRequest,
+    };
+    let state = test_state();
+    let mut config = state.config_snapshot().await;
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-ctl".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
+    state.replace_config(config).await.unwrap();
+    // The accepted path stops the host's service manager, so the test starts
+    // from an existing latch and covers the retry and conflict replies.
+    write_latch(
+        &state.market_workspace.root,
+        ShutdownRequest {
+            request_id: "req_shutdown_0001".into(),
+            actor_role: ShutdownActorRole::ClientOwner,
+            actor_email: "owner@example.com".into(),
+            reason: None,
+        },
+    )
+    .unwrap();
+    let app = app_router(state.clone());
+    let signed = |request_id: &str, nonce: &str| {
+        let body = serde_json::to_vec(&json!({
+            "requestId": request_id,
+            "actorRole": "client_owner",
+            "actorEmail": "owner@example.com",
+        }))
+        .unwrap();
+        let timestamp_ms = now_ms() as i64;
+        let signature = BASE64_STANDARD.encode(
+            control_signature(
+                PROCESS_SHUTDOWN_PATH,
+                "control-secret",
+                &body,
+                timestamp_ms,
+                nonce,
+            )
+            .unwrap(),
+        );
+        control_request(PROCESS_SHUTDOWN_PATH, body, timestamp_ms, nonce, &signature)
+    };
+
+    let unsigned = control_request(
+        PROCESS_SHUTDOWN_PATH,
+        b"{}".to_vec(),
+        now_ms() as i64,
+        "n0",
+        "AAAA",
+    );
+    let response = app.clone().oneshot(unsigned).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+    let response = app
+        .clone()
+        .oneshot(signed("req_shutdown_0001", "nonce-shutdown-1"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_body(response).await;
+    assert_eq!(body["accepted"], true);
+    assert_eq!(body["requestId"], "req_shutdown_0001");
+
+    let response = app
+        .oneshot(signed("req_shutdown_0002", "nonce-shutdown-2"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(matches!(
+        read_latch(&state.market_workspace.root),
+        LatchState::Present(latch) if latch.request_id == "req_shutdown_0001"
+    ));
+}
+
+#[tokio::test]
 async fn control_client_log_tail_requires_router_signature_and_collection_permission() {
     let state = test_state();
     let mut config = state.config_snapshot().await;

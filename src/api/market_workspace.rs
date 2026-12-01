@@ -34,20 +34,15 @@ pub(super) async fn control(
         }
         let v: Upgrade = serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
         let _command = state.market_workspace.commands.lock().await;
-        let (_, grant, live) = state.market_workspace.access();
         let leased = v.lease_id.is_some();
-        if let Some(lease) = &v.lease_id {
-            let grant = grant
-                .as_ref()
-                .filter(|g| {
-                    live && g.lease_id == *lease
-                        && Some(&g.tenant_email) == v.tenant_email.as_ref()
-                        && v.buyer_id.is_some()
-                        && g.buyer_id
-                            .as_ref()
-                            .is_none_or(|id| Some(id) == v.buyer_id.as_ref())
-                })
-                .ok_or_else(|| ApiError::forbidden("current tenant required"))?;
+        if let Some(grant) = market_actor(
+            &state,
+            owner,
+            v.owner_email.as_deref(),
+            v.lease_id.as_deref(),
+            v.tenant_email.as_deref(),
+            v.buyer_id.as_deref(),
+        )? {
             if v.task_id.as_ref().is_some_and(|id| {
                 !id.strip_prefix(&format!("lease-{}-", grant.lease_id))
                     .is_some_and(|suffix| {
@@ -56,13 +51,6 @@ pub(super) async fn control(
             }) {
                 return Err(ApiError::forbidden("task belongs to another workspace"));
             }
-        } else if state.market_workspace.management_locked()
-            || !v
-                .owner_email
-                .as_deref()
-                .is_some_and(|email| owner.eq_ignore_ascii_case(email))
-        {
-            return Err(ApiError::forbidden("installation owner unavailable"));
         }
         if path == "/_ctl/market/upgrade-status" {
             if let Some(task) = v.task_id.as_deref().filter(|_| leased) {
@@ -126,6 +114,52 @@ pub(super) async fn control(
                 .map_err(ApiError::internal)?;
         }
         return Ok(Json(json!({"ok":true,"taskId":id})));
+    }
+    if matches!(path, "/_ctl/market/restart" | "/_ctl/market/restart-status") {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Restart {
+            owner_email: Option<String>,
+            lease_id: Option<String>,
+            buyer_id: Option<String>,
+            tenant_email: Option<String>,
+            operation_id: Option<String>,
+        }
+        let v: Restart = serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
+        let _command = state.market_workspace.commands.lock().await;
+        let grant = market_actor(
+            &state,
+            owner,
+            v.owner_email.as_deref(),
+            v.lease_id.as_deref(),
+            v.tenant_email.as_deref(),
+            v.buyer_id.as_deref(),
+        )?;
+        if path == "/_ctl/market/restart-status" {
+            let id = v
+                .operation_id
+                .ok_or_else(|| ApiError::bad_request("operationId required"))?;
+            let operation =
+                crate::self_update::restart::read_restart_operation(&state.market_workspace.root)
+                    .filter(|operation| operation.operation_id == id);
+            return Ok(Json(json!({ "operation": operation })));
+        }
+        // Restart follows the upgrade rules: the tenant of a live lease, or
+        // the owner while they let the Router run upgrades for them.
+        if grant.is_none() && !config.upgrade_policy.delegate_upgrade_to_router_owner {
+            return Err(ApiError::forbidden("owner disabled delegated upgrades"));
+        }
+        if state.client_update_in_progress().await {
+            return Err(ApiError::conflict("Client update in progress"));
+        }
+        let operation_id = super::self_update::restart_service(&state).await?;
+        if let Some(grant) = grant {
+            state
+                .market_workspace
+                .record_event(&grant.lease_id, "tenant_restart")
+                .map_err(ApiError::internal)?;
+        }
+        return Ok(Json(json!({"ok":true,"operationId":operation_id})));
     }
     let _command = if path == "/_ctl/market/command" {
         Some(state.market_workspace.commands.lock().await)
@@ -458,6 +492,37 @@ fn tenant_path(route: &str, path: &str) -> bool {
             | "/api/provider-type"
     )
 }
+/// Who a signed market request acts for. A lease ID makes it the tenant of
+/// the live lease, which must match exactly; otherwise it is the installation
+/// owner, and only while no lease holds the workspace.
+fn market_actor(
+    state: &ServerState,
+    owner: &str,
+    owner_email: Option<&str>,
+    lease_id: Option<&str>,
+    tenant_email: Option<&str>,
+    buyer_id: Option<&str>,
+) -> Result<Option<crate::market_lease::Grant>, ApiError> {
+    let (_, grant, live) = state.market_workspace.access();
+    if let Some(lease) = lease_id {
+        return grant
+            .filter(|g| {
+                live && g.lease_id == lease
+                    && Some(g.tenant_email.as_str()) == tenant_email
+                    && buyer_id.is_some()
+                    && g.buyer_id.as_deref().is_none_or(|id| Some(id) == buyer_id)
+            })
+            .map(Some)
+            .ok_or_else(|| ApiError::forbidden("current tenant required"));
+    }
+    if state.market_workspace.management_locked()
+        || !owner_email.is_some_and(|email| owner.eq_ignore_ascii_case(email))
+    {
+        return Err(ApiError::forbidden("installation owner unavailable"));
+    }
+    Ok(None)
+}
+
 pub(super) async fn authorize(
     State(state): State<ServerState>,
     request: Request,
@@ -479,6 +544,8 @@ pub(super) async fn authorize(
             | "/_ctl/market/status"
             | "/_ctl/market/upgrade"
             | "/_ctl/market/upgrade-status"
+            | "/_ctl/market/restart"
+            | "/_ctl/market/restart-status"
             | "/health"
             | "/_share-router/health"
             | "/ready"

@@ -75,6 +75,12 @@ pub enum Command {
     },
     /// Initialize server.json for first-time setup without starting HTTP.
     Init(InitArgs),
+    /// Clear a shutdown requested from the Router and start the Client again.
+    Resume {
+        /// Only clear the shutdown latch; start the Client yourself.
+        #[arg(long)]
+        no_start: bool,
+    },
     #[command(hide = true)]
     SelfUpdateHelper {
         #[arg(long)]

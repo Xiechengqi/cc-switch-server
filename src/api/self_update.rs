@@ -171,6 +171,120 @@ pub(in crate::api) async fn admin_restart(
     })))
 }
 
+/// Restart the installed service and report the operation the Router polls.
+pub(in crate::api) async fn restart_service(state: &ServerState) -> Result<String, ApiError> {
+    let schedule = map_self_update_error(restart_from_detected_service(
+        &state.market_workspace.root,
+        state.bind_addr,
+    ))?;
+    state.upgrade.clear_restart_pending().await;
+    Ok(schedule.operation_id)
+}
+
+/// `POST /_ctl/process/shutdown`: the Router asks this Client to exit and stay
+/// down. The Router decides who may ask (the installation owner or the Router
+/// owner); the signed control channel proves the request came from it. A
+/// leased workspace never reaches this handler: the market gate denies it.
+pub(in crate::api) async fn control_process_shutdown(
+    State(state): State<ServerState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    use crate::self_update::shutdown::{self, LatchState, ShutdownActorRole, ShutdownRequest};
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Request {
+        request_id: String,
+        actor_role: ShutdownActorRole,
+        actor_email: String,
+        #[serde(default)]
+        reason: Option<String>,
+    }
+
+    super::control::verify_control_request(&state, super::PROCESS_SHUTDOWN_PATH, &headers, &body)
+        .await?;
+    let request: Request = serde_json::from_slice(&body).map_err(ApiError::bad_request)?;
+    if !shutdown::valid_request_id(&request.request_id) {
+        return Err(ApiError::bad_request("invalid requestId"));
+    }
+    let actor_email = request.actor_email.trim();
+    if actor_email.is_empty() || actor_email.len() > 254 {
+        return Err(ApiError::bad_request("invalid actorEmail"));
+    }
+    let reason = request
+        .reason
+        .as_deref()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty())
+        .map(|reason| {
+            reason
+                .chars()
+                .take(shutdown::MAX_REASON_CHARS)
+                .collect::<String>()
+        });
+
+    let _command = state.market_workspace.commands.lock().await;
+    let root = state.market_workspace.root.clone();
+    match shutdown::read_latch(&root) {
+        // A retried request whose reply was lost: the shutdown is under way.
+        LatchState::Present(latch) if latch.request_id == request.request_id => {
+            return Ok(Json(serde_json::json!({
+                "ok": true,
+                "accepted": true,
+                "requestId": latch.request_id,
+                "strategy": latch.strategy.label(),
+            })));
+        }
+        LatchState::Absent => {}
+        _ => return Err(ApiError::conflict("shutdown already requested")),
+    }
+    if state.market_workspace.management_locked() {
+        let mut error = ApiError::new(axum::http::StatusCode::FORBIDDEN, "workspace_leased");
+        error.code = Some("workspace_leased");
+        return Err(error);
+    }
+    if state.client_update_in_progress().await {
+        return Err(ApiError::conflict("Client update in progress"));
+    }
+    let latch = map_self_update_error(shutdown::write_latch(
+        &root,
+        ShutdownRequest {
+            request_id: request.request_id,
+            actor_role: request.actor_role,
+            actor_email: actor_email.to_owned(),
+            reason,
+        },
+    ))?;
+    tracing::warn!(
+        request_id = %latch.request_id,
+        actor_role = ?latch.actor_role,
+        actor_email = %latch.actor_email,
+        strategy = latch.strategy.label(),
+        "shutdown requested through the Router; the Client stays stopped until `tokenswitch-client resume`"
+    );
+    let reply = serde_json::json!({
+        "ok": true,
+        "accepted": true,
+        "requestId": latch.request_id,
+        "strategy": latch.strategy.label(),
+    });
+    let stopping = state.clone();
+    tokio::spawn(async move {
+        // Let the reply reach the Router before the listener starts draining.
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let managed = tokio::task::spawn_blocking(move || shutdown::stop_service(&latch))
+            .await
+            .unwrap_or(false);
+        if managed {
+            // The service manager delivers SIGTERM. Exit anyway if it never does.
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+        stopping.begin_shutdown();
+    });
+    Ok(Json(reply))
+}
+
 pub(in crate::api) async fn admin_rollback(
     State(state): State<ServerState>,
     headers: HeaderMap,

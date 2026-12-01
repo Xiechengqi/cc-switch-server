@@ -70,6 +70,23 @@ tokenswitch-client doctor
 tokenswitch-client doctor --check-port
 ```
 
+## 远程关闭与 resume
+
+Router 首页 Client 卡片的「运维」菜单提供「重启」和「关闭」：
+
+- **重启**：权限与「升级」相同（未出租时为 Client 所有者，出租期间为租户）。Client 按当前部署方式（systemd / OpenRC / 容器 / 独立进程）重启自身；已下载未生效的升级会随本次重启生效。
+- **关闭**：只有已验证的 Client 所有者和 Router 所有者可用，出租中的 Client 任何人都不能关闭（Client 端以 `workspace_leased` 拒绝）。Client 处理完进行中的请求后退出，并保持停止：systemd 单元会 `disable`，OpenRC 服务移出 default runlevel。
+
+关闭时 Client 在数据目录写入 `shutdown-latch.json`，记录发起人角色、原因和启动方式。只要该文件存在，任何方式拉起的进程（Docker 重启策略、守护脚本、主机重启）都只会驻留等待，不监听端口、不建隧道、不访问 Router。重新启动：
+
+```bash
+tokenswitch-client resume              # 清除闩锁并按原方式启动
+tokenswitch-client resume --no-start   # 只清除闩锁，自行启动
+tokenswitch-client --config-dir /path/to/data resume
+```
+
+未指定 `--config-dir` 时，`resume` 依次查找默认数据目录、`/var/lib/tokenswitch-client` 和 `/data/tokenswitch-client`。systemd / OpenRC 会被重新启用并重启；容器内会结束驻留进程，由重启策略重新拉起，否则需手动 `docker start`。
+
 ## CLI 初始化
 
 服务未启动 HTTP 时，可直接写 `server.json`：

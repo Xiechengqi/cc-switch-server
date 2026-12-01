@@ -199,7 +199,7 @@ pub fn detect_restart_strategy() -> RestartStrategy {
     detect_restart_target().0
 }
 
-fn detect_restart_target() -> (RestartStrategy, Option<String>) {
+pub(crate) fn detect_restart_target() -> (RestartStrategy, Option<String>) {
     choose_restart_target(current_systemd_service_unit(), openrc_service_running())
 }
 
@@ -962,7 +962,7 @@ fn run_service_command(program: &str, args: &[&str], task_deadline: Instant) -> 
     }
 }
 
-fn signal_process(pid: u32, signal: i32) -> anyhow::Result<()> {
+pub(crate) fn signal_process(pid: u32, signal: i32) -> anyhow::Result<()> {
     let proc_dir = PathBuf::from(format!("/proc/{pid}"));
     if !process_is_active(&proc_dir) {
         return Ok(());
@@ -1005,7 +1005,7 @@ fn wait_for_process_exit_with_timeouts(
     Ok(true)
 }
 
-fn process_is_active(proc_dir: &Path) -> bool {
+pub(crate) fn process_is_active(proc_dir: &Path) -> bool {
     match std::fs::read_to_string(proc_dir.join("stat")) {
         Ok(stat) => process_stat_is_active(&stat),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -1462,7 +1462,10 @@ fn loopback_health_addr(addr: SocketAddr) -> SocketAddr {
     }
 }
 
-fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), SelfUpdateError> {
+pub(crate) fn write_json_atomic(
+    path: &Path,
+    value: &impl Serialize,
+) -> Result<(), SelfUpdateError> {
     let bytes = serde_json::to_vec_pretty(value)
         .map_err(|err| SelfUpdateError::Internal(format!("serialize helper spec failed: {err}")))?;
     let tmp = path.with_extension(format!("json.{}.tmp", std::process::id()));

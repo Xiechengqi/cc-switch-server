@@ -154,6 +154,7 @@ pub const PREPARE_CLIENT_SUBDOMAIN_ADOPTION_PATH: &str = "/_ctl/client-subdomain
 pub const COMMIT_CLIENT_SUBDOMAIN_ADOPTION_PATH: &str = "/_ctl/client-subdomain-adoption/commit";
 pub const ABORT_CLIENT_SUBDOMAIN_ADOPTION_PATH: &str = "/_ctl/client-subdomain-adoption/abort";
 pub const CLIENT_LOG_TAIL_PATH: &str = "/_ctl/logs/tail";
+pub const PROCESS_SHUTDOWN_PATH: &str = "/_ctl/process/shutdown";
 const HTTP_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(40);
 const MANAGED_REFRESH_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(35);
 
@@ -289,6 +290,9 @@ pub fn app_router(state: ServerState) -> Router {
         .route("/_ctl/market/command", post(market_workspace::control))
         .route("/_ctl/market/upgrade", post(market_workspace::control))
         .route("/_ctl/market/upgrade-status", post(market_workspace::control))
+        .route("/_ctl/market/restart", post(market_workspace::control))
+        .route("/_ctl/market/restart-status", post(market_workspace::control))
+        .route(PROCESS_SHUTDOWN_PATH, post(self_update::control_process_shutdown))
         .route("/web-api/market/chat",get(market_workspace::chat::history).post(market_workspace::chat::send))
         .route("/web-api/market/workspace", get(market_workspace::view))
         .route("/web-api/market/upgrade-policy", post(market_workspace::upgrade_policy))
