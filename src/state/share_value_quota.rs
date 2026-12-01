@@ -2334,13 +2334,20 @@ impl ServerStateInner {
                     .entitlement_id
                     .as_deref()
                     .context("VALUE_QUOTA_ENTITLEMENT_REQUIRED")?;
-                if context
-                    .request_id
-                    .as_ref()
-                    .and_then(|id| share.market_requests.get(id))
-                    .is_none_or(|receipt| {
-                        receipt.entitlement_id != id || !receipt.email.eq_ignore_ascii_case(email)
-                    })
+                // Only a versioned (trial or paid) entitlement is admitted
+                // through a market request receipt; see `market_trials::admit`
+                // and the `has_market` gate before it. A free rental has no
+                // phase, so it never gets a receipt; the grant checks around
+                // this block (active, allowed apps, expiry) still fence it.
+                if share.market_entitlements.contains_key(id)
+                    && context
+                        .request_id
+                        .as_ref()
+                        .and_then(|id| share.market_requests.get(id))
+                        .is_none_or(|receipt| {
+                            receipt.entitlement_id != id
+                                || !receipt.email.eq_ignore_ascii_case(email)
+                        })
                 {
                     return Err(ValueQuotaRejection::new(
                         ValueQuotaRejectionKind::AuthorizationRevoked,
