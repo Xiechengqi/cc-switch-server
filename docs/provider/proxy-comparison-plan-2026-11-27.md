@@ -1,12 +1,12 @@
 # 成熟反代源码对比与增强计划 R6
 
-> 当前实施跟踪：[增强总账 §24](../../cc-switch-server-enhance.md#enhance-r6-implementation-20261127)。用户已授权逐类实施；下方“未实施”和 planned 均记录原研究交付时点，当前进度与验证结果以总账为准。
+> 当前实施跟踪：[增强总账 §24](../../tokenswitch-client-enhance.md#enhance-r6-implementation-20261127)。用户已授权逐类实施；下方“未实施”和 planned 均记录原研究交付时点，当前进度与验证结果以总账为准。
 
 > 状态：**研究计划，未实施**。研究日期：2026-11-27。本轮仅修改计划文档，不修改产品代码、契约、生成资产或测试；不发起真实上游请求、不部署、不提交或推送。
 >
 > 目标基线：`11bfa2f134db1afc9e6da4626cbf6e693a82dc6a`，研究开始时工作区干净。本文中的源码位置、行为和缺口均指该基线；既有测试及真实验收记录属于历史证据，不是本轮执行结果。
 >
-> 本文是下一轮工作的依据，不取代 [架构总览](../architecture/overview.md)、Rust Provider Registry、[Provider 覆盖表](coverage.md) 或 [协议证据](../../PROTOCOL_EVIDENCE.md)。历史 R5 及其实施记录保留在 [增强总账](../../cc-switch-server-enhance.md) §21～22。
+> 本文是下一轮工作的依据，不取代 [架构总览](../architecture/overview.md)、Rust Provider Registry、[Provider 覆盖表](coverage.md) 或 [协议证据](../../PROTOCOL_EVIDENCE.md)。历史 R5 及其实施记录保留在 [增强总账](../../tokenswitch-client-enhance.md) §21～22。
 
 > 五类专项补充：[Claude / OpenAI / Grok / Antigravity / Buddy 深度对比 R6F](proxy-provider-focus-plan-2026-11-27.md)。同一目标基线继续追踪后，新增 Grok 递归清洗、Codex 最终握手与缓存身份、Buddy 目录世代、Gemini→Claude 响应 ID 四项静态确认缺口，以及六项条件协议研究和一项回归补证；均未实施。本文原十项编号保留，五类的具体边界和优先级以 R6F 补充为准。
 

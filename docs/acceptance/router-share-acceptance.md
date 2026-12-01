@@ -8,10 +8,10 @@
 
 ```bash
 export SERVER_URL=http://127.0.0.1:15721
-export CC_SWITCH_SERVER_TOKEN=<server-session-token>
+export TOKENSWITCH_CLIENT_TOKEN=<server-session-token>
 export ROUTER_BASE_URL=https://router.example.com
 export ROUTER_API_TOKEN=<router-share-token>
-export CC_SWITCH_SHARE_URL=https://share.example.com
+export TOKENSWITCH_SHARE_URL=https://share.example.com
 export SHARE_ID=<share-id>
 ```
 

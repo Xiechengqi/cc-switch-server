@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "product": "cc-switch-server",
+  "product": "tokenswitch-client",
   "uiAutomationAllowed": false,
   "authCenter": {
     "capabilityEndpoint": "GET /api/accounts/capabilities",
@@ -66,9 +66,9 @@
     "windowBounds": "half_open",
     "appliedUnderQuotaLock": true,
     "conflictCodes": [
-      "cc_switch_share_user_grant_revision_conflict",
-      "cc_switch_share_usage_target_below_observed",
-      "cc_switch_share_market_grant_read_only"
+      "tokenswitch_share_user_grant_revision_conflict",
+      "tokenswitch_share_usage_target_below_observed",
+      "tokenswitch_share_market_grant_read_only"
     ]
   },
   "shareTotalUsageEdit": {
@@ -603,7 +603,7 @@
       "implemented": true,
       "feature": "accounts",
       "endpoint": "POST /api/accounts/kiro/local/import",
-      "notes": "Imports Kiro credentials.json from the cc-switch-server host."
+      "notes": "Imports Kiro credentials.json from the tokenswitch-client host."
     },
     {
       "name": "kiro_import_api_key",
@@ -630,7 +630,7 @@
       "implemented": true,
       "feature": "accounts",
       "endpoint": "POST /api/accounts/cursor/local/import",
-      "notes": "Imports Cursor IDE state.vscdb or cursor-agent auth.json from the cc-switch-server host into the managed Cursor OAuth account store."
+      "notes": "Imports Cursor IDE state.vscdb or cursor-agent auth.json from the tokenswitch-client host into the managed Cursor OAuth account store."
     },
     {
       "name": "check_client_tunnel_subdomain",
@@ -1221,7 +1221,7 @@
       "implemented": true,
       "feature": "settings",
       "endpoint": "POST /api/admin/rollback",
-      "notes": "Web invoke bridge for admin rollback to /tmp/cc-switch-server.bak and restart."
+      "notes": "Web invoke bridge for admin rollback to /tmp/tokenswitch-client.bak and restart."
     },
     {
       "name": "suggest_client_tunnel_subdomain",

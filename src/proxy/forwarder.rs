@@ -271,7 +271,7 @@ fn responses_text_keepalive_interval(execution: &ProviderExecution) -> Option<Du
         .driver_options
         .get("codexResponsesKeepaliveIntervalMs")
         .and_then(Value::as_u64);
-    let environment_interval_ms = std::env::var("CC_SWITCH_CODEX_RESPONSES_KEEPALIVE_MS")
+    let environment_interval_ms = std::env::var("TOKENSWITCH_CODEX_RESPONSES_KEEPALIVE_MS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok());
     resolve_responses_text_keepalive_interval(provider_interval_ms, environment_interval_ms)
@@ -826,7 +826,7 @@ fn responses_downstream_connections() -> &'static AtomicUsize {
 
 fn acquire_responses_downstream_connection(
 ) -> Result<ResponsesDownstreamConnectionGuard, ProxyError> {
-    let limit = std::env::var("CC_SWITCH_CODEX_WS_MAX_CONNECTIONS")
+    let limit = std::env::var("TOKENSWITCH_CODEX_WS_MAX_CONNECTIONS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(DEFAULT_CODEX_WEBSOCKET_MAX_CONNECTIONS)
@@ -859,7 +859,7 @@ impl Drop for ResponsesDownstreamConnectionGuard {
 }
 
 fn codex_websocket_cache_max_connections() -> usize {
-    std::env::var("CC_SWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS")
+    std::env::var("TOKENSWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS")
         .ok()
         .and_then(|value| value.trim().parse::<usize>().ok())
         .unwrap_or(DEFAULT_CODEX_WEBSOCKET_CACHE_MAX_CONNECTIONS)
@@ -868,7 +868,7 @@ fn codex_websocket_cache_max_connections() -> usize {
 
 fn codex_websocket_cache_idle_timeout() -> Duration {
     Duration::from_millis(
-        std::env::var("CC_SWITCH_CODEX_WS_CACHE_IDLE_MS")
+        std::env::var("TOKENSWITCH_CODEX_WS_CACHE_IDLE_MS")
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_CODEX_WEBSOCKET_CACHE_IDLE_MS)
@@ -878,7 +878,7 @@ fn codex_websocket_cache_idle_timeout() -> Duration {
 
 fn codex_websocket_cache_max_age() -> Duration {
     Duration::from_millis(
-        std::env::var("CC_SWITCH_CODEX_WS_CACHE_MAX_AGE_MS")
+        std::env::var("TOKENSWITCH_CODEX_WS_CACHE_MAX_AGE_MS")
             .ok()
             .and_then(|value| value.trim().parse::<u64>().ok())
             .unwrap_or(DEFAULT_CODEX_WEBSOCKET_CACHE_MAX_AGE_MS)
@@ -8050,7 +8050,7 @@ async fn codex_previous_response_cache_scope(
     .ok()?;
     let credential_fingerprint = Sha256::digest(
         [
-            b"cc-switch-server:codex-previous-response:v1\0".as_slice(),
+            b"tokenswitch-client:codex-previous-response:v1\0".as_slice(),
             &credential_material,
         ]
         .concat(),
@@ -10107,7 +10107,7 @@ fn grok_image_memory_error(upstream_is_sse: bool, error: &ProxyError) -> Bytes {
     } else {
         serde_json::to_vec(&payload)
             .map(Bytes::from)
-            .unwrap_or_else(|_| Bytes::from_static(b"{\"error\":{\"type\":\"server_error\",\"code\":\"cc_switch_request_memory_exhausted\",\"message\":\"request memory capacity exhausted\"}}"))
+            .unwrap_or_else(|_| Bytes::from_static(b"{\"error\":{\"type\":\"server_error\",\"code\":\"tokenswitch_request_memory_exhausted\",\"message\":\"request memory capacity exhausted\"}}"))
     }
 }
 
@@ -12978,7 +12978,7 @@ fn apply_openai_responses_streaming_headers(response: &mut Response) {
 }
 
 fn codex_images_public_origin(headers: &HeaderMap) -> Result<String, ProxyError> {
-    let authority = optional_header(headers, "x-cc-switch-share-host")
+    let authority = optional_header(headers, "x-tokenswitch-share-host")
         .filter(|value| value.parse::<http::uri::Authority>().is_ok())
         .ok_or_else(|| {
             ProxyError::bad_request("response_format=url requires a verified Router Share host")
@@ -13225,7 +13225,7 @@ fn emit_websocket_turn_terminal(
         state.audit_log().emit_terminal_best_effort(event);
     }
     tracing::info!(
-        target: "cc_switch_server::request_audit",
+        target: "tokenswitch_client::request_audit",
         event = event_name,
         request_id,
         parent_request_id = parent_request_id.unwrap_or("-"),
@@ -13287,7 +13287,7 @@ impl ResponsesWebsocketUsageTurn {
                 rejected.status_code = Some(StatusCode::SERVICE_UNAVAILABLE.as_u16());
                 rejected.outcome = Some("rejected".to_string());
                 rejected.stage = Some("audit_admission".to_string());
-                rejected.error_code = Some("cc_switch_audit_unavailable".to_string());
+                rejected.error_code = Some("tokenswitch_audit_unavailable".to_string());
                 rejected.error_class = Some("audit_unavailable".to_string());
                 rejected.component = Some("audit_spool".to_string());
                 rejected.failure_kind = Some("admission".to_string());
@@ -13300,12 +13300,12 @@ impl ResponsesWebsocketUsageTurn {
                 rejected.retryable = Some(true);
                 state.emit_audit_event_backpressured_best_effort(rejected);
                 tracing::error!(
-                    target: "cc_switch_server::request_audit",
+                    target: "tokenswitch_client::request_audit",
                     request_id = %turn_id,
                     parent_request_id = parent_request_id.as_deref().unwrap_or("-"),
                     connection_id,
                     error = %error,
-                    error_code = "cc_switch_audit_unavailable",
+                    error_code = "tokenswitch_audit_unavailable",
                     "websocket request audit admission failed"
                 );
                 return Err(ProxyError {
@@ -13318,7 +13318,7 @@ impl ResponsesWebsocketUsageTurn {
             state.register_audit_request(&turn_id);
         }
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.request.accepted",
             request_id = %turn_id,
             parent_request_id = parent_request_id.as_deref().unwrap_or("-"),
@@ -13562,7 +13562,7 @@ impl ResponsesWebsocketUsageTurn {
         details.apply_to(&mut event);
         self.state.emit_audit_event_best_effort(event);
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.upstream.retry",
             request_id = %self.request_id,
             parent_request_id = self.parent_request_id.as_deref().unwrap_or("-"),
@@ -17014,7 +17014,7 @@ fn run_codex_websocket_http_fallback<'a>(
                         source,
                         Vec::new(),
                         error,
-                        "cc_switch_request_memory_exhausted",
+                        "tokenswitch_request_memory_exhausted",
                         Some("capacity"),
                         active_usage_turn,
                     )
@@ -17086,7 +17086,7 @@ fn run_codex_websocket_http_fallback<'a>(
                             .await;
                         }
                         let (error_code, metric_kind) = if error.is_request_memory_exhausted() {
-                            ("cc_switch_request_memory_exhausted", Some("capacity"))
+                            ("tokenswitch_request_memory_exhausted", Some("capacity"))
                         } else {
                             ("upstream_target_error", Some("protocol_error"))
                         };
@@ -17394,7 +17394,7 @@ fn run_codex_websocket_http_fallback<'a>(
                             .await;
                         }
                         let code = if error.is_request_memory_exhausted() {
-                            "cc_switch_request_memory_exhausted"
+                            "tokenswitch_request_memory_exhausted"
                         } else if error.status == StatusCode::GATEWAY_TIMEOUT {
                             "upstream_stream_timeout"
                         } else {
@@ -17409,7 +17409,7 @@ fn run_codex_websocket_http_fallback<'a>(
                             Vec::new(),
                             error,
                             code,
-                            Some(if code == "cc_switch_request_memory_exhausted" {
+                            Some(if code == "tokenswitch_request_memory_exhausted" {
                                 "capacity"
                             } else {
                                 "transport_error"
@@ -17521,7 +17521,7 @@ fn run_codex_websocket_http_fallback<'a>(
                             source,
                             Vec::new(),
                             codex_capacity_error(failure, &response_headers),
-                            "cc_switch_upstream_capacity_shed",
+                            "tokenswitch_upstream_capacity_shed",
                             Some("provider_failure"),
                             active_usage_turn,
                         )
@@ -17953,7 +17953,7 @@ fn run_codex_websocket_http_fallback<'a>(
                         .await;
                     }
                     let error_code = if memory_exhausted {
-                        "cc_switch_request_memory_exhausted"
+                        "tokenswitch_request_memory_exhausted"
                     } else if error.status == StatusCode::GATEWAY_TIMEOUT {
                         "upstream_stream_timeout"
                     } else if error.status == StatusCode::PAYLOAD_TOO_LARGE {
@@ -17978,7 +17978,7 @@ fn run_codex_websocket_http_fallback<'a>(
                         error,
                         error_code,
                         Some(match error_code {
-                            "cc_switch_request_memory_exhausted" => "capacity",
+                            "tokenswitch_request_memory_exhausted" => "capacity",
                             "upstream_closed_before_terminal" => "missing_terminal",
                             "upstream_stream_too_large" => "capacity",
                             "upstream_stream_protocol_error" => "protocol_error",
@@ -17998,7 +17998,7 @@ fn run_codex_websocket_http_fallback<'a>(
                             source,
                             Vec::new(),
                             error,
-                            "cc_switch_request_memory_exhausted",
+                            "tokenswitch_request_memory_exhausted",
                             Some("capacity"),
                             active_usage_turn,
                         )
@@ -28205,7 +28205,7 @@ fn maybe_rewrite_claude_cli_version_gate_body(
     tracing::error!(
         provider_id = %stored.provider.id,
         cli_version = %crate::domain::claude_cli::claude_cli_version(),
-        "Claude OAuth upstream rejected the advertised Claude Code CLI version; set CC_SWITCH_CLI_UA_VERSION or CC_SWITCH_CLI_UA to a currently accepted version"
+        "Claude OAuth upstream rejected the advertised Claude Code CLI version; set TOKENSWITCH_CLI_UA_VERSION or TOKENSWITCH_CLI_UA to a currently accepted version"
     );
     crate::metrics::record_claude_cli_version_gate();
 
@@ -28260,14 +28260,14 @@ fn record_grok_cli_version_gate(stored: &StoredProvider, transport: &'static str
         provider_id = %stored.provider.id,
         cli_version = %crate::domain::grok_cli::grok_cli_version(),
         transport,
-        "Grok OAuth upstream rejected the advertised Grok CLI version; set CC_SWITCH_GROK_CLI_VERSION or CC_SWITCH_GROK_CLI_USER_AGENT to a currently accepted value"
+        "Grok OAuth upstream rejected the advertised Grok CLI version; set TOKENSWITCH_GROK_CLI_VERSION or TOKENSWITCH_GROK_CLI_USER_AGENT to a currently accepted value"
     );
     crate::metrics::record_grok_cli_version_gate();
 }
 
 fn grok_cli_version_gate_admin_message() -> String {
     format!(
-        "Grok OAuth upstream rejected the advertised Grok CLI version (currently {}). cc-switch-server admin: bump CC_SWITCH_GROK_CLI_VERSION or CC_SWITCH_GROK_CLI_USER_AGENT to a currently accepted Grok CLI identity.",
+        "Grok OAuth upstream rejected the advertised Grok CLI version (currently {}). tokenswitch-client admin: bump TOKENSWITCH_GROK_CLI_VERSION or TOKENSWITCH_GROK_CLI_USER_AGENT to a currently accepted Grok CLI identity.",
         crate::domain::grok_cli::grok_cli_version()
     )
 }
@@ -28285,7 +28285,7 @@ fn is_claude_cli_version_gate_message(message: &str) -> bool {
 
 fn claude_cli_version_gate_admin_message() -> String {
     format!(
-        "Claude OAuth upstream rejected the advertised Claude Code CLI version (currently {}). cc-switch-server admin: bump CC_SWITCH_CLI_UA_VERSION or CC_SWITCH_CLI_UA to a currently accepted Claude Code version.",
+        "Claude OAuth upstream rejected the advertised Claude Code CLI version (currently {}). tokenswitch-client admin: bump TOKENSWITCH_CLI_UA_VERSION or TOKENSWITCH_CLI_UA to a currently accepted Claude Code version.",
         crate::domain::claude_cli::claude_cli_version()
     )
 }
@@ -28536,7 +28536,7 @@ async fn ensure_grok_account_capability(
     Err(ProxyError {
         status: StatusCode::SERVICE_UNAVAILABLE,
         message: format!(
-            "Grok OAuth {} capability is unverified; explicitly enable it with CC_SWITCH_GROK_OAUTH_CAPABILITIES or persist successful probe evidence",
+            "Grok OAuth {} capability is unverified; explicitly enable it with TOKENSWITCH_GROK_OAUTH_CAPABILITIES or persist successful probe evidence",
             capability.as_str()
         ),
     })
@@ -29033,7 +29033,7 @@ fn audit_forward_attempt(
         details.clone().apply_to(&mut event);
         state.emit_audit_event_best_effort(event);
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.route.selected",
             request_id,
             app = route.app().as_str(),
@@ -29066,7 +29066,7 @@ fn audit_forward_attempt(
     details.apply_to(&mut retry_event);
     state.emit_audit_event_best_effort(retry_event);
     tracing::info!(
-        target: "cc_switch_server::request_audit",
+        target: "tokenswitch_client::request_audit",
         event = "inference.upstream.retry",
         request_id,
         app = route.app().as_str(),
@@ -31813,7 +31813,7 @@ async fn claude_thread_alias_scope(
     .ok()?;
     let credential_fingerprint = Sha256::digest(
         [
-            b"cc-switch-server:claude-thread-alias:v1\0".as_slice(),
+            b"tokenswitch-client:claude-thread-alias:v1\0".as_slice(),
             &credential_material,
         ]
         .concat(),
@@ -32152,7 +32152,7 @@ async fn persist_codex_reported_model(
 
     if mismatch == Some(true) || conflict {
         tracing::warn!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.upstream.model_observed",
             request_id,
             sent_model = sent_model.unwrap_or("unknown"),
@@ -32164,7 +32164,7 @@ async fn persist_codex_reported_model(
         );
     } else {
         tracing::debug!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.upstream.model_observed",
             request_id,
             sent_model = sent_model.unwrap_or("unknown"),
@@ -33128,7 +33128,7 @@ impl CodexCustomToolStreamPatcher {
         match value.get("type").and_then(Value::as_str) {
             Some("response.output_item.added") => {
                 let bridged = value
-                    .pointer("/item/cc_switch_custom_bridge")
+                    .pointer("/item/tokenswitch_custom_bridge")
                     .and_then(Value::as_bool)
                     .unwrap_or(false);
                 if !bridged {
@@ -33141,7 +33141,7 @@ impl CodexCustomToolStreamPatcher {
                 let Some(item) = value.get_mut("item").and_then(Value::as_object_mut) else {
                     return event.to_string();
                 };
-                item.remove("cc_switch_custom_bridge");
+                item.remove("tokenswitch_custom_bridge");
                 let call_id = item
                     .get("call_id")
                     .and_then(Value::as_str)
@@ -33782,16 +33782,16 @@ fn copy_safe_upstream_response_headers(headers: &HeaderMap, response: &mut Respo
 }
 
 fn request_context_from_headers(headers: &HeaderMap) -> UsageLogContext {
-    let share_id = optional_header(headers, "x-cc-switch-share-id");
+    let share_id = optional_header(headers, "x-tokenswitch-share-id");
     let data_source = share_id.as_ref().map(|_| "router_share".to_string());
     UsageLogContext {
-        request_id: optional_header(headers, "x-cc-switch-request-id"),
+        request_id: optional_header(headers, "x-tokenswitch-request-id"),
         share_id,
-        share_slug: optional_header(headers, "x-cc-switch-share-subdomain"),
-        user_email: optional_header(headers, "x-cc-switch-user-email"),
+        share_slug: optional_header(headers, "x-tokenswitch-share-subdomain"),
+        user_email: optional_header(headers, "x-tokenswitch-user-email"),
         data_source,
-        user_country: optional_header(headers, "x-cc-switch-user-country"),
-        is_health_check: optional_header(headers, "x-cc-switch-health-check")
+        user_country: optional_header(headers, "x-tokenswitch-user-country"),
+        is_health_check: optional_header(headers, "x-tokenswitch-health-check")
             .is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true")),
         started_at_ms: Some(current_time_ms()),
         ..UsageLogContext::default()
@@ -33809,7 +33809,7 @@ fn inference_operation_for_route(route: ProxyRoute) -> InferenceOperation {
 }
 
 fn session_id_from_request(route: ProxyRoute, headers: &HeaderMap, body: &[u8]) -> Option<String> {
-    optional_header(headers, "x-cc-switch-session-id")
+    optional_header(headers, "x-tokenswitch-session-id")
         .or_else(|| match route {
             ProxyRoute::ClaudeMessages | ProxyRoute::ClaudeCountTokens => {
                 claude_session_id_from_request(headers, body)
@@ -34160,7 +34160,7 @@ fn assert_gemini_stream_error(body: &str, code: u16, status: &str, reason: &str)
             assert_eq!(error["code"], code);
             assert_eq!(error["status"], status);
             assert_eq!(error["details"][0]["reason"], reason);
-            assert_eq!(error["details"][0]["domain"], "cc-switch");
+            assert_eq!(error["details"][0]["domain"], "tokenswitch");
             assert!(frames.next().is_none(), "frames after Google RPC error");
             errors += 1;
         }
@@ -34171,7 +34171,7 @@ fn assert_gemini_stream_error(body: &str, code: u16, status: &str, reason: &str)
 fn stream_error_code_and_message(message: &str) -> (&'static str, &str) {
     let normalized = message.to_ascii_lowercase();
     if normalized.contains("request resident-memory capacity exhausted") {
-        return ("cc_switch_request_memory_exhausted", message);
+        return ("tokenswitch_request_memory_exhausted", message);
     }
     if normalized.contains("upstream stream") && normalized.contains("timeout") {
         return ("upstream_stream_timeout", message);
@@ -34208,18 +34208,18 @@ fn stream_error_code_and_message(message: &str) -> (&'static str, &str) {
         ),
         (
             "[CC_PROTOCOL_INCOMPATIBLE] ",
-            "cc_switch_protocol_incompatible",
+            "tokenswitch_protocol_incompatible",
         ),
         (
             "[CC_REQUEST_MEMORY_EXHAUSTED] ",
-            "cc_switch_request_memory_exhausted",
+            "tokenswitch_request_memory_exhausted",
         ),
     ] {
         if let Some(message) = message.strip_prefix(prefix) {
             return (code, message);
         }
     }
-    ("cc_switch_stream_error", message)
+    ("tokenswitch_stream_error", message)
 }
 
 fn count_tokens_metric_outcome(status: StatusCode) -> &'static str {
@@ -34589,12 +34589,12 @@ mod tests {
         assert_eq!(context.user_country_iso3, None);
 
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("signed@example.com"),
         );
-        headers.insert("x-cc-switch-user-country", HeaderValue::from_static("US"));
+        headers.insert("x-tokenswitch-user-country", HeaderValue::from_static("US"));
         headers.insert(
-            "x-cc-switch-user-country-iso3",
+            "x-tokenswitch-user-country-iso3",
             HeaderValue::from_static("USA"),
         );
 
@@ -35064,7 +35064,7 @@ mod tests {
             assert_eq!(error.status, StatusCode::CONFLICT);
             assert_eq!(
                 error.error_code(),
-                "cc_switch_provider_account_concurrency_limit_exceeded"
+                "tokenswitch_provider_account_concurrency_limit_exceeded"
             );
             let snapshot = state.account_in_flight.snapshot();
             assert_eq!(
@@ -35166,7 +35166,7 @@ mod tests {
                 host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
                 port: 0,
                 config_dir: Some(std::env::temp_dir().join(format!(
-                    "cc-switch-server-legacy-refresh-forward-test-{nanos}"
+                    "tokenswitch-client-legacy-refresh-forward-test-{nanos}"
                 ))),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -35434,7 +35434,7 @@ mod tests {
                 host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
                 port: 0,
                 config_dir: Some(std::env::temp_dir().join(format!(
-                    "cc-switch-server-unauthorized-refresh-test-{nanos}"
+                    "tokenswitch-client-unauthorized-refresh-test-{nanos}"
                 ))),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -35673,7 +35673,7 @@ mod tests {
                 port: 0,
                 config_dir: Some(
                     std::env::temp_dir()
-                        .join(format!("cc-switch-server-auth-failover-test-{nanos}")),
+                        .join(format!("tokenswitch-client-auth-failover-test-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -35962,15 +35962,15 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         headers.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_str(session_id).unwrap(),
         );
         headers
@@ -36084,7 +36084,8 @@ mod tests {
                 host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
                 port: 0,
                 config_dir: Some(
-                    std::env::temp_dir().join(format!("cc-switch-server-forwarder-{name}-{nanos}")),
+                    std::env::temp_dir()
+                        .join(format!("tokenswitch-client-forwarder-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -36776,9 +36777,9 @@ mod tests {
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert("x-cc-switch-share-id", HeaderValue::from_static(share_id));
+        headers.insert("x-tokenswitch-share-id", HeaderValue::from_static(share_id));
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let response = forward(
@@ -37041,7 +37042,7 @@ mod tests {
                 .unwrap_err();
 
         assert!(error.is_request_memory_exhausted());
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert!(budget.is_exhausted());
         drop(raw_memory);
         assert_eq!(budget.snapshot().used_bytes, 0);
@@ -37247,7 +37248,7 @@ mod tests {
         let mut pinned_headers = HeaderMap::new();
         pinned_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         pinned_headers.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_static("grok-memory-session"),
         );
 
@@ -37268,11 +37269,11 @@ mod tests {
 
         let mut share_headers = pinned_headers;
         share_headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         share_headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let share_error = forward(state, ProxyRoute::CodexResponses, None, share_headers, body)
@@ -37310,9 +37311,9 @@ mod tests {
         .await;
         let mut share_headers = HeaderMap::new();
         share_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        share_headers.insert("x-cc-switch-share-id", HeaderValue::from_static(share_id));
+        share_headers.insert("x-tokenswitch-share-id", HeaderValue::from_static(share_id));
         share_headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let share_error = forward(
@@ -37331,7 +37332,7 @@ mod tests {
         );
         assert_eq!(
             share_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
 
         let mut pinned_state = forwarder_test_state("cursor-pinned-request-memory");
@@ -37364,7 +37365,7 @@ mod tests {
         );
         assert_eq!(
             pinned_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
     }
 
@@ -37412,9 +37413,9 @@ mod tests {
         .await;
         let mut share_headers = HeaderMap::new();
         share_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        share_headers.insert("x-cc-switch-share-id", HeaderValue::from_static(share_id));
+        share_headers.insert("x-tokenswitch-share-id", HeaderValue::from_static(share_id));
         share_headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let share_error = forward(
@@ -37428,7 +37429,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             share_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
 
         let mut pinned_state = forwarder_test_state("claude-pinned-request-memory");
@@ -37456,7 +37457,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             pinned_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         server.abort();
@@ -37514,7 +37515,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         server.abort();
     }
@@ -37556,7 +37557,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             share_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
 
         let claude_body = Bytes::from_static(
@@ -37588,7 +37589,7 @@ mod tests {
         .unwrap_err();
         assert_eq!(
             pinned_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
     }
 
@@ -37627,7 +37628,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
     }
 
     #[test]
@@ -38159,7 +38160,7 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         server.abort();
     }
@@ -38259,7 +38260,7 @@ mod tests {
             .unwrap();
         let downstream = String::from_utf8_lossy(&downstream);
         assert!(
-            downstream.contains("cc_switch_request_memory_exhausted"),
+            downstream.contains("tokenswitch_request_memory_exhausted"),
             "{downstream}"
         );
         assert!(downstream.contains("\"status\":503"), "{downstream}");
@@ -38383,7 +38384,7 @@ mod tests {
         }).to_string());
         let mut other_session = headers.clone();
         other_session.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_static("session-two"),
         );
         let error = forward(
@@ -40983,15 +40984,15 @@ mod tests {
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         headers.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_str(session_id).unwrap(),
         );
         headers
@@ -41459,7 +41460,7 @@ mod tests {
     fn antigravity_replay_headers(share_id: &str, session_id: &str) -> HeaderMap {
         let mut headers = antigravity_share_headers(share_id);
         headers.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_str(session_id).unwrap(),
         );
         headers
@@ -42118,11 +42119,11 @@ mod tests {
     fn antigravity_share_headers(share_id: &str) -> HeaderMap {
         let mut headers = gemini_v1internal_downstream_headers();
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         headers
@@ -42820,7 +42821,7 @@ mod tests {
         let downstream = collect_response_body(response).await;
         let downstream = String::from_utf8_lossy(&downstream);
         assert!(
-            downstream.contains("cc_switch_request_memory_exhausted"),
+            downstream.contains("tokenswitch_request_memory_exhausted"),
             "{downstream}"
         );
         assert!(downstream.contains("\"status\":503"));
@@ -43091,11 +43092,11 @@ mod tests {
             .unwrap();
         let mut headers = gemini_v1internal_downstream_headers();
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(&share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let response = forward(
@@ -43185,7 +43186,7 @@ mod tests {
         let outcome = metrics
             .lines()
             .find(|line| {
-                line.starts_with("cc_switch_provider_outcome_total")
+                line.starts_with("tokenswitch_provider_outcome_total")
                     && line.contains("app=\"gemini\"")
                     && line.contains("provider_type=\"agy_oauth\"")
                     && line.contains("outcome=\"failure\"")
@@ -43737,7 +43738,7 @@ mod tests {
         let outcome = metrics
             .lines()
             .find(|line| {
-                line.starts_with("cc_switch_provider_outcome_total")
+                line.starts_with("tokenswitch_provider_outcome_total")
                     && line.contains("app=\"claude\"")
                     && line.contains("provider_type=\"antigravity_oauth\"")
                     && line.contains("outcome=\"failure\"")
@@ -45469,7 +45470,7 @@ mod tests {
         .await;
         let mut kiro_headers = HeaderMap::new();
         kiro_headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_kiro_memory_pre_network"),
         );
         let kiro_error = forward_for_test_surface(
@@ -45485,7 +45486,7 @@ mod tests {
         assert_eq!(kiro_error.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             kiro_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
         let kiro_logs = kiro_state.usage_snapshot().await;
         let kiro_logs = kiro_logs
@@ -45518,7 +45519,7 @@ mod tests {
         .await;
         let mut amazon_q_headers = HeaderMap::new();
         amazon_q_headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_amazon_q_memory_pre_network"),
         );
         let amazon_q_error = forward_for_test_surface(
@@ -45534,7 +45535,7 @@ mod tests {
         assert_eq!(amazon_q_error.status, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             amazon_q_error.error_code(),
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
         );
         let amazon_q_logs = amazon_q_state.usage_snapshot().await;
         let amazon_q_logs = amazon_q_logs
@@ -45585,7 +45586,7 @@ mod tests {
         .await;
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_kiro_non_stream_response_memory"),
         );
 
@@ -45603,7 +45604,7 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
         let usage = state.usage_snapshot().await;
         let logs = usage
@@ -45655,7 +45656,7 @@ mod tests {
         .await;
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_kiro_stream_tool_memory"),
         );
         let request_body = Bytes::from(
@@ -45686,13 +45687,13 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let downstream = String::from_utf8(collect_response_body(response).await).unwrap();
         assert!(
-            downstream.contains("\"code\":\"cc_switch_request_memory_exhausted\""),
+            downstream.contains("\"code\":\"tokenswitch_request_memory_exhausted\""),
             "{downstream}"
         );
         assert!(downstream.contains("\"status\":503"), "{downstream}");
         assert_eq!(
             downstream
-                .matches("cc_switch_request_memory_exhausted")
+                .matches("tokenswitch_request_memory_exhausted")
                 .count(),
             1,
             "the committed stream must receive one terminal memory error"
@@ -47292,9 +47293,9 @@ mod tests {
         .await;
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert("x-cc-switch-share-id", HeaderValue::from_static(share_id));
+        headers.insert("x-tokenswitch-share-id", HeaderValue::from_static(share_id));
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
 
@@ -47374,9 +47375,9 @@ mod tests {
         .await;
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert("x-cc-switch-share-id", HeaderValue::from_static(share_id));
+        headers.insert("x-tokenswitch-share-id", HeaderValue::from_static(share_id));
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
 
@@ -48331,7 +48332,7 @@ mod tests {
         Silent,
     }
 
-    const TEST_OPENAI_RSA_KID: &str = "cc-switch-openai-test-rsa";
+    const TEST_OPENAI_RSA_KID: &str = "tokenswitch-openai-test-rsa";
     const TEST_OPENAI_RSA_N: &str = "yRE6rHuNR0QbHO3H3Kt2pOKGVhQqGZXInOduQNxXzuKlvQTLUTv4l4sggh5_CYYi_cvI-SXVT9kPWSKXxJXBXd_4LkvcPuUakBoAkfh-eiFVMh2VrUyWyj3MFl0HTVF9KwRXLAcwkREiS3npThHRyIxuy0ZMeZfxVL5arMhw1SRELB8HoGfG_AtH89BIE9jDBHZ9dLelK9a184zAf8LwoPLxvJb3Il5nncqPcSfKDDodMFBIMc4lQzDKL5gvmiXLXB1AGLm8KBjfE8s3L5xqi-yUod-j8MtvIj812dkS4QMiRVN_by2h3ZY8LYVGrqZXZTcgn2ujn8uKjXLZVD5TdQ";
     const TEST_OPENAI_RSA_PRIVATE_KEY: &str = r#"-----BEGIN PRIVATE KEY-----
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDJETqse41HRBsc
@@ -50038,7 +50039,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             status: StatusCode::SERVICE_UNAVAILABLE,
             message: "QUOTA_LEDGER_UNAVAILABLE_OTHER: unrelated".into(),
         };
-        assert_eq!(unrelated.error_code(), "cc_switch_no_available_provider");
+        assert_eq!(unrelated.error_code(), "tokenswitch_no_available_provider");
     }
 
     #[test]
@@ -50089,7 +50090,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             app_not_allowed.message,
             "This market entitlement does not include the claude API. [AppNotAllowed]"
         );
-        assert_eq!(app_not_allowed.error_code(), "cc_switch_forbidden");
+        assert_eq!(app_not_allowed.error_code(), "tokenswitch_forbidden");
         assert_eq!(identity_required.status, StatusCode::UNAUTHORIZED);
         assert_eq!(
             identity_required.client_message(),
@@ -50097,7 +50098,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         );
         assert_eq!(
             identity_required.error_code(),
-            "cc_switch_user_identity_required"
+            "tokenswitch_user_identity_required"
         );
         assert_eq!(parallel.status, StatusCode::CONFLICT);
         assert_eq!(
@@ -50106,7 +50107,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         );
         assert_eq!(
             parallel.error_code(),
-            "cc_switch_share_concurrency_limit_exceeded"
+            "tokenswitch_share_concurrency_limit_exceeded"
         );
         assert_eq!(parallel.error_scope(), Some("share"));
         assert_eq!(parallel.retry_after_seconds(), None);
@@ -50241,8 +50242,8 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             .unwrap();
 
         assert!(changed);
-        assert!(message.contains("cc-switch-server admin"));
-        assert!(message.contains("CC_SWITCH_CLI_UA_VERSION"));
+        assert!(message.contains("tokenswitch-client admin"));
+        assert!(message.contains("TOKENSWITCH_CLI_UA_VERSION"));
         assert!(!message.contains("npm update -g"));
     }
 
@@ -50267,8 +50268,8 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             .unwrap();
 
         assert!(changed);
-        assert!(message.contains("cc-switch-server admin"));
-        assert!(message.contains("CC_SWITCH_GROK_CLI_VERSION"));
+        assert!(message.contains("tokenswitch-client admin"));
+        assert!(message.contains("TOKENSWITCH_GROK_CLI_VERSION"));
         assert!(!message.contains("please update"));
 
         let (rewritten, changed) = maybe_rewrite_grok_cli_version_gate_body(
@@ -52273,7 +52274,7 @@ data: {"type":"response.completed","response":{"created_at":1800000000,"output":
             HeaderValue::from_static("origin.internal:15721"),
         );
         headers.insert(
-            "x-cc-switch-share-host",
+            "x-tokenswitch-share-host",
             HeaderValue::from_static("share.example.com"),
         );
 
@@ -52281,13 +52282,13 @@ data: {"type":"response.completed","response":{"created_at":1800000000,"output":
             codex_images_public_origin(&headers).unwrap(),
             "https://share.example.com"
         );
-        headers.remove("x-cc-switch-share-host");
+        headers.remove("x-tokenswitch-share-host");
         assert!(codex_images_public_origin(&headers).is_err());
     }
 
     #[tokio::test]
     async fn codex_images_edit_accepts_octet_stream_with_valid_image_signature() {
-        let boundary = "cc-switch-image-boundary";
+        let boundary = "tokenswitch-image-boundary";
         let mut body = Vec::new();
         body.extend_from_slice(
             format!(
@@ -53936,11 +53937,11 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
 
@@ -53992,13 +53993,13 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             CONTENT_TYPE,
             HeaderValue::from_str(&format!("multipart/form-data; boundary={boundary}")).unwrap(),
         );
-        headers.insert("x-cc-switch-health-check", HeaderValue::from_static("1"));
+        headers.insert("x-tokenswitch-health-check", HeaderValue::from_static("1"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_static("test-share:grok-image-edit-memory"),
         );
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_grok_image_edit_memory"),
         );
 
@@ -54013,7 +54014,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         .await
         .unwrap_err();
         assert!(error.is_request_memory_exhausted());
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         let usage = state.usage_snapshot().await;
         let log = usage
             .logs
@@ -54078,7 +54079,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_grok_media_response_decode_memory"),
         );
         let body =
@@ -54156,7 +54157,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let value: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             value.pointer("/error/code").and_then(Value::as_str),
-            Some("cc_switch_request_memory_exhausted")
+            Some("tokenswitch_request_memory_exhausted")
         );
         let usage = state.usage_snapshot().await;
         let log = usage
@@ -54250,7 +54251,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             .and_then(|bytes| String::from_utf8(bytes.to_vec()).ok())
             .unwrap();
         assert!(responses.contains("event: response.failed"));
-        assert!(responses.contains("cc_switch_stream_error"));
+        assert!(responses.contains("tokenswitch_stream_error"));
         assert!(!responses.contains("data: [DONE]"));
 
         let timeout = stream_terminal_error_frame(
@@ -54294,7 +54295,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         assert_eq!(rpc["error"]["status"], "UNAVAILABLE");
         assert_eq!(
             rpc["error"]["details"][0]["reason"],
-            "CC_SWITCH_STREAM_ERROR"
+            "TOKENSWITCH_STREAM_ERROR"
         );
 
         let claude = stream_terminal_error_frame(ProxyRoute::ClaudeMessages, "boom", 502)
@@ -55585,11 +55586,11 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(&share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let response = forward_with_attempt(
@@ -55798,7 +55799,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         .await
         .expect_err("exhausted capacity shed must fail before opening a downstream stream");
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_upstream_capacity_shed");
+        assert_eq!(error.error_code(), "tokenswitch_upstream_capacity_shed");
         assert_eq!(error.retry_after_seconds(), Some(1));
         assert_eq!(
             error.client_message(),
@@ -55843,7 +55844,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         .expect_err("HTTP 529 capacity exhaustion must return the stable capacity error");
 
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_upstream_capacity_shed");
+        assert_eq!(error.error_code(), "tokenswitch_upstream_capacity_shed");
         assert_eq!(error.retry_after_seconds(), Some(1));
         assert_eq!(upstream.requests.lock().unwrap().len(), 3);
         let account = state
@@ -55883,7 +55884,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         .await
         .expect_err("capacity-coded HTTP 429 must use capacity semantics");
 
-        assert_eq!(error.error_code(), "cc_switch_upstream_capacity_shed");
+        assert_eq!(error.error_code(), "tokenswitch_upstream_capacity_shed");
         assert_eq!(upstream.requests.lock().unwrap().len(), 3);
         let account = state
             .find_account_by_id(&format!("{name}-account"))
@@ -59388,15 +59389,15 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-share-id",
+            "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
         );
         headers.insert(
-            "x-cc-switch-user-email",
+            "x-tokenswitch-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         headers.insert(
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             HeaderValue::from_str(session_id).unwrap(),
         );
         headers.insert(
@@ -60117,7 +60118,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         .unwrap_err();
 
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+        assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
         assert_eq!(
             upstream_requests.load(std::sync::atomic::Ordering::SeqCst),
             0
@@ -60129,7 +60130,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         assert_eq!(log.outcome, UsageOutcome::ClientError);
         assert_eq!(
             log.failure_kind.as_deref(),
-            Some("cc_switch_protocol_incompatible")
+            Some("tokenswitch_protocol_incompatible")
         );
         assert_eq!(log.stream_status.as_deref(), Some("protocol_incompatible"));
         assert!(!log
@@ -60486,7 +60487,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_grok_sse_inspector_memory"),
         );
         let response = forward_for_test_surface(
@@ -60504,7 +60505,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             .unwrap();
         let downstream = String::from_utf8_lossy(&downstream);
         assert!(
-            downstream.contains("cc_switch_request_memory_exhausted"),
+            downstream.contains("tokenswitch_request_memory_exhausted"),
             "{downstream}"
         );
         assert!(downstream.contains("\"status\":503"), "{downstream}");
@@ -60785,7 +60786,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             crate::metrics::render()
                 .lines()
                 .find(|line| {
-                    line.starts_with("cc_switch_grok_quality_observations_total")
+                    line.starts_with("tokenswitch_grok_quality_observations_total")
                         && line.contains("transport=\"sse\"")
                         && line.contains("outcome=\"text_and_tool\"")
                         && line.contains("has_terminal=\"true\"")
@@ -61013,7 +61014,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             crate::metrics::render()
                 .lines()
                 .find(|line| {
-                    line.starts_with("cc_switch_provider_outcome_total")
+                    line.starts_with("tokenswitch_provider_outcome_total")
                         && line.contains("app=\"codex\"")
                         && line.contains("provider_type=\"grok_oauth\"")
                         && line.contains("outcome=\"failure\"")
@@ -61458,7 +61459,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let account_id = account_id.to_string();
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-request-id",
+            "x-tokenswitch-request-id",
             HeaderValue::from_static("req_grok_video_status"),
         );
         let base_binding = GrokMediaTaskBinding {
@@ -61771,7 +61772,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             events.iter().any(|event| {
                 event.get("type").and_then(Value::as_str) == Some("error")
                     && event.pointer("/error/code").and_then(Value::as_str)
-                        == Some("cc_switch_request_memory_exhausted")
+                        == Some("tokenswitch_request_memory_exhausted")
             }),
             "{events:?}"
         );
@@ -62094,13 +62095,13 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .unwrap_err();
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+        assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
         assert!(!error.client_message().contains("unknown-private-item"));
         assert!(!error.client_message().contains("do-not-log"));
         let wire_error: Value = serde_json::from_str(&websocket_proxy_error_body(&error)).unwrap();
         assert_eq!(
             wire_error.pointer("/error/code"),
-            Some(&json!("cc_switch_protocol_incompatible"))
+            Some(&json!("tokenswitch_protocol_incompatible"))
         );
         assert_eq!(
             wire_error.pointer("/error/type"),
@@ -62527,7 +62528,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         let mut patcher = CodexCustomToolStreamPatcher::default();
         let chunk = Bytes::from_static(
             br#"event: response.output_item.added
-data: {"type":"response.output_item.added","output_index":0,"item":{"id":"ctc_call_1","type":"custom_tool_call","status":"in_progress","input":"","call_id":"call_1","name":"exec","cc_switch_custom_bridge":true}}
+data: {"type":"response.output_item.added","output_index":0,"item":{"id":"ctc_call_1","type":"custom_tool_call","status":"in_progress","input":"","call_id":"call_1","name":"exec","tokenswitch_custom_bridge":true}}
 
 event: response.function_call_arguments.delta
 data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\"input\":\"pwd\"}"}
@@ -62538,7 +62539,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","output":[]}}
 "#,
         );
         let output = String::from_utf8(patcher.push(chunk).to_vec()).unwrap();
-        assert!(!output.contains("cc_switch_custom_bridge"));
+        assert!(!output.contains("tokenswitch_custom_bridge"));
         assert!(!output.contains("response.function_call_arguments.delta"));
         assert!(output.contains("response.custom_tool_call_input.done"));
         assert!(output.contains("\"input\":\"pwd\""));
@@ -62575,7 +62576,7 @@ data: [DONE]
             .map(|payload| serde_json::from_str::<Value>(&payload).unwrap())
             .collect::<Vec<_>>();
 
-        assert!(!output.contains("cc_switch_custom_bridge"));
+        assert!(!output.contains("tokenswitch_custom_bridge"));
         assert_eq!(
             events
                 .iter()

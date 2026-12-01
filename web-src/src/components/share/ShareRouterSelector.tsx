@@ -118,7 +118,7 @@ export function ShareRouterSelector({
           <div className="text-xs text-muted-foreground">
             {t("share.tunnel.customRouterHint", {
               defaultValue:
-                "Use a custom cc-switch-router domain. Do not include paths or query strings.",
+                "Use a custom tokenswitch-router domain. Do not include paths or query strings.",
             })}
           </div>
         </div>

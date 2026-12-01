@@ -6,11 +6,11 @@
 
 ## 1. 数据目录
 
-- 默认位置：用户目录下 `.cc-switch-server`
-- 覆盖方式：环境变量 `CC_SWITCH_SERVER_CONFIG_DIR`
-- 目录权限：`0700`；进程持有独占文件锁 `.cc-switch-server.lock`（`0600`）
+- 默认位置：用户目录下 `.tokenswitch-client`
+- 覆盖方式：环境变量 `TOKENSWITCH_CLIENT_CONFIG_DIR`
+- 目录权限：`0700`；进程持有独占文件锁 `.tokenswitch-client.lock`（`0600`）
 
-同一数据目录同时只能被一个进程使用。离线迁移命令在服务运行时会因拿不到锁而直接失败，错误信息提示先停止 `cc-switch-server`。实现见 `src/infra/storage.rs`。
+同一数据目录同时只能被一个进程使用。离线迁移命令在服务运行时会因拿不到锁而直接失败，错误信息提示先停止 `tokenswitch-client`。实现见 `src/infra/storage.rs`。
 
 ## 2. 文件清单
 
@@ -36,7 +36,7 @@
 | `migration-backups/server-store-*/` | 权威切换时生成的一次性只读 legacy 回滚集 | 是 |
 | `image-capabilities/` | 图像能力探测结果 | 否 |
 | `backups/` | 备份归档（见 §5） | 是 |
-| `.cc-switch-server.lock` | 数据目录独占锁 | 否 |
+| `.tokenswitch-client.lock` | 数据目录独占锁 | 否 |
 
 `store.json` 与 `.codex-workspace-rebind-transaction.json` 为迁移/事务过程文件，不是稳定契约。
 
@@ -44,7 +44,7 @@
 `committed`（`ActivationTrigger`）：
 
 - **Required**：marker 已是 `prepared`（roll-forward），或显式设置
-  `CC_SWITCH_SERVER_SQLITE_AUTHORITY=committed`。失败即启动 fail closed。
+  `TOKENSWITCH_CLIENT_SQLITE_AUTHORITY=committed`。失败即启动 fail closed。
 - **Requested**：Web 管理端「设置 → 通用 → 数据存储 → 迁移并重启」写入
   `server-store-activation-request.json`（`pending`）后重启。成功后删除请求；若在 `prepared`
   之前失败（shadow 无效、备份失败等），请求改为 `failed` 并带错误，Server 继续以 legacy
@@ -62,14 +62,14 @@
 
 实现见 `src/infra/credentials.rs` 与 `src/domain/providers/store_v2.rs`。
 
-- 根密钥文件 `accounts.key`，也可由环境变量 `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` 提供（base64，标准与 URL-safe 两种编码都接受）。
+- 根密钥文件 `accounts.key`，也可由环境变量 `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` 提供（base64，标准与 URL-safe 两种编码都接受）。
 - 根密钥按用途派生出两把子密钥，info 串固定：
-  - Provider：`cc-switch-server/provider-credentials/v1`
-  - Account：`cc-switch-server/account-credentials/v2`
+  - Provider：`tokenswitch-client/provider-credentials/v1`
+  - Account：`tokenswitch-client/account-credentials/v2`
 - 密码学算法：**XChaCha20-Poly1305**（24 字节 nonce）。
 - `provider_key_id()` 由 Provider 子密钥派生出稳定标识，用于判断密文是否与当前密钥匹配。
 
-`cc-switch-server config print` 输出的是脱敏摘要：**不得**打印密码 hash、API token hash、Router 私钥、`control_secret` 或任何 Provider / 账号 token。
+`tokenswitch-client config print` 输出的是脱敏摘要：**不得**打印密码 hash、API token hash、Router 私钥、`control_secret` 或任何 Provider / 账号 token。
 
 ## 4. 用量存储
 
@@ -159,8 +159,8 @@ Server 已持有数据目录独占锁后，启动会执行以下过程：
 4. Account/Provider payload 只能取自磁盘密文，禁止序列化内存明文；非空 Provider S1 会拒绝导入，须先迁到 S2；
 5. checkpoint、fsync 后原子替换影子数据库，原子写 `shadow_verified` marker；
 6. 管理员在 Web 管理端请求「迁移并重启」、停服后运行
-   `cc-switch-server config migrate-server-store --apply`，或显式设置
-   `CC_SWITCH_SERVER_SQLITE_AUTHORITY=committed` 再启动（空数据目录的首次启动自动进行），
+   `tokenswitch-client config migrate-server-store --apply`，或显式设置
+   `TOKENSWITCH_CLIENT_SQLITE_AUTHORITY=committed` 再启动（空数据目录的首次启动自动进行），
    生成确定路径的只读 migration backup，依次持久化 DB/marker 的 `prepared` 与 `committed`；
 7. 验证 committed DB 后移除根目录 legacy 源，后续启动从 SQLite 加载必要运行状态，历史详情与精确额度按需读取。
 
@@ -191,18 +191,18 @@ legacy_authoritative + shadow_verified
 
 ```bash
 # 只读预检；不创建 DB 或 marker
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store
 
 # 显式切换 SQLite 权威；重复执行可安全恢复或确认 committed
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store --apply
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store --apply
 
 # 从当前 committed 权威导出到一个尚不存在的新目录
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store \
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store \
   --rollback-export /secure/new-legacy-directory
 ```
 
 回滚导出会重新生成当前 Usage，而不是回放迁移时的旧 Usage blob，并复制物理
-`accounts.key`。如果根密钥只由 `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` 提供，离线旧版
+`accounts.key`。如果根密钥只由 `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` 提供，离线旧版
 进程也必须获得完全相同的环境密钥。导出不会替换当前数据目录；管理员应先在隔离目录
 验证旧版读取，再停服执行受控目录切换。
 

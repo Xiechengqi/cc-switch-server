@@ -164,7 +164,7 @@ export async function applyBundleProviderSave(
     throw new HttpResponseError(
       "Provider draft changed; preview the binding changes again",
       409,
-      { code: "cc_switch_provider_preview_conflict" },
+      { code: "tokenswitch_provider_preview_conflict" },
     );
   }
   return writeProvider(draft.id, () =>

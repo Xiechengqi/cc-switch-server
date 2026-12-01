@@ -14,13 +14,13 @@ describe("isShareRunning", () => {
     expect(
       isShareRunning({
         status: "active",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       }),
     ).toBe(true);
     expect(
       isShareRunning({
         status: "paused",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       }),
     ).toBe(false);
     expect(isShareRunning({ status: "active", tunnelUrl: null })).toBe(false);
@@ -32,7 +32,7 @@ describe("getProviderCardShareDisplayStatus", () => {
     expect(
       getProviderCardShareDisplayStatus({
         status: "active",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       }),
     ).toBe("sharing");
     expect(
@@ -44,7 +44,7 @@ describe("getProviderCardShareDisplayStatus", () => {
     expect(
       getProviderCardShareDisplayStatus({
         status: "paused",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       }),
     ).toBe("closed");
     expect(getProviderCardShareDisplayStatus({ status: "expired" })).toBe(
@@ -62,13 +62,13 @@ describe("getProviderSharePhase", () => {
     expect(
       getProviderSharePhase({
         status: "active",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       } as never),
     ).toBe("sharing");
     expect(
       getProviderSharePhase({
         status: "paused",
-        tunnelUrl: "https://example.cc-switch.com",
+        tunnelUrl: "https://example.tokenswitch.com",
       } as never),
     ).toBe("stopped");
   });

@@ -327,7 +327,7 @@
     "acceptanceHarness": {
       "script": "scripts/smoke/copilot-real.mjs",
       "offlineContractTest": "scripts/audit/copilot-real.test.mjs",
-      "requiredProviderIdEnvs": ["CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID", "CC_SWITCH_COPILOT_CODEX_PROVIDER_ID"],
+      "requiredProviderIdEnvs": ["TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID", "TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID"],
       "checks": ["same_account_generation_binding", "fresh_common_entitlement_model", "premium_quota", "two_surface_non_stream", "two_surface_stream", "forced_tool", "usage", "single_terminal"],
       "mockContractVerified": true,
       "githubComLiveVerified": false,
@@ -405,7 +405,7 @@
         "remainingFallbackFamilies": [],
         "notes": "Local static adapter contracts are native for listed families. Kimi Claude uses exact native Messages/count_tokens endpoints with authoritative model discovery, bounded signed-thinking replay, generation fencing, and same-account 401 fixtures; real Kimi acceptance remains live pending. Qoder COSY Claude canonicalization, dynamic site-by-route effort/context capability, bounded signing clock and UUID nonce, exact account-generation model/session/quota scope, strict SSE terminal handling, and one same-account pre-commit auth replay are fixture-verified; real Qoder acceptance remains live pending. Kimi/GLM/Alibaba/MiniMax/Volcengine/MiMo API-key coding-plan Profiles have fixed route/model/quota contracts; real subscription inference and quota remain live pending. Kiro Claude->CodeWhisperer non-stream/stream, absolute first-frame and terminal EventStream rules, tool gate, cross-region identity, fail-closed discovery, local count_tokens, and same-account 401 contracts are fixture-verified; real Kiro acceptance remains live pending. GitHub Copilot Claude->Chat non-stream/stream tool lifecycle, short-lived token-only forwarding, discovery, quota, and same-account 401 replay are fixture-verified Native; real github.com/GHES acceptance remains live pending. Cursor AgentService Claude text/image/tool emission, exact Provider/Account/Share/user session scope, initial and resumed absolute business-output deadlines, protocol-level builtin rejection, exact-scope credential/catalog caches, and same-binding 401/429 behavior are fixture-verified; Cursor remains Experimental/live-unverified until real validation. DeepSeek Web Claude uses the fixed chat.deepseek.com session/PoW bridge, exact Provider/runtime/Account generation scope, strict terminal parsing, and only same-account pre-commit cached-session rebuild; import, provider test, discovery, and forwarding are fixture-verified while real imported-token acceptance remains live pending. Hidden Experimental Grok and Perplexity Web Session Profiles support text-only Messages and local count_tokens with fixed Cookie rails, strict terminals, cancellation without retry/fallback, and reviewed non-entitlement discovery; fixtures are verified and live Cookie acceptance remains pending."
       },
-      "urlEnv": "CC_SWITCH_SHARE_URL",
+      "urlEnv": "TOKENSWITCH_SHARE_URL",
       "requiresRouterToken": true,
       "supportsStream": true,
       "adapterStatus": "mixed"
@@ -464,7 +464,7 @@
         "remainingFallbackFamilies": [],
         "notes": "Responses and Chat share the same provider family support. Kimi Responses uses the exact Chat bridge with authoritative empty/error-separated discovery, transient-only exact-generation stale, no static entitlement fallback, K3 effort normalization, auth/token-generation-fenced signed-thinking replay, and one same-account 401 fixture; real Kimi acceptance remains live pending. Qoder COSY Responses canonicalization, dynamic site-by-route effort/context capability, bounded signing clock and UUID nonce, exact account-generation model/session/quota scope, strict SSE terminal handling, and one same-account pre-commit auth replay are fixture-verified; real Qoder acceptance remains live pending. Kimi/GLM/Alibaba/MiniMax/Volcengine/MiMo API-key coding-plan Profiles have fixed route/model/quota contracts; real subscription inference and quota remain live pending. Kiro uses the native Codex->Anthropic->CodeWhisperer bridge with fixture-verified non-stream/stream envelopes, absolute first-frame and terminal EventStream rules, cross-region identity, and fail-closed discovery; live acceptance remains pending. GitHub Copilot Responses->Chat non-stream/stream tool lifecycle, short-lived-token boundary, discovery, quota, and same-account 401 replay are fixture-verified Native; real github.com/GHES acceptance remains live pending. Cursor AgentService Responses lifecycle, exact scoped continuation/tool indexes, initial and post-tool absolute business-output deadlines, protocol-level builtin rejection, and same-binding credential/catalog/401/429 behavior are fixture-verified; Cursor remains Experimental/live-unverified. DeepSeek Web is intentionally unsupported on Codex and cannot fall through generic HTTP or deepseek_api. Hidden Experimental Grok and Perplexity Web Session Profiles provide fixture-verified text-only Responses lifecycles, fixed Provider-owned Cookie rails, strict terminal/cancellation semantics, and reviewed non-entitlement discovery; real Cookie acceptance remains pending."
       },
-      "urlEnv": "CC_SWITCH_SHARE_URL",
+      "urlEnv": "TOKENSWITCH_SHARE_URL",
       "requiresRouterToken": true,
       "supportsStream": true,
       "adapterStatus": "mixed"
@@ -523,7 +523,7 @@
         "remainingFallbackFamilies": [],
         "notes": "Chat endpoint must stay in the matrix because Codex OAuth Chat->Responses routing is a production regression target. Kimi Chat uses the exact Coding Chat endpoint with authoritative empty/error-separated discovery, transient-only exact-generation stale, no static entitlement fallback, K3 effort normalization, auth/token-generation-fenced signed-thinking replay, and one same-account 401 fixture; real Kimi acceptance remains live pending. Qoder COSY Chat canonicalization, dynamic site-by-route effort/context capability, bounded signing clock and UUID nonce, exact account-generation model/session/quota scope, strict SSE terminal handling, and one same-account pre-commit auth replay are fixture-verified; real Qoder acceptance remains live pending. Kimi/GLM/Alibaba/MiniMax/Volcengine/MiMo API-key coding-plan Profiles have fixed route/model/quota contracts; real subscription inference and quota remain live pending. Kiro Chat uses the native Codex->Anthropic->CodeWhisperer bridge with fixture-verified stream/non-stream envelopes, absolute first-frame and terminal EventStream rules, cross-region identity, and fail-closed discovery; real Kiro acceptance remains live pending. GitHub Copilot Chat forwarding shares the fixture-verified native Codex surface, short-lived token boundary, discovery, quota, and same-account 401 replay; real github.com/GHES acceptance remains live pending. Cursor AgentService Chat text/tool/finish/usage emission shares the exact scoped session, deadline, builtin-rejection, credential/catalog, and same-binding retry fixtures; Cursor remains Experimental/live-unverified. DeepSeek Web is intentionally unsupported on Codex Chat and cannot fall through generic HTTP or deepseek_api. Hidden Experimental Grok and Perplexity Web Session Profiles provide fixture-verified text-only Chat lifecycles, fixed Provider-owned Cookie rails, strict terminal/cancellation semantics, and reviewed non-entitlement discovery; real Cookie acceptance remains pending."
       },
-      "urlEnv": "CC_SWITCH_SHARE_URL",
+      "urlEnv": "TOKENSWITCH_SHARE_URL",
       "requiresRouterToken": true,
       "supportsStream": true,
       "adapterStatus": "mixed"
@@ -541,7 +541,7 @@
         "remainingFallbackFamilies": [],
         "notes": "Custom uses the explicitly bound HTTP protocol. Gemini-native generation and countTokens also have separate Antigravity IDE, Agy CLI and official API key bindings."
       },
-      "urlEnv": "CC_SWITCH_SHARE_URL",
+      "urlEnv": "TOKENSWITCH_SHARE_URL",
       "requiresRouterToken": true,
       "supportsStream": true,
       "adapterStatus": "mixed"

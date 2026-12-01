@@ -102,11 +102,11 @@ API Key Coding Plans 的 2026-08-30 manifest 从 Registry 生成 10 个 Family�
 
 | 调用来源 | 必填环境变量 | 验收点 |
 | --- | --- | --- |
-| Router Share URL | `CC_SWITCH_SHARE_URL`、`ROUTER_API_TOKEN` | 同一 URL 上的 Claude/Codex/Gemini 请求均由 Router 鉴权，server 按签名 Share binding 执行且 server/router log 不重复 |
+| Router Share URL | `TOKENSWITCH_SHARE_URL`、`ROUTER_API_TOKEN` | 同一 URL 上的 Claude/Codex/Gemini 请求均由 Router 鉴权，server 按签名 Share binding 执行且 server/router log 不重复 |
 
 App-specific 变量优先级：
 
-- Router Share：Claude、Codex、Gemini 三种协议统一使用 `CC_SWITCH_SHARE_URL`，不再配置每个 app 独立 URL。
+- Router Share：Claude、Codex、Gemini 三种协议统一使用 `TOKENSWITCH_SHARE_URL`，不再配置每个 app 独立 URL。
 
 ## 推荐命令
 

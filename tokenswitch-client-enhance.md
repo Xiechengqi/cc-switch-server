@@ -1,4 +1,4 @@
-# cc-switch-server 反代增强增量分析与实施计划
+# tokenswitch-client 反代增强增量分析与实施计划
 
 > **Gemini 客户端 API（2026-12-01）**　Antigravity IDE OAuth、Agy CLI OAuth、Google Gemini API Key 和 Custom 开放 Gemini 入口。Custom 可选 Gemini Native、Anthropic Messages、OpenAI Chat Completions 或 OpenAI Responses 上游。Server 和 Router 通过 `geminiIngressV1` 协商签名绑定。下文历次审查中的三端矩阵保留当时的覆盖记录，当前供应商验收范围见[协议证据](PROTOCOL_EVIDENCE.md)和[供应商覆盖表](docs/provider/coverage.md)。
 
@@ -410,7 +410,7 @@ CUR-N1 继续保持 Account 固定绑定。credential kind、endpoint、session 
 
 `3e0f5ff` 完成 CORE-N2 的 Cursor 切片：只对精确 `cursor_oauth` / `cursor_apikey` binding 启用 sticky budget，并同时覆盖 Claude、Codex、Gemini Surface。最终 normalized body 在发网前计入；Agent plan/JSON、工具 schema、图片、protobuf、h2 write queue/parser、gzip expansion、decoded/pending frame、错误 body、SSE/JSON 聚合、semantic retry 与 completed-response replay clone 均共享同一请求预算。OAuth 401 和 semantic recovery 在耗尽后返回 `DeniedBudget`，不发起 replay。
 
-parked session 会保留 request reservation；continuation 先向新请求预算预留 session、parser 与 pending frame，再释放旧预算，close、expiry 与失败 guard 均清理 retained state。四种已提交 SSE Surface 使用稳定 `cc_switch_request_memory_exhausted` 终止码，usage 归类 `memory_capacity`，Provider outcome 归类 capacity shed。专项验证为 Cursor 304/304、request-memory 16/16、Clippy `-D warnings` 通过。
+parked session 会保留 request reservation；continuation 先向新请求预算预留 session、parser 与 pending frame，再释放旧预算，close、expiry 与失败 guard 均清理 retained state。四种已提交 SSE Surface 使用稳定 `tokenswitch_request_memory_exhausted` 终止码，usage 归类 `memory_capacity`，Provider outcome 归类 capacity shed。专项验证为 Cursor 304/304、request-memory 16/16、Clippy `-D warnings` 通过。
 
 Cursor reference delta 已迁为 append-only schema v2：原 schema v1 的十个历史字段逐项由 digest 固定；两个明确排除 22 项工作树改动的 OmniRoute committed-object snapshot 分别冻结 `02c663cd` 与 `443d6699`，`CUR-N2-2026-09-28` review extension 固定其 14 个 committed changed path 和六个零变化 Cursor wire path。当前共有 8 条不可变 observation，完整映射 CUR-01～03、CUR-N1/N2、CORE-N1、CORE-N2、LIVE-N1。`CUR-OBS-0008` 只把参考的 16 MiB frame ceiling、rolling-buffer splice、5 分钟/100 session 与 close cleanup 作为“retained state 应有界”的差分信号；`evidenceExtensions` 记录 `CORE-N2-CURSOR=fixture_verified`。每条记录绑定 source commit/tree/path/symbol/digest 与本仓库 committed target baseline/implementation object；默认审计不读取外部仓库，只有显式 `--check-sources` 才复核冻结对象。
 
@@ -499,7 +499,7 @@ Grok reference delta 已迁为 append-only schema v2：`269850a` 中原 schema-v
 
 `7526159` 完成 CORE-N2 的 Kiro 切片。精确 `kiro_oauth` / `amazon_q_oauth` binding 在 Claude Messages、Codex Chat Completions/Responses 的非流与流式路径共享一个 sticky request budget；raw/decoded body、canonical JSON、prepared request、序列化 wire、目标 headers、prompt-cache 临时状态、非流响应读取/解压/EventStream 聚合/转换，以及 decoder/frame、tool JSON、tool leak filter、SSE builder、usage parser 与 downstream transform 全部纳入核算。图片在 base64 decode 前预留 upper bound，并核算像素 decode、resize、RGB、JPEG 与重新 base64 的工作集。
 
-同账号 401 replay 前后预算不重置；耗尽后未提交请求稳定返回 `503 / cc_switch_request_memory_exhausted`，已提交 stream 发同码 terminal，usage 标为 `memory_capacity`，Provider outcome 为 capacity shed 而不是 `NetworkFailure`。专项验证为 Kiro 102/102、request-memory 21/21、Amazon Q 14/14，Clippy `--all-targets -D warnings` 通过。该结果不提升八路真实 receipt，也不启用 remote compaction 或 shared cache。
+同账号 401 replay 前后预算不重置；耗尽后未提交请求稳定返回 `503 / tokenswitch_request_memory_exhausted`，已提交 stream 发同码 terminal，usage 标为 `memory_capacity`，Provider outcome 为 capacity shed 而不是 `NetworkFailure`。专项验证为 Kiro 102/102、request-memory 21/21、Amazon Q 14/14，Clippy `--all-targets -D warnings` 通过。该结果不提升八路真实 receipt，也不启用 remote compaction 或 shared cache。
 
 Kiro reference delta 已迁为 append-only schema v2：`1124082` 中原 schema-v1 文件 SHA-256、target commit/tree、全部十个历史字段的 canonical/逐字段 digest 均被冻结；新增干净的 `kiro.rs@be0c042` / tree `5e656c1` committed-object snapshot，以及 14 条不可变 observation，完整映射 KI-01～05、KI-N1～N3、CORE-N1/N2、LIVE-N1、KI-R1～R3。`KI-OBS-0014` 只把参考的 16 MiB frame/buffer ceiling 作为“retained state 应有界”的差分信号，不把它误写为统一生命周期预算、图片膨胀或下游 transform 的证明；`CORE-N2-KIRO=fixture_verified` 绑定本仓库 committed implementation object。每条记录绑定 source commit/tree/path/symbol/digest 与本仓库 committed target object；三条 reject 明确排除跨 Account/auth-kind/region/Provider 或宽 profile/host fallback、Redis/session-affinity/cache 路由，以及无独立执行器与真实证据的 remote-compaction 自动启用。默认审计不读取外部仓库，只有显式 `--check-sources` 才复核冻结对象。
 
@@ -524,7 +524,7 @@ CORE-N1 已将 exact Account binding、Share/用户/session conversation scope�
 
 `3485571` 完成 CORE-N2 的 Qoder 切片。精确 `qoder_cosy` binding 在 Global OAuth、Global PAT、CN OAuth 三条 rail 与 Claude、Codex、Gemini 三个 Surface 上共享同一 sticky request budget；同账号 pre-commit 401 recovery 前后不重置。预算覆盖 canonical JSON、runtime/catalog clone、prepared payload、COSY plain JSON 与三份编码工作副本、签名 preimage/headers、错误响应、SSE chunk、decoder buffer/canonical event、非流 text/reasoning/tool arguments 聚合，以及三个下游 bridge 的 retained state。最终响应和流 chunk 的 reservation 跟随 owner 生命周期释放。
 
-容量耗尽统一返回 `503 / cc_switch_request_memory_exhausted`，usage 标为 `memory_capacity`，Provider outcome 为 `CapacityShed`；不 replay、不 refresh、不记为 `NetworkFailure`，已提交流只输出一次脱敏 terminal。专项验证为 Qoder 74/74、request-memory 24/24，Clippy `--all-targets -D warnings` 通过。该切片不提升三条真实 rail receipt。
+容量耗尽统一返回 `503 / tokenswitch_request_memory_exhausted`，usage 标为 `memory_capacity`，Provider outcome 为 `CapacityShed`；不 replay、不 refresh、不记为 `NetworkFailure`，已提交流只输出一次脱敏 terminal。专项验证为 Qoder 74/74、request-memory 24/24，Clippy `--all-targets -D warnings` 通过。该切片不提升三条真实 rail receipt。
 
 Qoder reference delta 已迁为 append-only schema v2：`2cc8a01` 中原 schema-v1 文件 SHA-256、target commit/tree、全部 11 个历史字段的 canonical/逐字段 digest 均被冻结；新增干净的 `TokenRouter@7faf946` / tree `b205061c` committed-object snapshot，以及 11 条不可变 observation，完整映射 QD-01～03、QD-N1/N2、CORE-N1/N2、LIVE-N1、QD-R1～R3。`QD-OBS-0011` 只把参考的 4 MiB 控制面读取上限、显式 SSE line ceiling 与非流事件 retained array 作为“retained state 应有界”的差分信号；参考默认 line ceiling 为 500 MiB，并不证明统一 sticky request budget、COSY 编码膨胀、下游 transform 或容量分类。`CORE-N2-QODER=fixture_verified` 绑定本仓库 committed implementation object。每条记录绑定 source commit/tree/path/symbol/digest 与本仓库 committed target object；三条 reject 明确排除账号池/轮换/affinity 与跨 Account/rail/site/Provider fallback、商业计费/Key/渠道/维护调度/多租户后台，以及外仓运行时依赖、fixture/参考成功冒充 live 和缺唯一 terminal + EOF 仍成功。默认审计不读取外部仓库，只有显式 `--check-sources` 才复核冻结对象。
 
@@ -578,7 +578,7 @@ CORE-N1 已新增 `src/proxy/providers/codebuddy/` facade，收拢精确 Account
 
 `573dc47` 完成 CORE-N2 的 CodeBuddy 切片。精确 `codebuddy_oauth` binding 在 Intl/CN 两站与 Claude、Codex、Gemini 三个 Surface 上共享一个 sticky request budget，同账号 pre-commit 401 refresh/replay 前后不重置。预算覆盖 canonical JSON、runtime/catalog、prepared payload、JSON wire、请求 ID、目标 headers、错误 body/解析工作集、SSE transport chunk/rolling buffer/event parse/canonical `Bytes` owner、非流 content/reasoning/tool-call 聚合与最终 `Value`，以及三个下游 bridge 的 retained state；reservation 跟随最终响应/chunk owner 生命周期释放。
 
-容量耗尽统一返回 `503 / cc_switch_request_memory_exhausted`，usage 标为 `memory_capacity`，Provider outcome 为 `CapacityShed`；不 replay、不 refresh、不记为 `NetworkFailure`，已提交流只输出一次脱敏 terminal。分发边界堆化 `forward_codebuddy` future，使默认 Tokio 测试线程栈无需额外 `RUST_MIN_STACK`。专项验证为 CodeBuddy 66/66、request-memory 26/26、memory-exhaustion 15/15，Clippy `--all-targets -D warnings` 通过；该切片不提升 Intl/CN 两站真实 receipt。
+容量耗尽统一返回 `503 / tokenswitch_request_memory_exhausted`，usage 标为 `memory_capacity`，Provider outcome 为 `CapacityShed`；不 replay、不 refresh、不记为 `NetworkFailure`，已提交流只输出一次脱敏 terminal。分发边界堆化 `forward_codebuddy` future，使默认 Tokio 测试线程栈无需额外 `RUST_MIN_STACK`。专项验证为 CodeBuddy 66/66、request-memory 26/26、memory-exhaustion 15/15，Clippy `--all-targets -D warnings` 通过；该切片不提升 Intl/CN 两站真实 receipt。
 
 CodeBuddy reference delta 已迁为 append-only schema v2：`d81056c` 中原 schema-v1 文件 SHA-256、target commit/tree、全部 11 个历史字段的 canonical/逐字段 digest 均被冻结；新增 `cli2api@624874a` / tree `c2f02a3` committed-object snapshot，明确排除参考工作树的 `proxy.html`、`proxy.md`，以及 15 条不可变 observation，完整映射 CB-01～04、CB-N1～N5、CORE-N1/N2、LIVE-N1、CB-R1～R3。`CB-OBS-0015` 只把参考的 1/16 MiB body 读取上限、16 MiB SSE 单行 ceiling 与非流 retained aggregation 作为“读取、单行和聚合状态应有界”的差分信号；它不证明统一 sticky lifecycle budget、payload/header 副本、下游 transform、容量分类或恢复语义。`CORE-N2-CODEBUDDY=fixture_verified` 绑定本仓库 committed implementation object。每条记录绑定 source path/symbol/digest 与本仓库 committed target object；三条 reject 明确排除账号调度和跨边界 fallback、运营/商业控制面，以及未验证能力、外仓运行时依赖、伪 live 和缺唯一 terminal + EOF 仍成功。默认 audit 不读取外部仓库，只有显式 `--check-sources` 才复核冻结对象。
 
@@ -930,7 +930,7 @@ CodeBuddy：
 
 ## 17. 第二轮增量审计（2026-09-28）
 
-本节是对第 0～16 节的追加审计，不回写、覆盖或重新解释首轮已经冻结的实现状态。第二轮目标基线为 `cc-switch-server@6b9b838`；外部参考只读取 Git 提交对象，不把外部工作树、测试目录或运行时代码引入本仓库。首轮的 `fixture_verified`、`live_pending` 和 reject 结论全部继续有效。除明确带“实施更新”的项目外，下文新增 N 编号仍处于计划阶段，不能倒推为已经实现。
+本节是对第 0～16 节的追加审计，不回写、覆盖或重新解释首轮已经冻结的实现状态。第二轮目标基线为 `tokenswitch-client@6b9b838`；外部参考只读取 Git 提交对象，不把外部工作树、测试目录或运行时代码引入本仓库。首轮的 `fixture_verified`、`live_pending` 和 reject 结论全部继续有效。除明确带“实施更新”的项目外，下文新增 N 编号仍处于计划阶段，不能倒推为已经实现。
 
 ### 17.1 参考冻结点与审计完整性
 
@@ -987,7 +987,7 @@ AG-N7～N11 都先以目标当前输出生成红灯 fixture，再做最小 Provi
 | ID | 参考证据 | 目标差异 | 计划与验收 |
 | --- | --- | --- | --- |
 | CL-N5 | CLIProxyAPI `781a203b` | Anthropic→Responses 的流式与非流式转换会把相邻 text block 当成独立 content part；每个 block 调用 citation 映射时 base 都从 0 开始，合并后的文本与 annotation offset 不一致 | 相邻 text block 共用一个 assistant message/output item，并以累计 Unicode scalar 长度推进 citation base；thinking、tool、server tool 或 refusal 才切断合并。覆盖跨 chunk、重复 cited text、组合字符、emoji、无 citation 和中途 tool block |
-| CL-N6 | CLIProxyAPI `75b854eb`；目标 `normalize_claude_oauth_tool_names` | 目标已具备稳定 alias 和响应恢复，但只有 `CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS=1` 才为普通自定义工具启用；默认路径仍可能把不符合 `^[A-Za-z0-9_-]{1,64}$` 的名称发往 Claude OAuth | 对“确实非法”的自定义工具名默认自动 alias；已经合法的名称逐字节保留，内建/server tool 不改。声明、tool_choice、历史 tool_use/tool_reference、流式和非流式响应共用请求级 map；case-insensitive/截断碰撞 fail closed。保留 incident rollback，但不再要求正常用户主动开 flag |
+| CL-N6 | CLIProxyAPI `75b854eb`；目标 `normalize_claude_oauth_tool_names` | 目标已具备稳定 alias 和响应恢复，但只有 `TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS=1` 才为普通自定义工具启用；默认路径仍可能把不符合 `^[A-Za-z0-9_-]{1,64}$` 的名称发往 Claude OAuth | 对“确实非法”的自定义工具名默认自动 alias；已经合法的名称逐字节保留，内建/server tool 不改。声明、tool_choice、历史 tool_use/tool_reference、流式和非流式响应共用请求级 map；case-insensitive/截断碰撞 fail closed。保留 incident rollback，但不再要求正常用户主动开 flag |
 
 CL-N5 只修改 Responses 输出组织与 offset，不把不同语义 block 粘在一起。CL-N6 不迁入参考项目的 credential cloaking、浏览器伪装或指纹逻辑；Opus 5.5 / Claude Code 2.1.280 已由既有提交覆盖，本轮不得重复实施。
 
@@ -1154,7 +1154,7 @@ cli2api 的统一 check-in、套餐到期展示和账号路由属于运营/控�
 
 ### 18.1 范围、冻结点与判定口径
 
-本节只规划下一轮增强，不追认生产实现、真实账号通过或部署通过；第 17 节保留为 2026-09-28 的历史结论。本轮目标基线是 `cc-switch-server@ba85f5fe611de0b8c8d3e9b2c320402cac47f071`，tree `583a799ab04fe133a74451e9c9fbfa0f9df82453`，审计开始时工作树干净。只比较参考项目的 Git 已提交对象；OmniRoute、sub2api、cli2api 的未提交内容全部排除。下表区间左端均为第 17 节的参考冻结点，右端为本轮 HEAD；多类别复用同一参考项目，不重复计数。
+本节只规划下一轮增强，不追认生产实现、真实账号通过或部署通过；第 17 节保留为 2026-09-28 的历史结论。本轮目标基线是 `tokenswitch-client@ba85f5fe611de0b8c8d3e9b2c320402cac47f071`，tree `583a799ab04fe133a74451e9c9fbfa0f9df82453`，审计开始时工作树干净。只比较参考项目的 Git 已提交对象；OmniRoute、sub2api、cli2api 的未提交内容全部排除。下表区间左端均为第 17 节的参考冻结点，右端为本轮 HEAD；多类别复用同一参考项目，不重复计数。
 
 | 参考项目 / 覆盖类别 | 冻结区间与本轮 tree | 新提交 | 本轮边界 |
 | --- | --- | ---: | --- |
@@ -2327,7 +2327,7 @@ inference、media、remote_compaction 三项真实 receipt、GR-N4 同账号版�
 
 2026-10-09，按循环只处理 Cursor。只读复核推荐 `OmniRoute@443d66996d69d7ecf887fd61158404a3cca1b192` 提交态的 parked h2 session/pending tool-call 映射；其 22 项未提交 Codex 内容排除，CUR-N2 `reviewed_no_wire_delta` 保持。目标自身 completed-response 缓存原只限制 response ID 为 512 字节，未限制保存的 conversation ID，也未将身份字符串计入单条/总容量；513 字节 conversation ID 在旧实现先红。现限制本地 conversation ID 至 512 字节，预算计入 response/conversation ID、scope 摘要和固定条目开销。目标 `surface_mcp_tool_call` 对已占用的上游 tool-call ID 原会覆盖 pending 映射，带首尾空白的 ID 则会被后续精确续接校验拒绝。现正常唯一 ID 原样保留，空白、超 512 字节或已占用的 ID 改为唯一的客户端 ID，同时保留各自 `exec_msg_id`/`exec_id`；定向回归覆盖实际工具映射，不改变 Cursor protobuf 或账号/Share/rail 绑定。这是本地状态和续接正确性修复，不推断新厂商 wire，也不把离线回环当真实 entitlement。OAuth/API Key 两份真实 receipt 与当前未提交工作树的 committed-target observation 仍缺，保持独立 `live_pending`。最终整体 review 未完成，未做 UI 自动化或部署测试；验证收口后下一类别为 Grok。
 
-验证收口：Cursor 关键词 Rust library 316/316；完整 Rust 独立串行回归为 library 3349 passed / 1 ignored，其他目标 124 + 1 + 1 passed（`RUST_MIN_STACK=16777216`）。`cargo check`、rustfmt、综合 `scripts/static-checks.sh`（含 Clippy、全量 Node audit、Provider/Phase 0/coverage/UI matrix、文档索引和 Web 源码测试）、Cursor 私有 receipt Node 测试、本地服务 smoke、Cursor reference-delta `--check-sources`、Provider coverage/Phase 0 与差分空白检查均通过。文档中 SDK differential 脚本要求真实 `CC_SWITCH_SHARE_URL`，本轮尝试即在缺该输入处停止，未发请求，不能列为离线通过。OAuth/API Key 的 `RUN_REAL=0` 各为 `blocked_inputs/live_pending`；`RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0` 离线 readiness 因跳过内置测试、缺真实输入与未做部署验收返回预期 `blocked_inputs`，不代表发布通过。下一单类别为 Grok。
+验证收口：Cursor 关键词 Rust library 316/316；完整 Rust 独立串行回归为 library 3349 passed / 1 ignored，其他目标 124 + 1 + 1 passed（`RUST_MIN_STACK=16777216`）。`cargo check`、rustfmt、综合 `scripts/static-checks.sh`（含 Clippy、全量 Node audit、Provider/Phase 0/coverage/UI matrix、文档索引和 Web 源码测试）、Cursor 私有 receipt Node 测试、本地服务 smoke、Cursor reference-delta `--check-sources`、Provider coverage/Phase 0 与差分空白检查均通过。文档中 SDK differential 脚本要求真实 `TOKENSWITCH_SHARE_URL`，本轮尝试即在缺该输入处停止，未发请求，不能列为离线通过。OAuth/API Key 的 `RUN_REAL=0` 各为 `blocked_inputs/live_pending`；`RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0` 离线 readiness 因跳过内置测试、缺真实输入与未做部署验收返回预期 `blocked_inputs`，不代表发布通过。下一单类别为 Grok。
 
 ### 18.163 Grok SSE 搜索能力旁路证据的严格终态边界
 
@@ -3639,7 +3639,7 @@ TokenRouter 当前工作树的根 `AGENTS.md` 是未暂存删除（HEAD 仍追�
 
 ### 19.1 研究范围、冻结点与判断方法
 
-目标为 `/data/projects/cc-switch-server`，冻结 `HEAD=e5b9e83ad488448473ad604fb855fbe28dd5f456`、tree `6fe459e01731bdb78c27548efef08660c8a84606`；研究开始时工作树干净。已核对 [开发约定](AGENTS.md)、[架构总览](docs/architecture/overview.md)、[协议证据](PROTOCOL_EVIDENCE.md) 和 [生成的 Provider coverage](docs/provider/coverage.md)。当前代码晚于 §18.335，因此以当前源码、调用链和已有测试确认“已实现”，不从旧计划的未勾选项推断缺失。
+目标为 `/data/projects/tokenswitch-client`，冻结 `HEAD=e5b9e83ad488448473ad604fb855fbe28dd5f456`、tree `6fe459e01731bdb78c27548efef08660c8a84606`；研究开始时工作树干净。已核对 [开发约定](AGENTS.md)、[架构总览](docs/architecture/overview.md)、[协议证据](PROTOCOL_EVIDENCE.md) 和 [生成的 Provider coverage](docs/provider/coverage.md)。当前代码晚于 §18.335，因此以当前源码、调用链和已有测试确认“已实现”，不从旧计划的未勾选项推断缺失。
 
 已逐个读取 `/data/projects/proxy/{Antigravity,Claude,Codex,Cursor,Grok,Kiro,Qoder,CodeBuddy}/AGENTS.md`，沿推荐路径研究以下九个不同仓库。表中的路径相对 `/data/projects/proxy`；类别目录中的软链接不重复计为独立证据。冻结的是**本地可达提交**，本轮没有拉取远端，不能称为互联网最新版本。
 
@@ -4034,7 +4034,7 @@ sub2api 的 credential snapshot/CAS 和错误作用域值得作为并发反例�
 
 旧生产实现成功编译后的行为红灯确认：无版本目录观察误作 fresh、前置 signed thought/carrier 签名丢失、重复 stream-local part 位置的三个不同显式工具 ID 被合成一个。修复后，完整 Claude Surface 两轮用例还曾因测试 Provider 默认映射到 Claude Sonnet 而失败：该模型不进入 Gemini replay。现测试明确绑定 Gemini 目标，并核对最终出站模型；没有把该 fixture 配置问题算作生产缺陷或扩大 replay 模型范围。
 
-验证期间，主工作树出现并行 Share Market 改动，导致一次编译报新增字段未补齐和私有方法调用。全部并行修改均保留，本轮后续检查移至同 HEAD 的独立工作树 `/data/projects/cc-switch-r4-antigravity-review.5qmvu_3k`，带入 Claude/Qoder/Antigravity 修改，对 state.rs 仅带入本类十个 diff hunk。最终核对确认其余相关 Rust 文件字节与主树相同，state.rs 的本类十个 hunk 相同；隔离结果不代表包含并行 Market 改动的整体根工作树通过。
+验证期间，主工作树出现并行 Share Market 改动，导致一次编译报新增字段未补齐和私有方法调用。全部并行修改均保留，本轮后续检查移至同 HEAD 的独立工作树 `/data/projects/tokenswitch-r4-antigravity-review.5qmvu_3k`，带入 Claude/Qoder/Antigravity 修改，对 state.rs 仅带入本类十个 diff hunk。最终核对确认其余相关 Rust 文件字节与主树相同，state.rs 的本类十个 hunk 相同；隔离结果不代表包含并行 Market 改动的整体根工作树通过。
 
 隔离快照最终验证：新增 antigravity_r4 定向 14/14；完整 cargo test 为 library 3716 passed / 1 ignored、API 合同 124/124、其余两个集成目标各 1/1；cargo fmt --check、cargo check、严格 cargo clippy --all-targets -- -D warnings 和 cargo build 均通过。Antigravity Node 离线 harness 165/165；Provider coverage/conformance、UI Provider **静态矩阵**、transform coverage、proxy bridge contract、文档索引、证据脱敏与 git diff --check 均通过。没有运行 UI 自动化或部署测试。
 
@@ -4066,7 +4066,7 @@ metadata 旧实现的固定反例先出现 4 failed / 2 passed；修复 metadata
 
 父预算度量逻辑保留字节而非 RSS；先观测再由部署选择阈值，不复制参考的 128MiB。新环境项、额度观察关闭方式及指标口径已加入 .env.example、配置指南和 Codex 文档，coverage 由生成源更新。Account 新增可缺省的 codexPassiveQuota 字段，其余类别的现有 fixture 只补默认值，不属于开启其他类别的协议增强。
 
-验证范围仍是 `/data/projects/cc-switch-r4-codex-review.15ykc9zh`：带入此前 Claude/Qoder/Antigravity 修改，排除并行 Share Market 修改。最终离线检查见本节末表；该结果不能算作包含并行 Share Market 修改的整个主工作树回归通过。未做 UI 自动化或部署测试，五项真实 operation 保持 live_pending。
+验证范围仍是 `/data/projects/tokenswitch-r4-codex-review.15ykc9zh`：带入此前 Claude/Qoder/Antigravity 修改，排除并行 Share Market 修改。最终离线检查见本节末表；该结果不能算作包含并行 Share Market 修改的整个主工作树回归通过。未做 UI 自动化或部署测试，五项真实 operation 保持 live_pending。
 
 
 R4-CX-05 已补独立、可复现的初始 codec 探针与四组冻结数据：短请求55→64字节，重复长历史976896→4138字节，工具历史1467494→400524字节，高熵base64文本1048625→786942字节。每组51次的3级编码CPU中位数分别约0.004、0.187、7.519、1.402ms。此数据只来自 Python 3.10.12 / 宿主 libzstd 1.4.8，测量时有其他编译/测试负载；不是 Rust Server 基准，也没有测真实网络、首语义内容、取消或部署RSS。压缩后逐字节回环一致，输入与探针摘要已冻结；仍不启用新出站/下游/WS压缩。R4-CORE-03 的时间里程碑、实际 Server 同负载对照、endpoint/提交后重发边界及部署硬预算选择继续待做，不能把初始 codec 数字当作本类性能项全部完成。
@@ -4116,7 +4116,7 @@ R4-CORE-03 后续实现须保持既有成功/用量/重试语义：统一起点�
 readiness 的本地合同失败来自只读外部 Router：`frontend/components/i18n/locale-provider.tsx`、`src/market_fx.rs` 存在退役 Token Market 路径，`src/models.rs` 缺 Share Contract v8 reader constant，`src/market_billing.rs` 缺保留的 Market capability。另缺8项真实输入，`RUN_TESTS=0` 的本次 readiness 调用自身仍报告 local-contracts-unverified，用户禁止部署测试故保留 deployment-not-tested；不能用上表独立执行的后端绿灯改写该命令的结果。未修改外仓、未削弱审计，五项 Codex 真实验收继续 live_pending，implementationCommit 继续为 null。本轮临时内存路径、CORE-03/实际 Server 测量和 Codex 本类完整 review 尚未完成，总目标保持进行中。
 
 
-本切片的49文件 Codex 增量已同步回 `/data/projects/cc-switch-server`。补丁来自实施前文件快照→隔离树，先检查后应用；没有使用相对HEAD的整份diff或整文件覆盖。与并行 Share Market 重叠的 `model_health.rs`、`router_contract.rs`、`state.rs`、`tests/api_contract.rs`，逐文件核对为“同步前主仓内容应用该增量”的精确结果；其余838个主仓文件摘要不变，两个Phase0摘要明确排除后从主仓当前源重新生成。上述隔离 Rust/Node/build/smoke 绿灯仍不代表并行 Market 改动已经整体回归。没有提交、推送、UI自动化或部署测试；当前继续保持 Codex 类别，后续入口见上文临时内存与性能待办。
+本切片的49文件 Codex 增量已同步回 `/data/projects/tokenswitch-client`。补丁来自实施前文件快照→隔离树，先检查后应用；没有使用相对HEAD的整份diff或整文件覆盖。与并行 Share Market 重叠的 `model_health.rs`、`router_contract.rs`、`state.rs`、`tests/api_contract.rs`，逐文件核对为“同步前主仓内容应用该增量”的精确结果；其余838个主仓文件摘要不变，两个Phase0摘要明确排除后从主仓当前源重新生成。上述隔离 Rust/Node/build/smoke 绿灯仍不代表并行 Market 改动已经整体回归。没有提交、推送、UI自动化或部署测试；当前继续保持 Codex 类别，后续入口见上文临时内存与性能待办。
 
 
 #### Codex 图片下载与 previous-response 工作集（续接切片）
@@ -4218,7 +4218,7 @@ R4-CX-05本轮决定为`keep_current_encoding`：HTTP出站、下游和WS编码�
 
 正式资产冻结后的最终后端审计：新增纯数据合同5/5，当前完整后端Node为1917/1917、0失败。第一次全套运行是1914通过/1失败：产品边界审计没有继承src/lib.rs中cfg(test)外置模块的条件，误将探针客户端归为生产构造器。只修审计及其Node回归，不改已测Rust/driver/fixture：仅对声明式crate root的显式测试模块识别继承，出现生产模块/路径/include引用则撤销排除；注释、字符串、未知path属性不获得豁免，目录名本身不授权。新增两项回归包含上述正反例，最终全套重跑通过；生产代码绕过统一HTTP构造器的拒绝继续有效。
 
-最终14项数据/后端/静态检查均通过，包括Codex reference-delta --check-sources、conformance、产品边界、Server Provider、Phase0/coverage、transform/bridge、文档索引、UI Provider静态矩阵、脱敏与差分；另核对五项状态写入/依赖方向检查。独立重建全部22行prepared JSON并核对字节数/摘要，也核对四个原始codec输入；正式报告SHA-256为b6d6d2d9a296c3a02e1df00c98891e584f0b8fd604f92e399caa87e2e23fb53d。315个已冻结Rust文件在这些后端检查中继续不变；没有为JS审计改动重复宣称新Rust编译或新的厂商接受。17文件主仓增量预检无重叠，实际同步及主仓离线readiness结果待下文记录。
+最终14项数据/后端/静态检查均通过，包括Codex reference-delta --check-sources、conformance、产品边界、Server Provider、Phase0/coverage、transform/bridge、文档索引、UI Provider静态矩阵、脱敏与差分；另核对五项状态写入/依赖方向检查。独立重建全部22行prepared JSON并核对字节数/摘要，也核对四个原始codec输入；正式报告SHA-256为042c158555d9103998067ad9edf6506adb72311976eca7ffca64cfc9372b7e20。315个已冻结Rust文件在这些后端检查中继续不变；没有为JS审计改动重复宣称新Rust编译或新的厂商接受。17文件主仓增量预检无重叠，实际同步及主仓离线readiness结果待下文记录。
 
 
 Codex 主仓同步与离线收口：按post-timing基线重新生成17文件增量，预检及应用均无重叠，876个无关文件逐项摘要不变，没有新增无关文件；Phase0两份生成资产从主仓源码重新生成。同步时主仓HEAD为075924cb3730eca0a300648a9d4c87e83c2c8dea，这不是隔离树回归的e5b9e83基线。主仓cargo fmt --check及12项相关静态/源码/文档检查全部通过，文档索引为51文件/146链接，核验期间Rust源码未变。没有在主仓重新运行包含并行Share Market改动的完整Rust回归，3898/1917/10等完整成绩继续保留原隔离范围。
@@ -4228,12 +4228,12 @@ Codex 主仓同步与离线收口：按post-timing基线重新生成17文件增�
 
 ### 20.5 Cursor：R4-CUR-01 与长期资源父预算
 
-**范围与来源。** 续用隔离树 `/data/projects/cc-switch-r4-codex-review.15ykc9zh`，以 Codex 收口后的独立增量基线开始；底层提交仍为 `e5b9e83ad488448473ad604fb855fbe28dd5f456`，不包含主仓并行 Share Market 的完整集成。已读取 Cursor/AGENTS.md 与 OmniRoute 根约定，按冻结 `443d66996d69d7ecf887fd61158404a3cca1b192` 读取 `cursor.ts`、`agentEndpoint.ts`、`builtinToolBridge.ts`、`cursorSessionManager.ts`，排除 21 个 tracked/1 个 untracked 变更。未发现新的专用 wire 缺口；动态 endpoint、工具约束、双 rail 和身份 fencing 继续使用已有实现。
+**范围与来源。** 续用隔离树 `/data/projects/tokenswitch-r4-codex-review.15ykc9zh`，以 Codex 收口后的独立增量基线开始；底层提交仍为 `e5b9e83ad488448473ad604fb855fbe28dd5f456`，不包含主仓并行 Share Market 的完整集成。已读取 Cursor/AGENTS.md 与 OmniRoute 根约定，按冻结 `443d66996d69d7ecf887fd61158404a3cca1b192` 读取 `cursor.ts`、`agentEndpoint.ts`、`builtinToolBridge.ts`、`cursorSessionManager.ts`，排除 21 个 tracked/1 个 untracked 变更。未发现新的专用 wire 缺口；动态 endpoint、工具约束、双 rail 和身份 fencing 继续使用已有实现。
 
 **实际补强。** running/parked session 原已通过请求 reservation 接入父预算；本片为 completed Responses、API-key token/cooldown、模型/endpoint cache、discovery/exchange single-flight 和冷续接 claims 增加独立 RAII 归属。缓存和注册表使用有界 B-tree，索引按稀疏节点保守估算，避免删除条目后空 HashMap capacity 脱离账本。completed-cache 保持 10 分钟 TTL、64 MiB serialized 总量、8 MiB 单项、2000 项；序列化大小采用有上限的计数 writer，避免为判断能否缓存先分配完整 JSON 副本。其余原有 TTL、容量和精确身份条件不变。
 
 - 新 single-flight 在发网前预留父预算；不够时返回本地 memory-capacity，避免未计量的并发 discovery/exchange。
-- continuation claim 全批预留成功后才发布；父预算拒绝不消费半批 ID，使用既有 `cc_switch_request_memory_exhausted` 分类。条目数量耗尽仍保留独立 claim-capacity 错误，不把两者混淆。
+- continuation claim 全批预留成功后才发布；父预算拒绝不消费半批 ID，使用既有 `tokenswitch_request_memory_exhausted` 分类。条目数量耗尽仍保留独立 claim-capacity 错误，不把两者混淆。
 - 同 key 替换若无法缓存，会移除旧 token、目录、endpoint 或 completed context；旧授权不会因容量压力复活。新获取的 token/目录/endpoint 仍可供当前调用者使用而不保留；completed context 缓存失败不改当前响应，后续缺失照既有 state-loss 合同处理。
 - 关闭 session 时释放实际 Vec/String/HashMap capacity 和 opaque local-task state；先移除索引，再缩容 reservation。外部仍持有关闭后的 Arc 时保留外壳费用，直到最后 owner drop。parked 续接先向新请求预留，父预算失败仍保留原 owner 至关闭清理。
 - 独立缓存和 claims 保持惰性过期；parked h2 继续使用主动 TTL timer。不能声称所有缓存到期时都已有后台 sweep，也不能把注册表删除等同于整个父账本归零。
@@ -4242,7 +4242,7 @@ Codex 主仓同步与离线收口：按post-timing基线重新生成17文件增�
 
 16 项 R4 合同覆盖 cache/request clone 双 owner、父预算拒绝、替换/计数淘汰/惰性过期、credential/目录/endpoint 归属、原子 claim、single-flight waiter、parked 转移失败和关闭外壳。纯回环 h2 假上游实际观察取消和首内容超时后上游 request 结束、response owner drop；OAuth CLI 与 API-key SDK 两 rail 的 parked TTL/容量淘汰均关闭旧流，新的 token 代际下迟到工具/response ID 不能获得旧 stream。夹具只组装本地传输和 registry，未访问厂商、未放宽生产 HTTPS/endpoint 校验，也不证明真实刷新/工具/图片接受性。
 
-**计时、证据与回退。** 本类已有 `firstTokenMs` 从 native AgentService driver 入口计时，晚于共享 request preparation 与 managed-auth refresh；只有非终态批次的渐进业务输出才有首内容时间，header、KV/context/heartbeat 不满足 first-output deadline。h2 deadline 从发出请求开始，工具续接后重置绝对首输出阶段。本片记录该范围，未新增完整 milestone 或成功 socket-write 计量，也无 Cursor 的 RSS、p50/p95/p99、生产并发或提速结论。新的 R4 working-tree review 不修改八条旧 observation、旧 CUR-N2 no-wire 结论和两 rail receipt schema；`implementationCommit=null`，OAuth/API-key 各自 `live_pending`。父预算默认继续只观测，回退可重启并设 `CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=0`，不撤销请求预算、身份栅栏、有界缓存或实际释放逻辑。
+**计时、证据与回退。** 本类已有 `firstTokenMs` 从 native AgentService driver 入口计时，晚于共享 request preparation 与 managed-auth refresh；只有非终态批次的渐进业务输出才有首内容时间，header、KV/context/heartbeat 不满足 first-output deadline。h2 deadline 从发出请求开始，工具续接后重置绝对首输出阶段。本片记录该范围，未新增完整 milestone 或成功 socket-write 计量，也无 Cursor 的 RSS、p50/p95/p99、生产并发或提速结论。新的 R4 working-tree review 不修改八条旧 observation、旧 CUR-N2 no-wire 结论和两 rail receipt schema；`implementationCommit=null`，OAuth/API-key 各自 `live_pending`。父预算默认继续只观测，回退可重启并设 `TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=0`，不撤销请求预算、身份栅栏、有界缓存或实际释放逻辑。
 
 **最终离线检查。** 最终 `cargo fmt --check`、`cargo check`、严格全目标 Clippy、完整 Rust **3914 passed / 2 ignored** 与 `cargo build` 通过；其中 16 项 R4 新用例全部通过。冻结输入在各 Rust 步骤及后端审计期间均未变。后端 Node **1917/1917** 和另外 12 项源码/Provider/conformance/产品边界/Phase0/coverage/bridge/文档/静态 UI matrix/脱敏/差分检查通过。新构建的本地后端 smoke **10/10**，strip-debug 副本全部 ELF SHF_ALLOC 节保持一致，listener、临时 config 和 launcher 清理完成，日志为 0600 且不输出完整 token 日志。上述成绩的范围均为隔离树，不能声称涵盖主仓并行 Share Market 完整集成。
 
@@ -4326,13 +4326,13 @@ CodeBuddy 主仓同步与收口：14个源/文档文件按Kiro收口基线增量
 | R4-REVIEW-CL-ALIAS | Claude线程工具别名缓存及请求clone缺父owner，FIFO容器保留高水位容量 | 稀疏B-tree及固定sequence替代FIFO；entry owner与请求clone分别计量，clone前回调准入。相同别名重复发布不增长内存，冲突仍保留不可覆盖标记；128 aliases、1024 entries、64KiB/8MiB和10分钟TTL不扩大 |
 | R4-REVIEW-EVID | Antigravity旧观察从当前工作树读取历史锚点，迁移准入后误报AG-OBS-0017缺失 | 22条历史观察从声明的本仓Git提交读取，新增baseline/implementation tree校验；当前capability/R4及八项资源回归锚点继续检查工作树。四项Node回归保证迁移可通过、提交树漂移/历史改写/当前准入缺失均拒绝，历史JSON和摘要不改写 |
 
-Qoder新session payload准入失败返回本地503/cc_switch_request_memory_exhausted；已准入payload的可选缓存索引拒绝不影响当前session使用。目录缓存拒绝返回当前结果，绝不沿用旧目录。response alias是可选保留状态：内存不足时当前普通响应照常完成，下一次required continuation按既有严格state-miss处理；不把缓存失败冒充生成失败或消耗账号恢复预算。所有缓存仍为访问/发布时惰性清理，不宣称新增后台sweep。
+Qoder新session payload准入失败返回本地503/tokenswitch_request_memory_exhausted；已准入payload的可选缓存索引拒绝不影响当前session使用。目录缓存拒绝返回当前结果，绝不沿用旧目录。response alias是可选保留状态：内存不足时当前普通响应照常完成，下一次required continuation按既有严格state-miss处理；不把缓存失败冒充生成失败或消耗账号恢复预算。所有缓存仍为访问/发布时惰性清理，不宣称新增后台sweep。
 
 **全部R4编号的处置。** 共享工具身份CORE-01、Claude CL01/02、Antigravity AG01/02、Codex CX01～04均已有实现或保持调用者约束的明确差分决定。CUR01、GR01、KI01、QD01、CB01分别按§20.2/5～8收口，保留各自fixed binding、身份/代际、提交后不重放、终态和用量owner。QD02已有独立CN PAT研究/拒绝复用Global rail的决定，证据不足继续不启用；KI01减输出仍shadow-only；GR01不新增无接受性证据的5xx重提交和header；CB01不单独升级UA或清洗提示词。EVID01的来源与历史追加策略不变；LIVE01的真实矩阵不从离线fixture提升。
 
 **计时与可选优化的明确范围。** CORE-03已交付各类既有起点/deadline清单，以及Codex独立request/attempt/重试等待/语义内容/body handoff/WS本地writer完成/末次request owner释放和正式Server同负载测量。CX05本轮决定keep_current_encoding；没有厂商接受、端点/rail、codec scratch和flush证据，不开启新压缩或失败后自动明文重发。第19.13 G阶段的跨类统一新增milestone与其他Provider分位数测量保留为后续可选扩展，当前不标为已实现；本轮选择维持已有计时口径，不以统一字段名混合不同起点，不宣称八类统一首语义时钟、HTTP成功socket-write、提速或部署RSS硬上限。正式Codex资产是当时冻结源码的历史测量，不外推成这些review修复后的重测。
 
-**预算覆盖边界与回退。** 父账本是逻辑保留字节/保守索引估值，默认观测；本轮覆盖上述八类已列举的活跃请求和专用跨请求对象。一般账号/config持久状态、控制面返回投影、获取/解析/SQLite/密码学/HTTP/TLS内部scratch和其他未列Provider缓存不因此全覆盖。Amazon Q的独立控制面目录与普通server状态不能以Kiro或八类的绿灯宣称已接父预算。设CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=0并重启可关闭父硬准入，仍保留单请求sticky预算、有界缓存、身份栅栏与取消释放逻辑；不通过重置用量账本释放现有owner。
+**预算覆盖边界与回退。** 父账本是逻辑保留字节/保守索引估值，默认观测；本轮覆盖上述八类已列举的活跃请求和专用跨请求对象。一般账号/config持久状态、控制面返回投影、获取/解析/SQLite/密码学/HTTP/TLS内部scratch和其他未列Provider缓存不因此全覆盖。Amazon Q的独立控制面目录与普通server状态不能以Kiro或八类的绿灯宣称已接父预算。设TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=0并重启可关闭父硬准入，仍保留单请求sticky预算、有界缓存、身份栅栏与取消释放逻辑；不通过重置用量账本释放现有owner。
 
 **审计修正的失败记录。** 第一轮后端Node1917/1917和其他相关合同通过，但Antigravity默认审计因历史AG-OBS-0017在当前facade查找已迁入缓存的snapshot.retained_bytes()而失败；其他七类默认审计通过。只读核对22条历史观察的21份不同提交态文件与全部tree均一致后，修正历史读取对象并保留当前实现检查。旧失败及第一次Node成绩另存，不把该轮写成整套通过；脚本修正不改变已冻结Rust构建输入，最终后端重新全量验证。
 
@@ -4478,7 +4478,7 @@ CodeBuddy CORE-03 主仓同步与本类收口：7个源/文档文件按上一类
 
 ### 20.11 当前主仓完整集成与最终 R4 review
 
-本次直接验证 `/data/projects/cc-switch-server`，HEAD 为 `075924cb3730eca0a300648a9d4c87e83c2c8dea`，实现位于未提交工作树。冻结398份构建输入，其中332份Rust文件，包含冻结时已保留的并行Share Market修改；后端审计另冻结脚本，共484份输入。以下成绩属于当前主仓，不沿用§20.9隔离树的全量成绩。CodeBuddy收口至全部验证结束，仓库文件清单和摘要无变化，无额外新增或删除；最终只增量更新本计划和PROTOCOL_EVIDENCE.md。
+本次直接验证 `/data/projects/tokenswitch-client`，HEAD 为 `075924cb3730eca0a300648a9d4c87e83c2c8dea`，实现位于未提交工作树。冻结398份构建输入，其中332份Rust文件，包含冻结时已保留的并行Share Market修改；后端审计另冻结脚本，共484份输入。以下成绩属于当前主仓，不沿用§20.9隔离树的全量成绩。CodeBuddy收口至全部验证结束，仓库文件清单和摘要无变化，无额外新增或删除；最终只增量更新本计划和PROTOCOL_EVIDENCE.md。
 
 **完整后端集成。** 所有Rust步骤顺序执行：include文件单独格式检查、cargo fmt --check均退出后才开始cargo check；随后完整cargo test、cargo build、严格cargo clippy --all-targets -- -D warnings。全部通过，完整Rust六个测试目标合计4028通过、2忽略、零失败。CARGO_INCREMENTAL=0、CARGO_BUILD_JOBS=4、RUST_MIN_STACK=67108864；所有步骤间输入摘要不变，没有在编译期间修改源码、fixture或构建输入。
 
@@ -4514,7 +4514,7 @@ CodeBuddy CORE-03 主仓同步与本类收口：7个源/文档文件按上一类
 
 **实际readiness和独立门禁。** 完整本地检查后，以RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0、空EVIDENCE_FILE执行原scripts/release-readiness.sh，实际退出1、decision=not-ready。当前只读Router审计仍有四项：frontend/components/i18n/locale-provider.tsx、src/market_fx.rs含退役Market端点，src/models.rs缺Share Contract v8 reader constant，src/market_billing.rs缺保留的Market capability。未修改外仓或放宽审计。
 
-实际缺失八项输入：CC_SWITCH_SERVER_TOKEN、SHARE_ID、CC_SWITCH_SHARE_URL、ROUTER_BASE_URL、ROUTER_API_TOKEN、CLAUDE_PROVIDER_TOKEN、CODEX_PROVIDER_TOKEN、GEMINI_PROVIDER_TOKEN。该次readiness自身保留local-contracts-unverified；用户禁止部署测试，故保留deployment-not-tested。独立通过的本地全量验证不能改写该命令的结果。候选CN PAT、Compact/remote_compaction、未经验证身份或模型能力继续按各自门禁保持disabled/conditional；所有真实rail/operation仍live_pending。
+实际缺失八项输入：TOKENSWITCH_CLIENT_TOKEN、SHARE_ID、TOKENSWITCH_SHARE_URL、ROUTER_BASE_URL、ROUTER_API_TOKEN、CLAUDE_PROVIDER_TOKEN、CODEX_PROVIDER_TOKEN、GEMINI_PROVIDER_TOKEN。该次readiness自身保留local-contracts-unverified；用户禁止部署测试，故保留deployment-not-tested。独立通过的本地全量验证不能改写该命令的结果。候选CN PAT、Compact/remote_compaction、未经验证身份或模型能力继续按各自门禁保持disabled/conditional；所有真实rail/operation仍live_pending。
 
 **最终review结论。** 本轮可独立完成的八类离线增强、统一计时、当前主仓完整后端集成及整体review已完成，在本轮复核的协议/资源边界内没有待修复的离线问题。六组§20.9实际review修正及各类失败历史均保留，不能把本次全绿解释成从未失败。真实回执、外部Router合同与提交态证据仍分别待齐备；本次未提交、推送、调用子代理、执行外仓代码、做UI自动化或部署测试。
 
@@ -5313,9 +5313,9 @@ Rust 按目标合计 **4870 通过 / 0 失败 / 6 忽略**：library 4727、API 
 | `assets/contract/server-provider-requirements.json` | `8faad15a126f6f3ddaf8881b606497a6acd03de90b64a7b05bdca15baa38f788` |
 | `assets/contract/provider-registry.json` | `9c44761d0c10ad2d55142e7c1ecd747ee52907afc1e2072ac92126c25285d053` |
 | `assets/contract/provider-conformance-evidence.json` | `43ed1fcbb2c132205f9e712ce3c42772ffe1d34aaa4f3bee4481484564c81dfc` |
-| `src/domain/accounts/managers.rs` | `101736996b7d30a3733feb66fc6860c35f44aece326a6d85f817f9af39694c9f` |
+| `src/domain/accounts/managers.rs` | `7613944025fcd5a60cb80050c6bad78a4ca5c77943fb06056df0bbf2d35e977b` |
 | `src/proxy/kiro/endpoint.rs` | `e739bb39b64aa94a8e525e0cac53b74b92f84877a1b773f56b12802c8b176af5` |
-| `src/proxy/kiro.rs` | `57533a3401055290cc74bc429ec9907a0cb946cbb89b4fe21fb57f13730a49b0` |
+| `src/proxy/kiro.rs` | `b0ddbddfaadce720d804195181b185b2640b382db68ff3ea02915f6e748740e6` |
 | `src/proxy/kimi.rs` | `af327d13a4f09701889129afb22162c4a0ed3f73643ad90b743f25a75c29cf91` |
 | `src/proxy/adapters.rs` | `fe2a780ffb0a6280a9be20abc66648848b88ebba7d2d2a2076ecd6ac5b477dab` |
 | `src/clients/oauth/amazon_q_runtime.rs` | `81a92406238d7c3c7b5fc28b2549d57f9071dc8350b0f142330eacf5952536e3` |
@@ -5389,7 +5389,7 @@ App 简写：C=Claude，O=Codex（含已声明的 Responses/Chat 路由），G=G
 
 **Server 链**：`providers/codex/{mod,control}.rs`、`codex_http.rs`、`responses_transport.rs`、`response_semantics.rs`、`codex_request_policy.rs`、`codex_negotiation.rs` 和 `forwarder.rs`。已有原生 Responses、Claude bridge、WS/HTTP fallback、interrupt/取消、阶段/工具身份、previous_response 回放、模型与 service-tier 政策、图片 transport 选择、确定性错误不重放、核心 usage 保留。普通 `codex` 与 managed `codex_oauth` 的身份和恢复边界分开。
 
-**术语校正**：旧文的“连接池 key”应精确读作 **Codex Responses 专用的闲置上游 WebSocket 缓存 key**。对应 `forwarder.rs::codex_websocket_cache_*` / `codex_negotiation.rs::websocket_cache_key`，不是账号池、数据库连接池，也不是所有 HTTP 请求的业务连接池；启用/命中该专用缓存才有闲置 socket 复用。当前源码默认最多留存 64 条，配置 `CC_SWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 可关闭留存；这不是本次对实际部署配置的观察。R6 已把 key 生成放到最终客户端协商头合并与出站身份定稿后，不再列作未修缺陷。
+**术语校正**：旧文的“连接池 key”应精确读作 **Codex Responses 专用的闲置上游 WebSocket 缓存 key**。对应 `forwarder.rs::codex_websocket_cache_*` / `codex_negotiation.rs::websocket_cache_key`，不是账号池、数据库连接池，也不是所有 HTTP 请求的业务连接池；启用/命中该专用缓存才有闲置 socket 复用。当前源码默认最多留存 64 条，配置 `TOKENSWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 可关闭留存；这不是本次对实际部署配置的观察。R6 已把 key 生成放到最终客户端协商头合并与出站身份定稿后，不再列作未修缺陷。
 
 **判断**：未确认新的主协议缺口。继续保留“发送结果不确定不得透明重发”和合法 incomplete 语义。参考压缩策略需实测后才能更改；此前已测量的 WS/JSON 压缩收益不能推及新模型、机器或其他 Provider。裁剪协商目前仅接受受审 tools/usage.attribution，不允许屏蔽核心账本。
 
@@ -5654,7 +5654,7 @@ App 简写：C=Claude，O=Codex（含已声明的 Responses/Chat 路由），G=G
 
 - `node scripts/audit/audit-docs-index.mjs`：通过（68 文件 / 353 链接）。
 - `node scripts/audit/audit-provider-coverage.mjs --check`：通过，已有资产/coverage 与生成源一致；这不否定 25.4.14 指出的旧生成说明需要后续修订。
-- `git diff --check -- cc-switch-server-enhance.md`：通过。
+- `git diff --check -- tokenswitch-client-enhance.md`：通过。
 - 独立清单检查：29 个 ProviderType 的 61 个 App Surface 逐行与 requirements 一致；93 Profile / 29 driver / 20 coding-plan / 4 隐藏 Web Profile 数量一致；16 个逐类小节及 7 个行动卡无遗漏/重复。
 - 与研究开始时 1229 个已跟踪/未跟踪、未忽略文件的 SHA-256 清单比较：仅本计划文档变化，原 5231 行前缀逐字节保留；512 个代码/构建输入不变，无新增或删除仓内文件。原有脏工作树和未跟踪 R6 文件均保留。
 
@@ -5701,7 +5701,7 @@ AQ-01 使用共享不可变目录及独立父预算 owner，缓存、请求、fl
 
 目录 scope 增加 Account incarnation；state 在发现/刷新后复核完整目录身份，账号删重建即使两种 generation 相同也必须拒绝旧结果。普通立即提交和 native refresh 成功/恢复提交均撤销 Amazon Q 旧发现；不改其他账号的协议。生产发现保留原来 401/403 可尝试同账号刷新一次的行为，生成恢复仍按既有合格 401 合同；没有借本卡悄然扩大生成重试。
 
-新增资源/生命周期用例覆盖 count/字节独立淘汰、lazy expiry、可选留存拒绝、flight 上限、取消等待者、最后 payload owner 释放、并发失败共享后重试、精确 stale、认证/畸形撤权、重复分页/超页/超模型/超体积、共享分页 deadline、同 ID 重建下的 state 正式目录调用。独立进程容量反例以 `CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=1` 显式执行通过：正式 forwarder 返回标准本地 503，目录/生成/刷新网络数均 0，不标记需重登录。
+新增资源/生命周期用例覆盖 count/字节独立淘汰、lazy expiry、可选留存拒绝、flight 上限、取消等待者、最后 payload owner 释放、并发失败共享后重试、精确 stale、认证/畸形撤权、重复分页/超页/超模型/超体积、共享分页 deadline、同 ID 重建下的 state 正式目录调用。独立进程容量反例以 `TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=1` 显式执行通过：正式 forwarder 返回标准本地 503，目录/生成/刷新网络数均 0，不标记需重登录。
 
 最终候选新专项 **17 通过 / 1 默认忽略**；Kiro 关键字回归 **286/286**、Amazon Q **28 通过 / 1 默认忽略**；独立进程显式容量 **1/1**，这些过滤器重叠，不能相加为独立总数。三 rail 的三个生成入口 × 流/非流均已完整跑通，两条 CLI 的同账号恢复各覆盖六种组合。日志分别为 `/tmp/cc-r7-kiro-final-build.log`、`/tmp/cc-r7-kiro-regression.log`、`/tmp/cc-r7-amazon-q-regression.log`、`/tmp/cc-r7-kiro-final-capacity.log`。
 
@@ -5768,7 +5768,7 @@ fresh prepared 仍按自身 8 分钟时限，只有既有 transient fallback 创
 
 Perplexity 的 retained accumulator 在稀疏 `/chunks/4096` 展开前计费 Vec；double-encoded FINAL JSON 的外层/内层分别扫描结构并预留，不能借“字符串中的标点不计结构”的通用估算漏过再次解析。未知 diff 字段沿原规则忽略，不新增权限。最终 JSON/SSE 先在已预留工作集内构造原协议 Values，计算精确 wire 长度后直接写一个 Vec；所有 clone/slice 到最后 owner 释放才归还计费。逻辑估算不是 RSS；进程父预算仍默认仅观察，配置后才硬限制。
 
-本地容量统一为既有 503 / `cc_switch_request_memory_exhausted`、`memory_capacity` / InternalError，不计 Provider 健康失败、不失效凭据、不触发重导入或重试。native dispatch 处明确记录 Sent；输入/翻译拒绝为零生成，响应/输出容量最多该次原始生成。401/403 的独立显式重导入策略保持。四 Profile 仍纯文本、hidden/experimental；`count_tokens` 本地估算且零上游，buffered stream 和 estimated usage 未扩大。
+本地容量统一为既有 503 / `tokenswitch_request_memory_exhausted`、`memory_capacity` / InternalError，不计 Provider 健康失败、不失效凭据、不触发重导入或重试。native dispatch 处明确记录 Sent；输入/翻译拒绝为零生成，响应/输出容量最多该次原始生成。401/403 的独立显式重导入策略保持。四 Profile 仍纯文本、hidden/experimental；`count_tokens` 本地估算且零上游，buffered stream 和 estimated usage 未扩大。
 
 **最终验证**：新增 **10/10**；Web 关键字回归 **38/38**，该过滤器包含管理员会话测试且与专项重叠，不相加。矩阵覆盖两供应商 × Messages/Chat/Responses × 流/非流；另有 pinned/Share 压缩输入、两个请求共父预算、非终态响应已持有后取消、解析错误、翻译容量、本地 count_tokens、响应 clone/slice 最后释放，以及严格终态已验证后才输出容量拒绝。稀疏/内嵌 JSON 在预算充足时用同一有效协议成功，避免拿坏帧冒充资源反例。容量后同凭据的新独立请求成功，不重试原生成。
 
@@ -5916,7 +5916,7 @@ Server 取干净的 `d8224a4b124828675989ff817c68df329ae27ba5`。逐一进入 `/
 | `OpenCode/zen-gate` | `58fa1b7bd986` | 同 §25 | [公开模型](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/catalog.go)、[三种流的解码](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/stream.go) |
 | `Ollama/ollama` | `b68b112bd886` | 同 §25 | [effort 映射](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/openai/openai.go)、[daemon 与 Cloud 路由](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/server/routes.go) |
 | `OpenCode/opencode` | `cd0d037d68f3` | 补充 | [Chat 与 reasoning 解码](https://github.com/anomalyco/opencode/blob/cd0d037d68f389230c6452f846b3a43635cf2bf9/packages/ai/src/protocols/openai-chat.ts) |
-| `cc-switch` | `9964217e6a22` | 补充 | Kimi 套餐额度 `src-tauri/src/services/coding_plan.rs`、OAuth 地域 `src-tauri/src/services/kimi_oauth/mod.rs`、Claude 模型规则 `src-tauri/src/proxy/thinking_optimizer.rs`（[来源登记](SOURCE_PROVENANCE.json)） |
+| `tokenswitch` | `9964217e6a22` | 补充 | Kimi 套餐额度 `src-tauri/src/services/coding_plan.rs`、OAuth 地域 `src-tauri/src/services/kimi_oauth/mod.rs`、Claude 模型规则 `src-tauri/src/proxy/thinking_optimizer.rs`（[来源登记](SOURCE_PROVENANCE.json)） |
 | `magpie` | `de0d0831724d` | 补充 | [Kimi 工具 schema](https://github.com/yetone/magpie/blob/de0d0831724d269aab12fb78ec48f85f00be18df/internal/gateway/kimi_schema.go)、[Copilot 套餐与 SKU](https://github.com/yetone/magpie/blob/de0d0831724d269aab12fb78ec48f85f00be18df/internal/provider/copilot_entitlement.go) |
 
 <a id="enhance-r8-provider-matrix-20261129"></a>
@@ -5941,7 +5941,7 @@ Server 取干净的 `d8224a4b124828675989ff817c68df329ae27ba5`。逐一进入 `/
 | `qoder_cosy` / COG | qoder2api-hub 可合并目录快照、映射 effort、处理破碎工具片段。Server 按站点、场景、精确模型与目录版本授权，Global PAT 的 job token 与 Global/CN OAuth 的刷新分开。 | 保留目录撤权、未知模型、工具参数中断和单次同绑定恢复用例。参考 Hub 的文本恢复与 effort 降级不能证明对应模型支持这些 wire 参数。[COSY 合同](docs/provider/qoder-cosy.md) · [目录有效性](src/proxy/qoder_runtime/resident.rs#L266) |
 | `codebuddy_oauth`、`workbuddy_oauth` / COG | Hub 有桌面/CLI/VSCode 三种出站身份，cli2api 对刷新回执检查根业务码，workbuddy-switch 补双站原生登录及 3000 条边界的用量扫描。Server 已按产品、站点、凭据代次绑定，目录替换会撤销旧请求的发送资格。 | 第 3 项。保留 Server 的目录默认 effort、严格 SSE 终态和用量完整性。Hub 新增 embedding/MCP 等功能不构成当前推理入口的缺口。[登录与刷新](src/clients/oauth/codebuddy.rs) · [推理决策](src/proxy/codebuddy_runtime/reasoning.rs) · [目录生命周期](src/proxy/codebuddy_runtime/resident.rs) |
 | `trae_solo`、`trae_raw_chat`、`trae_raw_chat_intl` / COG | trae2api-hub 的 CN SOLO 提供结构化工具，raw 通道的工具、图片和国际鉴权另有实现。cli2api 新改的是 CN 目录版本码。Server 的 CN 值已是 `20260811`，且两种 CN prepared 请求都有撤权检查。Intl raw 用明确模型名。 | 保留 CN 同内容重取/变更/撤权和 Intl 对照。参考提交所称模型数量是其观察。当前账号权限以自己的目录为准。[版本与身份](src/domain/trae.rs) · [目录撤权](src/proxy/trae_runtime/lease.rs#L38) · [三通道合同](docs/provider/trae-solo.md) |
-| `kimi_code` / COG | CLIProxyAPI 有独立 Messages/Chat/Responses，cc-switch 的设备登录分别记录两地环境。Server 在桥接前校验推理控制，工具 schema 的本地引用有预算限制，签名回放按会话绑定。当前 OAuth 使用 `.com`。 | 第 7 项对照额度读取。原生 Responses、`.ai` 登录与工具 enum 的条件证据见 §27.5。静态套餐 key 另见下文。[地域与设备](src/domain/kimi_cli.rs) · [工具 schema](src/proxy/kimi/tool_schema.rs) · [账号额度](src/clients/oauth/quota.rs) |
+| `kimi_code` / COG | CLIProxyAPI 有独立 Messages/Chat/Responses，tokenswitch 的设备登录分别记录两地环境。Server 在桥接前校验推理控制，工具 schema 的本地引用有预算限制，签名回放按会话绑定。当前 OAuth 使用 `.com`。 | 第 7 项对照额度读取。原生 Responses、`.ai` 登录与工具 enum 的条件证据见 §27.5。静态套餐 key 另见下文。[地域与设备](src/domain/kimi_cli.rs) · [工具 schema](src/proxy/kimi/tool_schema.rs) · [账号额度](src/clients/oauth/quota.rs) |
 | `ollama_cloud` / CO | 官方 daemon 支持 Chat effort 和 Responses 云转发，OmniRoute 的 Cloud Profile 是 API key + Chat。Server 当前通过固定云 Chat 处理工具、effort 与严格终态。 | 第 1、2、5 项已走 Server 的 Ollama Cloud 转发器做回环。原生云 Responses 的签名/凭据证据须另行匹配。[终态检查](src/proxy/ollama.rs) · [固定云账号用量](src/clients/ollama_cloud.rs) |
 | `deepseek_account` / C，`deepseek_api` / CO | OmniRoute 有 Web 会话和流分片解析，另有静态 API 的 Responses 配置。Server 的 Web 是仅导入 bearer 的固定账号，执行有界挑战、会话与严格终态。静态 key 按 App 分 Messages/Chat。 | 保留 Web 中断、重复终态及同绑定会话重建。静态 API 的 Responses URL 只能支持端点研究。[Web 数据面](src/proxy/deepseek.rs) · [会话作用域](src/proxy/deepseek_runtime.rs) · [静态 Profile](assets/contract/provider-registry.json) |
 | `openrouter` / COG，`nvidia` / CO | OmniRoute 的注册表列出公共模型、Chat 地址和能力提示。Server 由 Provider 持有 key，分别处理发现、生成探测和额度。NVIDIA 的账号兼容项只存元数据。 | 保留“目录可读但 key 无生成权限”、能力未知模型的负对照。共享桥回归仅选实际协商为 Chat 的 Profile。[静态认证](src/domain/providers/static_auth.rs) · [静态 Profile 用例](src/proxy/provider_ops/static_r5_tests.rs) |
@@ -5981,14 +5981,14 @@ Server 取干净的 `d8224a4b124828675989ff817c68df329ae27ba5`。逐一进入 `/
 
 | 模拟上游在启动帧后送出的事件 | `usage_limit_reached` | `insufficient_quota` 或 `credit_balance_exhausted` |
 | --- | --- | --- |
-| `type=error`，随后正常 EOF | 返回 HTTP 429、`cc_switch_rate_limited` | 返回 HTTP 200/SSE，下游收到原 code 的 `error` 和 `response.failed` |
+| `type=error`，随后正常 EOF | 返回 HTTP 429、`tokenswitch_rate_limited` | 返回 HTTP 200/SSE，下游收到原 code 的 `error` 和 `response.failed` |
 | 直接 `type=response.failed` | 返回 HTTP 200/SSE，失败事件保留原 code | 同样返回 HTTP 200/SSE，失败事件保留原 code |
 
 六个组合都向客户端交付了失败，每组只发送一次上游请求。差异在于客户端是在 HTTP 状态上读到 429，还是必须消费 SSE 才能读到失败及原始原因。
 
 建议在 HTTP 启动帧仍可缓冲时，把两种明确的余额耗尽原因统一映射到 429，并保留可读取的结构化原因。已向下游提交响应时，保留原 code，以失败终态结束当前流。验收两个明确 code、`usage_limit_reached`、临时 429、容量 503，以及仅在正文中出现同一字符串的负对照。HTTP/WS 各核实调用一次、无透明重放。长期账单余额与短暂拥塞分别记录，账号或 Share 的 cooldown 沿现有作用域证据判定。
 
-**7 · Kimi 只有比例窗口的额度回包（P2）。** cc-switch 的 `4590893ba` 为 Coding Plan 新增 `usages.limit_5h/limit_7d/limit_month_total/limit_month_code`，每个条目读取 `used_ratio` 和独立的 `reset_time`，已有计数窗口优先。以含 `limit_5h.used_ratio=0.25` 和 `limit_month_code.used_ratio=0.4` 的同一对象喂给 Server 两个解析器，静态套餐提示无受支持窗口，OAuth 解析器返回 `success=true`、0 个 tier。换为旧格式 `five_hour.utilization=25` 并给出合法重置时刻，两者都读出 1 个窗口。这证明两个 reader 对这类形状的行为。参考回包来自静态套餐研究，各站点 OAuth 实际采用的格式仍须按身份确认。[套餐解析](src/domain/providers/coding_plan.rs#L691) · [OAuth 额度解析](src/clients/oauth/quota.rs#L1926) · 参考提交 `4590893bae30841895557d1b8ad24f781e6cb0c0`（[来源登记](SOURCE_PROVENANCE.json)）
+**7 · Kimi 只有比例窗口的额度回包（P2）。** tokenswitch 的 `4590893ba` 为 Coding Plan 新增 `usages.limit_5h/limit_7d/limit_month_total/limit_month_code`，每个条目读取 `used_ratio` 和独立的 `reset_time`，已有计数窗口优先。以含 `limit_5h.used_ratio=0.25` 和 `limit_month_code.used_ratio=0.4` 的同一对象喂给 Server 两个解析器，静态套餐提示无受支持窗口，OAuth 解析器返回 `success=true`、0 个 tier。换为旧格式 `five_hour.utilization=25` 并给出合法重置时刻，两者都读出 1 个窗口。这证明两个 reader 对这类形状的行为。参考回包来自静态套餐研究，各站点 OAuth 实际采用的格式仍须按身份确认。[套餐解析](src/domain/providers/coding_plan.rs#L691) · [OAuth 额度解析](src/clients/oauth/quota.rs#L1926) · 参考提交 `4590893bae30841895557d1b8ad24f781e6cb0c0`（[来源登记](SOURCE_PROVENANCE.json)）
 
 建议先在静态套餐识别可明确解释的比例字段，每月总量和每月编程量各有自己的窗口。已有同一窗口的权威计数优先，零比例可以是有效观测，缺失、坏数值和错误时间不能冒充用尽或重置。验收 0.25→25%、数字字符串、旧新字段同现、两个同周期不同含义的月窗，以及无可识别窗口。OAuth 单独给出“请求成功、额度未知”的结果，保留已有有效观测。只有取得匹配的回包证据才把对应新格式列为该账号的已支持额度。此项无需变更已有 Profile 的目的地或开通 `.ai`。
 
@@ -5998,7 +5998,7 @@ Server 取干净的 `d8224a4b124828675989ff817c68df329ae27ba5`。逐一进入 `/
 
 | 候选 | 两侧代码能证明什么 | 下一步与判据 |
 | --- | --- | --- |
-| Claude Fable 5.2 的无 thinking 工具轮 | cc-switch 的 `4eba7b37b` 为 Fable 5.2 增加精确的模型例外，保留 adaptive。用成对且 ID 相同的 `function_call/function_call_output`、无签名 thinking 去调用 Server 的 `openai_responses_to_claude_oauth`，5.2 和 5.1 两个输入都因缺少签名块被拒绝。适配器把这个函数放在 Codex App → Anthropic Messages 分支。当前 `claude.official_oauth` 只声明 Claude App。 | 先在已声明的 Claude Messages 入口复核同一历史，区分“上游本轮确实没生成 thinking”和“历史的签名内容被删”。已有签名必须原样保留。同名旧快照、坏配对和伪造签名作负控。比较证据支持后才收窄模型例外。Advisor 历史的归属问题仍独立。[分派条件](src/proxy/adapters.rs#L1344) · [本仓历史判断](src/proxy/transforms.rs#L5449) · 参考模型差分 `4eba7b37bc67839843765523690e6636c52fd2da`（[来源登记](SOURCE_PROVENANCE.json)） |
+| Claude Fable 5.2 的无 thinking 工具轮 | tokenswitch 的 `4eba7b37b` 为 Fable 5.2 增加精确的模型例外，保留 adaptive。用成对且 ID 相同的 `function_call/function_call_output`、无签名 thinking 去调用 Server 的 `openai_responses_to_claude_oauth`，5.2 和 5.1 两个输入都因缺少签名块被拒绝。适配器把这个函数放在 Codex App → Anthropic Messages 分支。当前 `claude.official_oauth` 只声明 Claude App。 | 先在已声明的 Claude Messages 入口复核同一历史，区分“上游本轮确实没生成 thinking”和“历史的签名内容被删”。已有签名必须原样保留。同名旧快照、坏配对和伪造签名作负控。比较证据支持后才收窄模型例外。Advisor 历史的归属问题仍独立。[分派条件](src/proxy/adapters.rs#L1344) · [本仓历史判断](src/proxy/transforms.rs#L5449) · 参考模型差分 `4eba7b37bc67839843765523690e6636c52fd2da`（[来源登记](SOURCE_PROVENANCE.json)） |
 | Kimi 的无类型 enum/const | magpie 记录工具定义中 `items: {"enum":["text","icon"]}` 被 Moonshot 风格 schema 拒绝，并为确定类型补声明。Server 的 Kimi Chat 优先解决本地引用、展开预算以及 enum/const 中字面值的保真。 | 对一个明确的 Kimi Chat 模型做源输入与最终 body 对照，先限定于声明里的 schema 节点。空 enum、混合类型、null、显式 type、嵌套 default/examples、普通工具参数和别家的 Profile 都是负控。上游接受性尚未由本仓确认。[Kimi schema](src/proxy/kimi/tool_schema.rs#L235) · [参考用例](https://github.com/yetone/magpie/blob/de0d0831724d269aab12fb78ec48f85f00be18df/internal/gateway/kimi_schema_test.go) |
 | Gemini 已提交 SSE 的错误 | CLIProxyAPI 的 `249ea68d7` 为特定 Go SDK 解析方式写出单行 Google APIError JSON。Server 的 HTTP 错误包装与已发送首个内容后的流错误是两条路径。 | 对同样的首段文本 + 错误，分别用普通 SSE 消费者与目标 SDK 检查 code/status、终止和重试次数。确认目标客户端确有损失，再选兼容编码。未确证前不更换全局 framing。[本仓 HTTP 错误](src/api/error.rs#L204) · [参考编码与 SDK 测试](https://github.com/router-for-me/CLIProxyAPI/commit/249ea68d71857bcdbca41f65d5d9bc4ed9db96ee) |
 
@@ -6007,7 +6007,7 @@ R7 的六项能力研究仍按各自条件结案。本次补充的 Kimi 资料�
 | 能力 | 本次复核后的判断 |
 | --- | --- |
 | Kimi 原生 Responses | CLIProxyAPI 有直接请求和独立流实现。当前 Server 的 Codex App 已有 Chat 桥。原生化需针对同账号、设备、模型核验工具回执、截断、usage 及续接。 |
-| Kimi `.ai` 订阅地域 | CLIProxyAPI 和 cc-switch 都把登录/API 地址按站点配对。cc-switch 的静态套餐 Global quota 修复属另一种凭据用途。保留现有 `.com` 绑定，后续用显式选择的地域贯穿设备登录、刷新、目录、推理及额度。 |
+| Kimi `.ai` 订阅地域 | CLIProxyAPI 和 tokenswitch 都把登录/API 地址按站点配对。tokenswitch 的静态套餐 Global quota 修复属另一种凭据用途。保留现有 `.com` 绑定，后续用显式选择的地域贯穿设备登录、刷新、目录、推理及额度。 |
 | DeepSeek API 原生 Responses | OmniRoute 的静态端点配置未覆盖加密 reasoning、工具、多轮和中断语义。已有 DeepSeek Web 导入账号另有合同。 |
 | Ollama Cloud 原生 Responses | ollama 的 daemon 路由有 cloud passthrough。Server 当前的直接 Cloud key 需要独立的同 origin、模型和身份凭据证据。第 1、2、5 项可在现有 Chat 桥验收。 |
 | Gemini Interactions | CLIProxyAPI 有独立 executor。实际产品用例、公开入口、会话归属和操作级接受性仍需明确。退役 Gemini CLI 的兼容读取继续独立。 |
@@ -6055,11 +6055,11 @@ R7 的六项能力研究仍按各自条件结案。本次补充的 Kimi 资料�
 
 #### Claude 的工具续轮和 Kimi 的额度写入
 
-**Claude Fable 5.2 的影响集中在 Codex 自定义 Anthropic 转换。** 在原生 `claude.official_oauth` Messages 入口构造只有工具调用、没有 thinking 块的 assistant 历史，再提交同 ID 的工具结果。Fable 5.2 和 5.1 均向模拟上游发送 1 次，最终请求保留成对 ID 与 `thinking.type=adaptive`。换成注册表允许的 `codex.custom_http + http.anthropic_messages`，用 Responses 的 `function_call/function_call_output` 表达相同历史，两个模型都在本地返回 400，发送 0 次。去掉工具历史时，自定义入口的两个模型均发送 1 次并保留 adaptive。参考 cc-switch 的修复仅给 Fable 5.2 的这一情形增加模型例外，作者记录了其目标 Messages 上游的接受结果。[Server 分派](src/proxy/adapters.rs#L1344) · [历史判断](src/proxy/transforms.rs#L7273) · 参考提交与模型匹配条件 `4eba7b37bc67839843765523690e6636c52fd2da`（[来源登记](SOURCE_PROVENANCE.json)）
+**Claude Fable 5.2 的影响集中在 Codex 自定义 Anthropic 转换。** 在原生 `claude.official_oauth` Messages 入口构造只有工具调用、没有 thinking 块的 assistant 历史，再提交同 ID 的工具结果。Fable 5.2 和 5.1 均向模拟上游发送 1 次，最终请求保留成对 ID 与 `thinking.type=adaptive`。换成注册表允许的 `codex.custom_http + http.anthropic_messages`，用 Responses 的 `function_call/function_call_output` 表达相同历史，两个模型都在本地返回 400，发送 0 次。去掉工具历史时，自定义入口的两个模型均发送 1 次并保留 adaptive。参考 tokenswitch 的修复仅给 Fable 5.2 的这一情形增加模型例外，作者记录了其目标 Messages 上游的接受结果。[Server 分派](src/proxy/adapters.rs#L1344) · [历史判断](src/proxy/transforms.rs#L7273) · 参考提交与模型匹配条件 `4eba7b37bc67839843765523690e6636c52fd2da`（[来源登记](SOURCE_PROVENANCE.json)）
 
 建议将这项列为 **P2 的定向兼容增强**。以允许该模型的 Anthropic 目标复核无 thinking 的完整历史，再按精确 5.2 型号收窄本地拒绝条件。验收 5.2 有/无 thinking 的合法续轮、ID 不匹配、5.1、与 `fable-5-2` 共享字符串前缀的带日期旧快照。有签名的块逐字透传，另以已有 thinking 块丢失签名作为负例。这里实测的是两种客户端输入到 Server 出站的行为，目标厂商对指定账号、模型的接受性仍待验证。
 
-**Kimi 的问题会写入账号状态。** 用同一 managed OAuth 测试账号，依次向实际额度刷新入口返回三份 HTTP 200 回包，每次经 `commit_account_quota_refresh_update` 提交。第一次给 `usage={limit:100,used:25}`，得到 1 个窗口、25%。第二次仅给 `usages.limit_5h.used_ratio=0.4`，得到 0 个窗口、旧百分比 25%，成功刷新时间和下次刷新时间都向前推进 1 秒。第三次恢复计数格式并报告 42，回到 1 个窗口、42%。成因是额度对象被整体替换，而百分比只在本次有计算值时覆盖。能力观察虽已标为未知，账号可见的窗口、百分比和新鲜度仍不一致。建议分别保存本次查询状态与最后一次可解释额度，覆盖同一账号重启读取、并发换代和新旧窗口并存。静态套餐的比例规则参照 cc-switch，OAuth 按本站点的独立证据启用。[Kimi 刷新与能力观察](src/clients/oauth/quota.rs#L1872) · [额度写入](src/domain/accounts/store.rs#L1534) · [状态域提交](src/state.rs#L15338) · 参考比例窗口 `4590893bae30841895557d1b8ad24f781e6cb0c0`（[来源登记](SOURCE_PROVENANCE.json)）
+**Kimi 的问题会写入账号状态。** 用同一 managed OAuth 测试账号，依次向实际额度刷新入口返回三份 HTTP 200 回包，每次经 `commit_account_quota_refresh_update` 提交。第一次给 `usage={limit:100,used:25}`，得到 1 个窗口、25%。第二次仅给 `usages.limit_5h.used_ratio=0.4`，得到 0 个窗口、旧百分比 25%，成功刷新时间和下次刷新时间都向前推进 1 秒。第三次恢复计数格式并报告 42，回到 1 个窗口、42%。成因是额度对象被整体替换，而百分比只在本次有计算值时覆盖。能力观察虽已标为未知，账号可见的窗口、百分比和新鲜度仍不一致。建议分别保存本次查询状态与最后一次可解释额度，覆盖同一账号重启读取、并发换代和新旧窗口并存。静态套餐的比例规则参照 tokenswitch，OAuth 按本站点的独立证据启用。[Kimi 刷新与能力观察](src/clients/oauth/quota.rs#L1872) · [额度写入](src/domain/accounts/store.rs#L1534) · [状态域提交](src/state.rs#L15338) · 参考比例窗口 `4590893bae30841895557d1b8ad24f781e6cb0c0`（[来源登记](SOURCE_PROVENANCE.json)）
 
 #### 排期及验收入口
 
@@ -6111,7 +6111,7 @@ R7 的六项能力研究仍按各自条件结案。本次补充的 Kimi 资料�
 
 **研究基线。** Server HEAD 为 `d8224a4b1248`。复核对象包含交接时已有的 22 个 Rust 文件改动，研究开始和结束均以 `git diff -- src | git hash-object --stdin` 核对快照 `6d8a550b296b1a835f92bc6a1f8b2e4d722322a0`。§27.1～27.6 对应提交态，§27.7 对应更早的 7 文件快照，§28 记录了部分交接进度。下文的本地通过均限定到具体工作树、入口与操作。
 
-逐一进入 Antigravity、Claude、Codex、Cursor、Grok、Kiro、Qoder、CodeBuddy、Trae 和 OpenCode 目录，按各自 `AGENTS.md` 选择参考。Ollama 使用子目录内的官方仓。Gemini、Copilot、Kimi 等按协议补查 CLIProxyAPI、OpenCode 客户端、cc-switch 和 magpie。18 个不同仓的本地 HEAD 与 §27.2 相同，软链合并计数，OmniRoute、sub2api、cli2api 均取 Git 提交对象。CodeBuddy 指引提及的 workbuddy-cliproxy 未在目录检出。账号清单有 23 类，其中 16 类为原生 OAuth、DeepSeek Web 为导入管理、6 类仅存元数据。产品要求有 29 个 ProviderType、61 个 App 组合，注册表有 93 个 Profile、29 个 Driver。[推荐来源、提交和文件](#enhance-r8-reference-set) · [账号清单](src/domain/accounts/managers.rs#L1037) · [凭据归属](docs/provider/coverage.md#L11) · [各 App 要求](assets/contract/server-provider-requirements.json)
+逐一进入 Antigravity、Claude、Codex、Cursor、Grok、Kiro、Qoder、CodeBuddy、Trae 和 OpenCode 目录，按各自 `AGENTS.md` 选择参考。Ollama 使用子目录内的官方仓。Gemini、Copilot、Kimi 等按协议补查 CLIProxyAPI、OpenCode 客户端、tokenswitch 和 magpie。18 个不同仓的本地 HEAD 与 §27.2 相同，软链合并计数，OmniRoute、sub2api、cli2api 均取 Git 提交对象。CodeBuddy 指引提及的 workbuddy-cliproxy 未在目录检出。账号清单有 23 类，其中 16 类为原生 OAuth、DeepSeek Web 为导入管理、6 类仅存元数据。产品要求有 29 个 ProviderType、61 个 App 组合，注册表有 93 个 Profile、29 个 Driver。[推荐来源、提交和文件](#enhance-r8-reference-set) · [账号清单](src/domain/accounts/managers.rs#L1037) · [凭据归属](docs/provider/coverage.md#L11) · [各 App 要求](assets/contract/server-provider-requirements.json)
 
 <a id="enhance-current-chat"></a>
 
@@ -6175,7 +6175,7 @@ codex2api 用请求声明的工具名识别前缀，在 `read_file` 唯一确定
 | 账号或入口 | 推荐实现与当前 Server 的对照 | 下一步验收 |
 | --- | --- | --- |
 | Antigravity IDE `antigravity_oauth`、CLI `agy_oauth` | CLIProxyAPI 按原调用分组回执，Manager 单独处理签名部件。Server 按账号、会话、前史和调用身份回放。分条回执的配对已有本地覆盖，最终签名位置见 §29.2 | 两种账号各走 Gemini、Claude，比较第二次请求的每个 part、回执和一次性签名归属。[回放](src/proxy/antigravity_replay.rs#L510) |
-| Claude `claude_oauth`，另有 `claude` API key 和 `claude_auth` relay | CLIProxyAPI 在缺 `message_stop` 时返回流失败。cc-switch 针对 Fable 5.2 特判已配对、无 thinking 的工具续轮。Server 的定向改动影响 `codex.custom_http` → Anthropic。原生 OAuth Messages 已能转发该历史 | 自定义入口的 5.2 正例发送一次，5.1、前缀相似的旧日期型号、错误回执 ID 各发零次。原生 Messages、count_tokens 与签名完整性独立保留。[定向回环](src/proxy/forwarder/claude_thinking_history_tests.rs#L334) · [原生终态](src/proxy/anthropic_semantics.rs) |
+| Claude `claude_oauth`，另有 `claude` API key 和 `claude_auth` relay | CLIProxyAPI 在缺 `message_stop` 时返回流失败。tokenswitch 针对 Fable 5.2 特判已配对、无 thinking 的工具续轮。Server 的定向改动影响 `codex.custom_http` → Anthropic。原生 OAuth Messages 已能转发该历史 | 自定义入口的 5.2 正例发送一次，5.1、前缀相似的旧日期型号、错误回执 ID 各发零次。原生 Messages、count_tokens 与签名完整性独立保留。[定向回环](src/proxy/forwarder/claude_thinking_history_tests.rs#L334) · [原生终态](src/proxy/anthropic_semantics.rs) |
 | Codex `codex_oauth`，另有 `codex` 静态 key | CLIProxyAPI 区分余额、用量窗口和临时容量错误。Server 对 `insufficient_quota`、`credit_balance_exhausted` 已通过 HTTP/SSE 和 WS 回环。首正文前 HTTP 为 429，保留机器码，无推测的重试间隔。正文后发 `response.failed` | 8 个 HTTP 组合和 4 个 WS 组合各发一次生成。继续回归同会话握手协商。代码中的“连接池”专指 `ResponsesWebSocketPool` 保存可复用的上游 WS，键包含最终协商头的摘要，仅对有 session ID 的 Codex 模式启用。[余额用例](src/proxy/forwarder/codex_r6_tests.rs#L891) · [WS 定义](src/proxy/forwarder.rs#L685) · [合并头与构建键](src/proxy/forwarder.rs#L13760) |
 | Gemini `gemini` API key，退役账号 `gemini_cli` | 原生 key 的 generate、stream、count 与 Agy 的 v1internal 上游分开。CLIProxyAPI 和 Go SDK 提供客户端错误解码对照 | 验收首帧前 HTTP 错误和首正文后 RPC 终态，分别记录原生 key 与桥接入口。旧 CLI 保留读取历史配置。[SDK 对照](#enhance-current-two-turn) |
 | GitHub Copilot `github_copilot` | OmniRoute 与 CLIProxyAPI 交换短期 token 后读模型目录。Server 根据绑定账号的 `supported_endpoints` 选择 Chat、Responses 或 Messages，发送前重查模型权限。仅目录选 Chat 的回环证明同索引双工具与尾帧用量能到达 Messages 和 Gemini | 复用 §29.1 的后终态及分名反例前先确认模型选中 Chat。原生端点继续用 token 换代、目录撤权和一次 401 预算验收。[目录和端点](docs/provider/copilot.md) · [两客户端回环](src/proxy/forwarder/r5_timing_tests.rs#L789) |
@@ -6186,7 +6186,7 @@ codex2api 用请求声明的工具名识别前缀，在 `read_file` 唯一确定
 | `codebuddy_oauth`、`workbuddy_oauth` | workbuddy2api-hub 有桌面/CLI/VSCode 出站身份，cli2api 提供 CLI 推理和工具分片，workbuddy-switch 提供 WorkBuddy 双站原生登录/用量，codebuddy2openai 提供最小 Chat 对照。Server 的刷新结果、产品、站点、目录凭据代次和严格终态分别核验 | 两产品 × CN/Intl × 流式/聚合按 §29.3 跟踪。刷新 HTTP 200 带失败业务码、已发出但响应丢失，以及目录换代时的请求次数分别列账。[Buddy 工具校验](src/proxy/codebuddy/tool_contract.rs) · [刷新回执](src/clients/oauth/codebuddy.rs) |
 | Trae `trae_solo`、`trae_raw_chat`、`trae_raw_chat_intl` | trae2api-hub 的 SOLO 有结构化工具，raw_chat 有独立通道。Server 的 CN SOLO/CN raw 会在发送前复核目录版本，Intl raw 有显式模型约束 | 三条通道的四个客户端请求入口已有计时回环。继续按区域验证撤权后零发送、工具/媒体与终止事件。SOLO 聚合耗时与首内容时机分别记录。[请求合同](docs/provider/trae-solo.md) · [目录版本](src/proxy/trae_runtime/lease.rs) |
 | Ollama `ollama_cloud` | 官方 daemon 的 Cloud 路由和直接 Cloud API key 身份不同。Server 两个 Cloud Profile 均使用 Chat Driver，Responses 和 Messages 共享这条上游，能直接比较同一输入 | 当前优先项见 §29.1。已有同索引双调用、长度截断和稀疏计量正例保留。直接 key 的原生 Responses 另需端点与凭据证据。[正式转发回环](src/proxy/forwarder/ollama_r5_tests.rs) |
-| Kimi `kimi_code`，另有静态 Kimi Coding | Server 按客户端选择 Messages/Chat。与 cc-switch 对照额度窗口，与 magpie 对照 K3 的枚举工具声明。本地 K3 Chat 回环显示有/无显式 scalar type 的等价声明得到相同工具 body | 当前增量是 choice 层计量的条件项，见 §29.3。保留同账号重启、旧额度版本和 K3 工具声明用例，实际站点、套餐和模型接受性单独取证。[正式入口用例](src/proxy/forwarder/kimi_r7_tests.rs#L482) |
+| Kimi `kimi_code`，另有静态 Kimi Coding | Server 按客户端选择 Messages/Chat。与 tokenswitch 对照额度窗口，与 magpie 对照 K3 的枚举工具声明。本地 K3 Chat 回环显示有/无显式 scalar type 的等价声明得到相同工具 body | 当前增量是 choice 层计量的条件项，见 §29.3。保留同账号重启、旧额度版本和 K3 工具声明用例，实际站点、套餐和模型接受性单独取证。[正式入口用例](src/proxy/forwarder/kimi_r7_tests.rs#L482) |
 | DeepSeek `deepseek_account`、`deepseek_api` | OmniRoute 的 Web 事件解码与 Server 的导入账号通道可对照。Server 将 Web 会话限定到账号、凭据代次和 Share，静态 key 用独立 Messages/Chat Profile | Web 复用与凭据换代分别验收。静态 key 以选中的协议和模型验证生成。[会话作用域](src/proxy/deepseek_runtime.rs#L233) · [静态契约](src/proxy/provider_ops/static_r5_tests.rs) |
 | Bedrock `aws_bedrock`、NVIDIA `nvidia`，另有 `openrouter` | OmniRoute 提供 Bedrock bearer 及 NVIDIA/OpenRouter 的 Chat 参考。Server 的 Bedrock 分 bearer/SigV4，NVIDIA 和 OpenRouter 依据具体 Profile 选协议 | 保留 Bedrock 的分片 EventStream、签名唯一性和错误用例，静态 Profile 分开测列表、凭据及生成。§29.1 的新反例需在相应 Chat Driver 上重现后再归到具体 Provider。[Bedrock 转发](src/proxy/forwarder/bedrock_r5_tests.rs) · [注册表](assets/contract/provider-registry.json) |
 | OpenCode Zen `opencode_zen`、其余静态套餐及隐藏 Web | zen-gate 的公开免费目录有三种上游协议。Server 已有免费模型筛选、用量尾帧与干净 EOF 的回归。全部 20 个 Coding Plan Profile 保持产品/地域和推理、额度凭据分工。4 个隐藏 Web Profile 的 Grok/Perplexity 使用整段校验 | Zen 以具体免费模型和协议验收。隐藏通道的增量输出须处理替换快照、取消和回压，再测首内容时间。静态套餐按 manifest 的固定 origin 分别验证。[Zen 解码](src/proxy/opencode_zen/stream.rs) · [套餐清单](assets/contract/coding-plan-registry-manifest.json) · [Web 数据面](src/proxy/web_session.rs) |
@@ -6228,7 +6228,7 @@ RUST_MIN_STACK=67108864 cargo test --locked --lib -- --exact --test-threads=1 \
 | 路径 | 实施与验收结果 |
 | --- | --- |
 | Antigravity IDE、Agy CLI | 第二轮请求允许相邻的纯工具回执分条提交。按原历史、调用身份和账号代次匹配完整集合，重建省略的模型轮时把紧邻思考部件的签名移到首个匹配的无签名调用。原调用自己的签名保留。两种账号 × Gemini/Claude × 保留/省略模型轮 × 回执合写/分写比较最终 v1internal 请求，单组两次生成。缺回执、重复 ID、夹入正文和换代沿用隔离回归。[回放实现](src/proxy/antigravity_replay.rs) · [两轮转发断言](src/proxy/forwarder.rs) |
-| Gemini 错误 | 客户端已收到正文后，错误以单条 Google RPC SSE 结束。用 Go SDK `google.golang.org/genai v1.79.1` 离线重放三份本仓回环输出，403 为 `PERMISSION_DENIED`，502、503 为 `UNAVAILABLE`。每次得到一个可分类的 APIError、一次请求及错误以前的正文。前两种保留 `CC_SWITCH_STREAM_ERROR`，内存拒绝保留 `CC_SWITCH_REQUEST_MEMORY_EXHAUSTED`。Rust 回归同时核对脱敏、账号状态和调用次数。[服务拒绝](src/proxy/forwarder/antigravity_native_tests.rs) · [缺终态](src/proxy/forwarder/antigravity_r5_tests.rs) · [内存错误](src/proxy/forwarder/codebuddy_http_tests.rs) |
+| Gemini 错误 | 客户端已收到正文后，错误以单条 Google RPC SSE 结束。用 Go SDK `google.golang.org/genai v1.79.1` 离线重放三份本仓回环输出，403 为 `PERMISSION_DENIED`，502、503 为 `UNAVAILABLE`。每次得到一个可分类的 APIError、一次请求及错误以前的正文。前两种保留 `TOKENSWITCH_STREAM_ERROR`，内存拒绝保留 `TOKENSWITCH_REQUEST_MEMORY_EXHAUSTED`。Rust 回归同时核对脱敏、账号状态和调用次数。[服务拒绝](src/proxy/forwarder/antigravity_native_tests.rs) · [缺终态](src/proxy/forwarder/antigravity_r5_tests.rs) · [内存错误](src/proxy/forwarder/codebuddy_http_tests.rs) |
 | Ollama Cloud | 从正式 Responses、Messages 入口分别发送完整名、正好等于另一声明前缀的短名、分片、重复名、缺名、冲突、stop 后新增调用和响应 ID 改变。每种既测整批字节又测跨网络块，共 32 个组合，各生成一次。有效调用从宣布到收尾使用同一 ID、全名和参数。失败保留正文，只交付一个失败终态，账本记 502；合法尾部用量仍为 8 个输入、2 个缓存读取、3 个输出、总计 11。另测同索引双 ID、匿名歧义、length 截断和显式零。[正式转发](src/proxy/forwarder/ollama_r5_tests.rs) · [Chat 转换](src/proxy/stream_transforms.rs) |
 | GitHub Copilot | 使用绑定账号、目录选中 Chat 的 `gpt-5.5`，分别从 Messages、Responses、Gemini 发送分名、冲突、缺名、终止后新增调用和 ID 漂移，共 15 个组合。每组生成一次。另有同索引双工具和 length 对照。Responses 协议的响应 ID 在发布后固定，未提供 ID 的用量尾帧可补计量。目录选中原生 Messages/Responses 的既有测试继续按自身端点验收。[目录与转发回环](src/proxy/forwarder/r5_timing_tests.rs) |
 | Claude | 原生 OAuth Messages 继续支持已有的配对工具历史。Codex 自定义 Anthropic 入口识别 Fable 5.2 在上一轮主动省略 thinking 的合法情况。5.2 的正确配对生成一次，5.1、相似日期的旧型号、错误回执 ID 均在发送前拒绝。已有 thinking 的签名逐字保留，丢失的签名不能用模型例外补回。[模型与签名条件](src/proxy/transforms.rs) · [最终出站请求](src/proxy/forwarder/claude_thinking_history_tests.rs) |
@@ -6302,7 +6302,7 @@ OpenCode 对这三个值有明确的 InvalidProviderOutput 分支。CLIProxyAPI 
 
 | 机器码 | 正文前的 `type=error` | 正文前的 `response.failed` | 已有正文时的流式日志 |
 | --- | --- | --- | --- |
-| `turn_rate_limit_exceeded` | HTTP 429，`cc_switch_rate_limited`，本地默认 60 秒 | HTTP 200 + 失败事件，日志 429 | 429 |
+| `turn_rate_limit_exceeded` | HTTP 429，`tokenswitch_rate_limited`，本地默认 60 秒 | HTTP 200 + 失败事件，日志 429 | 429 |
 | `model_at_capacity`、`model_is_at_capacity` | HTTP 200 + 失败事件，日志 502 | 同左 | 502 |
 | `usage_limit_reached` | HTTP 429，通用限流码，默认 60 秒 | HTTP 200 + 失败事件，日志 429 | 429 |
 | `insufficient_quota` | HTTP 429，原机器码，无重置时间 | 与左列一致 | 429 |
@@ -6321,7 +6321,7 @@ OpenCode 对这三个值有明确的 InvalidProviderOutput 分支。CLIProxyAPI 
 | 账号或入口 | 推荐实现与 Server 当前差异 | 本轮处置与验收入口 |
 | --- | --- | --- |
 | Antigravity IDE `antigravity_oauth`、Agy CLI `agy_oauth` | Manager 分别观察生成部件、函数调用、签名及结束原因。CLIProxyAPI 对包装在 `response` 中的候选也区分完成和截断。Server 在两次生成间能按原调用 ID 恢复并行工具轮的签名，但判读本轮生成成功与否另走 `GeminiTerminal`。 | 优先修 §31.2 的异常终止。两种身份各验 Gemini 原生和 Claude Messages。既有两轮回放用例保留两次生成、首个调用签名和第二个回执的独立断言。[Manager 流读取](https://github.com/lbjlaq/Antigravity-Manager/blob/148838519e12b2f27aec227a4e789e9bacde2f49/src-tauri/src/proxy/mappers/gemini/streaming.rs) · [Server 候选终态](src/proxy/gemini_semantics.rs) · [回放](src/proxy/antigravity_replay.rs) |
-| Claude `claude_oauth`，另有 `claude` API key、`claude_auth` 自定义 bearer | CLIProxyAPI 在 EOF 缺少 `message_stop` 时报告错误并保留先前收到的用量。Server 的原生 OAuth 分类消息块与错误。cc-switch 的 Fable 5.2 规则针对已配对的无 thinking 工具续轮，工作树已在自定义 Codex → Messages 入口限定模型和历史。 | 保留流中断、已提交后取消、只发一次的用例。把 Messages 的 `model_context_window_exceeded` 用作 Zen 截断的同协议对照。Claude OAuth、count_tokens、API key 的认证各自验收。[CLIProxyAPI 截断用例](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/claude_executor_stream_truncation_test.go) · [Claude 原生语义](src/proxy/anthropic_semantics.rs) · [Fable 出站断言](src/proxy/forwarder/claude_thinking_history_tests.rs) |
+| Claude `claude_oauth`，另有 `claude` API key、`claude_auth` 自定义 bearer | CLIProxyAPI 在 EOF 缺少 `message_stop` 时报告错误并保留先前收到的用量。Server 的原生 OAuth 分类消息块与错误。tokenswitch 的 Fable 5.2 规则针对已配对的无 thinking 工具续轮，工作树已在自定义 Codex → Messages 入口限定模型和历史。 | 保留流中断、已提交后取消、只发一次的用例。把 Messages 的 `model_context_window_exceeded` 用作 Zen 截断的同协议对照。Claude OAuth、count_tokens、API key 的认证各自验收。[CLIProxyAPI 截断用例](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/claude_executor_stream_truncation_test.go) · [Claude 原生语义](src/proxy/anthropic_semantics.rs) · [Fable 出站断言](src/proxy/forwarder/claude_thinking_history_tests.rs) |
 | OpenAI / Codex `codex_oauth`，另有 `codex` API key | CLIProxyAPI 分逐轮容量、账号用量窗口、余额耗尽。codex2api 的翻译器另测分帧用量和截断工具项。Server 已有余额错误、同账号恢复及协商头变化的回归。 | 当前缺口是相同容量码在两种错误信封下的处理。此前所称“连接池”专指 `ResponsesWebSocketPool` 缓存可复用的**上游 Responses WebSocket 会话连接**。在 Codex WS 模式且提供 session ID 时才取键，最终握手头已合并再计算摘要，并带 Provider 和请求作用域。“合并协商头前取键”属于历史快照。[连接的存取](src/proxy/forwarder.rs#L685) · [现行取键顺序](src/proxy/forwarder.rs#L13763) · [同会话复用回归](src/proxy/forwarder/codex_r6_tests.rs#L405) |
 | Gemini `gemini` API key、历史账号 `gemini_cli` | 公开 key 走 generate、stream 和 count。CLIProxyAPI 的公开 Gemini 回归要求部分正文后无 finishReason 的 EOF 失败，OpenCode 的消费者为异常候选保留不同原因。Server 的原生同格式 SSE 直接转发字节，v1internal 才装配候选终态检查。 | 公开 key 的 16 组独立回环见 §31.5。给原生生成补语义观测和缺终态处理，保留 count 的独立返回。退役 CLI 只处理历史读取、删除和执行拒绝。两条隐藏 existing-only Google OAuth Profile 按旧配置验收。[参考公开 Gemini 反例](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/gemini_missing_terminal_upstream_repro_test.go#L22) · [流入口](src/proxy/stream_transforms.rs#L125) · [旧账号合同](docs/provider/gemini-cli.md) |
 | GitHub Copilot `github_copilot` | CLIProxyAPI 以账号目录的 `reasoning_effort` 数组或布尔值构造模型能力。OmniRoute 提供端点发现对照，magpie 区分 plan 与 access SKU。Server 已按绑定账号的目录、代次及入口选择 Chat、Responses 或 Messages，发送前还会重验同一描述。 | §31.5 的 8 次原生 Responses 调用显示具体档位和明确工具禁用未参与发送判定。把已声明能力纳入现有描述和发包前检查，沿用当前端点选择、旧目录缺字段行为、GHES 域隔离及撤权回归。[参考账号能力](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/auth/copilot/catalog.go#L295) · [Server 目录](src/clients/oauth/copilot_models.rs#L313) · [发包前复核](src/state.rs#L17487) |
@@ -6332,7 +6332,7 @@ OpenCode 对这三个值有明确的 InvalidProviderOutput 分支。CLIProxyAPI 
 | CodeBuddy `codebuddy_oauth`、WorkBuddy `workbuddy_oauth` | Hub 有 desktop、CLI、VSCode 的生成身份。cli2api 的刷新及 Chat 主要走 CLI。workbuddy-switch 补 WorkBuddy 两站原生 OAuth 和用量扫描。codebuddy2openai 的最小聚合按增量拼参数。Server 按产品、站点和凭据代次绑定目录与生成，刷新还校验 HTTP 200 中的业务结果。 | 两产品 × CN/Intl × SSE/JSON 的分名、缺名、冲突均有正式入口断言。累积参数目前仅有通用夹具，继续严格校验完整 JSON。若获得明确产品、站点、生成身份的快照样本，先对同一工具同时跑增量正例、累积正例、损坏负例。[参考通用夹具](https://github.com/caigee-cmd/cli2api/blob/6ed548cbd182feaec892a9a1628e30ccd1cebc8a/internal/gateway/toolargs_stream_test.go#L36) · [Server 双产品转发](src/proxy/forwarder/buddy_codex_tests.rs#L468) · [刷新和用量扫描](src/clients/oauth/codebuddy.rs) |
 | Trae `trae_solo`、`trae_raw_chat`、`trae_raw_chat_intl` | trae2api-hub 区分 SOLO 工具与 raw 通道，其非流式收集器在有正文、无 finish 时可补 stop。cli2api 给出 CN 目录的版本依据。Server 要求唯一的合法终态，CN 的准备结果受目录变更约束，Intl raw 校验显式模型。 | 保留缺 done、重复 done、结束后新业务数据三个负例。CN 两通道回归撤权后零发送，Intl 独立测显式模型及实际出站参数。记录首个正文与终态的时间差。[Hub 聚合](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/trae_client.py#L904) · [三通道合同](docs/provider/trae-solo.md) · [目录失效用例](src/proxy/forwarder/trae_r7_tests.rs) |
 | Ollama Cloud `ollama_cloud` | 官方 daemon 将工具和结束原因转换为 Chat 分片。Server 的 Claude、Codex 两个云 Profile 以 Provider key 发送 Chat。一个受控上游可复用到 Messages、Responses 和原生 Chat，观察协议翻译造成的差别。 | 用 §31.2 的结束原因矩阵验收。保留同索引不同调用、长度截断、合法尾部用量及取消。直接 Cloud key 能否使用原生 Responses 仍需对应端点证据。[官方 Chat 编码](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/openai/openai.go#L308) · [Server 的 Chat 终态](src/proxy/ollama.rs) · [实际转发](src/proxy/forwarder/ollama_r5_tests.rs) |
-| Kimi Code `kimi_code`，另有静态 Kimi Coding | CLIProxyAPI 提供 Kimi 执行器和首选 choice 已有 finish 时有无 DONE 的对照。cc-switch 补充订阅额度与地域，magpie 补充工具 schema。Server 的 OAuth 账号按 App 使用 Messages 或 Chat，静态套餐单独使用 Provider key。 | 当前三个 Chat 数据面入口的单帧、正序及逆序均记 8 / 2 / 3 / 11，保留为回归。K3 仅 choice 上报的计量仍需订阅站点及同模型样本。静态套餐额度与推理 token 分别验收。[Server K3 用例](src/proxy/forwarder/kimi_r7_tests.rs#L524) · [参考终态测试](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/kimi_executor_stream_test.go#L537) · [App 与端点](docs/provider/kimi-code.md#L40) · [当前读数](#enhance-r9-recheck) |
+| Kimi Code `kimi_code`，另有静态 Kimi Coding | CLIProxyAPI 提供 Kimi 执行器和首选 choice 已有 finish 时有无 DONE 的对照。tokenswitch 补充订阅额度与地域，magpie 补充工具 schema。Server 的 OAuth 账号按 App 使用 Messages 或 Chat，静态套餐单独使用 Provider key。 | 当前三个 Chat 数据面入口的单帧、正序及逆序均记 8 / 2 / 3 / 11，保留为回归。K3 仅 choice 上报的计量仍需订阅站点及同模型样本。静态套餐额度与推理 token 分别验收。[Server K3 用例](src/proxy/forwarder/kimi_r7_tests.rs#L524) · [参考终态测试](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/kimi_executor_stream_test.go#L537) · [App 与端点](docs/provider/kimi-code.md#L40) · [当前读数](#enhance-r9-recheck) |
 | DeepSeek `deepseek_account`、`deepseek_api` | OmniRoute 有独立的 Web 分片解码器。Server 的 Web 账号仅导入，会话跟随凭据和 Share。另有 Provider key 的 Messages/Chat Profile。 | 复用、失效、401 后固定身份重建和流中断分别验收。API key 的生成与连接可用性由对应 Profile 单独测试。[Web 解码](src/proxy/deepseek.rs) · [会话失效](src/proxy/deepseek_runtime.rs) · [静态 Profile 控制](src/proxy/provider_ops/static_r5_tests.rs) |
 | Bedrock `aws_bedrock`、NVIDIA `nvidia`，另有 OpenRouter `openrouter` | OmniRoute 的 Bedrock 使用 bearer，Server 同时有 SigV4，需保留 session token、Converse/ConverseStream 的分帧及取消。NVIDIA 两个 Profile 使用 Chat。OpenRouter 的 Claude、Codex、Gemini 分别固定 Messages、Responses、Chat。 | §31.2 的 OpenRouter 结果限定到 `gemini.openrouter`。其余两个 Profile 用各自的错误信封做对照。NVIDIA 使用同形状夹具前先验证实际 Driver。Bedrock 留在自身的 EventStream 合同。[驱动绑定](assets/contract/provider-registry.json) · [Bedrock 流取消](src/proxy/forwarder/bedrock_r5_tests.rs) · [静态转发入口](src/proxy/forwarder/r5_timing_tests.rs#L129) |
 | OpenCode Zen `opencode_zen`、静态套餐和隐藏 Web | zen-gate 按免费目录选择通道，在 Messages `message_delta` 读取结束原因。Server 有自己的目录、模型选路、用量日志。10 个静态套餐产品/地域组合各有 Claude 和 Codex 两个 Profile。隐藏 Web 的 Grok、Perplexity 两类各有两个 Profile。OmniRoute 能在读取中发布增量，Server 先读全并验证。 | Zen 见 §31.2。静态套餐按 manifest 的实际 origin 回归推理 key 与额度凭据的分工，覆盖 Kimi、智谱 CN/Global、百炼 CN/Global、MiniMax CN/Global、火山、小米默认站/SGP。隐藏 Web 真增量是独立性能项，先用上游发首段后暂停的夹具量测首内容、替换快照、取消和终态。[Zen 选路](src/proxy/opencode_zen/catalog.rs) · [套餐清单](assets/contract/coding-plan-registry-manifest.json) · [Web 读取与编码](src/proxy/web_session.rs#L434) |
@@ -6484,7 +6484,7 @@ Codex 文中的连接复用指上游 `ResponsesWebSocketPool` 缓存已握手的
 | CodeBuddy `codebuddy_oauth`、WorkBuddy `workbuddy_oauth` | Hub 给出 desktop、CLI、VSCode 三种生成身份。cli2api 补 CLI 生成与目录，workbuddy-switch 补两站原生登录和额度扫描，codebuddy2openai 补最小 Chat 请求。Server 分开绑定产品、站点、账号代次与生成身份。 | §33.2 的计量差异可用现有双产品、双站用例验收。累积工具参数仍需带产品、站点和调用身份的样本，再与正确增量、重复片段、损坏 JSON 对照。[Server 产品合同](docs/provider/codebuddy-oauth.md) · [WorkBuddy 合同](docs/provider/workbuddy-oauth.md) · [工具回环](src/proxy/forwarder/buddy_codex_tests.rs) |
 | Trae `trae_solo`、`trae_raw_chat`、`trae_raw_chat_intl` | trae2api-hub 区分国内 SOLO 和两站 raw。其收集器在有正文、缺 finish 时补 stop。Server 要求合法 done 与 EOF，国内目录撤权后在发包前终止，国际 raw 保留独立的显式模型路径。 | 国内两通道验撤权零发送，国际 raw 验模型、图片与实际出站参数。三通道的工具多轮、重复 done、断流和取消分别留回归。[Hub 的 EOF 行为](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/trae_client.py#L931) · [Server 三通道](docs/provider/trae-solo.md) |
 | Ollama Cloud `ollama_cloud` | 官方 daemon 将工具调用和 DoneReason 映射到 Chat 分片。Server 的两个 Cloud Profile 用 Provider key 走 Chat。Responses、Messages 和原生 Chat 已有工具身份、错误、晚到用量与取消回归。 | 保留错误发生在正文前与客户端读到正文后的对照。直接 Cloud key 的原生 Responses 需要同端点的接受性样本。[官方 Chat 编码](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/openai/openai.go#L310) · [Cloud 回环](src/proxy/forwarder/ollama_r5_tests.rs) |
-| Kimi Code `kimi_code`，另有静态 Kimi Coding | CLIProxyAPI 有 finish 与 DONE 分离的流样本，cc-switch 补地域及套餐窗口，magpie 补工具 schema。Server 的 OAuth Claude 入口走 Messages，K3 有 Chat 桥。顶层稀疏用量按显式字段合并。静态套餐使用 Provider key。 | 保留 K3 输入 8、缓存 2、输出 3、总量 11 的乱序尾帧、显式零与缺报对照。仅在 choice 层上报计量要取得 Kimi Code 同模型样本，套餐额度另行验收。[App 及端点](docs/provider/kimi-code.md) · [K3 回环](src/proxy/forwarder/kimi_r7_tests.rs) |
+| Kimi Code `kimi_code`，另有静态 Kimi Coding | CLIProxyAPI 有 finish 与 DONE 分离的流样本，tokenswitch 补地域及套餐窗口，magpie 补工具 schema。Server 的 OAuth Claude 入口走 Messages，K3 有 Chat 桥。顶层稀疏用量按显式字段合并。静态套餐使用 Provider key。 | 保留 K3 输入 8、缓存 2、输出 3、总量 11 的乱序尾帧、显式零与缺报对照。仅在 choice 层上报计量要取得 Kimi Code 同模型样本，套餐额度另行验收。[App 及端点](docs/provider/kimi-code.md) · [K3 回环](src/proxy/forwarder/kimi_r7_tests.rs) |
 | DeepSeek `deepseek_account`、`deepseek_api` | OmniRoute 分开解析 Web 的推理和正文。Server 的 Web 账号只接受导入。会话复用绑定凭据与 Share，复跑的已有会话 401 用例只结束本请求。API key 归 Provider，Messages/Chat 各有固定 Profile。 | 固定账号下对照正常复用、过期和显式 401，核对创建与生成次数。静态 key 走自己的路由测试。[Web 合同](docs/provider/deepseek-web.md) · [会话缓存](src/proxy/deepseek_runtime.rs) |
 | Bedrock `aws_bedrock`、NVIDIA `nvidia`，另含 OpenRouter `openrouter` | Bedrock 的 bearer 与 SigV4 各有 Profile，ConverseStream 需要完整的 EventStream 帧。NVIDIA 两个 Profile 使用 Chat，OpenRouter 在 Claude/Codex/Gemini 下分别使用 Messages/Responses/Chat。 | 保留 Bedrock 分片 CRC 及附 session token 的签名对照。OpenRouter 的 Gemini 入口与 Ollama 共测过 Chat 错误，另外两个 App 以实际协议的终态验收。[静态绑定](assets/contract/provider-registry.json) · [Bedrock 回环](src/proxy/forwarder/bedrock_r5_tests.rs) |
 | OpenCode Zen `opencode_zen`、静态套餐与隐藏 Profile | zen-gate 按免费目录选协议，在 Messages 的 message_delta 读取结束原因。Server 在免费通道将上下文截断同步到客户端和账本。10 个套餐产品/地域组合各有 Claude、Codex Profile。隐藏 Grok 与 Perplexity Web 各有两个 App，先验证最终快照才交付。 | 保留 Zen 截断、暂停和正常结束的对照。按真实 origin 验 Kimi Coding、智谱/百炼/MiniMax 各两站、火山和小米默认站/SGP 的推理与额度凭据。隐藏 Web 分别量测首段等待、最终替换和取消。[Zen 验收](src/proxy/forwarder/opencode_zen_tests.rs) · [套餐合同](assets/contract/coding-plan-registry-manifest.json) · [Web 验收](src/proxy/forwarder/web_r7_tests.rs) |
@@ -6583,13 +6583,13 @@ Server 取 `main@4d8e53c332bab2de10faccb726e92c854a4b5566`。复核了研究开�
 | 参考仓 | 上次 → 本次 HEAD | 本次核实的变化及适用范围 |
 | --- | --- | --- |
 | Codex/codex2api | `e2fa4a031b83` → `c54bbd946898`，7 个提交 | 新增 Claude 自动模式的 beta、请求 `safeguards` 与响应 `safeguard_results` 的 JSON/SSE 对照。Server 已按操作和正文选择协商头，可直接借用反例核对 Messages 和 count_tokens 的区别。[参考测试](https://github.com/james-6-23/codex2api/blob/c54bbd94689810a0df01678bef31eb6fd36058be/proxy/claude_auto_mode_test.go#L19) · [Server 协商](src/proxy/claude_oauth.rs#L1950) |
-| cc-switch | `9964217e6a22` → `e716d8d831e4`，22 个提交 | 收窄 Copilot 探针识别。另记录 MiMo 在结束项丢工具身份、MiniMax 在结束项之后才交付参数，两种时序对目标套餐的意义见 §35.4。[探针形状](#enhance-all-accounts-desktop-reference) · [外仓的两种 Responses 时序](#enhance-all-accounts-desktop-reference) |
+| tokenswitch | `9964217e6a22` → `e716d8d831e4`，22 个提交 | 收窄 Copilot 探针识别。另记录 MiMo 在结束项丢工具身份、MiniMax 在结束项之后才交付参数，两种时序对目标套餐的意义见 §35.4。[探针形状](#enhance-all-accounts-desktop-reference) · [外仓的两种 Responses 时序](#enhance-all-accounts-desktop-reference) |
 | CodeBuddy/workbuddy2api-hub | `6cca3752ecdd` → `157a16cb74b3`，16 个提交 | 检查 CodeArts、统计和推理改动后，Hub 聚合器仍以 `stop` 初始化，缓存 helper 仍允许输出详情作别名。新增内容未给出可改变 §34.4 结论的同产品、站点和身份用量回执。[当前聚合器](https://github.com/niyouqianma/workbuddy2api-hub/blob/157a16cb74b3e358ef059f47e98745f59b5de6ef/wb_proxy.py#L20530) · [缓存选择](https://github.com/niyouqianma/workbuddy2api-hub/blob/157a16cb74b3e358ef059f47e98745f59b5de6ef/wb_proxy.py#L1937) · [历史用量核对](#enhance-subscriptions-buddy-usage) |
 | magpie | `de0d0831724d` → `069cbe3421e0`，195 个提交 | Qoder 插件用有类型的错误信封表示安全拒答，可作为拒答不可静默变为成功的对照。该测试覆盖插件层 HTTP 406。Kimi 工具 schema、Copilot 的 plan/SKU 分别在自己的适配层建模。[Qoder 插件反例](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/gateway/plugin_content_filter_test.go#L14) · [Kimi schema](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/gateway/kimi_schema.go) · [Copilot 权益](https://github.com/yetone/magpie/blob/069cbe3421e08009aa12d166f45870cf7bea2f54/internal/provider/copilot_entitlement.go) |
 
 <a id="enhance-all-accounts-desktop-reference"></a>
 
-桌面 cc-switch 的研究快照可在本地 `/data/projects/proxy/cc-switch` 按提交读取。Copilot 识别见 `e716d8d831e4:src-tauri/src/proxy/copilot_optimizer.rs` 第 148 行，Kimi 地域见同一提交的 `src-tauri/src/services/kimi_oauth/mod.rs` 第 36 行。MiMo 与 MiniMax 的结束项时序见 `9c2a2b9dbfe0:src-tauri/src/proxy/providers/responses_late_arguments.rs` 第 3 行及该文件内测试。[仓库来源登记](SOURCE_PROVENANCE.json)
+桌面 tokenswitch 的研究快照可在本地 `/data/projects/proxy/tokenswitch` 按提交读取。Copilot 识别见 `e716d8d831e4:src-tauri/src/proxy/copilot_optimizer.rs` 第 148 行，Kimi 地域见同一提交的 `src-tauri/src/services/kimi_oauth/mod.rs` 第 36 行。MiMo 与 MiniMax 的结束项时序见 `9c2a2b9dbfe0:src-tauri/src/proxy/providers/responses_late_arguments.rs` 第 3 行及该文件内测试。[仓库来源登记](SOURCE_PROVENANCE.json)
 
 <a id="enhance-all-accounts-probes-4d8e53c"></a>
 
@@ -6653,7 +6653,7 @@ Server 的 reset 解析只取能转成未来 epoch 的整数，多个窗口直�
 | Claude 订阅 `claude_oauth`，静态 key `claude`、bearer `claude_auth` | CLIProxyAPI 对缺 `message_stop` 的流报错。Server 已检查块生命周期、`message_delta` 和 `message_stop`，本轮复跑了结束后对端迟迟不关连接及缺少 delta 两个对照。API key 原生流的裸 CR 用量缺失已复现。OAuth 的协商和 count_tokens、静态 key 和自定义 bearer 各验所属操作。[参考流结束](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/claude_executor_stream.go#L465) · [Server 消息生命周期](src/proxy/anthropic_semantics.rs) · [原生时序回归](src/proxy/forwarder/claude_timing_tests.rs) |
 | OpenAI/Codex 订阅 `codex_oauth`、静态 key `codex` | CLIProxyAPI 提供账号窗口双时间字段反例，codex2api 补充跨协议流尾用量。Server 的 OAuth HTTP/WS 等待和重置券周桶已有回归。`ResponsesWebSocketPool` 特指有 session ID 时按身份及最终握手条件复用的**上游 Responses WebSocket**，本轮复跑协商变化隔离。裸 CR 问题实际命中静态 key 的 Responses 原生计量和 Responses → Chat 桥。两类身份分别验收。[窗口对照](https://github.com/router-for-me/CLIProxyAPI/blob/dbe641f286a489ecb39e3c041c554371e6add864/internal/runtime/executor/codex_executor_retry_test.go#L116) · [流尾用量](https://github.com/james-6-23/codex2api/blob/c54bbd94689810a0df01678bef31eb6fd36058be/proxy/bridge_stream_usage_test.go) · [Server WS 缓存](src/proxy/forwarder.rs#L685) · [握手条件回归](src/proxy/forwarder/codex_r6_tests.rs#L507) |
 | Gemini 公开 key `gemini`、退役 `gemini_cli`、两个旧 Google OAuth Profile | OpenCode 的 Gemini 夹具区分有无 parts 的过滤候选。Server 公开 key 使用 generateContent、streamGenerateContent、countTokens，裸 CR 原生对照通过。旧 CLI 只有历史读取/删除，`claude.google_oauth`、`gemini.google_oauth` 为 existing-only。分别以原有记录验证读兼容和绑定限制。[参考候选夹具](https://github.com/anomalyco/opencode/blob/cd0d037d68f389230c6452f846b3a43635cf2bf9/packages/ai/test/provider/gemini.test.ts#L1857) · [Server 候选终态](src/proxy/gemini_semantics.rs) · [退役合同](docs/provider/gemini-cli.md) |
-| GitHub Copilot `github_copilot` | CLIProxyAPI 依当前账号目录选端点，cc-switch 精确识别启动探针，magpie 区分套餐名和权益 SKU。Server 发送前已复核短期 token、模型、端点、视觉等。新计划分别收紧探针识别和通用输出上限，同时覆盖 public/GHES 的目录隔离、旧目录撤权零生成。[账号目录](src/clients/oauth/copilot_models.rs) · [协议与撤权回环](src/proxy/forwarder/copilot_native_tests.rs) |
+| GitHub Copilot `github_copilot` | CLIProxyAPI 依当前账号目录选端点，tokenswitch 精确识别启动探针，magpie 区分套餐名和权益 SKU。Server 发送前已复核短期 token、模型、端点、视觉等。新计划分别收紧探针识别和通用输出上限，同时覆盖 public/GHES 的目录隔离、旧目录撤权零生成。[账号目录](src/clients/oauth/copilot_models.rs) · [协议与撤权回环](src/proxy/forwarder/copilot_native_tests.rs) |
 | Cursor `cursor_oauth`、`cursor_apikey` | OmniRoute 合并同一 SDK key 的并发换票，按活跃 h2 会话恢复工具调用，否则开新流。Server 将挂起工具 ID 绑定到原作用域并限制领取，OAuth 与 Provider 持有的 SDK key 分别管理。本轮取消与首段超时均关闭 h2 双端。保留热续接、冷重建、同名工具并发和凭据代次切换对照。[参考 h2 续接](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/cursor.ts#L1335) · [按 key 合并换票](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/services/cursorApiKeyAuth.ts#L150) · [Server 会话](src/proxy/cursor/session.rs) · [h2 验收](src/proxy/cursor/lifecycle_tests.rs) |
 | Grok OAuth `grok_oauth` | grok2api 的 Build 通道用语义增量推进空闲计时，排除下游背压。sub2api 分开两个限流维度。Server 在 direct 绑定账号执行，现有错误用例验证单次发送及模型权限隔离。优先改 §35.2 的时间解释。Build 空闲计时若重开，分别注入仅心跳、持续增量、下游慢读。隐藏 Web 使用另一条驱动。[参考 Build 计时](https://github.com/chenyme/grok2api/blob/8535932b0783db2033657f36e2e1a84196c4e151/backend/internal/infra/provider/cli/semantic_streamidle.go#L39) · [direct 错误回环](src/proxy/forwarder/grok_r6_tests.rs) |
 | Kiro `kiro_oauth` | kiro.rs 区分 CLI/IDE origin、profileArn，从 metadata 的 stopReason 和 tokenUsage 取得结果。Server 解析 EventStream、CRC、用量与 credit。本轮两种 origin 的业务载荷均通过原用例。保留拒答、长度截断、重复累计快照、损坏 CRC 的分项验收。[参考 metadata](https://github.com/ZyphrZero/kiro.rs/blob/c37fe5afe7ee3adba836abfcee9a97aba5ea54f9/src/kiro/model/events/metadata.rs) · [Server 响应处理](src/proxy/kiro/response.rs) |
@@ -6662,7 +6662,7 @@ Server 的 reset 解析只取能转成未来 epoch 的整数，多个窗口直�
 | CodeBuddy `codebuddy_oauth`、WorkBuddy `workbuddy_oauth` | Hub 分 desktop、CLI、VSCode 的出站身份，cli2api 补 CLI 推理与目录，codebuddy2openai 可核对最小 Chat，workbuddy-switch 给出双站控制面和历史用量截断/边界去重。Server 已按产品、站点验证刷新信封，轮换凭据先落入恢复记录，历史用量扫描可标不完整。本轮复跑了刷新、截断分页和国际 CodeBuddy CLI 的四入口历史回执。其余产品/站点用各自原始回单判断缓存与累积工具参数。[cli2api 推理](https://github.com/caigee-cmd/cli2api/blob/6ed548cbd182feaec892a9a1628e30ccd1cebc8a/internal/providers/workbuddy/client.go) · [最小直连](https://github.com/HanHan666666/codebuddy2openai/blob/8804ad6a774be236c32647a08980866557d9b3dd/converter.py#L357) · [官方用量扫描](https://github.com/changexbc/workbuddy-switch/blob/22b318c1f44b335c2222e444abcc2d0f74e160f7/crates/wb-switch-core/src/modules/official_usage.rs#L403) · [Server 控制面](src/clients/oauth/codebuddy.rs) · [历史回执](src/proxy/forwarder/codebuddy_http_tests.rs#L3563) |
 | Trae 国内 SOLO `trae_solo`、国内 raw `trae_raw_chat`、国际 raw `trae_raw_chat_intl` | trae2api-hub 区分 SOLO 与两站 raw，其 SOLO 图片用例依赖本机桩，聚合器可在部分缺 finish 时补 stop。Server 分开国内两个目录，国际 raw 需显式模型，严格校验终态。国内撤权与 SOLO 图片边界的现有回归通过。SOLO 图片需同账号、模型、`solo_work_lite` 的直接回执，国际 raw 保留独立鉴权和媒体验收。[Hub 图片夹具](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/test_issue_solo_images.py#L33) · [Hub 聚合](https://github.com/shuishuipingan/trae2api-hub/blob/f7b75787680c7aded6b277aee05ddfc7fbac4ba8/trae_client.py#L935) · [Server 发送前复核](src/proxy/forwarder/trae_r7_tests.rs) |
 | Ollama Cloud `ollama_cloud` | 官方 daemon 注册 Chat/Responses，对工具调用仅在特定 DoneReason 下改写终态。9router 将 `/api/chat` 和 `/api/web_fetch` 分开。Server 的两个 Cloud Profile 使用 Provider key 走 Chat 桥，既有全入口工具/长度及用量回归通过。若评估 Cloud 原生 Responses，须固定直连 Cloud origin/key/模型，核对工具续轮及终态。[官方路由](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/server/routes.go#L1920) · [官方结束块](https://github.com/ollama/ollama/blob/b68b112bd8868d6278250d7d4bdfafa5cbf035c8/openai/openai.go#L380) · [Server Cloud 回归](src/proxy/forwarder/ollama_r5_tests.rs) |
-| Kimi Code `kimi_code` | cc-switch 将 `.com`、`.ai` 的授权与 API 域成对配置，magpie 有工具 schema 对照。Server 固定 `.com` 及设备身份，Claude 用 Messages/count_tokens，Codex 和 Gemini 经 Chat。K3 的稀疏顶层用量、缺报和显式零回归通过。地域、原生 Responses、只在 choice 报 usage 分别需要同地域端点、同模型输入输出证据。静态 Kimi 套餐另走 Provider key。[参考地域配置](#enhance-all-accounts-desktop-reference) · [Server 端点与模型](docs/provider/kimi-code.md) · [K3 用量回归](src/proxy/forwarder/kimi_r7_tests.rs) |
+| Kimi Code `kimi_code` | tokenswitch 将 `.com`、`.ai` 的授权与 API 域成对配置，magpie 有工具 schema 对照。Server 固定 `.com` 及设备身份，Claude 用 Messages/count_tokens，Codex 和 Gemini 经 Chat。K3 的稀疏顶层用量、缺报和显式零回归通过。地域、原生 Responses、只在 choice 报 usage 分别需要同地域端点、同模型输入输出证据。静态 Kimi 套餐另走 Provider key。[参考地域配置](#enhance-all-accounts-desktop-reference) · [Server 端点与模型](docs/provider/kimi-code.md) · [K3 用量回归](src/proxy/forwarder/kimi_r7_tests.rs) |
 | DeepSeek 网页 `deepseek_account`、静态 key `deepseek_api` | OmniRoute 的 Web 解码拆分推理和正文。Server 的账号只接受导入，Web 会话缓存绑定凭据与 Share。已有会话返回 401 的回归保持单次生成。静态 key 的 Messages/Chat 分开走 Provider 绑定。验证网页会话生命周期时，另记创建、复用和生成次数。[参考 Web 解码](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/deepseek-web/stream-format.ts) · [Server Web 会话](src/proxy/deepseek_runtime.rs) · [Web 合同](docs/provider/deepseek-web.md) |
 | Bedrock `aws_bedrock`、NVIDIA `nvidia`、OpenRouter `openrouter` | OmniRoute 的 Bedrock 按 ConverseStream 的 messageStop 解码。Server 分 bearer/SigV4、CRC、guardrail 和 stop_sequence，此次复跑了上下文与停止序列用例。NVIDIA 两个 Profile 均走 Chat。OpenRouter 的 Claude/Codex/Gemini 各走 Messages/Responses/Chat，裸 CR 实际击中 NVIDIA → Messages、OpenRouter → Gemini。按实际协议回归。[参考 Bedrock](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/open-sse/executors/bedrock.ts#L584) · [Server Bedrock](src/proxy/bedrock.rs) · [静态 Profile](assets/contract/provider-registry.json) |
 | OpenCode Zen `opencode_zen` | zen-gate 按免费目录分流，并分别检查 Messages 和 Responses 的结束事件。Server 在公开免费通道使用有界目录、严格聚合及限定作用域的续接，无 OAuth 账号。本轮复跑终态等待干净 EOF 与帧容量的用例。共用传输层变动时保留免费模型选择、暂停及取消的回归。[参考目录](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/catalog.go#L52) · [参考流结束](https://github.com/LAGcomcom/zen-gate/blob/58fa1b7bd98662696ff92777c3c7e4957058b111/internal/lane/stream.go#L422) · [Server 流处理](src/proxy/opencode_zen/stream.rs) |
@@ -6725,7 +6725,7 @@ Server 的 reset 解析只取能转成未来 epoch 的整数，多个窗口直�
 
 **交付时的参考仓增量**
 
-- 桌面 cc-switch 从 `e716d8d831e4` 前移 23 个提交至 `f625bd493df3`。其 `src-tauri/src/live/project/agy.rs` 第 47 行起将第三方网关和模型投影到本机 CLI 配置，`src-tauri/src/services/subscription_agy.rs` 的 `get_agy_subscription_quota` 在网关启用时跳过本机 `/usage`。Server 的 Agy 按绑定账号读取 `retrieveUserQuotaSummary`，模型目录独立查询。此次增量也未修改 §35 使用的 Copilot 预热识别、工具参数时序或 Kimi OAuth 地域实现。[快照归属](SOURCE_PROVENANCE.json) · [Server 的 Agy 项目与额度](docs/provider/antigravity-oauth.md)
+- 桌面 tokenswitch 从 `e716d8d831e4` 前移 23 个提交至 `f625bd493df3`。其 `src-tauri/src/live/project/agy.rs` 第 47 行起将第三方网关和模型投影到本机 CLI 配置，`src-tauri/src/services/subscription_agy.rs` 的 `get_agy_subscription_quota` 在网关启用时跳过本机 `/usage`。Server 的 Agy 按绑定账号读取 `retrieveUserQuotaSummary`，模型目录独立查询。此次增量也未修改 §35 使用的 Copilot 预热识别、工具参数时序或 Kimi OAuth 地域实现。[快照归属](SOURCE_PROVENANCE.json) · [Server 的 Agy 项目与额度](docs/provider/antigravity-oauth.md)
 - magpie 从 `069cbe3421e0` 前移 38 个提交至 `8826770d4be9`。新增的 `StreamOff` 针对中继端点只响应非流式请求的情况，发送一次整包请求，收到成功响应后再构造客户端事件。一个订阅端点若出现同类挂起，应先在同账号、模型和端点取得流与非流对照，并测首段延迟、峰值内存和取消。[参考转换](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/stream_off.go#L29) · [参考回归](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/stream_off_test.go#L116) · [Server 流式回环](src/proxy/forwarder/r5_timing_tests.rs)
 - 同一 magpie 增量区分插件报告的工具步骤估算和实际可结算用量，也区分 WorkBuddy 套餐重置与跨周期有效的附加 credits。Server 的 Cursor 已标记本地估算 `usageEstimated`，缓存读写作为未知。WorkBuddy 已分别记录官方请求 credits 和资源包失效时间。若评估某一站点的额外积分归属，应对齐该账号重置前后的套餐余量、逐批次失效时间与官方请求明细。[估算与实测混合的对照](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/gateway/estimated_usage_test.go#L50) · [跨周期额度样本](https://github.com/yetone/magpie/blob/8826770d4be96a5f6529d04666706cd40361a2e0/internal/provider/pace_outlasts_test.go#L18) · [Cursor 用量](docs/provider/cursor.md#L93) · [WorkBuddy 额度](docs/provider/workbuddy-oauth.md#L35)
 

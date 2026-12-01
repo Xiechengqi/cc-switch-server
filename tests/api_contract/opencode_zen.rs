@@ -1,8 +1,8 @@
 // Exercise the actual Web Bundle writer, not the legacy single-Provider bridge.
 #[tokio::test]
 async fn opencode_zen_web_bundle_saves_reloads_and_shares_without_credentials() {
-    use cc_switch_server::domain::providers::store::ProviderStore;
-    use cc_switch_server::domain::sharing::credential_source::resolve_provider_credential_source;
+    use tokenswitch_client::domain::providers::store::ProviderStore;
+    use tokenswitch_client::domain::sharing::credential_source::resolve_provider_credential_source;
     let state = test_state();
     let app = app_router(state.clone());
     let token = setup_and_login(&app).await;
@@ -121,17 +121,17 @@ async fn opencode_zen_web_bundle_saves_reloads_and_shares_without_credentials() 
     let providers = providers_snapshot(&state).await;
     let accounts = state.accounts_snapshot().await;
     let bindings = [
-        cc_switch_server::domain::sharing::shares::ShareBinding {
+        tokenswitch_client::domain::sharing::shares::ShareBinding {
             app: AppKind::Claude,
             provider_id: "zen-bundle-0".into(),
             provider_type: ProviderType::OpenCodeZen,
         },
-        cc_switch_server::domain::sharing::shares::ShareBinding {
+        tokenswitch_client::domain::sharing::shares::ShareBinding {
             app: AppKind::Codex,
             provider_id: "zen-bundle-2".into(),
             provider_type: ProviderType::OpenCodeZen,
         },
     ];
-    assert!(cc_switch_server::domain::sharing::credential_source::shared_credential_source_for_bindings(&providers, &accounts, &bindings).is_err());
-    cc_switch_server::state::stop_client_tunnel(&state).await;
+    assert!(tokenswitch_client::domain::sharing::credential_source::shared_credential_source_for_bindings(&providers, &accounts, &bindings).is_err());
+    tokenswitch_client::state::stop_client_tunnel(&state).await;
 }

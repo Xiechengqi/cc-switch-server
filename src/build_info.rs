@@ -3,33 +3,33 @@ use serde::Serialize;
 pub const VERSION_LINE: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
-    env!("CC_SWITCH_BUILD_COMMIT_SHORT"),
+    env!("TOKENSWITCH_BUILD_COMMIT_SHORT"),
     ")"
 );
 
 /// Version string sent to router on installation register (build-time commit id).
 pub fn router_registration_version() -> &'static str {
-    env!("CC_SWITCH_BUILD_COMMIT_SHORT")
+    env!("TOKENSWITCH_BUILD_COMMIT_SHORT")
 }
 
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     "\ncommit id: ",
-    env!("CC_SWITCH_BUILD_COMMIT"),
+    env!("TOKENSWITCH_BUILD_COMMIT"),
     "\ncommit message: ",
-    env!("CC_SWITCH_BUILD_COMMIT_MESSAGE"),
+    env!("TOKENSWITCH_BUILD_COMMIT_MESSAGE"),
     "\ncommit time: ",
-    env!("CC_SWITCH_BUILD_COMMIT_TIME"),
+    env!("TOKENSWITCH_BUILD_COMMIT_TIME"),
     "\nbuild time: ",
-    env!("CC_SWITCH_BUILD_TIME"),
+    env!("TOKENSWITCH_BUILD_TIME"),
     "\ntarget: ",
-    env!("CC_SWITCH_BUILD_TARGET"),
+    env!("TOKENSWITCH_BUILD_TARGET"),
     "\nprofile: ",
-    env!("CC_SWITCH_BUILD_PROFILE"),
+    env!("TOKENSWITCH_BUILD_PROFILE"),
     "\nrustc: ",
-    env!("CC_SWITCH_BUILD_RUSTC_VERSION"),
+    env!("TOKENSWITCH_BUILD_RUSTC_VERSION"),
     "\ndirty: ",
-    env!("CC_SWITCH_BUILD_DIRTY")
+    env!("TOKENSWITCH_BUILD_DIRTY")
 );
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,15 +56,15 @@ pub fn build_info() -> BuildInfo {
         name: env!("CARGO_PKG_NAME"),
         version: env!("CARGO_PKG_VERSION"),
         version_line: VERSION_LINE,
-        commit_id: env!("CC_SWITCH_BUILD_COMMIT"),
-        commit_short: env!("CC_SWITCH_BUILD_COMMIT_SHORT"),
-        commit_message: env!("CC_SWITCH_BUILD_COMMIT_MESSAGE"),
-        commit_time: env!("CC_SWITCH_BUILD_COMMIT_TIME"),
-        build_time: env!("CC_SWITCH_BUILD_TIME"),
-        target: env!("CC_SWITCH_BUILD_TARGET"),
-        profile: env!("CC_SWITCH_BUILD_PROFILE"),
-        rustc_version: env!("CC_SWITCH_BUILD_RUSTC_VERSION"),
-        dirty: env!("CC_SWITCH_BUILD_DIRTY").eq_ignore_ascii_case("true"),
+        commit_id: env!("TOKENSWITCH_BUILD_COMMIT"),
+        commit_short: env!("TOKENSWITCH_BUILD_COMMIT_SHORT"),
+        commit_message: env!("TOKENSWITCH_BUILD_COMMIT_MESSAGE"),
+        commit_time: env!("TOKENSWITCH_BUILD_COMMIT_TIME"),
+        build_time: env!("TOKENSWITCH_BUILD_TIME"),
+        target: env!("TOKENSWITCH_BUILD_TARGET"),
+        profile: env!("TOKENSWITCH_BUILD_PROFILE"),
+        rustc_version: env!("TOKENSWITCH_BUILD_RUSTC_VERSION"),
+        dirty: env!("TOKENSWITCH_BUILD_DIRTY").eq_ignore_ascii_case("true"),
     }
 }
 
@@ -95,7 +95,7 @@ mod tests {
     fn build_info_has_package_identity_and_build_fields() {
         let info = build_info();
 
-        assert_eq!(info.name, "cc-switch-server");
+        assert_eq!(info.name, "tokenswitch-client");
         assert_eq!(info.version, env!("CARGO_PKG_VERSION"));
         assert!(!info.commit_id.is_empty());
         assert!(!info.commit_short.is_empty());
@@ -107,7 +107,7 @@ mod tests {
     fn router_registration_version_uses_build_commit_short() {
         assert_eq!(
             router_registration_version(),
-            env!("CC_SWITCH_BUILD_COMMIT_SHORT")
+            env!("TOKENSWITCH_BUILD_COMMIT_SHORT")
         );
         assert_ne!(router_registration_version(), env!("CARGO_PKG_VERSION"));
     }

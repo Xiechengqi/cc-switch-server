@@ -1,12 +1,12 @@
 {
-  "format": "cc-switch-server-coding-plan-source-baseline",
+  "format": "tokenswitch-client-coding-plan-source-baseline",
   "schemaVersion": 1,
   "capturedAt": "2026-08-30T00:00:00Z",
   "sources": [
     {
       "id": "omniroute",
       "label": "OmniRoute",
-      "rootEnv": "CC_SWITCH_OMNIROUTE_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_OMNIROUTE_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/OmniRoute",
       "commit": "b342c1a361f2f72293b6ce853024c4198cd3f0ff",
       "files": [
@@ -71,7 +71,7 @@
     {
       "id": "9router",
       "label": "9router",
-      "rootEnv": "CC_SWITCH_9ROUTER_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_9ROUTER_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/9router",
       "commit": "90b52e06ffd666b7929554211474d01588f6b1f8",
       "files": [

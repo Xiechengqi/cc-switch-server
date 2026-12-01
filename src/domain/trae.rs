@@ -100,7 +100,7 @@ pub fn trae_account_id(uid: &str) -> Result<String, String> {
         return Err("Trae account id requires uid".to_string());
     }
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch/trae-cn-solo/account-id/v1");
+    digest.update(b"tokenswitch/trae-cn-solo/account-id/v1");
     digest.update([0]);
     digest.update(uid.as_bytes());
     let encoded = hex::encode(digest.finalize());
@@ -325,7 +325,7 @@ pub fn trae_account_id_for(
         return Err("Trae account id requires a channel and uid".into());
     }
     let digest = Sha256::digest(format!(
-        "cc-switch/trae-raw/account-id/v1\0{}\0{}",
+        "tokenswitch/trae-raw/account-id/v1\0{}\0{}",
         provider_type.as_str(),
         uid.trim()
     ));

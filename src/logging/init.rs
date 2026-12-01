@@ -181,7 +181,7 @@ mod tests {
         assert!(raw_line.contains(" INFO "));
         assert!(raw_line.contains("formatter output"));
         assert!(raw_line.contains("answer=42"));
-        assert!(raw_line.contains("cc_switch_server::logging::init::tests"));
+        assert!(raw_line.contains("tokenswitch_client::logging::init::tests"));
         assert!(!raw_line.contains('\u{1b}'));
     }
 
@@ -193,8 +193,8 @@ mod tests {
             "debug,russh::client=warn"
         );
         assert_eq!(
-            with_dependency_noise_floor("info,cc_switch_server=debug"),
-            "info,cc_switch_server=debug,russh::client=warn"
+            with_dependency_noise_floor("info,tokenswitch_client=debug"),
+            "info,tokenswitch_client=debug,russh::client=warn"
         );
         assert_eq!(
             with_dependency_noise_floor("info,russh::client=trace"),

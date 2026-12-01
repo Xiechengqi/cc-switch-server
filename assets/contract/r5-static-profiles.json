@@ -8,7 +8,7 @@
     "realReceipt": false,
     "codingPlanBaseline": {
       "file": "assets/contract/coding-plan-source-baseline.json",
-      "sha256": "8bf2f22ed2bfb3fe8c37bc698bc8282396174859ac91615f2403611834ad59c0",
+      "sha256": "ce7e20e698f3dd1e455fe677a678983f1e3962637048519e562768640b178840",
       "review": "existing historical pins retained; no claim of a fresh full R5 source comparison",
       "commits": {
         "omniroute": "b342c1a361f2f72293b6ce853024c4198cd3f0ff",

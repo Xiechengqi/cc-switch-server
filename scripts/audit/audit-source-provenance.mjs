@@ -25,7 +25,7 @@ const auditFiles = new Set([
 const historicalOwner = ["farion", "1231"].join("");
 const historicalRepository = [historicalOwner, "cc-switch"].join("/");
 const technicalDependencyPatterns = Object.freeze([
-  ["external Provider checkout root", /CC_SWITCH_PROVIDER_AUDIT_ROOT/],
+  ["external Provider checkout root", /TOKENSWITCH_PROVIDER_AUDIT_ROOT/],
   ["external Provider baseline", /upstream-provider-source-baseline[.]json/],
   ["external Provider audit", /audit-upstream-provider-baseline/],
   ["retired import ledger", /UPSTREAM_IMPORT[.]md/],

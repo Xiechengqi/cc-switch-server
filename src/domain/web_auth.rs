@@ -15,7 +15,7 @@ const REFRESH_TTL_SECS: i64 = 30 * 24 * 60 * 60;
 const LOGIN_FAILURE_WINDOW_SECS: i64 = 10 * 60;
 const LOGIN_FAILURE_LOCK_SECS: i64 = 10 * 60;
 const LOGIN_FAILURE_LIMIT: usize = 8;
-const LOCAL_ADMIN_EMAIL: &str = "local-admin@cc-switch.local";
+const LOCAL_ADMIN_EMAIL: &str = "local-admin@tokenswitch.local";
 
 static LOGIN_THROTTLE: OnceLock<Mutex<LoginThrottle>> = OnceLock::new();
 
@@ -478,7 +478,7 @@ mod tests {
     #[test]
     fn password_login_and_refresh_round_trip() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-web-auth-test-{}",
+            "tokenswitch-client-web-auth-test-{}",
             generate_secret(8)
         ));
         fs::create_dir_all(&dir).expect("tempdir");

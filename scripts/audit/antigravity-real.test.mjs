@@ -29,28 +29,28 @@ const specs = Object.freeze({
     providerType: "antigravity_oauth",
     driverId: "special.antigravity",
     accountEnv: "ANTIGRAVITY_OAUTH_TEST_ACCOUNT",
-    shareEnv: "CC_SWITCH_ANTIGRAVITY_OAUTH_SHARE_ID",
+    shareEnv: "TOKENSWITCH_ANTIGRAVITY_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID",
-      gemini: "CC_SWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID",
+      claude: "TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID",
+      gemini: "TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID",
     }),
     modelEnvs: Object.freeze({
-      claude: "CC_SWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL",
-      gemini: "CC_SWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL",
+      claude: "TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL",
+      gemini: "TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL",
     }),
   }),
   agy_oauth: Object.freeze({
     providerType: "agy_oauth",
     driverId: "special.agy",
     accountEnv: "AGY_OAUTH_TEST_ACCOUNT",
-    shareEnv: "CC_SWITCH_AGY_OAUTH_SHARE_ID",
+    shareEnv: "TOKENSWITCH_AGY_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID",
-      gemini: "CC_SWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID",
+      claude: "TOKENSWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID",
+      gemini: "TOKENSWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID",
     }),
     modelEnvs: Object.freeze({
-      claude: "CC_SWITCH_AGY_OAUTH_CLAUDE_MODEL",
-      gemini: "CC_SWITCH_AGY_OAUTH_GEMINI_MODEL",
+      claude: "TOKENSWITCH_AGY_OAUTH_CLAUDE_MODEL",
+      gemini: "TOKENSWITCH_AGY_OAUTH_GEMINI_MODEL",
     }),
   }),
 });
@@ -112,7 +112,7 @@ function catalogs(rail, catalogAtByApp = {}, catalogDataByApp = {}) {
     source: "authenticated_fetch_available_models",
     stale: false,
     fetchedAtMs: catalogAtByApp[app] ?? fixtureCatalogAtMs,
-    digest: digest(`cc-switch-server:antigravity-${app}-catalog:v2`, catalogDataByApp[app] ?? [
+    digest: digest(`tokenswitch-client:antigravity-${app}-catalog:v2`, catalogDataByApp[app] ?? [
       { id: value.models[app], object: "model", owned_by: "antigravity" },
     ]),
   }));
@@ -120,7 +120,7 @@ function catalogs(rail, catalogAtByApp = {}, catalogDataByApp = {}) {
 
 function scopeDigest(rail, catalogAtByApp = {}, scopedBindings = bindings(rail), shareRevision = values(rail).shareRevision, catalogDataByApp = {}) {
   const value = values(rail);
-  return digest("cc-switch-server:antigravity-real-scope:v2", {
+  return digest("tokenswitch-client:antigravity-real-scope:v2", {
     rail,
     accountId: value.accountId,
     authIdentityGeneration: value.authIdentityGeneration,
@@ -174,7 +174,7 @@ function receipt(rail, overrides = {}) {
       authIdentityGeneration: value.authIdentityGeneration,
       tokenRefreshGeneration: value.tokenRefreshGeneration,
       providerBindingDigest: digest(
-        "cc-switch-server:antigravity-provider-bindings:v1",
+        "tokenswitch-client:antigravity-provider-bindings:v1",
         bindings(rail),
       ),
       shareRevision: value.shareRevision,
@@ -222,14 +222,14 @@ function runScript(rail, overrides = {}) {
         ...process.env,
         ...cleared,
         RUN_REAL: "1",
-        CC_SWITCH_ANTIGRAVITY_HARNESS_MODE: "fixture",
+        TOKENSWITCH_ANTIGRAVITY_HARNESS_MODE: "fixture",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
         ANTIGRAVITY_REAL_RECEIPT_FILE: "",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -452,8 +452,8 @@ function fullEnv(rail, url, receiptFile) {
   const value = values(rail);
   const result = {
     SERVER_URL: url,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: url,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: url,
     ROUTER_API_TOKEN: routerSecret,
     ANTIGRAVITY_REAL_RECEIPT_FILE: receiptFile,
     [spec.accountEnv]: value.accountId,
@@ -909,7 +909,7 @@ test("Antigravity and AGY reject incomplete Provider or Share revision scope bef
           generations: {
             ...receipt(rail).generations,
             providerBindingDigest: digest(
-              "cc-switch-server:antigravity-provider-bindings:v1",
+              "tokenswitch-client:antigravity-provider-bindings:v1",
               scopedBindings,
             ),
             shareRevision,

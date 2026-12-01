@@ -46,7 +46,7 @@ pub(crate) fn claude_to_chat(input: &Value) -> Result<Value, TransformError> {
                             let value = value.as_str().ok_or_else(|| {
                                 TransformError::new("Qoder thinking signature must be a string")
                             })?;
-                            if value.starts_with("ccswitch-server-reasoning-v1:") {
+                            if value.starts_with("tokenswitch-client-reasoning-v1:") {
                                 let item =
                                     reasoning_bridge::openai_reasoning_item_from_anthropic_block(
                                         block,
@@ -77,7 +77,7 @@ pub(crate) fn claude_to_chat(input: &Value) -> Result<Value, TransformError> {
                         let data = block["data"].as_str().ok_or_else(|| {
                             TransformError::new("Qoder redacted thinking requires string data")
                         })?;
-                        let item = if data.starts_with("ccswitch-server-reasoning-v1:") {
+                        let item = if data.starts_with("tokenswitch-client-reasoning-v1:") {
                             reasoning_bridge::openai_reasoning_item_from_anthropic_block(block)
                                 .ok_or_else(|| {
                                     TransformError::new(

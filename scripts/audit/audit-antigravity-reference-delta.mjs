@@ -49,7 +49,7 @@ function targetGitObject(kind, commit, filePath) {
 }
 
 assert(
-  baseline.format === "cc-switch-antigravity-reference-delta" &&
+  baseline.format === "tokenswitch-antigravity-reference-delta" &&
     baseline.schemaVersion === 2 &&
     baseline.legacySchemaVersion === 1,
   "Antigravity reference delta format changed",
@@ -413,9 +413,9 @@ assert(
     currentAcceptance[0].id === "AG-LIVE-V2-2026-10-08" &&
     currentAcceptance[0].receiptSchemaVersion === 2 &&
     currentAcceptance[0].harnessRevision === 2 &&
-    currentAcceptance[0].scopeDigestDomain === "cc-switch-server:antigravity-real-scope:v2" &&
+    currentAcceptance[0].scopeDigestDomain === "tokenswitch-client:antigravity-real-scope:v2" &&
     currentAcceptance[0].catalogDigestDomainPattern ===
-      "cc-switch-server:antigravity-{app}-catalog:v2" &&
+      "tokenswitch-client:antigravity-{app}-catalog:v2" &&
     currentAcceptance[0].catalogMaxAgeMs === 7_200_000 &&
     currentAcceptance[0].receiptMaxAgeMs === 86_400_000 &&
     currentAcceptance[0].clockSkewMs === 300_000 &&
@@ -511,7 +511,7 @@ for (const [filePath, anchors] of residentReviewContracts) {
 }
 const r4Wire = JSON.parse(fs.readFileSync(path.join(root, "assets/contract/antigravity-r4-wire-delta.json"), "utf8"));
 assert(
-  r4Wire.format === "cc-switch-antigravity-r4-wire-delta" && r4Wire.schemaVersion === 1 &&
+  r4Wire.format === "tokenswitch-antigravity-r4-wire-delta" && r4Wire.schemaVersion === 1 &&
     r4Wire.evidenceState === "local_fixture_expectations" &&
     r4Wire.referenceExecution === "not_executed_read_only_committed_source_observations" &&
     JSON.stringify(r4Wire.rails) === JSON.stringify(["antigravity_oauth", "agy_oauth"]),

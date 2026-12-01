@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-web-session-registry",
+  "format": "tokenswitch-web-session-registry",
   "schemaVersion": 1,
   "rail": {
     "id": "web_session",

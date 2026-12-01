@@ -247,7 +247,7 @@ pub async fn complete_setup(
     let message = if session_token.is_some() {
         "setup complete; session token issued".to_string()
     } else {
-        "setup complete; use password login to enter cc-switch-server".to_string()
+        "setup complete; use password login to enter tokenswitch-client".to_string()
     };
 
     Ok(SetupOutcome::from_provision(
@@ -359,7 +359,7 @@ pub fn log_setup_required_hints(state: &ServerState) {
     let example_password = "password123";
     let example_router = "https://sgptokenswitch.cc";
 
-    tracing::warn!("cc-switch-server setup is required before use");
+    tracing::warn!("tokenswitch-client setup is required before use");
     tracing::warn!("setup option 1/3: open the web UI in your browser");
     tracing::warn!("  {web_url}");
     tracing::warn!("setup option 2/3: complete setup over HTTP with curl");
@@ -368,7 +368,7 @@ pub fn log_setup_required_hints(state: &ServerState) {
     );
     tracing::warn!("setup option 3/3: initialize locally with the CLI init subcommand");
     tracing::warn!(
-        "  cc-switch-server --config-dir {config_dir} init --owner-email {example_owner} --router-url {example_router} --password {example_password}"
+        "  tokenswitch-client --config-dir {config_dir} init --owner-email {example_owner} --router-url {example_router} --password {example_password}"
     );
 }
 
@@ -503,7 +503,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let config_dir = std::env::temp_dir().join(format!("cc-switch-server-setup-test-{nanos}"));
+        let config_dir =
+            std::env::temp_dir().join(format!("tokenswitch-client-setup-test-{nanos}"));
         ServerStateInner::load(
             Cli {
                 host: IpAddr::V4(Ipv4Addr::LOCALHOST),

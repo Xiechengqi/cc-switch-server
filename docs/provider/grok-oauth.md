@@ -1,6 +1,6 @@
 # Grok OAuth 单账号反代
 
-本文描述 cc-switch-server 对 Grok/xAI OAuth 的生产边界、信任模型、数据面流程和验收方式。目标是把一个 Grok Provider 明确绑定的单个 OAuth 账号稳定暴露为 OpenAI Responses 兼容入口；不提供账号池、轮询、权重调度、配额溢出或跨 Provider 故障转移。
+本文描述 tokenswitch-client 对 Grok/xAI OAuth 的生产边界、信任模型、数据面流程和验收方式。目标是把一个 Grok Provider 明确绑定的单个 OAuth 账号稳定暴露为 OpenAI Responses 兼容入口；不提供账号池、轮询、权重调度、配额溢出或跨 Provider 故障转移。
 
 ## R6 请求数据边界（2026-11-27，离线完成）
 
@@ -143,7 +143,7 @@ EVID-N1 已把 Grok reference delta 迁为 append-only schema v2。原 schema-v1
 
 ## 脱敏质量观测
 
-GR-N1 在 Grok Responses 的 HTTP JSON、SSE 和原生 WebSocket rail 上记录只读响应形状。指标 `cc_switch_grok_quality_observations_total` 只包含固定的 transport/outcome、terminal/tool/visible 布尔值和 `0`、`1_7`、`8_31`、`32_127`、`128_plus` 长度桶；outcome 限于 `empty`、`tool_only`、`short_text`、`text`、`text_and_tool`、`reasoning_only`、`anomalous_dump`。观察器不保存或输出正文、reasoning、token 比例、模型、Provider/Account/Share/用户身份或 prompt。
+GR-N1 在 Grok Responses 的 HTTP JSON、SSE 和原生 WebSocket rail 上记录只读响应形状。指标 `tokenswitch_grok_quality_observations_total` 只包含固定的 transport/outcome、terminal/tool/visible 布尔值和 `0`、`1_7`、`8_31`、`32_127`、`128_plus` 长度桶；outcome 限于 `empty`、`tool_only`、`short_text`、`text`、`text_and_tool`、`reasoning_only`、`anomalous_dump`。观察器不保存或输出正文、reasoning、token 比例、模型、Provider/Account/Share/用户身份或 prompt。
 
 可见输出包含 Responses 的 `output_text`/`text` 及 `refusal` 字符串；流式文本或拒答的非空 delta、done 与完成快照按优先级取证，不重复计数。空白文本 delta/done 只是占位，不会遮住完成快照中的实际文本。拒答仍使用既有长度桶和 outcome，不新增正文或账号标签，也不改变上游成功/失败判定。
 
@@ -157,7 +157,7 @@ GR-05 的 remote compaction 保持运行时禁用。只有固定 OAuth rail 的�
 
 1. Grok Provider Bundle 的 `grokImageGenerationEnabled`、`grokImageEditEnabled`、`grokVideoGenerationEnabled` 必须分别开启；旧配置和缺字段配置均按关闭处理。
 2. 新建和已迁移的 v14 Share 按用户授权。在远程分享中编辑目标用户的「媒体生成与工具」，选择操作后保存外层供应商表单。owner 自用也要单独授权。v13 Share 按其 `capabilityPolicy` 执行。只有尚未采用这两种策略的旧 Grok Share 使用「Share 媒体权限」的三个全局开关，缺省为关闭。[Share 权限与保存](../share/extended-capabilities.md)
-3. 当前绑定账号必须具有对应 capability evidence；`CC_SWITCH_GROK_OAUTH_CAPABILITIES` 只可 bootstrap 待验证 evidence，不能绕过 Provider 或 Share 策略。
+3. 当前绑定账号必须具有对应 capability evidence；`TOKENSWITCH_GROK_OAUTH_CAPABILITIES` 只可 bootstrap 待验证 evidence，不能绕过 Provider 或 Share 策略。
 
 Provider 管理页可对已经开启的单项能力发起真实媒体测试；测试使用 `POST /api/providers/:id/inference-test`、当前 Provider 唯一绑定账号和隔离的 `test-share:<provider-id>` scope，尊重 Provider 开关但不伪造 Share 授权。Router Share 连接测试支持 `text`、`image_generation`、`image_edit`、`video_generation`；媒体测试只允许 Codex binding，并同时尊重 Share 和 Server 的 Provider 门禁。两种测试都使用固定安全 payload，不选择其他账号或 Provider。
 
@@ -177,7 +177,7 @@ Grok 图片是 direct-XAI 实验能力，不代表 Build OAuth 官方保证。�
 
 Share URL 下的 `GET /v1/models` 使用该 Share 的 Codex Surface 绑定账号 access token 请求固定的 Grok CLI models endpoint：
 
-- 缓存按账号隔离，默认 TTL 为 300 秒，可通过 `CC_SWITCH_GROK_MODELS_TTL_SECONDS` 在 1 秒到 24 小时范围内调整。
+- 缓存按账号隔离，默认 TTL 为 300 秒，可通过 `TOKENSWITCH_GROK_MODELS_TTL_SECONDS` 在 1 秒到 24 小时范围内调整。
 - 支持 ETag/304；成功目录记录抓取时间。
 - 上游失败且有缓存时返回 last-known-good，并标记 `stale=true`。
 - 没有可用缓存时返回静态 `grok-4.6` fallback。
@@ -216,23 +216,23 @@ GR-N3 的本地 fixture 已覆盖菜单顺序/去重、minimal/max、default mem
 
 | 变量 | 作用 |
 | --- | --- |
-| `CC_SWITCH_SERVER_XAI_CLIENT_ID` | 覆盖 xAI public client id；通常留空 |
-| `CC_SWITCH_GROK_CLI_VERSION` | CLI version，默认 `1.0.13` |
-| `CC_SWITCH_GROK_CLI_USER_AGENT` | 完整 CLI User-Agent 覆盖 |
-| `CC_SWITCH_GROK_MODELS_TTL_SECONDS` | 模型目录缓存 TTL，默认 300 秒，范围 1-86400 秒 |
-| `CC_SWITCH_GROK_OAUTH_CAPABILITIES` | 逗号分隔的 capability bootstrap，或 `all` |
+| `TOKENSWITCH_CLIENT_XAI_CLIENT_ID` | 覆盖 xAI public client id；通常留空 |
+| `TOKENSWITCH_GROK_CLI_VERSION` | CLI version，默认 `1.0.13` |
+| `TOKENSWITCH_GROK_CLI_USER_AGENT` | 完整 CLI User-Agent 覆盖 |
+| `TOKENSWITCH_GROK_MODELS_TTL_SECONDS` | 模型目录缓存 TTL，默认 300 秒，范围 1-86400 秒 |
+| `TOKENSWITCH_GROK_OAUTH_CAPABILITIES` | 逗号分隔的 capability bootstrap，或 `all` |
 
-升级后需重新构建并重启 Server。已有部署若显式设置了旧的 `CC_SWITCH_GROK_CLI_VERSION` 或 `CC_SWITCH_GROK_CLI_USER_AGENT`，还需删除旧覆盖或同步更新；环境变量仍优先于内置默认值。在宿主机执行 `grok update` 不会修改 Server 自己发送的身份。
+升级后需重新构建并重启 Server。已有部署若显式设置了旧的 `TOKENSWITCH_GROK_CLI_VERSION` 或 `TOKENSWITCH_GROK_CLI_USER_AGENT`，还需删除旧覆盖或同步更新；环境变量仍优先于内置默认值。在宿主机执行 `grok update` 不会修改 Server 自己发送的身份。
 
 重点监控：
 
-- `/ready` 和 `cc_switch_credential_persistence_degraded`：OAuth rotation 是否已 durable。
-- `cc_switch_provider_outcome_total`：固定 Provider 的 success、401、429、5xx 和 network outcome。
-- `cc_switch_forward_retry_total`：同账号 auth/transport retry。
-- `cc_switch_codex_websocket_fallback_total`：Responses WS fallback 的 source/result。
-- `cc_switch_grok_cli_version_gate_total`：上游 CLI version gate。
-- `cc_switch_grok_model_catalog_total{source}`：目录来源与降级频率。
-- `cc_switch_grok_reasoning_replay_total{outcome}`：hit/miss、上下文不匹配、明确拒绝清除、binding drift、commit/CAS conflict。
+- `/ready` 和 `tokenswitch_credential_persistence_degraded`：OAuth rotation 是否已 durable。
+- `tokenswitch_provider_outcome_total`：固定 Provider 的 success、401、429、5xx 和 network outcome。
+- `tokenswitch_forward_retry_total`：同账号 auth/transport retry。
+- `tokenswitch_codex_websocket_fallback_total`：Responses WS fallback 的 source/result。
+- `tokenswitch_grok_cli_version_gate_total`：上游 CLI version gate。
+- `tokenswitch_grok_model_catalog_total{source}`：目录来源与降级频率。
+- `tokenswitch_grok_reasoning_replay_total{outcome}`：hit/miss、上下文不匹配、明确拒绝清除、binding drift、commit/CAS conflict。
 - 账号 quota/cooldown、in-flight/max 和 warm-refresh 指标。
 
 日志和 evidence 只能记录 Provider id、脱敏账号、状态码、request id、模型、catalog source 和时间，不能记录 token、raw OAuth/JWKS 响应或完整上游错误体。
@@ -242,16 +242,16 @@ GR-N3 的本地 fixture 已覆盖菜单顺序/去重、minimal/max、default mem
 `grok-oauth-real.mjs` 只检查正常成功路径，固定输出 `probe_only/live_pending`：
 
 ```bash
-CC_SWITCH_SHARE_URL='https://share.example.com' \
+TOKENSWITCH_SHARE_URL='https://share.example.com' \
 ROUTER_API_TOKEN='<router-user-token>' \
 node scripts/smoke/grok-oauth-real.mjs
 ```
 
 可选变量：
 
-- `CC_SWITCH_GROK_MODEL`：覆盖默认 `grok-4.6`。
-- `CC_SWITCH_GROK_MEDIA_SMOKE=1`：额外执行一次短图片生成；运行前必须已显式 bootstrap 或持久化 `image_generation` evidence。
-- `CC_SWITCH_REAL_TIMEOUT_MS`：单请求超时，范围 1 秒到 5 分钟。
+- `TOKENSWITCH_GROK_MODEL`：覆盖默认 `grok-4.6`。
+- `TOKENSWITCH_GROK_MEDIA_SMOKE=1`：额外执行一次短图片生成；运行前必须已显式 bootstrap 或持久化 `image_generation` evidence。
+- `TOKENSWITCH_REAL_TIMEOUT_MS`：单请求超时，范围 1 秒到 5 分钟。
 - `EVIDENCE_FILE=/tmp/...json`：写入脱敏结果摘要。
 
 脚本依次通过同一个 Share URL 检查 models 元数据、Responses JSON/SSE，以及 OpenAI Chat 非流式/流式。Chat 检查严格要求非流式 `created` 为正整数，并要求所有流式 chunk 的 `created` 合法且流内一致，同时观察到 `finish_reason`、usage 和唯一 `[DONE]`。该 probe 不证明受控 401/429/version/catalog/replay/decoy 路径，不能生成 live receipt。
@@ -259,12 +259,12 @@ node scripts/smoke/grok-oauth-real.mjs
 真实关闭门禁时，分别以 `inference`、`media`、`remote_compaction` 运行私有 receipt validator：
 
 ```bash
-CC_SWITCH_GROK_REAL_OPERATION=inference \
+TOKENSWITCH_GROK_REAL_OPERATION=inference \
 GROK_INFERENCE_REAL_RECEIPT_FILE=/secure/grok-inference.json \
 node scripts/smoke/grok-real-receipt.mjs
 ```
 
-三次运行都要求 `RUN_REAL=1`、控制面和 Share URL、固定 `GROK_OAUTH_TEST_ACCOUNT`、operation 对应的 Provider/Share/model、`CC_SWITCH_GROK_SIGNED_USER`、`CC_SWITCH_GROK_SESSION_ID`、`CC_SWITCH_GROK_TURN_INDEX`，以及仓库外权限 `0600` 的私有 receipt。validator 绑定当前 target commit、Provider revision/runtime、Account auth/token generation、Share revision、签名用户 namespace、精确 model/session/turn 和 fresh catalog；同时逐项核对 checks、body hashes、measurements、恢复决策、decoy 计数与 secret scan。fixture 只能得到 `contract_verified/live_pending`，三个 operation 不互相继承。
+三次运行都要求 `RUN_REAL=1`、控制面和 Share URL、固定 `GROK_OAUTH_TEST_ACCOUNT`、operation 对应的 Provider/Share/model、`TOKENSWITCH_GROK_SIGNED_USER`、`TOKENSWITCH_GROK_SESSION_ID`、`TOKENSWITCH_GROK_TURN_INDEX`，以及仓库外权限 `0600` 的私有 receipt。validator 绑定当前 target commit、Provider revision/runtime、Account auth/token generation、Share revision、签名用户 namespace、精确 model/session/turn 和 fresh catalog；同时逐项核对 checks、body hashes、measurements、恢复决策、decoy 计数与 secret scan。fixture 只能得到 `contract_verified/live_pending`，三个 operation 不互相继承。
 
 三个 operation 在末次 Account/Provider/Share 复核后，还会经同一签名 Share 再读取一次模型目录。两次都必须是允许的权威来源、非 stale 且在接受时刻新鲜；当前完整 `data` 的摘要必须与 receipt 绑定的初次摘要一致。`upstream` 变为 `cache_fresh` 等合法来源变化不要求字面相同，但模型增删、撤下所选模型或失去目录权威会拒绝。分次读取不构成跨控制面/上游原子快照，也不证明真实 xAI entitlement。
 

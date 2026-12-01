@@ -296,7 +296,7 @@ impl KiroPromptCache {
         let worker_queued = Arc::clone(&queued);
         let worker_persisted_generation = Arc::clone(&persisted_generation);
         let handle = std::thread::Builder::new()
-            .name("cc-switch-kiro-cache-writer".to_string())
+            .name("tokenswitch-kiro-cache-writer".to_string())
             .spawn(move || {
                 run_writer(
                     sqlite_path,
@@ -842,7 +842,7 @@ fn cumulative_prompt(
     let mut hasher = Sha256::new();
     // v4 prevents legacy entries that ignored nested schema fields from
     // colliding with a request whose nested field is now absent.
-    hash_frame(&mut hasher, b"cc-switch-kiro-cache-v4");
+    hash_frame(&mut hasher, b"tokenswitch-kiro-cache-v4");
     hash_frame(&mut hasher, namespace.as_bytes());
     hash_frame(&mut hasher, &global_cache_context(body));
     let mut tokens = Vec::with_capacity(blocks.len());
@@ -1414,7 +1414,7 @@ mod tests {
 
     fn temp_base(name: &str) -> PathBuf {
         let unique = format!(
-            "cc-switch-kiro-cache-{name}-{}-{}",
+            "tokenswitch-kiro-cache-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

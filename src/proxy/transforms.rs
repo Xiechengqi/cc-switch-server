@@ -3151,7 +3151,7 @@ pub(crate) fn openai_chat_stream_to_responses_with_tool_context(
                 let mut item =
                     tool_context.response_item(&item_id, "in_progress", call_id, name, "");
                 if is_custom {
-                    item["cc_switch_custom_bridge"] = Value::Bool(true);
+                    item["tokenswitch_custom_bridge"] = Value::Bool(true);
                 }
                 frames.push(StreamFrame::json(json!({
                     "type": "response.output_item.added",
@@ -3880,7 +3880,7 @@ fn queue_responses_tool_media(pending: &mut Vec<Value>, call_id: &str, media: &[
     }
     pending.push(json!({
         "type": "input_text",
-        "text": format!("[cc-switch-server: media output of tool call {call_id}]")
+        "text": format!("[tokenswitch-client: media output of tool call {call_id}]")
     }));
     pending.extend(parts);
 }
@@ -5162,7 +5162,7 @@ fn chat_id_from_response_id(id: Option<&str>) -> String {
             format!("chatcmpl_{}", value.trim_start_matches("resp_"))
         }
         Some(value) if !value.is_empty() => value.to_string(),
-        _ => "chatcmpl_ccswitch".to_string(),
+        _ => "chatcmpl_tokenswitch".to_string(),
     }
 }
 
@@ -5173,7 +5173,7 @@ fn response_id_from_chat_id(id: Option<&str>) -> String {
             format!("resp_{}", value.trim_start_matches("chatcmpl_"))
         }
         Some(value) if !value.is_empty() => format!("resp_{value}"),
-        _ => "resp_ccswitch".to_string(),
+        _ => "resp_tokenswitch".to_string(),
     }
 }
 
@@ -5557,7 +5557,7 @@ fn demote_unpaired_tool_results(message: &mut Value, paired_ids: &BTreeSet<Strin
         *block = json!({
             "type": "text",
             "text": format!(
-                "<cc-switch-server-orphan-tool-output-v1>\n{payload}\n</cc-switch-server-orphan-tool-output-v1>"
+                "<tokenswitch-client-orphan-tool-output-v1>\n{payload}\n</tokenswitch-client-orphan-tool-output-v1>"
             )
         });
     }
@@ -6397,7 +6397,7 @@ fn anthropic_message_to_gemini_content(
             parts.push(json!({"functionResponse": function_response}));
             if !media_parts.is_empty() {
                 parts.push(json!({
-                    "text": format!("[cc-switch-server: media output of tool call {call_id}]")
+                    "text": format!("[tokenswitch-client: media output of tool call {call_id}]")
                 }));
                 parts.extend(media_parts);
             }
@@ -8374,7 +8374,7 @@ mod tests {
                 Some("tool_use" | "tool_result")
             )));
         let serialized = output["messages"].to_string();
-        assert!(serialized.contains("cc-switch-server-orphan-tool-output-v1"));
+        assert!(serialized.contains("tokenswitch-client-orphan-tool-output-v1"));
         assert!(serialized.contains("orphan"));
         assert!(serialized.contains("ignored"));
         assert!(serialized.contains("run"));
@@ -8898,7 +8898,7 @@ mod tests {
         let serialized = output["messages"].to_string();
         assert!(!serialized.contains("thinking"));
         assert!(!serialized.contains("openai-provider-opaque"));
-        assert!(!serialized.contains("ccswitch-server-reasoning-v1"));
+        assert!(!serialized.contains("tokenswitch-client-reasoning-v1"));
     }
 
     #[test]
@@ -8924,7 +8924,7 @@ mod tests {
         assert!(!serialized.contains("\"tool_use_id\":\"c2\""));
         assert!(serialized.contains("run both"));
         assert!(serialized.contains("continue"));
-        assert!(serialized.contains("cc-switch-server-orphan-tool-output-v1"));
+        assert!(serialized.contains("tokenswitch-client-orphan-tool-output-v1"));
         assert!(serialized.contains("never ran"));
     }
 
@@ -11216,7 +11216,7 @@ mod tests {
         assert_eq!(
             direct_chat_frames,
             vec![StreamFrame::json(json!({
-                "id": "chatcmpl_ccswitch",
+                "id": "chatcmpl_tokenswitch",
                 "object": "chat.completion.chunk",
                 "created": direct_created,
                 "model": "",

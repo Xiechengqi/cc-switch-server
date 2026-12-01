@@ -12,7 +12,7 @@ use super::tool_media::{replace_media_with_text, ToolMediaScope};
 
 use super::ProxyError;
 
-const EXTENDED_RESPONSE_DECODING_ENV: &str = "CC_SWITCH_RESPONSE_EXTENDED_DECODING";
+const EXTENDED_RESPONSE_DECODING_ENV: &str = "TOKENSWITCH_RESPONSE_EXTENDED_DECODING";
 
 const UNSUPPORTED_IMAGE_MARKER: &str = "[Unsupported Image]";
 const MAX_CONTENT_CODING_LAYERS: usize = 4;

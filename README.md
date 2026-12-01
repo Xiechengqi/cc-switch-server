@@ -1,6 +1,6 @@
-<h1 align="center">cc-switch-server</h1>
+<h1 align="center">tokenswitch-client</h1>
 
-<p align="center"><strong>一个无桌面依赖的 code-agent token server，为 Claude、Codex、Gemini 及 cc-switch 供应商提供 Web 管理、反代转发和 share/router 联通能力。</strong></p>
+<p align="center"><strong>一个无桌面依赖的 code-agent token server，为 Claude、Codex、Gemini 及 tokenswitch 供应商提供 Web 管理、反代转发和 share/router 联通能力。</strong></p>
 
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-async-000000?style=flat-square&logo=rust">
@@ -12,22 +12,22 @@
 <p align="center">
   官网 <a href="https://tokenswitch.org"><strong>tokenswitch.org</strong></a> ·
   系统文档 <a href="https://docs.tokenswitch.org"><strong>docs.tokenswitch.org</strong></a> ·
-  Router <a href="https://github.com/Xiechengqi/cc-switch-router"><strong>cc-switch-router</strong></a>
+  Router <a href="https://github.com/Xiechengqi/tokenswitch-router"><strong>tokenswitch-router</strong></a>
 </p>
 
-`cc-switch-server` 是独立维护的 server 产品，不是桌面仓库的运行模式或整仓 fork。当前产品需求、API、运行时契约和 Web UI 均由本仓库维护，构建与运行不读取外部源码。历史改编工作的来源和 MIT 归属见 [`SOURCE_PROVENANCE.json`](SOURCE_PROVENANCE.json) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+`tokenswitch-client` 是独立维护的 server 产品，不是桌面仓库的运行模式或整仓 fork。当前产品需求、API、运行时契约和 Web UI 均由本仓库维护，构建与运行不读取外部源码。历史改编工作的来源和 MIT 归属见 [`SOURCE_PROVENANCE.json`](SOURCE_PROVENANCE.json) 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
 当前仓库只维护 server 运行路径：HTTP API、静态 Web UI、本地 JSON store、反代转发、router/share tunnel 和真实验收脚本。不迁移 Tauri window/tray/updater/deeplink、Claude Desktop profile 写入、MCP、skills、session manager 和桌面安装资产。
 
 ## 在系统中的位置
 
-Token 路由交易系统有三个角色、两个运行时组件：**Client**（本仓库 `cc-switch-server`）、**Router** 与 **Client / Share Market**（后两者同为 `cc-switch-router` 进程）。
+Token 路由交易系统有三个角色、两个运行时组件：**Client**（本仓库 `tokenswitch-client`）、**Router** 与 **Client / Share Market**（后两者同为 `tokenswitch-router` 进程）。
 
 管理面链路：
 
 ```text
 browser / operator
-  -> cc-switch-server :15721
+  -> tokenswitch-client :15721
   -> Web UI / control plane / health
 ```
 
@@ -36,9 +36,9 @@ browser / operator
 ```text
 Claude / Codex / Gemini client
   -> Router Share URL / signed Gateway route
-  -> cc-switch-router
+  -> tokenswitch-router
   -> signed ingress over SSH reverse tunnel
-  -> cc-switch-server Share binding
+  -> tokenswitch-client Share binding
   -> provider adapter / bound account
   -> upstream provider or OAuth backend
 ```
@@ -58,7 +58,7 @@ Claude / Codex / Gemini client
 
 ## Code Agent 反代支持
 
-`cc-switch-server` 聚焦 **Claude Code / Codex CLI / Gemini 格式 API（Agy CLI 方向）** 三类客户端入口。下表路径全部相对于同一个 Router Share URL。
+`tokenswitch-client` 聚焦 **Claude Code / Codex CLI / Gemini 格式 API（Agy CLI 方向）** 三类客户端入口。下表路径全部相对于同一个 Router Share URL。
 
 | Code Agent | 反代入口 | 状态 | 说明 |
 | --- | --- | --- | --- |
@@ -122,21 +122,21 @@ scripts/static-checks.sh
 
 ```bash
 cargo build --release
-sudo install -m 0755 target/release/cc-switch-server /usr/local/bin/cc-switch-server
+sudo install -m 0755 target/release/tokenswitch-client /usr/local/bin/tokenswitch-client
 ```
 
-systemd unit 位于 `deploy/cc-switch-server.service`，默认使用 `/var/lib/cc-switch-server` 作为配置目录。`main` push 自动更新双架构 `latest` Release；需要 Router 固定安装版本时，可手动执行 Commit Release workflow，以 Commit 前 7 位发布不可变 Release。Docker、完整 GitHub Actions 发布流程与生产注意事项见 [`docs/guide/deployment.md`](docs/guide/deployment.md)。
+systemd unit 位于 `deploy/tokenswitch-client.service`，默认使用 `/var/lib/tokenswitch-client` 作为配置目录。`main` push 自动更新双架构 `latest` Release；需要 Router 固定安装版本时，可手动执行 Commit Release workflow，以 Commit 前 7 位发布不可变 Release。Docker、完整 GitHub Actions 发布流程与生产注意事项见 [`docs/guide/deployment.md`](docs/guide/deployment.md)。
 
 ## 配置
 
-默认配置目录为 `~/.cc-switch-server`，可用 `--config-dir` / `CC_SWITCH_SERVER_CONFIG_DIR` 覆盖。常用参数：
+默认配置目录为 `~/.tokenswitch-client`，可用 `--config-dir` / `TOKENSWITCH_CLIENT_CONFIG_DIR` 覆盖。常用参数：
 
 | 领域 | 配置 |
 | --- | --- |
-| 监听地址 | `--host` / `CC_SWITCH_SERVER_HOST`，默认 `127.0.0.1` |
-| 监听端口 | `--port` / `CC_SWITCH_SERVER_PORT`，默认 `15721` |
-| 配置目录 | `--config-dir` / `CC_SWITCH_SERVER_CONFIG_DIR` |
-| 日志级别 | `--log-level` / `CC_SWITCH_SERVER_LOG`，默认 `info` |
+| 监听地址 | `--host` / `TOKENSWITCH_CLIENT_HOST`，默认 `127.0.0.1` |
+| 监听端口 | `--port` / `TOKENSWITCH_CLIENT_PORT`，默认 `15721` |
+| 配置目录 | `--config-dir` / `TOKENSWITCH_CLIENT_CONFIG_DIR` |
+| 日志级别 | `--log-level` / `TOKENSWITCH_CLIENT_LOG`，默认 `info` |
 
 **全部**配置项、环境变量和 Provider 存储格式迁移见 [`docs/guide/configuration.md`](docs/guide/configuration.md)；数据文件布局与加密方式见 [`docs/architecture/storage.md`](docs/architecture/storage.md)。
 

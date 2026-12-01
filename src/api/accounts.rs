@@ -927,7 +927,7 @@ fn first_json_i64(value: &Value, pointers: &[&str]) -> Option<i64> {
 fn stable_import_account_id(access_token: Option<&str>, refresh_token: Option<&str>) -> String {
     let seed = refresh_token.or(access_token).unwrap_or("claude-oauth");
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:claude-credential-import:v1\0");
+    hasher.update(b"tokenswitch-client:claude-credential-import:v1\0");
     hasher.update(seed.as_bytes());
     let digest = hasher.finalize();
     let suffix = digest
@@ -3497,7 +3497,7 @@ pub(in crate::api) async fn delete_account(
     let preview = account_delete_preview_inner(&state, &id).await?;
     if preview.blocked {
         return Err(ApiError::conflict_code(
-            "cc_switch_account_in_use",
+            "tokenswitch_account_in_use",
             format!(
                 "account is still referenced by {} Provider(s)",
                 preview.provider_keys.len()
@@ -3685,7 +3685,7 @@ fn map_copilot_account_refresh_error(error: crate::state::CopilotUpstreamAuthErr
     match error {
         CopilotUpstreamAuthError::NotFound => ApiError::not_found("account not found"),
         CopilotUpstreamAuthError::IdentityChanged { .. } => ApiError::conflict_code(
-            "cc_switch_account_credentials_changed",
+            "tokenswitch_account_credentials_changed",
             "account credentials changed while Copilot token exchange was in progress; retry",
         ),
         CopilotUpstreamAuthError::CredentialPersistenceDegraded => ApiError::new(
@@ -3725,11 +3725,11 @@ fn map_account_managed_refresh_error(error: crate::state::ManagedAccountRefreshE
             provider_type.as_str()
         )),
         ManagedAccountRefreshError::InactiveCodexAccount => ApiError::conflict_code(
-            "cc_switch_codex_inactive_account",
+            "tokenswitch_codex_inactive_account",
             "Codex OAuth account is no longer active",
         ),
         ManagedAccountRefreshError::IdentityChanged { .. } => ApiError::conflict_code(
-            "cc_switch_account_credentials_changed",
+            "tokenswitch_account_credentials_changed",
             "account credentials changed while OAuth refresh was in progress; retry",
         ),
         ManagedAccountRefreshError::NotFound => ApiError::not_found("account not found"),
@@ -4101,7 +4101,7 @@ fn ensure_quota_refresh_lock_matches_account(
         "account provider type changed while quota refresh waited for its lock"
     );
     Err(ApiError::conflict_code(
-        "cc_switch_account_credentials_changed",
+        "tokenswitch_account_credentials_changed",
         "account provider type changed while quota refresh was waiting; retry the request",
     ))
 }
@@ -4133,7 +4133,7 @@ async fn ensure_managed_account_outbound_allowed(
                 }
             };
             return Err(ApiError::conflict_code(
-                "cc_switch_codex_inactive_account",
+                "tokenswitch_codex_inactive_account",
                 message,
             ));
         }
@@ -4160,7 +4160,7 @@ fn map_quota_commit_skip(skip: crate::state::AccountQuotaCommitSkip) -> ApiError
                 "discarded quota response for superseded account credentials"
             );
             ApiError::conflict_code(
-                "cc_switch_account_credentials_changed",
+                "tokenswitch_account_credentials_changed",
                 "account credentials changed while quota refresh was in progress; retry",
             )
         }
@@ -4259,7 +4259,7 @@ mod tests {
                 port,
                 config_dir: Some(
                     std::env::temp_dir()
-                        .join(format!("cc-switch-server-account-api-{name}-{nanos}")),
+                        .join(format!("tokenswitch-client-account-api-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -4319,7 +4319,7 @@ mod tests {
         ));
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         assert!(reset_antigravity_service(
@@ -4425,7 +4425,7 @@ mod tests {
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
 
@@ -4555,7 +4555,7 @@ mod tests {
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
 
@@ -5079,7 +5079,7 @@ mod tests {
             .await;
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let waiter_state = state.clone();
@@ -5220,7 +5220,7 @@ mod tests {
         let quota_request = |state: ServerState| async move {
             let mut headers = HeaderMap::new();
             headers.insert(
-                "x-cc-switch-web-user-email",
+                "x-tokenswitch-web-user-email",
                 HeaderValue::from_static("owner@example.com"),
             );
             account_quota(
@@ -5494,7 +5494,7 @@ mod tests {
 
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let Json(response) = account_quota(
@@ -5589,7 +5589,7 @@ mod tests {
             .unwrap();
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let quota = |state: ServerState, headers: HeaderMap| async move {
@@ -5609,7 +5609,7 @@ mod tests {
         assert_eq!(needs_selection.status, StatusCode::CONFLICT);
         assert_eq!(
             needs_selection.code,
-            Some("cc_switch_codex_inactive_account")
+            Some("tokenswitch_codex_inactive_account")
         );
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
 
@@ -5654,7 +5654,7 @@ mod tests {
 
         let switched = waiter.await.unwrap().unwrap_err();
         assert_eq!(switched.status, StatusCode::CONFLICT);
-        assert_eq!(switched.code, Some("cc_switch_codex_inactive_account"));
+        assert_eq!(switched.code, Some("tokenswitch_codex_inactive_account"));
         assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         server.abort();
@@ -5689,7 +5689,7 @@ mod tests {
         let quota_request = |state: ServerState| async move {
             let mut headers = HeaderMap::new();
             headers.insert(
-                "x-cc-switch-web-user-email",
+                "x-tokenswitch-web-user-email",
                 HeaderValue::from_static("owner@example.com"),
             );
             account_quota(
@@ -5784,7 +5784,7 @@ mod tests {
 
         let mut headers = HeaderMap::new();
         headers.insert(
-            "x-cc-switch-web-user-email",
+            "x-tokenswitch-web-user-email",
             HeaderValue::from_static("owner@example.com"),
         );
         let waiter_state = state.clone();
@@ -5831,7 +5831,7 @@ mod tests {
             .unwrap()
             .unwrap_err();
         assert_eq!(error.status, StatusCode::CONFLICT);
-        assert_eq!(error.code, Some("cc_switch_account_credentials_changed"));
+        assert_eq!(error.code, Some("tokenswitch_account_credentials_changed"));
         assert_eq!(
             error.message,
             "account provider type changed while quota refresh was waiting; retry the request"
@@ -5864,7 +5864,7 @@ mod tests {
         let error = ensure_quota_refresh_lock_matches_account(ProviderType::CursorOAuth, &account)
             .unwrap_err();
         assert_eq!(error.status, StatusCode::CONFLICT);
-        assert_eq!(error.code, Some("cc_switch_account_credentials_changed"));
+        assert_eq!(error.code, Some("tokenswitch_account_credentials_changed"));
     }
 
     #[test]

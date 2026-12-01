@@ -8624,13 +8624,13 @@ mod tests {
                 settings_config: json!({
                     "env": {
                         "OPENAI_API_KEY": "secret",
-                        "OPENROUTER_SITE_URL": "https://cc-switch.example",
-                        "OPENROUTER_APP_NAME": "cc-switch-server"
+                        "OPENROUTER_SITE_URL": "https://tokenswitch.example",
+                        "OPENROUTER_APP_NAME": "tokenswitch-client"
                     }
                 }),
                 category: None,
                 meta: Some(crate::domain::providers::model::ProviderMeta {
-                    custom_user_agent: Some("cc-switch-server-test".to_string()),
+                    custom_user_agent: Some("tokenswitch-client-test".to_string()),
                     ..Default::default()
                 }),
                 extra: Default::default(),
@@ -8649,10 +8649,10 @@ mod tests {
             .any(|item| item == &("authorization", "Bearer secret".to_string())));
         assert!(headers
             .iter()
-            .any(|item| item == &("http-referer", "https://cc-switch.example".to_string())));
+            .any(|item| item == &("http-referer", "https://tokenswitch.example".to_string())));
         assert!(headers
             .iter()
-            .any(|item| item == &("x-title", "cc-switch-server".to_string())));
+            .any(|item| item == &("x-title", "tokenswitch-client".to_string())));
         assert!(!headers
             .iter()
             .any(|(name, _)| name.eq_ignore_ascii_case("user-agent")));

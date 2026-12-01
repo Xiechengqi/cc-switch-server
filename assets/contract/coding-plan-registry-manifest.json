@@ -1,12 +1,12 @@
 {
-  "format": "cc-switch-server-coding-plan-registry-manifest",
+  "format": "tokenswitch-client-coding-plan-registry-manifest",
   "schemaVersion": 1,
   "capturedAt": "2026-08-30T00:00:00Z",
   "generatedFrom": {
     "providerRegistry": "assets/contract/provider-registry.json",
-    "providerRegistrySha256": "f45bb13021e312fdf60e9948e2f298ee391dcb91623e06fe096a7a52db56b6f4",
+    "providerRegistrySha256": "020007623d19c5664f9353f85dfeebc82a43606ed2e231931faf09f940478726",
     "sourceBaseline": "assets/contract/coding-plan-source-baseline.json",
-    "sourceBaselineSha256": "8bf2f22ed2bfb3fe8c37bc698bc8282396174859ac91615f2403611834ad59c0",
+    "sourceBaselineSha256": "ce7e20e698f3dd1e455fe677a678983f1e3962637048519e562768640b178840",
     "sourceCommits": {
       "omniroute": "b342c1a361f2f72293b6ce853024c4198cd3f0ff",
       "9router": "90b52e06ffd666b7929554211474d01588f6b1f8"

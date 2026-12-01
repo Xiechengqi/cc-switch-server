@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "authority": "cc-switch-server-provider-conformance-evidence",
+  "authority": "tokenswitch-client-provider-conformance-evidence",
   "policy": {
     "verificationOrder": [
       "unsupported",
@@ -273,7 +273,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "2026-11-20 使用实际 Codex CLI 0.170.0"
         },
         "receipt": null
@@ -307,7 +307,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -341,7 +341,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -375,7 +375,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -409,7 +409,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -443,7 +443,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -477,7 +477,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -511,7 +511,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -545,7 +545,7 @@
         "source": {
           "kind": "historical_document",
           "path": "docs/provider/opencode-zen.md",
-          "sha256": "8342b8f5b73ce2a1395a649f8835bb3882969f917c675062a46c7e20d4d3ff38",
+          "sha256": "959269bc2bee7358d879ae50894850570c42919ed68480dba348739d00a18aa9",
           "anchor": "每个节点均通过 `hy4-flash-free` / `deepseek-v4.1-flash-free`"
         },
         "receipt": null
@@ -579,7 +579,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r6-qoder.json",
-          "sha256": "9999eb28199217b5f2d55dccb27169f0dd9dd3e142466e4b9077d4f5258c9615",
+          "sha256": "b62dcf115c1a07da361e0fb557a2c9fec1705433b8b1c17d9e67094f7a965265",
           "anchor": "source-off-mapping-toggle-and-catalog-defaults"
         },
         "receipt": null
@@ -613,7 +613,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r6-qoder.json",
-          "sha256": "9999eb28199217b5f2d55dccb27169f0dd9dd3e142466e4b9077d4f5258c9615",
+          "sha256": "b62dcf115c1a07da361e0fb557a2c9fec1705433b8b1c17d9e67094f7a965265",
           "anchor": "budgets-invalid-unknown-and-conflicting-source-controls"
         },
         "receipt": null
@@ -749,7 +749,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -783,7 +783,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -817,7 +817,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -851,7 +851,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -885,7 +885,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -919,7 +919,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "ide-origin-business-preservation"
         },
         "receipt": null
@@ -953,7 +953,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -987,7 +987,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1021,7 +1021,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1055,7 +1055,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1089,7 +1089,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1123,7 +1123,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1157,7 +1157,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1191,7 +1191,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1225,7 +1225,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1259,7 +1259,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1293,7 +1293,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1327,7 +1327,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-kiro.json",
-          "sha256": "3c78d83e1539c992b0925d91354acbe270033098abe5d03141fc7befa8ad93d8",
+          "sha256": "1e4b791382a94605b034c92b1c4e3c9fd54b545ada041e3023c6dc35be886816",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1361,7 +1361,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1395,7 +1395,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1429,7 +1429,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1463,7 +1463,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1497,7 +1497,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1531,7 +1531,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1565,7 +1565,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1599,7 +1599,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1633,7 +1633,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1667,7 +1667,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1701,7 +1701,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-business-preservation"
         },
         "receipt": null
@@ -1735,7 +1735,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cli-origin-single-recovery"
         },
         "receipt": null
@@ -1769,7 +1769,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "local-parent-capacity"
         },
         "receipt": null
@@ -1803,7 +1803,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-amazon-q.json",
-          "sha256": "2898c0ea2784301fbaf06aeebbdef551b4c51dd714357cbec1dda9ce011d85df",
+          "sha256": "ec2fae9a0665297caddbc680a00fce69a8d4f0c9bd6546fbb53d9393356cdb80",
           "anchor": "cold-catalog-one-flight"
         },
         "receipt": null
@@ -3707,7 +3707,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -3741,7 +3741,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -3775,7 +3775,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -3809,7 +3809,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -3843,7 +3843,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -3877,7 +3877,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -3911,7 +3911,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -3945,7 +3945,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -3979,7 +3979,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -4013,7 +4013,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -4047,7 +4047,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -4081,7 +4081,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -4115,7 +4115,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -4149,7 +4149,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -4183,7 +4183,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -4217,7 +4217,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -4251,7 +4251,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -4285,7 +4285,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -4319,7 +4319,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -4353,7 +4353,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -4387,7 +4387,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -4421,7 +4421,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -4455,7 +4455,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -4489,7 +4489,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -4523,7 +4523,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -4557,7 +4557,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-empty"
         },
         "receipt": null
@@ -4591,7 +4591,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-capability"
         },
         "receipt": null
@@ -4625,7 +4625,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-invalidate"
         },
         "receipt": null
@@ -4659,7 +4659,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-aba"
         },
         "receipt": null
@@ -4693,7 +4693,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "prepared-equal"
         },
         "receipt": null
@@ -4727,7 +4727,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "intl-uncatalogued"
         },
         "receipt": null
@@ -4761,7 +4761,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "intl-uncatalogued"
         },
         "receipt": null
@@ -4795,7 +4795,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-trae.json",
-          "sha256": "71a0f2a8bc28dcb306cdd82d71a98f82bf39c4f53ee7c34b099d04d58a604a49",
+          "sha256": "045b081a9acf5b95f9c3b3578b195a57516a468a956df090ce7e3b8cc6fd5e24",
           "anchor": "intl-uncatalogued"
         },
         "receipt": null
@@ -4829,7 +4829,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -4863,7 +4863,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -4897,7 +4897,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -4931,7 +4931,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -4965,7 +4965,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -4999,7 +4999,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -5033,7 +5033,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -5067,7 +5067,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -5101,7 +5101,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -5135,7 +5135,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -5169,7 +5169,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -5203,7 +5203,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -5237,7 +5237,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -5271,7 +5271,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -5305,7 +5305,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -5339,7 +5339,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -5373,7 +5373,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -5407,7 +5407,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -5441,7 +5441,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -5475,7 +5475,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -5509,7 +5509,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -5543,7 +5543,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -5577,7 +5577,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -5611,7 +5611,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -5645,7 +5645,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -5679,7 +5679,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -5713,7 +5713,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -5747,7 +5747,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -5781,7 +5781,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -5815,7 +5815,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -5849,7 +5849,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -5883,7 +5883,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -5917,7 +5917,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -5951,7 +5951,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -5985,7 +5985,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -6019,7 +6019,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -6053,7 +6053,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -6087,7 +6087,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -6121,7 +6121,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -6155,7 +6155,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -6189,7 +6189,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -6223,7 +6223,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -6257,7 +6257,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -6291,7 +6291,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -6325,7 +6325,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -6359,7 +6359,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -6393,7 +6393,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "shared-parent"
         },
         "receipt": null
@@ -6427,7 +6427,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -6461,7 +6461,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -6495,7 +6495,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -6529,7 +6529,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -6563,7 +6563,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -6597,7 +6597,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -6631,7 +6631,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -6665,7 +6665,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -6699,7 +6699,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -6733,7 +6733,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -6767,7 +6767,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -6801,7 +6801,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -6835,7 +6835,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -6869,7 +6869,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -6903,7 +6903,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -6937,7 +6937,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -6971,7 +6971,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -7005,7 +7005,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -7039,7 +7039,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -7073,7 +7073,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -7107,7 +7107,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -7141,7 +7141,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -7175,7 +7175,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -7209,7 +7209,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -7243,7 +7243,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -7277,7 +7277,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -7311,7 +7311,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -7345,7 +7345,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -7379,7 +7379,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -7413,7 +7413,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -7447,7 +7447,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -7481,7 +7481,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -7515,7 +7515,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -7549,7 +7549,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -7583,7 +7583,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -7617,7 +7617,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -7651,7 +7651,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "source-working-set"
         },
         "receipt": null
@@ -7685,7 +7685,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "response-working-set"
         },
         "receipt": null
@@ -7719,7 +7719,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-owner"
         },
         "receipt": null
@@ -7753,7 +7753,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "malformed-release"
         },
         "receipt": null
@@ -7787,7 +7787,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "cancelled-buffer"
         },
         "receipt": null
@@ -7821,7 +7821,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -7855,7 +7855,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "output-working-set"
         },
         "receipt": null
@@ -7889,7 +7889,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -7923,7 +7923,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -7957,7 +7957,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -7991,7 +7991,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "compressed-admission"
         },
         "receipt": null
@@ -8025,7 +8025,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "shared-parent"
         },
         "receipt": null
@@ -8059,7 +8059,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "translated-and-count"
         },
         "receipt": null
@@ -8093,7 +8093,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8127,7 +8127,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8161,7 +8161,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8195,7 +8195,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-claude.json",
-          "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849",
+          "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8229,7 +8229,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8263,7 +8263,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8297,7 +8297,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8331,7 +8331,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8365,7 +8365,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8399,7 +8399,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8433,7 +8433,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null
@@ -8467,7 +8467,7 @@
         "source": {
           "kind": "fixture",
           "path": "assets/contract/r7-web-codex.json",
-          "sha256": "f44951cd3c81e3d888d5aa06ba4bd7f889cf4e2d6827f356b8b2c8353c605eed",
+          "sha256": "5134a54b8b0c2d93af369dcf49f0b0d7eba4fdc1ce7a24cd48546b0ed29c0f02",
           "anchor": "sparse-and-nested"
         },
         "receipt": null

@@ -55,7 +55,7 @@ async fn buddy_account_catalog_invoke_requires_auth_and_supports_unsaved_forms_w
                     .uri("/web-api/invoke/fetch_buddy_account_models")
                     .header("content-type", "application/json");
                 if authenticated {
-                    builder = builder.header("x-cc-switch-web-user-email", "owner@example.com");
+                    builder = builder.header("x-tokenswitch-web-user-email", "owner@example.com");
                 }
                 let response = router
                     .clone()

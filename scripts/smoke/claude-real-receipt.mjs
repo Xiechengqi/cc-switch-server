@@ -35,18 +35,18 @@ function freshPlanTimestamp(observedAtMs, now = Date.now()) {
 const operationSpecs = Object.freeze({
   oauth_inference: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_OAUTH_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_OAUTH_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_OAUTH_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_OAUTH_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_OAUTH_MODEL",
     receiptEnv: "CLAUDE_OAUTH_INFERENCE_REAL_RECEIPT_FILE",
     expectedPlan: null,
     exactModel: null,
   }),
   max_5x_plan: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_MAX_5X_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_MAX_5X_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_MAX_5X_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_MAX_5X_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_MAX_5X_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_MAX_5X_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_MAX_5X_MODEL",
     receiptEnv: "CLAUDE_MAX_5X_REAL_RECEIPT_FILE",
     expectedPlan: Object.freeze({
       planType: "claude_max_5x",
@@ -56,9 +56,9 @@ const operationSpecs = Object.freeze({
   }),
   max_20x_plan: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_MAX_20X_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_MAX_20X_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_MAX_20X_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_MAX_20X_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_MAX_20X_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_MAX_20X_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_MAX_20X_MODEL",
     receiptEnv: "CLAUDE_MAX_20X_REAL_RECEIPT_FILE",
     expectedPlan: Object.freeze({
       planType: "claude_max_20x",
@@ -68,9 +68,9 @@ const operationSpecs = Object.freeze({
   }),
   fable_5_1: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_MAX_20X_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_FABLE_5_1_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_FABLE_5_1_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_FABLE_5_1_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_FABLE_5_1_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_FABLE_5_1_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_FABLE_5_1_MODEL",
     receiptEnv: "CLAUDE_FABLE_5_1_REAL_RECEIPT_FILE",
     expectedPlan: Object.freeze({
       planType: "claude_max_20x",
@@ -80,18 +80,18 @@ const operationSpecs = Object.freeze({
   }),
   opus_5_5: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_OPUS_5_5_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_OPUS_5_5_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_OPUS_5_5_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_OPUS_5_5_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_OPUS_5_5_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_OPUS_5_5_MODEL",
     receiptEnv: "CLAUDE_OPUS_5_5_REAL_RECEIPT_FILE",
     expectedPlan: null,
     exactModel: "claude-opus-5-5",
   }),
   fable_5_2: Object.freeze({
     accountEnv: "CLAUDE_OAUTH_MAX_20X_TEST_ACCOUNT",
-    providerEnv: "CC_SWITCH_CLAUDE_FABLE_5_2_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CLAUDE_FABLE_5_2_SHARE_ID",
-    modelEnv: "CC_SWITCH_CLAUDE_FABLE_5_2_MODEL",
+    providerEnv: "TOKENSWITCH_CLAUDE_FABLE_5_2_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CLAUDE_FABLE_5_2_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CLAUDE_FABLE_5_2_MODEL",
     receiptEnv: "CLAUDE_FABLE_5_2_REAL_RECEIPT_FILE",
     expectedPlan: Object.freeze({ planType: "claude_max_20x", planLabel: "Claude Max 20x" }),
     exactModel: "claude-fable-5-2",
@@ -154,7 +154,7 @@ function gitCommit() {
   }
 }
 
-const operation = argValue("--operation", env("CC_SWITCH_CLAUDE_REAL_OPERATION"));
+const operation = argValue("--operation", env("TOKENSWITCH_CLAUDE_REAL_OPERATION"));
 const spec = operationSpecs[operation];
 if (!spec) {
   console.log(
@@ -169,10 +169,10 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env("CC_SWITCH_CLAUDE_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_CLAUDE_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env(spec.accountEnv);
@@ -180,7 +180,7 @@ const providerId = env(spec.providerEnv);
 const shareId = env(spec.shareEnv);
 const model = env(spec.modelEnv);
 const receiptFile = env(spec.receiptEnv, env("CLAUDE_REAL_RECEIPT_FILE"));
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -188,8 +188,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.accountEnv, accountSelector],
   [spec.providerEnv, providerId],
@@ -233,7 +233,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -592,7 +592,7 @@ async function validateModel() {
     stale: catalog.stale,
     fetchedAtMs: catalog.fetchedAtMs,
     digest: digest(
-      "cc-switch-server:claude-model-catalog:v1",
+      "tokenswitch-client:claude-model-catalog:v1",
       [...catalog.data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     ),
   };
@@ -769,7 +769,7 @@ function validateReceipt(receipt, scopeDigest, targetCommit, account, binding, p
     tokenRefreshGeneration: account.tokenRefreshGeneration,
     providerRevision: binding.providerRevision,
     shareRevision: binding.shareRevision,
-    providerBindingDigest: digest("cc-switch-server:claude-provider-binding:v1", {
+    providerBindingDigest: digest("tokenswitch-client:claude-provider-binding:v1", {
       providerId,
       runtimeFingerprint: binding.runtimeFingerprint,
       accountId: account.id,
@@ -809,7 +809,7 @@ async function main() {
   const binding = await validateBinding(account);
   const catalogSnapshot = await validateModel();
   const plan = await validatePlan(account);
-  const scopeDigest = digest("cc-switch-server:claude-real-scope:v1", {
+  const scopeDigest = digest("tokenswitch-client:claude-real-scope:v1", {
     operation,
     targetCommit,
     accountId: account.id,

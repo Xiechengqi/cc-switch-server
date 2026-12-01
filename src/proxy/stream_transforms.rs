@@ -5013,7 +5013,7 @@ impl ChatResponsesState {
             filter_is_incomplete: false,
             stream: ChatStreamState::default(),
             responses_tool_context: responses_tool_context.into(),
-            response_id: "resp_ccswitch".to_string(),
+            response_id: "resp_tokenswitch".to_string(),
             model: String::new(),
             created_at: Value::Null,
             started: false,
@@ -6791,7 +6791,7 @@ impl AnthropicResponsesState {
 
     fn response_snapshot(&self, status: &str) -> Value {
         json!({
-            "id": if self.response_id.is_empty() {"resp_ccswitch"} else {self.response_id.as_str()},
+            "id": if self.response_id.is_empty() {"resp_tokenswitch"} else {self.response_id.as_str()},
             "object": "response",
             "status": status,
             "model": self.model,
@@ -9136,7 +9136,7 @@ mod tests {
                 "type": "response.output_item.added",
                 "output_index": 0,
                 "sequence_number": 7,
-                "item": {"id": "fc_patch", "type": "function_call", "status": "in_progress", "call_id": "call_patch", "name": "cc_switch_apply_patch"}
+                "item": {"id": "fc_patch", "type": "function_call", "status": "in_progress", "call_id": "call_patch", "name": "tokenswitch_apply_patch"}
             }))
             .is_empty());
         assert!(state
@@ -9150,7 +9150,7 @@ mod tests {
             "type": "response.output_item.done",
             "output_index": 0,
             "sequence_number": 9,
-            "item": {"id": "fc_patch", "type": "function_call", "status": "completed", "call_id": "call_patch", "name": "cc_switch_apply_patch", "arguments": "{\"operation\":{\"type\":\"delete_file\",\"path\":\"old.txt\"}}"}
+            "item": {"id": "fc_patch", "type": "function_call", "status": "completed", "call_id": "call_patch", "name": "tokenswitch_apply_patch", "arguments": "{\"operation\":{\"type\":\"delete_file\",\"path\":\"old.txt\"}}"}
         }));
 
         assert_eq!(frames.len(), 2);
@@ -10817,7 +10817,7 @@ mod tests {
             .unwrap();
         assert!(item.payload_json()["item"]["encrypted_content"]
             .as_str()
-            .is_some_and(|value| value.starts_with("ccswitch-server-reasoning-v1:")));
+            .is_some_and(|value| value.starts_with("tokenswitch-client-reasoning-v1:")));
         assert_eq!(item.payload_json()["item"]["thought_signature"], CAQS_V4);
         assert_eq!(
             crate::proxy::reasoning_bridge::anthropic_block_from_responses_reasoning_item(
@@ -10862,7 +10862,7 @@ mod tests {
                 .payload_json()
                 .pointer("/delta/signature")
                 .and_then(Value::as_str)
-                .is_some_and(|value| value.starts_with("ccswitch-server-reasoning-v1:"))
+                .is_some_and(|value| value.starts_with("tokenswitch-client-reasoning-v1:"))
         }));
     }
 
@@ -11214,7 +11214,7 @@ mod tests {
         assert!(!first.iter().any(|frame| {
             frame
                 .payload_json()
-                .pointer("/item/cc_switch_custom_bridge")
+                .pointer("/item/tokenswitch_custom_bridge")
                 .is_some()
         }));
         assert!(!first.iter().any(|frame| {

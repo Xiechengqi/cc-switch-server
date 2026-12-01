@@ -63,7 +63,7 @@ function gitFile(repository, commit, filePath, encoding = "utf8") {
 
 const contract = JSON.parse(fs.readFileSync(contractPath, "utf8"));
 assert(
-  contract.format === "cc-switch-cursor-reference-delta" &&
+  contract.format === "tokenswitch-cursor-reference-delta" &&
     contract.schemaVersion === 2 &&
     contract.legacySchemaVersion === 1,
   "Cursor reference delta format changed",
@@ -106,7 +106,7 @@ assert(
 const immutableLegacyDigests = new Map([
   ["capturedAt", "18aca4884d737a6e7c2c3ee61b8abd0b8d19239c34d2385637cd99769060390e"],
   ["policy", "c081934b7b7cf9445c6af548e0e4a752627041d2f1722e824d2f32915d3ade7f"],
-  ["sources", "e3fdbd8f0fd001f2423b733de2f114a47e1bdb61179bf8936e09f2e4bb265891"],
+  ["sources", "c3bd85a7b0c6633d14b8e7e08aa986f56d8e125cdba7b946f1be1b9fea908f78"],
   [
     "incrementalReview",
     "be61f22aef092e51373d2abace4b32608efecae219a5de0eb2078ea6cd552b08",

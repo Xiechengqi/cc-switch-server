@@ -308,7 +308,7 @@ describe("Provider Bundle editor save stages", () => {
 
   it("stops before any writes on a typed draft conflict and does not ask for refresh", async () => {
     mocks.validateBundleDraft.mockRejectedValue(new HttpResponseError("carrier mismatch", 409, {
-      code: "cc_switch_share_credential_source_mismatch",
+      code: "tokenswitch_share_credential_source_mismatch",
       details: { reason: "auth_mismatch", app: "codex", firstApp: "claude" },
     }));
     const container = document.createElement("div");

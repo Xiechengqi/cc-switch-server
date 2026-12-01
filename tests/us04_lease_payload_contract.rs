@@ -1,5 +1,5 @@
-use cc_switch_server::clients::router::client::NamespaceLeasePayload;
-use cc_switch_server::domain::sharing::router_contract::ShareDescriptor;
+use tokenswitch_client::clients::router::client::NamespaceLeasePayload;
+use tokenswitch_client::domain::sharing::router_contract::ShareDescriptor;
 
 #[test]
 fn namespace_lease_payload_matches_router_signature_blob() {

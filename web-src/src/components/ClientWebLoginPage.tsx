@@ -194,7 +194,7 @@ export function ClientWebLoginPage({
         <div className="mb-5 text-center auth-client-card-header">
           <img
             src="./favicon.png"
-            alt="cc-switch"
+            alt="tokenswitch"
             className="mx-auto mb-3 h-12 w-12"
           />
           <div className="text-lg font-semibold">

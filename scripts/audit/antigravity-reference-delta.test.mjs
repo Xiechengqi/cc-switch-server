@@ -13,7 +13,7 @@ const evidence = JSON.parse(fs.readFileSync(path.join(repoRoot, evidencePath), "
 const gitDir = execFileSync("git", ["-C", repoRoot, "rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
 
 function auditFixture(edit = () => {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "cc-switch-antigravity-history-"));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "tokenswitch-antigravity-history-"));
   try {
     // Read existing objects through alternates; create no commits and never
     // mutate the real repository or any external reference repository.

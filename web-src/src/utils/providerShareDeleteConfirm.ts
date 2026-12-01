@@ -1,4 +1,4 @@
-const STORAGE_KEY = "cc-switch.provider-share-delete-skip-confirm";
+const STORAGE_KEY = "tokenswitch.provider-share-delete-skip-confirm";
 
 export function isProviderShareDeleteConfirmSkipped(): boolean {
   if (typeof window === "undefined") return false;

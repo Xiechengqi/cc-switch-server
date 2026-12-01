@@ -24,23 +24,23 @@ const routerSecret = "grok-router-secret-for-harness";
 
 const specs = Object.freeze({
   inference: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_INFERENCE_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_INFERENCE_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_INFERENCE_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_INFERENCE_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_INFERENCE_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_INFERENCE_MODEL",
     receiptEnv: "GROK_INFERENCE_REAL_RECEIPT_FILE",
     model: "grok-4.6",
   }),
   media: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_MEDIA_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_MEDIA_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_MEDIA_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_MEDIA_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_MEDIA_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_MEDIA_MODEL",
     receiptEnv: "GROK_MEDIA_REAL_RECEIPT_FILE",
     model: "grok-4.6",
   }),
   remote_compaction: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_COMPACTION_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_COMPACTION_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_COMPACTION_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_COMPACTION_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_COMPACTION_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_COMPACTION_MODEL",
     receiptEnv: "GROK_REMOTE_COMPACTION_REAL_RECEIPT_FILE",
     model: "grok-4.6",
   }),
@@ -74,7 +74,7 @@ function fixture(operation) {
     source: "upstream",
     fetchedAtMs: Date.now(),
     stale: false,
-    digest: digest("cc-switch-server:grok-catalog:v1", modelData),
+    digest: digest("tokenswitch-client:grok-catalog:v1", modelData),
   };
   return {
     operation,
@@ -135,17 +135,17 @@ function expectedDecisions(operation) {
 
 function userNamespaceDigest(value) {
   return digest(
-    "cc-switch-server:grok-signed-user:v1",
+    "tokenswitch-client:grok-signed-user:v1",
     value.signedUser.toLowerCase(),
   );
 }
 
 function sessionDigest(value) {
-  return digest("cc-switch-server:grok-session:v1", value.sessionId);
+  return digest("tokenswitch-client:grok-session:v1", value.sessionId);
 }
 
 function scopeDigest(value) {
-  return digest("cc-switch-server:grok-real-scope:v1", {
+  return digest("tokenswitch-client:grok-real-scope:v1", {
     operation: value.operation,
     targetCommit,
     accountId: value.accountId,
@@ -201,18 +201,18 @@ function receipt(value, overrides = {}) {
       tokenRefreshGeneration: value.tokenRefreshGeneration,
       providerRevision: value.providerRevision,
       shareRevision: value.shareRevision,
-      credentialIdentityDigest: digest("cc-switch-server:grok-credential:v1", {
+      credentialIdentityDigest: digest("tokenswitch-client:grok-credential:v1", {
         accountId: value.accountId,
         authIdentityGeneration: value.authIdentityGeneration,
         tokenRefreshGeneration: value.tokenRefreshGeneration,
       }),
-      providerBindingDigest: digest("cc-switch-server:grok-provider-binding:v1", {
+      providerBindingDigest: digest("tokenswitch-client:grok-provider-binding:v1", {
         providerId: value.providerId,
         runtimeFingerprint: value.runtimeFingerprint,
         accountId: value.accountId,
         authIdentityGeneration: value.authIdentityGeneration,
       }),
-      shareBindingDigest: digest("cc-switch-server:grok-share-binding:v1", {
+      shareBindingDigest: digest("tokenswitch-client:grok-share-binding:v1", {
         shareId: value.shareId,
         shareRevision: value.shareRevision,
         providerId: value.providerId,
@@ -244,9 +244,9 @@ function runScript(operation, overrides = {}) {
   const cleared = {
     GROK_OAUTH_TEST_ACCOUNT: "",
     GROK_REAL_RECEIPT_FILE: "",
-    CC_SWITCH_GROK_SIGNED_USER: "",
-    CC_SWITCH_GROK_SESSION_ID: "",
-    CC_SWITCH_GROK_TURN_INDEX: "",
+    TOKENSWITCH_GROK_SIGNED_USER: "",
+    TOKENSWITCH_GROK_SESSION_ID: "",
+    TOKENSWITCH_GROK_TURN_INDEX: "",
   };
   for (const spec of Object.values(specs)) {
     cleared[spec.providerEnv] = "";
@@ -261,13 +261,13 @@ function runScript(operation, overrides = {}) {
         ...process.env,
         ...cleared,
         RUN_REAL: "1",
-        CC_SWITCH_GROK_HARNESS_MODE: "fixture",
+        TOKENSWITCH_GROK_HARNESS_MODE: "fixture",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -477,13 +477,13 @@ async function startMockServer(
 function fullEnv(value, url, receiptFile) {
   return {
     SERVER_URL: url,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: url,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: url,
     ROUTER_API_TOKEN: routerSecret,
     GROK_OAUTH_TEST_ACCOUNT: value.accountId,
-    CC_SWITCH_GROK_SIGNED_USER: value.signedUser,
-    CC_SWITCH_GROK_SESSION_ID: value.sessionId,
-    CC_SWITCH_GROK_TURN_INDEX: value.turnIndex,
+    TOKENSWITCH_GROK_SIGNED_USER: value.signedUser,
+    TOKENSWITCH_GROK_SESSION_ID: value.sessionId,
+    TOKENSWITCH_GROK_TURN_INDEX: value.turnIndex,
     [value.spec.providerEnv]: value.providerId,
     [value.spec.shareEnv]: value.shareId,
     [value.spec.modelEnv]: value.spec.model,
@@ -573,7 +573,7 @@ test("Grok operations reject ambiguous or malformed nonselected catalog IDs", as
         value.modelData.push(kind === "duplicate"
           ? { id: "grok-extra", object: "model", owned_by: "xai" }
           : { object: "model", owned_by: "xai" });
-        value.catalog.digest = digest("cc-switch-server:grok-catalog:v1", value.modelData);
+        value.catalog.digest = digest("tokenswitch-client:grok-catalog:v1", value.modelData);
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), `grok-catalog-shape-${operation}-`));
         const receiptFile = path.join(directory, "receipt.json");
         writeReceipt(receiptFile, value);
@@ -596,7 +596,7 @@ test("Grok operations allow a pure authoritative catalog row reorder", async (t)
     await t.test(operation, async () => {
       const value = fixture(operation);
       value.modelData.push({ id: "grok-z", object: "model", owned_by: "xai" });
-      value.catalog.digest = digest("cc-switch-server:grok-catalog:v1", value.modelData);
+      value.catalog.digest = digest("tokenswitch-client:grok-catalog:v1", value.modelData);
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), `grok-catalog-order-${operation}-`));
       const receiptFile = path.join(directory, "receipt.json");
       writeReceipt(receiptFile, value);
@@ -624,7 +624,7 @@ test("Grok catalog digest ignores reorder of distinct canonically equivalent IDs
       ];
       assert.notEqual(value.modelData[0].id, value.modelData[1].id);
       assert.equal(value.modelData[0].id.localeCompare(value.modelData[1].id), 0);
-      value.catalog.digest = digest("cc-switch-server:grok-catalog:v1", value.modelData);
+      value.catalog.digest = digest("tokenswitch-client:grok-catalog:v1", value.modelData);
       const directory = fs.mkdtempSync(path.join(os.tmpdir(), `grok-catalog-unicode-order-${operation}-`));
       const receiptFile = path.join(directory, "receipt.json");
       writeReceipt(receiptFile, value);

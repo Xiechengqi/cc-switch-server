@@ -7,11 +7,11 @@ import {
   shouldResumeStandalone,
 } from "@/lib/embeddedAuth";
 
-const AUTH_KEY = "cc_switch_router_auth_v2";
+const AUTH_KEY = "tokenswitch_router_auth_v2";
 const PROTOCOL_EPOCH = "namespace-flat-1";
 const AUTH_DEVICE_IDENTITY_LOCK_NAME =
-  "cc-switch-server-auth-device-identity-v1";
-export const SERVER_AUTH_EXPIRED_EVENT = "cc-switch-server-auth-expired";
+  "tokenswitch-client-auth-device-identity-v1";
+export const SERVER_AUTH_EXPIRED_EVENT = "tokenswitch-client-auth-expired";
 
 let refreshInFlight: { promise: Promise<boolean> | null } = { promise: null };
 let authDeviceIdentityInitialization: Promise<AuthDeviceIdentity> | null = null;
@@ -214,7 +214,7 @@ async function registerAuthDeviceIdentity(
 ): Promise<string> {
   const kind = "browser";
   const platform = platformLabel();
-  const appVersion = "cc-switch-share-web";
+  const appVersion = "tokenswitch-share-web";
   const instanceNonce = randomId();
   const timestampMs = Date.now();
   const canonical = `${PROTOCOL_EPOCH}\nregister_auth_device\n${publicKey}\n${kind}\n${platform}\n${appVersion}\n${instanceNonce}\n${timestampMs}`;
@@ -472,7 +472,7 @@ async function applyPasswordAuthResponse(response: Response): Promise<boolean> {
   if (!data.accessToken || !data.refreshToken) return false;
   mergeAuthState({
     authProvider: "password",
-    email: "local-admin@cc-switch.local",
+    email: "local-admin@tokenswitch.local",
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
     apiToken: null,
@@ -494,7 +494,7 @@ async function applyPasswordAuthResponseOrThrow<T extends PasswordAuthResponse =
   }
   mergeAuthState({
     authProvider: "password",
-    email: "local-admin@cc-switch.local",
+    email: "local-admin@tokenswitch.local",
     accessToken: data.accessToken,
     refreshToken: data.refreshToken,
     apiToken: null,

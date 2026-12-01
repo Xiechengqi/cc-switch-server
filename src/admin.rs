@@ -596,7 +596,7 @@ fn check_setup(report: &mut DoctorReport, config: &ServerConfig) {
     } else {
         report.warn(
             "setup",
-            "setup is incomplete; open the web UI, run POST /api/setup/bootstrap, or use `cc-switch-server init`".to_string(),
+            "setup is incomplete; open the web UI, run POST /api/setup/bootstrap, or use `tokenswitch-client init`".to_string(),
         );
     }
 
@@ -1290,6 +1290,6 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("cc-switch-server-{name}-{nanos}"))
+        std::env::temp_dir().join(format!("tokenswitch-client-{name}-{nanos}"))
     }
 }

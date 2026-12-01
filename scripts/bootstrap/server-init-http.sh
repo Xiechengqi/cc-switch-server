@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-SERVER_URL="${CC_SWITCH_SERVER_URL:-http://127.0.0.1:15721}"
-OWNER_EMAIL="${CC_SWITCH_OWNER_EMAIL:?CC_SWITCH_OWNER_EMAIL is required}"
-ADMIN_PASSWORD="${CC_SWITCH_ADMIN_PASSWORD:?CC_SWITCH_ADMIN_PASSWORD is required}"
-ROUTER_URL="${CC_SWITCH_ROUTER_URL:?CC_SWITCH_ROUTER_URL is required}"
-CLIENT_SUBDOMAIN="${CC_SWITCH_CLIENT_SUBDOMAIN:-}"
+SERVER_URL="${TOKENSWITCH_CLIENT_URL:-http://127.0.0.1:15721}"
+OWNER_EMAIL="${TOKENSWITCH_OWNER_EMAIL:?TOKENSWITCH_OWNER_EMAIL is required}"
+ADMIN_PASSWORD="${TOKENSWITCH_ADMIN_PASSWORD:?TOKENSWITCH_ADMIN_PASSWORD is required}"
+ROUTER_URL="${TOKENSWITCH_ROUTER_URL:?TOKENSWITCH_ROUTER_URL is required}"
+CLIENT_SUBDOMAIN="${TOKENSWITCH_CLIENT_SUBDOMAIN:-}"
 
 echo "== wait for health =="
 for _ in $(seq 1 40); do
@@ -40,10 +40,10 @@ RESPONSE="$(curl -fsS -X POST "${SERVER_URL}/api/setup/bootstrap" \
   -d "${PAYLOAD}")"
 echo "${RESPONSE}"
 
-export CC_SWITCH_SERVER_TOKEN="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).sessionToken||"")' "${RESPONSE}")"
-if [[ -z "${CC_SWITCH_SERVER_TOKEN}" ]]; then
+export TOKENSWITCH_CLIENT_TOKEN="$(node -e 'process.stdout.write(JSON.parse(process.argv[1]).sessionToken||"")' "${RESPONSE}")"
+if [[ -z "${TOKENSWITCH_CLIENT_TOKEN}" ]]; then
   echo "bootstrap response did not include sessionToken" >&2
   exit 1
 fi
 
-echo "session token length: ${#CC_SWITCH_SERVER_TOKEN}"
+echo "session token length: ${#TOKENSWITCH_CLIENT_TOKEN}"

@@ -8,7 +8,7 @@ async fn fixture() -> (ServerState, Value) {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let config_dir = std::env::temp_dir().join(format!("cc-switch-initial-value-{fixture_id}"));
+    let config_dir = std::env::temp_dir().join(format!("tokenswitch-initial-value-{fixture_id}"));
     let state = crate::state::ServerStateInner::load(
         crate::cli::Cli {
             host: std::net::Ipv4Addr::LOCALHOST.into(),

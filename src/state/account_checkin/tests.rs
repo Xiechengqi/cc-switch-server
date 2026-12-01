@@ -168,8 +168,10 @@ fn input(a: &Account) -> UpsertAccountInput {
 }
 
 async fn state_with(account: &Account) -> ServerState {
-    let directory =
-        std::env::temp_dir().join(format!("cc-switch-checkin-test-{}", rand::random::<u64>()));
+    let directory = std::env::temp_dir().join(format!(
+        "tokenswitch-checkin-test-{}",
+        rand::random::<u64>()
+    ));
     let state = ServerStateInner::load(
         Cli {
             host: "127.0.0.1".parse().unwrap(),

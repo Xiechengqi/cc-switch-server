@@ -801,7 +801,7 @@ mod tests {
     #[test]
     fn round_trip_save_load() {
         let dir =
-            std::env::temp_dir().join(format!("cc-switch-ui-settings-{}", std::process::id()));
+            std::env::temp_dir().join(format!("tokenswitch-ui-settings-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let mut store = UiSettingsStore::default();

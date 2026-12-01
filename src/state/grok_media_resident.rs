@@ -231,7 +231,7 @@ mod tests {
         let charged = parent.snapshot().used_bytes;
         let candidate = live.candidate(0, Some(binding(200))).unwrap();
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-grok-r4-store-{}",
+            "tokenswitch-grok-r4-store-{}",
             crate::domain::sharing::quota_cycle::opaque_id()
         ));
         std::fs::write(&path, b"not a directory").unwrap();
@@ -284,7 +284,7 @@ mod tests {
         let used = parent.snapshot().used_bytes;
         parent.configure_limit(Some(used));
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-grok-r4-reconcile-{}",
+            "tokenswitch-grok-r4-reconcile-{}",
             crate::domain::sharing::quota_cycle::opaque_id()
         ));
         std::fs::create_dir(&path).unwrap();

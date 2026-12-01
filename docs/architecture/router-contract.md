@@ -1,6 +1,6 @@
 # Router 契约（Server 侧视角）
 
-> 状态：**权威文档（Server 侧）**。线格式、字段定义与 Router 内部行为以 `cc-switch-router/PROTOCOL.md` 为准；本文只描述 Server 实现了什么、在哪里实现、以及 Server 侧的判定规则。
+> 状态：**权威文档（Server 侧）**。线格式、字段定义与 Router 内部行为以 `tokenswitch-router/PROTOCOL.md` 为准；本文只描述 Server 实现了什么、在哪里实现、以及 Server 侧的判定规则。
 >
 > 最后核对：2026-11-04。
 
@@ -23,7 +23,7 @@
 
 ## 2. 身份
 
-Server 持有两类 Ed25519 身份（详见 `PROTOCOL.md §2`）：一类用于 installation 注册与控制面签名，一类用于隧道/入口链路。私钥与 `control_secret` 存放在 `server.json`，`cc-switch-server config print` 的脱敏摘要**不得**打印二者。
+Server 持有两类 Ed25519 身份（详见 `PROTOCOL.md §2`）：一类用于 installation 注册与控制面签名，一类用于隧道/入口链路。私钥与 `control_secret` 存放在 `server.json`，`tokenswitch-client config print` 的脱敏摘要**不得**打印二者。
 
 ### Client Web 嵌入登录
 
@@ -31,7 +31,7 @@ Server 持有两类 Ed25519 身份（详见 `PROTOCOL.md §2`）：一类用于 
 
 本地初始化与 Router 就绪分离：claim 冲突只阻塞 transport，不要求重新 setup。模型健康结果通过合并队列，在 Client/Share 当前完整 spec 的活跃 actor 和描述 ACK 均就绪后通知 Router。历史身份修复由 Router 管理员预检取得 `planHash` 后显式应用，Server 不通过更换域名、公钥或删除本地账号来绕过冲突。
 
-Client Web 在嵌入窗口中根据 `routerOrigin` 与父窗口协商一次性登录票据。握手严格校验 origin、窗口对象与随机 nonce，向 Client Host 的 Router 交换端点换取仅保存在内存的窗口凭据。普通 API 和终端 SSE／输入使用 `x-cc-switch-client-web-session`；Router 校验父 Session、当前 owner、Host revision 和市场租约后，通过现有签名 IngressContext 注入身份。Server 不保存窗口凭据，仍按既有 Router 委托身份执行管理权限。退出清除窗口凭据并请求 Router 撤销，父页面退出也会触发退出。旧版 Router 或握手失败时进入原登录页。
+Client Web 在嵌入窗口中根据 `routerOrigin` 与父窗口协商一次性登录票据。握手严格校验 origin、窗口对象与随机 nonce，向 Client Host 的 Router 交换端点换取仅保存在内存的窗口凭据。普通 API 和终端 SSE／输入使用 `x-tokenswitch-client-web-session`；Router 校验父 Session、当前 owner、Host revision 和市场租约后，通过现有签名 IngressContext 注入身份。Server 不保存窗口凭据，仍按既有 Router 委托身份执行管理权限。退出清除窗口凭据并请求 Router 撤销，父页面退出也会触发退出。旧版 Router 或握手失败时进入原登录页。
 
 完整线格式与市场终端权限见 Router `PROTOCOL.md` §3.3。两端 Web 升级后启用，Server 的本地身份设置继续走已有 `require_local_server_owner_session`。
 
@@ -64,7 +64,7 @@ Router 主动调用 Server 的 `/_ctl/*` 端点：
 | `/_share-router/model-health/batch` | POST | 模型健康批协议 v1（滚动回退） |
 | `/_share-router/model-health/batch-v2` | POST | 当前模型健康批协议 v2 |
 
-单目标请求使用 `x-cc-switch-share-id` 定位 Share；batch 从 HMAC 签名 body 的 `targets[]` 定位，不依赖单 Share 头。v2 要求 `contractVersion=2`，按 Provider runtime 去重执行并返回稳定的 SHA-256 `observationId`、outcome、failure domain、reason 和 evidence version。失效 Share 目标或单个 Provider 组异常只省略对应结果，不中断其他组。
+单目标请求使用 `x-tokenswitch-share-id` 定位 Share；batch 从 HMAC 签名 body 的 `targets[]` 定位，不依赖单 Share 头。v2 要求 `contractVersion=2`，按 Provider runtime 去重执行并返回稳定的 SHA-256 `observationId`、outcome、failure domain、reason 和 evidence version。失效 Share 目标或单个 Provider 组异常只省略对应结果，不中断其他组。
 
 Router 半小时探针与“连接”弹窗共用 Share Contract v4 的 `modelProbe` 测试模型和 Provider 策略，但执行范围不同：前者是 Server 内部 Provider 测试，后者经公开 Share URL 做端到端连接测试。Server 本地半小时 scheduler 在 45 分钟内已有 Router cycle 时跳过相同 Provider。
 
@@ -74,19 +74,19 @@ Share runtime 的 `modelHealth` 必须报告实际检查状态，而不是 Provi
 
 Router 在数据面请求上注入两个头：
 
-- `x-cc-switch-ingress-context`：上下文载荷
-- `x-cc-switch-ingress-signature`：签名
+- `x-tokenswitch-ingress-context`：上下文载荷
+- `x-tokenswitch-ingress-signature`：签名
 
 Server 侧校验（`src/clients/router/ingress.rs`）：
 
 - **新鲜度窗口是非对称的**：过去方向最多 `DEFAULT_MAX_CONTEXT_AGE_MS = 30_000` ms，未来方向最多 `DEFAULT_FUTURE_CLOCK_SKEW_MS = 5_000` ms。
 - 重放缓存上限 `MAX_REPLAY_ENTRIES = 16_384`，条目保留时长为 `30s + 5s`。
 - `request_id` ≤ 128 字节；`path + query` ≤ 16 KiB。
-- 校验失败通过内部头回传诊断：`x-cc-switch-internal-ingress-error`、`x-cc-switch-internal-ingress-age-ms`、`x-cc-switch-internal-ingress-server-time-ms`。
+- 校验失败通过内部头回传诊断：`x-tokenswitch-internal-ingress-error`、`x-tokenswitch-internal-ingress-age-ms`、`x-tokenswitch-internal-ingress-server-time-ms`。
 
 ## 6. 请求体上限协商
 
-Router 通过**未签名**头 `x-cc-switch-ingress-body-limit` 声明其上限；Server 的生效值为 `min(本地 requestBodyLimits, Router 声明)`。本地值存于 `server.json` 的 `requestBodyLimits`。
+Router 通过**未签名**头 `x-tokenswitch-ingress-body-limit` 声明其上限；Server 的生效值为 `min(本地 requestBodyLimits, Router 声明)`。本地值存于 `server.json` 的 `requestBodyLimits`。
 
 ## 7. Share 契约 v7 兼容与 v8–v12 协商
 
@@ -103,7 +103,7 @@ Server 普通未协商 descriptor 保持 Share Contract v7；accountReset 及其
 
 账号周期动态视图不进入静态fingerprint/configRevision/generation；当前复用完整descriptor同步/ACK，Notify及30秒周期持续重放，并非独立精确quota水位ACK。Router按stream、source/epoch、cycle顺序/修订与usage水位合并，允许合法下降修正，不用历史max复活旧周期；恢复换stream全量握手并退休旧流。详情和运维限制见[账号重置周期](../share/account-reset.md)。
 
-Router 的 quota 解析拒绝未知字段，因此契约扩展必须先升级 Router，再升级写出新字段的 Server。Share 控制面线格式及严格性规则以 `cc-switch-router/PROTOCOL.md` §§7、12 为准。
+Router 的 quota 解析拒绝未知字段，因此契约扩展必须先升级 Router，再升级写出新字段的 Server。Share 控制面线格式及严格性规则以 `tokenswitch-router/PROTOCOL.md` §§7、12 为准。
 
 以下 v1 字段**已退役，且对 camelCase 与 snake_case 两种写法都 fail-closed**（`src/domain/sharing/retired_fields.rs`）：
 `acl`、`forSale`/`for_sale`、`officialPricePercent`、`forSaleOfficialPricePercentByApp`、`sharedWithEmails`、`marketAccessMode`、`accessByApp`、`appSettings`。

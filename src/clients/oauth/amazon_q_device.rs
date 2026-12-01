@@ -762,7 +762,7 @@ fn sanitize_remote_message(message: &str) -> String {
 
 fn sha256_hex(value: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:amazon-q-account:v1\0");
+    digest.update(b"tokenswitch-client:amazon-q-account:v1\0");
     digest.update(value.as_bytes());
     hex::encode(digest.finalize())
 }

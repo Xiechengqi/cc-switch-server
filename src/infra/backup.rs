@@ -595,7 +595,7 @@ mod tests {
     #[test]
     fn backup_create_and_restore_round_trip_json_files() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-test-{}",
+            "tokenswitch-client-backup-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -631,7 +631,7 @@ mod tests {
     #[test]
     fn backup_creation_enforces_configured_retention() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-retention-test-{}",
+            "tokenswitch-client-backup-retention-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn failed_backup_creation_removes_staging_directory() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-failure-cleanup-test-{}",
+            "tokenswitch-client-backup-failure-cleanup-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -671,7 +671,7 @@ mod tests {
     #[test]
     fn retention_prunes_legacy_incomplete_backup_directories() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-incomplete-prune-test-{}",
+            "tokenswitch-client-backup-incomplete-prune-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -696,7 +696,7 @@ mod tests {
     #[test]
     fn backup_round_trips_usage_directory_without_leaving_stale_events() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-usage-test-{}",
+            "tokenswitch-client-backup-usage-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -730,7 +730,7 @@ mod tests {
     #[test]
     fn backup_and_restore_exclude_retired_legacy_share_archive_payloads() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-legacy-share-archive-test-{}",
+            "tokenswitch-client-backup-legacy-share-archive-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -779,7 +779,7 @@ mod tests {
     #[test]
     fn restore_validator_failure_prevents_live_file_replacement() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-provider-stage-test-{}",
+            "tokenswitch-client-backup-provider-stage-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -841,7 +841,7 @@ mod tests {
         expected_error: &str,
     ) {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-schema-stage-test-{}-{}",
+            "tokenswitch-client-backup-schema-stage-test-{}-{}",
             file_name,
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn account_key_is_restored() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-account-key-test-{}",
+            "tokenswitch-client-backup-account-key-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -912,7 +912,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-backup-permissions-test-{}",
+            "tokenswitch-client-backup-permissions-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

@@ -1,6 +1,6 @@
 # DeepSeek Web Account 单账号反代
 
-本文定义 cc-switch-server 的 `deepseek_account` Provider 边界。它只覆盖 `chat.deepseek.com` 的 Web bearer、session 与 PoW 协议，不等同于 `api.deepseek.com` 的 `deepseek_api` API Key；Server 不实现账号池、轮询、权重、配额/冷却/并发选号或跨 Provider、Account、credential rail fallback。
+本文定义 tokenswitch-client 的 `deepseek_account` Provider 边界。它只覆盖 `chat.deepseek.com` 的 Web bearer、session 与 PoW 协议，不等同于 `api.deepseek.com` 的 `deepseek_api` API Key；Server 不实现账号池、轮询、权重、配额/冷却/并发选号或跨 Provider、Account、credential rail fallback。
 
 ## 凭据与固定身份
 

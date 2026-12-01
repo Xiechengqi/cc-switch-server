@@ -281,13 +281,13 @@ pub(crate) async fn control_apply_share_settings(
             }
             crate::domain::sharing::shares::SharePatchError::BindingImmutable => {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_binding_immutable",
+                    "tokenswitch_share_binding_immutable",
                     error.to_string(),
                 ));
             }
             crate::domain::sharing::shares::SharePatchError::PolicyDivergent(message) => {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_policy_divergent",
+                    "tokenswitch_share_policy_divergent",
                     message,
                 ));
             }
@@ -316,7 +316,7 @@ pub(crate) async fn control_apply_share_settings(
                     .map(|share| share.config_revision)
                     .unwrap_or(current);
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "share settings expected config revision {expected}, current revision is {current}; reload the editor"
                     ),

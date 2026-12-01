@@ -40,18 +40,18 @@
       "parts": [
         {
           "type": "text",
-          "text": "[cc-switch-server: tool result media moved to native content]",
+          "text": "[tokenswitch-client: tool result media moved to native content]",
           "cache_control": {
             "type": "ephemeral"
           }
         },
         {
           "type": "text",
-          "text": "[cc-switch-server: tool result media moved to native content]"
+          "text": "[tokenswitch-client: tool result media moved to native content]"
         },
         {
           "type": "input_text",
-          "text": "[cc-switch-server: tool result media moved to native content]"
+          "text": "[tokenswitch-client: tool result media moved to native content]"
         }
       ]
     },

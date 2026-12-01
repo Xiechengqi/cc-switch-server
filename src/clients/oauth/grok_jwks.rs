@@ -440,7 +440,7 @@ fn validate_xai_endpoint(raw: &str, allowed_hosts: &[String]) -> Result<Url, Gro
 
 fn xai_discovery_url() -> String {
     #[cfg(test)]
-    if let Some(value) = env_non_empty("CC_SWITCH_XAI_OIDC_DISCOVERY_URL") {
+    if let Some(value) = env_non_empty("TOKENSWITCH_XAI_OIDC_DISCOVERY_URL") {
         return value;
     }
     DEFAULT_XAI_DISCOVERY_URL.to_string()
@@ -448,14 +448,14 @@ fn xai_discovery_url() -> String {
 
 fn xai_issuer() -> String {
     #[cfg(test)]
-    if let Some(value) = env_non_empty("CC_SWITCH_XAI_OIDC_ISSUER") {
+    if let Some(value) = env_non_empty("TOKENSWITCH_XAI_OIDC_ISSUER") {
         return value.trim_end_matches('/').to_string();
     }
     DEFAULT_XAI_ISSUER.to_string()
 }
 
 fn xai_client_id() -> String {
-    env_non_empty("CC_SWITCH_SERVER_XAI_CLIENT_ID")
+    env_non_empty("TOKENSWITCH_CLIENT_XAI_CLIENT_ID")
         .unwrap_or_else(|| DEFAULT_XAI_CLIENT_ID.to_string())
 }
 
@@ -562,7 +562,7 @@ pub(crate) mod tests {
         assert_eq!(parent.snapshot().used_bytes, 0);
     }
 
-    const TEST_KID: &str = "cc-switch-grok-test-ec";
+    const TEST_KID: &str = "tokenswitch-grok-test-ec";
     const TEST_EC_X: &str = "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ";
     const TEST_EC_Y: &str = "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4";
     const TEST_EC_PRIVATE_KEY: &str = r#"-----BEGIN PRIVATE KEY-----

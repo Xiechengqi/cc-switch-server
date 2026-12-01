@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::Sha256;
 
-const ENVELOPE_PREFIX: &str = "ccswitch-server-reasoning-v1:";
-const KEY_INFO: &[u8] = b"cc-switch-server/proxy-reasoning-bridge/v1";
+const ENVELOPE_PREFIX: &str = "tokenswitch-client-reasoning-v1:";
+const KEY_INFO: &[u8] = b"tokenswitch-client/proxy-reasoning-bridge/v1";
 const MAX_ENVELOPE_BYTES: usize = 2 * 1024 * 1024;
 #[cfg(not(test))]
 const MAX_RETIRED_BRIDGE_KEYS: usize = 1;
@@ -111,7 +111,7 @@ fn replace_bridge_key(slot: &OnceLock<BridgeKeySlot>, key: [u8; 32]) {
 
 fn derive_bridge_key(root_key: &[u8; 32]) -> anyhow::Result<[u8; 32]> {
     let hkdf = Hkdf::<Sha256>::new(
-        Some(b"cc-switch-server/proxy-reasoning-bridge-salt/v1"),
+        Some(b"tokenswitch-client/proxy-reasoning-bridge-salt/v1"),
         root_key,
     );
     let mut key = [0u8; 32];

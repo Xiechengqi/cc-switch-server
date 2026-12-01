@@ -8,7 +8,7 @@ use super::coding_plan::CodingPlanProfileSpec;
 use super::model::{AppKind, ProviderType};
 
 pub const PROVIDER_REGISTRY_SCHEMA_VERSION: u32 = 10;
-pub const PROVIDER_REGISTRY_FORMAT: &str = "cc-switch-provider-registry";
+pub const PROVIDER_REGISTRY_FORMAT: &str = "tokenswitch-provider-registry";
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -126,7 +126,7 @@ fn provider_registry_expectations() -> anyhow::Result<ProviderRegistryExpectatio
         "../../../assets/contract/provider-registry-expectations.json"
     ))
     .context("embedded Provider registry expectations must decode")?;
-    if expectations.format != "cc-switch-provider-registry-expectations"
+    if expectations.format != "tokenswitch-provider-registry-expectations"
         || expectations.schema_version != 1
     {
         bail!("unsupported Provider registry expectations format or schema");

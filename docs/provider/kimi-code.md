@@ -1,6 +1,6 @@
 # Kimi Code 单账号反代
 
-本文定义 cc-switch-server 的 `kimi_code` Provider 边界。目标是把一个 Kimi Code 账号通过 Claude 或 Codex Surface 暴露给 Router Share；不实现账号池、轮询、权重、配额溢出、错误切号或跨 Provider failover。
+本文定义 tokenswitch-client 的 `kimi_code` Provider 边界。目标是把一个 Kimi Code 账号通过 Claude 或 Codex Surface 暴露给 Router Share；不实现账号池、轮询、权重、配额溢出、错误切号或跨 Provider failover。
 
 ## 固定身份
 
@@ -73,7 +73,7 @@ Kimi refresh 使用固定 token endpoint、client ID、Kimi CLI User-Agent 和�
 
 ## 资源与 Chat schema
 
-Replay 内容、Kimi 与 Copilot 目录快照以及 singleflight 登记、持锁者和等待者接入既有进程 `ResidentMemoryBudget`。默认观测逻辑字节量，配置 `CC_SWITCH_PROCESS_MEMORY_BUDGET_MB` 时执行父级硬门槛；payload 与稀疏索引容量采用保守估计，不是 allocator/RSS 测量。Replay 使用独立复制的 `Bytes::from_owner`，目录使用共享不可变 Arc payload，删除索引或淘汰后仍计费，直到最后一个 Bytes clone/slice 或目录快照释放。singleflight 按每个缓存独立加锁，取消等待不会清除另一个活动 flight 的预约。 目录 HTTP 读取前预约既有 2 MiB 响应上限，解析前以实际编码量 ×256 +64 KiB 作保守临时预约；解析结果携带实际 payload 预约跨异步身份复核并移交缓存，不存在发布前的无预约等待窗口。小于这些本地保守需求的父预算可拒绝发现；默认仍只观测。
+Replay 内容、Kimi 与 Copilot 目录快照以及 singleflight 登记、持锁者和等待者接入既有进程 `ResidentMemoryBudget`。默认观测逻辑字节量，配置 `TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB` 时执行父级硬门槛；payload 与稀疏索引容量采用保守估计，不是 allocator/RSS 测量。Replay 使用独立复制的 `Bytes::from_owner`，目录使用共享不可变 Arc payload，删除索引或淘汰后仍计费，直到最后一个 Bytes clone/slice 或目录快照释放。singleflight 按每个缓存独立加锁，取消等待不会清除另一个活动 flight 的预约。 目录 HTTP 读取前预约既有 2 MiB 响应上限，解析前以实际编码量 ×256 +64 KiB 作保守临时预约；解析结果携带实际 payload 预约跨异步身份复核并移交缓存，不存在发布前的无预约等待窗口。小于这些本地保守需求的父预算可拒绝发现；默认仍只观测。
 
 Replay 的原有 1024 项、单条 8 MiB、总 64 MiB、512 blocks 与一小时 TTL 保持；Kimi/Copilot 目录分别最多 64/32 项，发现响应各限 2 MiB，fresh 五分钟、stale 最长一天。容量不足可放弃可选 replay 保留，流式累积器也只放弃 replay，不因此改变推理终态、重试、refresh、账号健康或 cooldown。目录的权威替换先撤销旧缓存；新预约失败不能复活旧 fresh/stale 授权。Copilot 必需的目录/flight admission 以本地 503 拒绝；Kimi 管理发现标记 capacity-unavailable。固定标签记录 retention refused，不能计作鉴权失败。
 

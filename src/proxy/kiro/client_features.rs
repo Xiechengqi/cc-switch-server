@@ -4,9 +4,9 @@ use super::{next_uuid_like, structured};
 use crate::domain::providers::model::ProviderType;
 use crate::proxy::{ProxyError, ProxyRoute};
 
-pub(crate) const SEARCH_TOOL: &str = "cc_switch_kiro_web_search";
+pub(crate) const SEARCH_TOOL: &str = "tokenswitch_kiro_web_search";
 pub(crate) const MAX_SEARCH_ROUNDS: usize = 5;
-const COMPACTION_PREFIX: &str = "cc-switch-kiro.compaction.v1:";
+const COMPACTION_PREFIX: &str = "tokenswitch-kiro.compaction.v1:";
 
 pub(crate) struct SearchPolicy {
     pub max_uses: usize,

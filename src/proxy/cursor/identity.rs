@@ -14,7 +14,7 @@ use super::h2_client::agent_connect_headers;
 use super::profile::CursorProtocolRail;
 
 pub const DEFAULT_CURSOR_CLI_VERSION: &str = "cli-2026.07.08-0c04a8a";
-const CURSOR_CLIENT_ID: &str = "cc-switch-server";
+const CURSOR_CLIENT_ID: &str = "tokenswitch-client";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -144,7 +144,7 @@ pub fn cursor_agentservice_headers(
 
 fn detect_cursor_cli_version() -> Option<String> {
     for name in [
-        "CC_SWITCH_CURSOR_AGENT_CLI_VERSION",
+        "TOKENSWITCH_CURSOR_AGENT_CLI_VERSION",
         "CURSOR_AGENT_CLI_VERSION",
     ] {
         if let Some(version) = std::env::var(name)

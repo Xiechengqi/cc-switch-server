@@ -441,7 +441,7 @@ pub(crate) fn validate_backup_pair(stage_dir: &Path) -> anyhow::Result<()> {
 fn validate_authoritative_graph(connection: &Connection, key_dir: &Path) -> anyhow::Result<()> {
     let suffix: [u8; 8] = rand::random();
     let temporary = std::env::temp_dir().join(format!(
-        "cc-switch-server-store-validate-{}-{}",
+        "tokenswitch-client-store-validate-{}-{}",
         std::process::id(),
         hex::encode(suffix)
     ));
@@ -601,7 +601,7 @@ pub(crate) fn is_committed(config_dir: &Path) -> anyhow::Result<bool> {
 }
 
 pub(crate) fn authority_activation_requested() -> bool {
-    std::env::var("CC_SWITCH_SERVER_SQLITE_AUTHORITY")
+    std::env::var("TOKENSWITCH_CLIENT_SQLITE_AUTHORITY")
         .ok()
         .is_some_and(|value| {
             matches!(
@@ -1372,7 +1372,7 @@ fn create_readonly_legacy_backup(config_dir: &Path, backup_dir: &Path) -> anyhow
     }
     crate::infra::storage::write_bytes_atomic(
         &backup_dir.join(COMPLETE_FILE),
-        b"cc-switch-server-store-backup-v1\n",
+        b"tokenswitch-client-store-backup-v1\n",
     )?;
     make_readonly_recursively(backup_dir)?;
     crate::infra::storage::sync_directory(backup_dir)?;
@@ -2188,7 +2188,7 @@ fn collect_files_recursively(
 
 fn aggregate_source_digest(sources: &[SourceFile]) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:sqlite-shadow-sources:v1\0");
+    digest.update(b"tokenswitch-client:sqlite-shadow-sources:v1\0");
     for source in sources {
         digest.update((source.relative_path.len() as u64).to_be_bytes());
         digest.update(source.relative_path.as_bytes());
@@ -2373,7 +2373,7 @@ mod tests {
 
     fn temp_dir(label: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-server-sqlite-{label}-{}",
+            "tokenswitch-client-sqlite-{label}-{}",
             rand::random::<u64>()
         ));
         fs::create_dir_all(&path).unwrap();

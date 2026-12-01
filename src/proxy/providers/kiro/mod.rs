@@ -448,7 +448,7 @@ pub(crate) fn text_keepalive_interval(execution: &ProviderExecution) -> Option<D
         .get("kiroKeepaliveIntervalMs")
         .and_then(Value::as_u64)
         .or_else(|| {
-            std::env::var("CC_SWITCH_KIRO_KEEPALIVE_MS")
+            std::env::var("TOKENSWITCH_KIRO_KEEPALIVE_MS")
                 .ok()
                 .and_then(|value| value.trim().parse::<u64>().ok())
         })

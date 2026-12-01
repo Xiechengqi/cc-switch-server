@@ -1201,7 +1201,7 @@ fn default_provider_bundle_previous_response_cache_enabled() -> bool {
 }
 
 fn provider_bundle_share_conflict(message: impl Into<String>) -> ApiError {
-    ApiError::conflict_code("cc_switch_provider_bundle_share_conflict", message)
+    ApiError::conflict_code("tokenswitch_provider_bundle_share_conflict", message)
 }
 
 fn provider_bundle_share_target<'a>(
@@ -1236,7 +1236,7 @@ fn provider_bundle_share_target<'a>(
             })?;
             if current.config_revision != expected {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "Share changed since this editor was opened (expected revision {expected}, current revision {})",
                         current.config_revision
@@ -2054,7 +2054,7 @@ pub(in crate::api) async fn web_save_provider_share(
         .ok_or_else(|| ApiError::not_found("share not found"))?;
     if current.config_revision != expected_config_revision {
         return Err(ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             format!(
                 "Share changed since this editor was opened (expected revision {}, current revision {})",
                 expected_config_revision, current.config_revision
@@ -2157,7 +2157,7 @@ pub(in crate::api) async fn web_save_provider_share(
                 .ok_or_else(|| ApiError::not_found("share not found"))?;
             if current.config_revision != expected_config_revision {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "Share changed since this editor was opened (expected revision {}, current revision {})",
                         expected_config_revision, current.config_revision
@@ -4064,7 +4064,7 @@ pub(in crate::api) async fn require_secure_manual_cli_origin(
         )
     })?;
     let signed_ingress_authority =
-        first_header_authority(headers, "x-cc-switch-client-tunnel-host");
+        first_header_authority(headers, "x-tokenswitch-client-tunnel-host");
     if signed_ingress_authority.as_ref() != Some(&expected_authority)
         || presented_authority != expected_authority
     {
@@ -4419,7 +4419,7 @@ pub(in crate::api) async fn web_managed_auth_logout(
         .collect::<BTreeSet<_>>();
     if !provider_keys.is_empty() {
         return Err(ApiError::conflict_code(
-            "cc_switch_account_in_use",
+            "tokenswitch_account_in_use",
             format!(
                 "account is still referenced by {} Provider(s)",
                 provider_keys.len()

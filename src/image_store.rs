@@ -87,7 +87,7 @@ struct StoreSnapshot {
 impl ImageCapabilityStore {
     pub(crate) fn from_config_dir(config_dir: &Path) -> anyhow::Result<Self> {
         let root =
-            resolve_image_store_dir(config_dir, std::env::var_os("CC_SWITCH_IMAGE_STORE_DIR"));
+            resolve_image_store_dir(config_dir, std::env::var_os("TOKENSWITCH_IMAGE_STORE_DIR"));
         Self::at(root)
     }
 
@@ -513,7 +513,7 @@ mod tests {
 
     #[test]
     fn image_store_defaults_to_the_config_directory() {
-        let config_dir = Path::new("/srv/cc-switch-server-data");
+        let config_dir = Path::new("/srv/tokenswitch-client-data");
         assert_eq!(
             resolve_image_store_dir(config_dir, None),
             config_dir.join("image-capabilities")
@@ -529,15 +529,15 @@ mod tests {
         assert_eq!(
             resolve_image_store_dir(
                 config_dir,
-                Some(OsString::from("/mnt/cc-switch-image-capabilities")),
+                Some(OsString::from("/mnt/tokenswitch-image-capabilities")),
             ),
-            PathBuf::from("/mnt/cc-switch-image-capabilities")
+            PathBuf::from("/mnt/tokenswitch-image-capabilities")
         );
     }
 
     fn test_store(name: &str) -> (PathBuf, ImageCapabilityStore) {
         let root = std::env::temp_dir().join(format!(
-            "cc-switch-image-store-{name}-{}",
+            "tokenswitch-image-store-{name}-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

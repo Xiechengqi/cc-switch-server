@@ -2508,7 +2508,7 @@ mod tests {
         let (index, error) = exhausted.expect("retained aggregate state must exhaust the budget");
         assert!(index > 0, "the first event working set should fit");
         assert!(error.is_request_memory_exhausted(), "{error:?}");
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert!(budget.is_exhausted());
     }
 
@@ -2521,7 +2521,7 @@ mod tests {
             .unwrap_err()
             .into_proxy_error();
         assert!(error.is_request_memory_exhausted());
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert!(budget.is_exhausted());
     }
 

@@ -1,12 +1,12 @@
-# Complete verified cc-switch-server repair plan and final review
+# Complete verified tokenswitch-client repair plan and final review
 
 Updated: 2026-08-06T15:59:15.217Z
-Workspace: /data/projects/cc-switch-server
+Workspace: /data/projects/tokenswitch-client
 Target agent: Codex (codex)
 
 ## Plan
 
-目标：在 /data/projects/cc-switch-server 当前 main 工作树上，继续完成 server-pre-fix.md 经事实复核后确认的修复；所有产品/实现选择自动采用下述最优方案。不要提交、不要重置、不要覆盖或删除现有用户修改。当前已有约 42 个 modified files，是本轮修复的一部分；只做增量修改。最终做完整 review，运行 Rust/前端全量验证。没有真实 Router/Market/OAuth 输入时，只能声称 offline/local readiness，不得声称真实 E2E 通过。
+目标：在 /data/projects/tokenswitch-client 当前 main 工作树上，继续完成 server-pre-fix.md 经事实复核后确认的修复；所有产品/实现选择自动采用下述最优方案。不要提交、不要重置、不要覆盖或删除现有用户修改。当前已有约 42 个 modified files，是本轮修复的一部分；只做增量修改。最终做完整 review，运行 Rust/前端全量验证。没有真实 Router/Market/OAuth 输入时，只能声称 offline/local readiness，不得声称真实 E2E 通过。
 
 必须遵循 AGENTS.md：
 - Server 是独立产品，Claude/Codex/Gemini 均是一级客户端。
@@ -41,7 +41,7 @@ Target agent: Codex (codex)
 阶段 2，后端契约/可靠性：
 6. Provider Bundle 身份：
    - ordinary Provider 的 bundle_id 必须 None；只有完整显式 Bundle Surface 参与 Bundle 查询/修改/删除/聚合。
-   - ordinary provider id 与 bundle management id 冲突时稳定返回 cc_switch_provider_management_id_conflict。
+   - ordinary provider id 与 bundle management id 冲突时稳定返回 tokenswitch_provider_management_id_conflict。
    - 所有 bundle 操作先验证完整 metadata/family/app/credential scope，再写入；测试 C1 fallback collision。
 7. credential scope：
    - registry-driven CredentialSourceScope::{Bundle,Surface}；google_oauth 等 family bundle-scoped，custom_http surface-scoped。

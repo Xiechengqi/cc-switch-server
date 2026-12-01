@@ -101,7 +101,7 @@ test("refuses an empty matrix even when every other gate is green", () => {
 
 test("evidence writer rejects code-agent live_verified when a raw gate is missing", () => {
   const directory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "cc-switch-evidence-"),
+    path.join(os.tmpdir(), "tokenswitch-evidence-"),
   );
   const output = path.join(directory, "evidence.json");
   const result = spawnSync(
@@ -139,7 +139,7 @@ test("evidence writer rejects code-agent live_verified when a raw gate is missin
 
 test("evidence writer accepts code-agent live_verified with every raw gate", () => {
   const directory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "cc-switch-evidence-"),
+    path.join(os.tmpdir(), "tokenswitch-evidence-"),
   );
   const output = path.join(directory, "evidence.json");
   const result = spawnSync(

@@ -17,7 +17,7 @@ paid/free 查询补齐受审国际商品码，优先采用官方明细名称和�
 >
 > **2026-08-31 更新：U1–U15 已在国际版真实账号上全部关闭**（CLI v2.142.0 + mitmproxy 抓包）。本文相关章节已回填实测结论，标注 **【D】**。仍未覆盖的三项（国内站数据面、企业账号、图像模型）见 §9。
 
-本文定义 cc-switch-server 的 `codebuddy_oauth` Provider 边界。一个 CodeBuddy Provider 固定绑定一个 CodeBuddy Account；Server 不实现账号池、轮询、权重、按配额/并发选号、自动切站，或跨 Provider fallback。
+本文定义 tokenswitch-client 的 `codebuddy_oauth` Provider 边界。一个 CodeBuddy Provider 固定绑定一个 CodeBuddy Account；Server 不实现账号池、轮询、权重、按配额/并发选号、自动切站，或跨 Provider fallback。
 
 CodeBuddy / WorkBuddy 的供应商 Bundle 可选 `buddyLoginSite` 只保存新登录／导入的 `cn` / `intl` 偏好，沿用多 Surface 原子保存、revision 校验和旧请求省略保留规则。Web 默认顺序是保存偏好、精确绑定账号实际站点、国际站；派生默认不造成未保存修改。账号实际站点通过经过 profile 校验的 `ManagedAuthAccount.buddy.site` 单独只读显示，未知不猜测。登录／导入固定启动时站点并互斥；偏好不会覆盖已有 Account profile、运行时或模型策略。
 
@@ -316,7 +316,7 @@ POST {endpoint}/v2/chat/completions
 2. **`CODEBUDDY_BASE_URL`（env 或 settings）一旦设置即跳过压缩**；
 3. 目标模型在目录中自带 `url` 时跳过。
 
-> **对实现的结论**：cc-switch-server 作为 `CODEBUDDY_BASE_URL` 指向的反代时，**永远不会收到 gzip 请求体**，入站无需实现解压。出站直连上游时，gzip 可选（上游同时接受未压缩体）。**U13 已关闭。**
+> **对实现的结论**：tokenswitch-client 作为 `CODEBUDDY_BASE_URL` 指向的反代时，**永远不会收到 gzip 请求体**，入站无需实现解压。出站直连上游时，gzip 可选（上游同时接受未压缩体）。**U13 已关闭。**
 
 ### 5.6 工具调用与推理的线格式
 
@@ -406,7 +406,7 @@ CORE-N2 只对精确的 `codebuddy_oauth` Provider 启用；普通 `claude`、`c
 
 核算范围包括 raw/decoded/canonical body、runtime/catalog、prepared payload、JSON wire、请求 ID、目标 headers、错误响应与解析工作集；流式路径还覆盖 transport chunk、rolling decoder buffer、event parse、canonical `Bytes` owner，以及 Claude/Codex/Gemini 下游 bridge retained state。非流路径的 content、reasoning、tool-call arguments 和最终 JSON `Value` 也在同一预算内；reservation 跟随最终 owner，到最后一个响应或 chunk owner drop 才释放。
 
-容量耗尽是 sticky 的：未提交响应返回稳定 `503`、`Retry-After: 1` 与 `cc_switch_request_memory_exhausted`；已提交 200 的 stream 只输出一个不含预算内部细节的 terminal。当前上游被取消，不 refresh/replay，不切 Account、Provider 或 site；usage 记录 `memory_capacity`，Provider outcome 归为 `CapacityShed` 而不是普通 `NetworkFailure`。分发边界对 `forward_codebuddy` future 做堆化；非流完成上游聚合后的收尾再经独立 Tokio 任务切断 `forward_with_attempt` 到 usage durable commit 的深 poll 调用栈，正常路径仍等待收尾结果，调用方取消时由既有 abort guard 中止任务并释放 Account/Share guard。CodeBuddy Provider 三 Surface 自测和完整 library 在默认 2 MiB Rust 测试线程栈下通过；完整默认栈 API 合同另有 Claude/Kiro 用例栈溢出，不据此声称全仓默认栈已清零。此项只修本地执行栈，不改变 WorkBuddy wire 或双站验收状态。
+容量耗尽是 sticky 的：未提交响应返回稳定 `503`、`Retry-After: 1` 与 `tokenswitch_request_memory_exhausted`；已提交 200 的 stream 只输出一个不含预算内部细节的 terminal。当前上游被取消，不 refresh/replay，不切 Account、Provider 或 site；usage 记录 `memory_capacity`，Provider outcome 归为 `CapacityShed` 而不是普通 `NetworkFailure`。分发边界对 `forward_codebuddy` future 做堆化；非流完成上游聚合后的收尾再经独立 Tokio 任务切断 `forward_with_attempt` 到 usage durable commit 的深 poll 调用栈，正常路径仍等待收尾结果，调用方取消时由既有 abort guard 中止任务并释放 Account/Share guard。CodeBuddy Provider 三 Surface 自测和完整 library 在默认 2 MiB Rust 测试线程栈下通过；完整默认栈 API 合同另有 Claude/Kiro 用例栈溢出，不据此声称全仓默认栈已清零。此项只修本地执行栈，不改变 WorkBuddy wire 或双站验收状态。
 
 `CB-OBS-0015` 只把 `cli2api` 的 1/16 MiB body 读取上限、16 MiB 单条 SSE line ceiling 和 retained non-stream aggregation 当作差分信号；参考项目没有证明统一生命周期预算、payload/header 副本、下游 transform、容量分类或上述恢复语义。`CORE-N2-CODEBUDDY=fixture_verified` 绑定本仓库 `573dc47` 的独立实现和 66 个 CodeBuddy、26 个 request-memory、15 个 memory-exhaustion 专项测试。它不构成 Intl/CN 真实长流或内存压力 receipt，两站仍分别为 `null/live_pending`。
 
@@ -728,7 +728,7 @@ Intl/CN 两站的 validator 还要求 Share 明确给出 `enabled=true` 和 `sta
 
 Intl/CN 私有 receipt 在末次 Account、两个 Provider 与 Share 绑定复核后，还会通过同一签名 Share/各 App Provider 栅栏重新读取 Claude、Codex 两份目录。各目录必须继续是合法实时来源、非 stale；完整 `data` 的所有模型 ID 必须是非空字符串、无首尾空白且唯一，选定模型须恰好一次。完整 `data` 按 ID 确定性排序后计算摘要，末次摘要分别等于 receipt 所绑定的初次摘要；纯行重排不算漂移，能力字段等内容变化仍拒绝。初次与末次共六份目录时间戳在同一接受时刻复核新鲜性。撤下或添加模型、目录失效、来源漂移及超前时间均拒绝接受。这是私有证据门槛；分次读取不是跨控制面与厂商的原子快照，也不能代替双站真实账号验收。
 
-当前私有 receipt schema v3 / harness 4 必须完整提供 15 项 `pass`、规定的 measurements、固定恢复决策、decoy 零计数与 secret scan；真实文件位于仓库外且权限为 `0600`。缺输入时只输出 `blocked_inputs/live_pending`；`CC_SWITCH_CODEBUDDY_HARNESS_MODE=fixture` 即使所有 mock 检查通过也只接受 `contract_verified/live_pending`，不能写成 `live_verified`。真实模式只有完整私有 harness 已覆盖登录、refresh rotation、`12153`、权威空目录、billing、三 Surface、两段 401、唯一 terminal + EOF、generation/decoy/secret 检查时才接受 `live_verified`。任一站成功不得继承给另一站，receipt 也不自动开放 `deepseek-v4.1-flash`、企业或多模态能力。
+当前私有 receipt schema v3 / harness 4 必须完整提供 15 项 `pass`、规定的 measurements、固定恢复决策、decoy 零计数与 secret scan；真实文件位于仓库外且权限为 `0600`。缺输入时只输出 `blocked_inputs/live_pending`；`TOKENSWITCH_CODEBUDDY_HARNESS_MODE=fixture` 即使所有 mock 检查通过也只接受 `contract_verified/live_pending`，不能写成 `live_verified`。真实模式只有完整私有 harness 已覆盖登录、refresh rotation、`12153`、权威空目录、billing、三 Surface、两段 401、唯一 terminal + EOF、generation/decoy/secret 检查时才接受 `live_verified`。任一站成功不得继承给另一站，receipt 也不自动开放 `deepseek-v4.1-flash`、企业或多模态能力。
 
 validator 在控制面请求前由只读描述符限量读取私有 receipt；读取前后都核对同一文件描述符的设备、inode、链接数、大小、权限以及纳秒级修改/状态变更时间。普通原位改写即使保持文件大小且发生在最后一次读取后、EOF 检查前，也会失败关闭，不再把读取期间变化的文件当成稳定证据。这是文件快照门槛，不证明并发原位改写与元数据复原情况下的原子视图，也不证明部署 commit 与本地 HEAD 一致。
 
@@ -872,7 +872,7 @@ CodeBuddy 流式清洗保留非空 `delta.refusal`；非流聚合现将多段拒
 
 ## R4：目录与并发发现的本地容量（2026-10-27）
 
-目录使用128项B-tree，8分钟fresh、24小时最大stale与原身份键不变，访问/发布时惰性清理。缓存snapshot共享不可变payload及一份父预算owner，最后引用释放才退账；替换准入失败移除旧目录，当前新结果正常返回且不缓存，不能复活旧模型授权。single-flight最多128个注册，等待者/guard共享owner；新注册预算或数量不足时，在目录fetch前返回`503 / cc_switch_request_memory_exhausted`，不刷新、不重放、不罚账号。进程默认只观测，硬上限需按部署测量启用。逻辑稀疏索引估算不是RSS，控制面fetch/parse/不缓存结果scratch未声称全部归属。
+目录使用128项B-tree，8分钟fresh、24小时最大stale与原身份键不变，访问/发布时惰性清理。缓存snapshot共享不可变payload及一份父预算owner，最后引用释放才退账；替换准入失败移除旧目录，当前新结果正常返回且不缓存，不能复活旧模型授权。single-flight最多128个注册，等待者/guard共享owner；新注册预算或数量不足时，在目录fetch前返回`503 / tokenswitch_request_memory_exhausted`，不刷新、不重放、不罚账号。进程默认只观测，硬上限需按部署测量启用。逻辑稀疏索引估算不是RSS，控制面fetch/parse/不缓存结果scratch未声称全部归属。
 
 R4-CB-01比较完整客户端tuple后继续使用本仓受审2.142.0及原目录身份。参考新CLI/IDE/Product/Session组合与Global desktop目录UA没有本仓Intl/CN两站真实回执，不能只换版本或把目录模型当成生成接受性。个人CLI的private-data=false保持，企业不扩张；WAF对system/developer/assistant及user/tool/reasoning字串的重写原不采纳。**2026-11-17 在明确授权下仅为已核对的 DeepSeek Harness 自述指纹新增窄范围例外**，见文末同日章节；R4 当时的“均不采纳”结论在该日期之前仍然成立。两个站点与CB-N4继续live_pending；现有响应头超时、非认证refresh分类、11148历史修复、唯一DONE+EOF和取消usage保留。没有新增统一milestone或socket-write计量，验证范围见计划§20.8。
 

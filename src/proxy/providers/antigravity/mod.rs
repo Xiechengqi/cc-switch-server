@@ -833,7 +833,7 @@ mod tests {
 
         let error = replay.inspect(&vec![b'x'; 257]).unwrap_err();
         assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert!(budget.is_exhausted());
         assert_eq!(budget.snapshot().used_bytes, 0);
         drop(replay);

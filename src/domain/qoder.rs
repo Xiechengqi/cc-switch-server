@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub const QODER_COSY_USER_AGENT: &str = "Go-http-client/2.0";
-pub const QODER_CN_CLIENT_IP_ENV: &str = "CC_SWITCH_QODER_CN_CLIENT_IP";
+pub const QODER_CN_CLIENT_IP_ENV: &str = "TOKENSWITCH_QODER_CN_CLIENT_IP";
 const QODER_MAX_SIGNING_CLOCK_SKEW_SECONDS: i64 = 5 * 60;
 
 const STANDARD_ALPHABET: &[u8; 64] =

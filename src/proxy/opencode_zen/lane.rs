@@ -267,7 +267,7 @@ pub(in crate::proxy) async fn acquire(
         .try_acquire()
         .map_err(|_| ProxyError::rate_limited("OpenCode Zen admission queue is full", 1))?;
     let active = ACTIVE.get_or_init(|| {
-        let limit = std::env::var("CC_SWITCH_ZEN_MAX_CONCURRENCY")
+        let limit = std::env::var("TOKENSWITCH_ZEN_MAX_CONCURRENCY")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|v| (1..=32).contains(v))

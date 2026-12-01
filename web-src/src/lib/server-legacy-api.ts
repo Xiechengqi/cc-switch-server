@@ -932,7 +932,7 @@ export interface AdminVersionInfo extends BuildInfo {
   };
 }
 
-const ADMIN_VERSION_CACHE_KEY = "cc_switch_admin_version_info_v1";
+const ADMIN_VERSION_CACHE_KEY = "tokenswitch_admin_version_info_v1";
 
 interface AdminVersionInfoCacheEntry {
   cachedAt: number;

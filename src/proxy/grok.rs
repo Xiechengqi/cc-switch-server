@@ -954,7 +954,7 @@ pub(super) fn apply_forward_contract_with_reasoning_capability(
             if cli_profile {
                 grok_cli_user_agent()
             } else {
-                "cc-switch-server-grok/1.0".to_string()
+                "tokenswitch-client-grok/1.0".to_string()
             },
         ),
     ];
@@ -1393,11 +1393,11 @@ fn request_has_client_tool_contract(object: &Map<String, Value>) -> bool {
 }
 
 fn grok_free_cache_enabled() -> bool {
-    env_flag("CC_SWITCH_GROK_FREE_CACHE")
+    env_flag("TOKENSWITCH_GROK_FREE_CACHE")
 }
 
 fn grok_strict_allowlist_enabled() -> bool {
-    env_flag("CC_SWITCH_GROK_STRICT_ALLOWLIST")
+    env_flag("TOKENSWITCH_GROK_STRICT_ALLOWLIST")
 }
 
 fn env_flag(name: &str) -> bool {
@@ -3105,8 +3105,8 @@ mod tests {
         assert_eq!(
             names,
             std::collections::BTreeSet::from([
-                "cc_switch_apply_patch",
-                "cc_switch_local_shell",
+                "tokenswitch_apply_patch",
+                "tokenswitch_local_shell",
                 "exec",
                 "mcp_files__read",
                 "tool_search",
@@ -3147,7 +3147,7 @@ mod tests {
 
         assert_eq!(body, original);
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+        assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
         assert_eq!(error.error_type(), "invalid_request_error");
         assert!(!error.retryable());
         assert!(!error.client_message().contains("secret-tool-name"));
@@ -3166,7 +3166,7 @@ mod tests {
             patch_grok_request_body(&mut body, ProxyRoute::CodexChatCompletions).unwrap_err();
 
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+        assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
     }
 
     #[test]
@@ -3403,7 +3403,7 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
-        assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+        assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
         assert!(!error.client_message().contains("private-custom-tool"));
     }
 
@@ -3436,7 +3436,7 @@ mod tests {
     #[test]
     fn multipart_image_edit_validates_signature_mime_count_and_unsupported_fields() {
         fn multipart(parts: &[(&str, &str, &[u8])]) -> (HeaderMap, Bytes) {
-            let boundary = "cc-switch-test-boundary";
+            let boundary = "tokenswitch-test-boundary";
             let mut body = Vec::new();
             for (name, content_type, data) in parts {
                 body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());

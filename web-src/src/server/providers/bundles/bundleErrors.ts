@@ -20,9 +20,9 @@ export function bundleCredentialConflict(
   if (
     !(error instanceof HttpResponseError) ||
     ![
-      "cc_switch_share_credential_source_mismatch",
-      "cc_switch_share_binding_integrity_failed",
-      "cc_switch_share_capacity_pool_derivation_failed",
+      "tokenswitch_share_credential_source_mismatch",
+      "tokenswitch_share_binding_integrity_failed",
+      "tokenswitch_share_capacity_pool_derivation_failed",
     ].includes(error.code ?? "")
   )
     return;
@@ -62,8 +62,8 @@ export function isBundleRefreshConflict(error: unknown): boolean {
     error instanceof HttpResponseError &&
     error.status === 409 &&
     [
-      "cc_switch_provider_revision_conflict",
-      "cc_switch_provider_preview_conflict",
+      "tokenswitch_provider_revision_conflict",
+      "tokenswitch_provider_preview_conflict",
     ].includes(error.code ?? "")
   );
 }

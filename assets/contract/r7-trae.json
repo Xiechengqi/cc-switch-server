@@ -11,7 +11,7 @@
   "sourceFiles": [
     {
       "path": "src/proxy/trae_runtime.rs",
-      "sha256": "b1919ed07bdb386ee4b812c9004463298c1e9db7a2cb42784227cad66eb152e0"
+      "sha256": "560b674846e7282c1ff45592aa44f6321dc509c0e8be1613647010503b2a96bc"
     },
     {
       "path": "src/proxy/trae_runtime/lease.rs",

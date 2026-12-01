@@ -3209,7 +3209,7 @@ mod tests {
     #[test]
     fn legacy_degraded_marker_is_removed_at_startup() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-value-degraded-{}",
+            "tokenswitch-value-degraded-{}",
             crate::domain::sharing::quota_cycle::opaque_id()
         ));
         std::fs::create_dir_all(&dir).unwrap();

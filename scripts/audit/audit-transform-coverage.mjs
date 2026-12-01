@@ -10,7 +10,7 @@ const serverFiles = [
   "src/proxy/openai_chat_compat.rs",
 ];
 
-const minimumTests = Number(process.env.CC_SWITCH_TRANSFORM_MIN_TESTS || 216);
+const minimumTests = Number(process.env.TOKENSWITCH_TRANSFORM_MIN_TESTS || 216);
 const serverTotal = serverFiles
   .map((file) => [file, countRustTests(file)])
   .reduce((sum, [, count]) => sum + count, 0);

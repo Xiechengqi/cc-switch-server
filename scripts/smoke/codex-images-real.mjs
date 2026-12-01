@@ -172,22 +172,22 @@ function addUniqueImage(target, value, index = null, url = false) {
 
 function parseArgs(argv, env) {
   const options = {
-    shareUrl: env.CC_SWITCH_SHARE_URL || "",
+    shareUrl: env.TOKENSWITCH_SHARE_URL || "",
     routerToken: env.ROUTER_API_TOKEN || "",
     routerTokenHeader: env.ROUTER_API_TOKEN_HEADER || "Authorization",
-    mode: env.CC_SWITCH_IMAGE_SMOKE_MODE || "all",
+    mode: env.TOKENSWITCH_IMAGE_SMOKE_MODE || "all",
     prompt:
-      env.CC_SWITCH_IMAGE_SMOKE_PROMPT ||
+      env.TOKENSWITCH_IMAGE_SMOKE_PROMPT ||
       "A precise black square centered on a plain white background, no text, no watermark.",
-    imageModel: env.CC_SWITCH_IMAGE_MODEL || "gpt-image-2",
-    responsesModel: env.CC_SWITCH_IMAGE_RESPONSES_MODEL || "gpt-6.2-sol",
-    size: env.CC_SWITCH_IMAGE_SIZE || "3840x2160",
-    quality: env.CC_SWITCH_IMAGE_QUALITY || "high",
-    timeoutMs: numberOption(env.CC_SWITCH_IMAGE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
-    maxSilenceMs: numberOption(env.CC_SWITCH_IMAGE_MAX_SILENCE_MS, DEFAULT_MAX_SILENCE_MS),
-    maxBytes: numberOption(env.CC_SWITCH_IMAGE_MAX_BYTES, DEFAULT_MAX_BYTES),
-    outputDir: env.CC_SWITCH_IMAGE_OUTPUT_DIR || "",
-    billableConfirmed: env.CC_SWITCH_CODEX_IMAGES_SMOKE === "1",
+    imageModel: env.TOKENSWITCH_IMAGE_MODEL || "gpt-image-2",
+    responsesModel: env.TOKENSWITCH_IMAGE_RESPONSES_MODEL || "gpt-6.2-sol",
+    size: env.TOKENSWITCH_IMAGE_SIZE || "3840x2160",
+    quality: env.TOKENSWITCH_IMAGE_QUALITY || "high",
+    timeoutMs: numberOption(env.TOKENSWITCH_IMAGE_TIMEOUT_MS, DEFAULT_TIMEOUT_MS),
+    maxSilenceMs: numberOption(env.TOKENSWITCH_IMAGE_MAX_SILENCE_MS, DEFAULT_MAX_SILENCE_MS),
+    maxBytes: numberOption(env.TOKENSWITCH_IMAGE_MAX_BYTES, DEFAULT_MAX_BYTES),
+    outputDir: env.TOKENSWITCH_IMAGE_OUTPUT_DIR || "",
+    billableConfirmed: env.TOKENSWITCH_CODEX_IMAGES_SMOKE === "1",
   };
 
   for (let index = 0; index < argv.length; index += 1) {
@@ -229,7 +229,7 @@ function printHelp() {
   process.stdout.write(`  --mode stream|json|url|responses|all\n`);
   process.stdout.write(`  --size WIDTHxHEIGHT\n  --timeout-ms N\n  --max-silence-ms N\n`);
   process.stdout.write(`  --output-dir DIR\n\n`);
-  process.stdout.write(`Requires CC_SWITCH_CODEX_IMAGES_SMOKE=1 because the default run makes four billable 4K requests.\n`);
+  process.stdout.write(`Requires TOKENSWITCH_CODEX_IMAGES_SMOKE=1 because the default run makes four billable 4K requests.\n`);
 }
 
 function endpointUrl(options, endpoint) {
@@ -477,10 +477,10 @@ function safeName(value) {
 async function run(options) {
   if (!options.billableConfirmed) {
     throw new Error(
-      "set CC_SWITCH_CODEX_IMAGES_SMOKE=1 to confirm the billable 4K image smoke",
+      "set TOKENSWITCH_CODEX_IMAGES_SMOKE=1 to confirm the billable 4K image smoke",
     );
   }
-  if (!options.shareUrl.trim()) throw new Error("CC_SWITCH_SHARE_URL or --share-url is required");
+  if (!options.shareUrl.trim()) throw new Error("TOKENSWITCH_SHARE_URL or --share-url is required");
   if (!options.routerToken.trim()) {
     throw new Error("ROUTER_API_TOKEN or --router-token is required");
   }

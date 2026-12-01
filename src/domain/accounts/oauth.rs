@@ -221,7 +221,7 @@ pub fn claude_scope_is_inference_only(scope: Option<&str>) -> bool {
 }
 
 pub fn claude_setup_token_enabled() -> bool {
-    let Ok(value) = std::env::var("CC_SWITCH_CLAUDE_SETUP_TOKEN") else {
+    let Ok(value) = std::env::var("TOKENSWITCH_CLAUDE_SETUP_TOKEN") else {
         return true;
     };
     match value.trim().to_ascii_lowercase().as_str() {
@@ -233,7 +233,7 @@ pub fn claude_setup_token_enabled() -> bool {
 
 fn stable_claude_setup_token_account_id(access_token: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:claude-setup-token:v1\0");
+    digest.update(b"tokenswitch-client:claude-setup-token:v1\0");
     digest.update(access_token.as_bytes());
     format!("claude-setup-{}", hex::encode(&digest.finalize()[..12]))
 }
@@ -447,7 +447,7 @@ fn set_oauth_user_agent(
         claude_oauth_user_agent_for_token_url(token_url)
     } else {
         default_user_agent
-            .unwrap_or("cc-switch-server-oauth")
+            .unwrap_or("tokenswitch-client-oauth")
             .to_string()
     };
     if let Some(entry) = headers
@@ -522,7 +522,7 @@ fn validate_oauth_endpoint_url(
 
 fn grok_authorize_url() -> String {
     #[cfg(test)]
-    if let Some(value) = std::env::var("CC_SWITCH_SERVER_XAI_AUTHORIZE_URL")
+    if let Some(value) = std::env::var("TOKENSWITCH_CLIENT_XAI_AUTHORIZE_URL")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -534,7 +534,7 @@ fn grok_authorize_url() -> String {
 
 fn grok_token_url(default: &'static str) -> String {
     #[cfg(test)]
-    if let Some(value) = std::env::var("CC_SWITCH_SERVER_XAI_TOKEN_URL")
+    if let Some(value) = std::env::var("TOKENSWITCH_CLIENT_XAI_TOKEN_URL")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -609,7 +609,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             refresh_scope: Some(
                 "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload",
             ),
-            user_agent: Some("cc-switch-server-claude-oauth"),
+            user_agent: Some("tokenswitch-client-claude-oauth"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::TokenResponseAccount,
             quota_strategy: OAuthQuotaStrategy::ProviderSnapshot,
@@ -645,7 +645,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             token_urls: CURSOR_TOKEN_URLS,
             token_body_format: OAuthRequestBodyFormat::Json,
             client_id: Some("KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"),
-            client_id_env: Some("CC_SWITCH_SERVER_CURSOR_CLIENT_ID"),
+            client_id_env: Some("TOKENSWITCH_CLIENT_CURSOR_CLIENT_ID"),
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
@@ -665,11 +665,11 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             token_urls: ANTIGRAVITY_TOKEN_URLS,
             token_body_format: OAuthRequestBodyFormat::Form,
             client_id: None,
-            client_id_env: Some(if provider_type == ProviderType::AgyOAuth { "CC_SWITCH_SERVER_AGY_CLIENT_ID" } else { "CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_ID" }),
+            client_id_env: Some(if provider_type == ProviderType::AgyOAuth { "TOKENSWITCH_CLIENT_AGY_CLIENT_ID" } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID" }),
             client_secret: None,
-            client_secret_env: Some(if provider_type == ProviderType::AgyOAuth { "CC_SWITCH_SERVER_AGY_CLIENT_SECRET" } else { "CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_SECRET" }),
+            client_secret_env: Some(if provider_type == ProviderType::AgyOAuth { "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET" } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET" }),
             refresh_scope: if provider_type == ProviderType::AgyOAuth { None } else { Some("https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile") },
-            user_agent: Some(if provider_type == ProviderType::AgyOAuth { "cc-switch-server-agy-oauth" } else { "cc-switch-server-antigravity-oauth" }),
+            user_agent: Some(if provider_type == ProviderType::AgyOAuth { "tokenswitch-client-agy-oauth" } else { "tokenswitch-client-antigravity-oauth" }),
             profile_url: Some("https://www.googleapis.com/oauth2/v1/userinfo"),
             profile_strategy: OAuthProfileStrategy::UserInfoEndpoint,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -685,11 +685,11 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             token_urls: XAI_TOKEN_URLS,
             token_body_format: OAuthRequestBodyFormat::Form,
             client_id: Some("b1a00492-073a-47ea-816f-4c329264a828"),
-            client_id_env: Some("CC_SWITCH_SERVER_XAI_CLIENT_ID"),
+            client_id_env: Some("TOKENSWITCH_CLIENT_XAI_CLIENT_ID"),
             client_secret: None,
             client_secret_env: None,
             refresh_scope: Some(XAI_AUTHORIZE_SCOPE),
-            user_agent: Some("cc-switch-server-grok-oauth"),
+            user_agent: Some("tokenswitch-client-grok-oauth"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::JwtClaims,
             quota_strategy: OAuthQuotaStrategy::ProviderSnapshot,
@@ -729,7 +729,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
-            user_agent: Some("cc-switch-server-kiro-oauth"),
+            user_agent: Some("tokenswitch-client-kiro-oauth"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::ProviderSpecific,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -769,7 +769,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
-            user_agent: Some("cc-switch-server-github-copilot"),
+            user_agent: Some("tokenswitch-client-github-copilot"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::ProviderSpecific,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -793,7 +793,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
-            user_agent: Some("cc-switch-server-qoder-cosy"),
+            user_agent: Some("tokenswitch-client-qoder-cosy"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::ProviderSpecific,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -813,7 +813,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
-            user_agent: Some("cc-switch-server-codebuddy"),
+            user_agent: Some("tokenswitch-client-codebuddy"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::ProviderSpecific,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -833,7 +833,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             client_secret: None,
             client_secret_env: None,
             refresh_scope: None,
-            user_agent: Some("cc-switch-server-trae-solo"),
+            user_agent: Some("tokenswitch-client-trae-solo"),
             profile_url: None,
             profile_strategy: OAuthProfileStrategy::ProviderSpecific,
             quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
@@ -982,7 +982,7 @@ pub fn build_authorize_url(
                 }
                 ProviderType::GrokOAuth => {
                     params.push(("plan", "generic".to_string()));
-                    params.push(("referrer", "cc-switch-server".to_string()));
+                    params.push(("referrer", "tokenswitch-client".to_string()));
                     params.push(("nonce", state.to_string()));
                 }
                 ProviderType::AgyOAuth => {
@@ -3018,23 +3018,26 @@ mod tests {
     fn google_style_provider_specs_require_external_client_credentials() {
         let gemini = oauth_provider_spec(ProviderType::AgyOAuth).unwrap();
         assert_eq!(gemini.client_id, None);
-        assert_eq!(gemini.client_id_env, Some("CC_SWITCH_SERVER_AGY_CLIENT_ID"));
+        assert_eq!(
+            gemini.client_id_env,
+            Some("TOKENSWITCH_CLIENT_AGY_CLIENT_ID")
+        );
         assert_eq!(gemini.client_secret, None);
         assert_eq!(
             gemini.client_secret_env,
-            Some("CC_SWITCH_SERVER_AGY_CLIENT_SECRET")
+            Some("TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET")
         );
 
         let antigravity = oauth_provider_spec(ProviderType::AntigravityOAuth).unwrap();
         assert_eq!(antigravity.client_id, None);
         assert_eq!(
             antigravity.client_id_env,
-            Some("CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_ID")
+            Some("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID")
         );
         assert_eq!(antigravity.client_secret, None);
         assert_eq!(
             antigravity.client_secret_env,
-            Some("CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_SECRET")
+            Some("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET")
         );
     }
 
@@ -3944,7 +3947,7 @@ mod tests {
             .iter()
             .any(|(name, value)| { name == "Authorization" && value == "Bearer refresh-token" }));
         assert!(cursor.headers.iter().any(|(name, value)| {
-            name == "User-Agent" && value == "Cursor/1.1.6 (cc-switch browser login)"
+            name == "User-Agent" && value == "Cursor/1.1.6 (tokenswitch browser login)"
         }));
 
         let antigravity = build_refresh_request(

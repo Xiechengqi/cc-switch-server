@@ -205,7 +205,7 @@ impl InferenceApiError {
                         "details": [{
                             "@type": "type.googleapis.com/google.rpc.ErrorInfo",
                             "reason": self.code.to_ascii_uppercase(),
-                            "domain": "cc-switch",
+                            "domain": "tokenswitch",
                             "metadata": metadata,
                         }],
                     }
@@ -219,19 +219,19 @@ impl IntoResponse for InferenceApiError {
     fn into_response(self) -> Response {
         let mut response = (self.status, Json(self.body())).into_response();
         response.headers_mut().insert(
-            "x-cc-switch-error-code",
+            "x-tokenswitch-error-code",
             HeaderValue::from_static(self.code),
         );
         if let Some(scope) = self.scope {
             response
                 .headers_mut()
-                .insert("x-cc-switch-error-scope", HeaderValue::from_static(scope));
+                .insert("x-tokenswitch-error-scope", HeaderValue::from_static(scope));
         }
         if let Some(request_id) = self.request_id.as_deref() {
             if let Ok(value) = HeaderValue::from_str(request_id) {
                 response
                     .headers_mut()
-                    .insert("x-cc-switch-request-id", value.clone());
+                    .insert("x-tokenswitch-request-id", value.clone());
                 response.headers_mut().insert("x-request-id", value);
             }
         }
@@ -252,15 +252,15 @@ impl IntoResponse for InferenceApiError {
 
 fn api_error_code(status: StatusCode) -> &'static str {
     match status {
-        StatusCode::BAD_REQUEST => "cc_switch_invalid_request",
-        StatusCode::UNAUTHORIZED => "cc_switch_auth_error",
-        StatusCode::FORBIDDEN => "cc_switch_forbidden",
-        StatusCode::NOT_FOUND => "cc_switch_not_found",
-        StatusCode::CONFLICT => "cc_switch_conflict",
-        StatusCode::TOO_MANY_REQUESTS => "cc_switch_rate_limited",
-        StatusCode::SERVICE_UNAVAILABLE => "cc_switch_no_available_provider",
-        _ if status.is_server_error() => "cc_switch_proxy_error",
-        _ => "cc_switch_invalid_request",
+        StatusCode::BAD_REQUEST => "tokenswitch_invalid_request",
+        StatusCode::UNAUTHORIZED => "tokenswitch_auth_error",
+        StatusCode::FORBIDDEN => "tokenswitch_forbidden",
+        StatusCode::NOT_FOUND => "tokenswitch_not_found",
+        StatusCode::CONFLICT => "tokenswitch_conflict",
+        StatusCode::TOO_MANY_REQUESTS => "tokenswitch_rate_limited",
+        StatusCode::SERVICE_UNAVAILABLE => "tokenswitch_no_available_provider",
+        _ if status.is_server_error() => "tokenswitch_proxy_error",
+        _ => "tokenswitch_invalid_request",
     }
 }
 
@@ -376,7 +376,7 @@ impl ApiError {
         Self {
             status: StatusCode::CONFLICT,
             message: error.into(),
-            code: Some("cc_switch_provider_contract_mismatch"),
+            code: Some("tokenswitch_provider_contract_mismatch"),
             error_type: Some("provider_contract_mismatch"),
             retryable: Some(false),
             retry_after_seconds: None,
@@ -392,7 +392,7 @@ impl ApiError {
         Self {
             status: StatusCode::FORBIDDEN,
             message: error.into(),
-            code: Some("cc_switch_feature_disabled"),
+            code: Some("tokenswitch_feature_disabled"),
             error_type: Some("feature_disabled"),
             retryable: Some(false),
             retry_after_seconds: None,
@@ -405,9 +405,9 @@ impl ApiError {
         Self {
             status: StatusCode::NOT_IMPLEMENTED,
             message: format!(
-                "legacy invoke command '{command}' is not registered in cc-switch-server"
+                "legacy invoke command '{command}' is not registered in tokenswitch-client"
             ),
-            code: Some("cc_switch_web_invoke_unknown"),
+            code: Some("tokenswitch_web_invoke_unknown"),
             error_type: Some("web_invoke_unknown"),
             retryable: Some(false),
             retry_after_seconds: None,
@@ -419,7 +419,7 @@ impl ApiError {
         Self {
             status: StatusCode::NOT_IMPLEMENTED,
             message: error.into(),
-            code: Some("cc_switch_web_invoke_not_wired"),
+            code: Some("tokenswitch_web_invoke_not_wired"),
             error_type: Some("web_invoke_not_wired"),
             retryable: Some(false),
             retry_after_seconds: None,
@@ -687,18 +687,18 @@ pub(crate) fn map_share_patch_error(
         }
         crate::domain::sharing::shares::SharePatchError::BindingImmutable => {
             ApiError::conflict_code(
-                "cc_switch_share_binding_immutable",
+                "tokenswitch_share_binding_immutable",
                 "share binding is immutable in ordinary upsert/import; pause the Share and use the binding endpoint",
             )
         }
         crate::domain::sharing::shares::SharePatchError::PolicyDivergent(message) => {
-            ApiError::conflict_code("cc_switch_share_policy_divergent", message)
+            ApiError::conflict_code("tokenswitch_share_policy_divergent", message)
         }
         crate::domain::sharing::shares::SharePatchError::RevisionConflict {
             expected,
             current,
         } => ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             format!(
                 "managed grant expected config revision {expected}, current revision is {current}"
             ),
@@ -709,7 +709,7 @@ pub(crate) fn map_share_patch_error(
             expected,
             current,
         } => ApiError::conflict_code(
-            "cc_switch_share_user_grant_revision_conflict",
+            "tokenswitch_share_user_grant_revision_conflict",
             format!(
                 "user grant {email} changed since this editor was opened (expected revision {expected}, current revision {current})"
             ),
@@ -720,14 +720,14 @@ pub(crate) fn map_share_patch_error(
             target,
             observed,
         } => ApiError::conflict_code(
-            "cc_switch_share_usage_target_below_observed",
+            "tokenswitch_share_usage_target_below_observed",
             format!(
                 "usage target for {email} ({target}) cannot be below observed usage ({observed})"
             ),
         ),
         crate::domain::sharing::shares::SharePatchError::ManagedGrantReadOnly(email) => {
             ApiError::conflict_code(
-                "cc_switch_share_market_grant_read_only",
+                "tokenswitch_share_market_grant_read_only",
                 format!("Share Market managed user {email} is read-only"),
             )
         }
@@ -824,7 +824,7 @@ mod retry_response_tests {
         assert_eq!(response.headers()[axum::http::header::RETRY_AFTER], "1");
         let body = response.into_body().collect().await.unwrap().to_bytes();
         let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(json["code"], "cc_switch_upstream_capacity_shed");
+        assert_eq!(json["code"], "tokenswitch_upstream_capacity_shed");
         assert_eq!(json["retryAfterSeconds"], 1);
         assert_eq!(json["retryable"], true);
         assert_eq!(
@@ -1158,7 +1158,7 @@ mod tests {
         let body = json_body(response).await;
 
         assert_eq!(body["ok"].as_bool(), Some(false));
-        assert_eq!(body["code"].as_str(), Some("cc_switch_forward_failed"));
+        assert_eq!(body["code"].as_str(), Some("tokenswitch_forward_failed"));
         assert_eq!(body["type"].as_str(), Some("upstream_error"));
         assert_eq!(body["status"].as_u64(), Some(502));
         assert_eq!(body["retryable"].as_bool(), Some(true));
@@ -1184,7 +1184,7 @@ mod tests {
     #[tokio::test]
     async fn revision_conflict_error_preserves_authoritative_details() {
         let response = ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             "managed grant expected config revision 3, current revision is 4",
         )
         .with_retryable(true)
@@ -1195,7 +1195,7 @@ mod tests {
         .into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
         let body = json_body(response).await;
-        assert_eq!(body["code"], "cc_switch_share_revision_conflict");
+        assert_eq!(body["code"], "tokenswitch_share_revision_conflict");
         assert_eq!(body["retryable"], true);
         assert_eq!(body["details"]["currentConfigRevision"], 4);
         assert_eq!(body["details"]["currentShare"]["shareId"], "share-a");
@@ -1236,7 +1236,7 @@ mod tests {
         assert_eq!(
             response
                 .headers()
-                .get("x-cc-switch-error-code")
+                .get("x-tokenswitch-error-code")
                 .and_then(|value| value.to_str().ok()),
             Some("cursor_continuation_in_progress")
         );
@@ -1269,12 +1269,12 @@ mod tests {
             (
                 InferenceSurface::OpenAi,
                 "/error/code",
-                "cc_switch_user_concurrency_limit_exceeded",
+                "tokenswitch_user_concurrency_limit_exceeded",
             ),
             (
                 InferenceSurface::Anthropic,
                 "/error/code",
-                "cc_switch_user_concurrency_limit_exceeded",
+                "tokenswitch_user_concurrency_limit_exceeded",
             ),
             (InferenceSurface::Gemini, "/error/status", "ABORTED"),
         ] {
@@ -1293,14 +1293,14 @@ mod tests {
             assert_eq!(
                 response
                     .headers()
-                    .get("x-cc-switch-error-code")
+                    .get("x-tokenswitch-error-code")
                     .and_then(|value| value.to_str().ok()),
-                Some("cc_switch_user_concurrency_limit_exceeded")
+                Some("tokenswitch_user_concurrency_limit_exceeded")
             );
             assert_eq!(
                 response
                     .headers()
-                    .get("x-cc-switch-error-scope")
+                    .get("x-tokenswitch-error-scope")
                     .and_then(|value| value.to_str().ok()),
                 Some("user")
             );

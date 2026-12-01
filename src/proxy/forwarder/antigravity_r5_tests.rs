@@ -94,7 +94,7 @@ async fn antigravity_r5_both_rails_and_apps_preserve_late_grounding_and_official
                     "{fixture}: {text}"
                 );
                 assert!(
-                    !text.contains("cc_switch_stream_error"),
+                    !text.contains("tokenswitch_stream_error"),
                     "{fixture}: {text}"
                 );
                 if surface == AppKind::Claude {
@@ -174,12 +174,12 @@ async fn antigravity_r5_both_rails_and_apps_reject_eof_or_done_without_gemini_te
                                     &text,
                                     502,
                                     "UNAVAILABLE",
-                                    "CC_SWITCH_STREAM_ERROR",
+                                    "TOKENSWITCH_STREAM_ERROR",
                                 );
                             } else {
                                 assert!(
                                     status.is_server_error()
-                                        || text.contains("cc_switch_stream_error"),
+                                        || text.contains("tokenswitch_stream_error"),
                                     "{fixture}: {text}"
                                 );
                             }

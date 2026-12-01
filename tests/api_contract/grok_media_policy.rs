@@ -68,7 +68,7 @@ async fn bundle_grok_media_writes_round_trip_only_for_shares_that_enforce_them()
 
     // Seed a distinct historical record with the same Provider bindings.
     // An existing v14 Share cannot be downgraded through any state writer.
-    cc_switch_server::state::stop_share_tunnel(&state, modern_id).await;
+    tokenswitch_client::state::stop_share_tunnel(&state, modern_id).await;
     let id = "legacy-media-share";
     state
         .mutate_shares_immediate(|store| {
@@ -105,7 +105,7 @@ async fn bundle_grok_media_writes_round_trip_only_for_shares_that_enforce_them()
     assert_eq!(status, StatusCode::OK, "{saved}");
     assert_eq!(saved["grokMediaPolicy"], bits(true, false, true));
     let dir = state.config_dir.clone();
-    cc_switch_server::state::stop_client_tunnel(&state).await;
+    tokenswitch_client::state::stop_client_tunnel(&state).await;
     let stopped = Arc::downgrade(&state);
     drop(app);
     drop(state);
@@ -136,12 +136,14 @@ async fn bundle_grok_media_writes_round_trip_only_for_shares_that_enforce_them()
         .unwrap();
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{}", listener.local_addr().unwrap()));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "media-fixture".into(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("fixture-control".into()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "media-fixture".into(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("fixture-control".into()),
+        },
+    );
     state.replace_config(config).await.unwrap();
     let router = Router::new()
         .route(

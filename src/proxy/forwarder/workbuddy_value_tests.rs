@@ -455,7 +455,7 @@ fn workbuddy_value_owner_unpriced_models_generate_and_media_never_generates() {
         }
         assert_eq!(fixture.count(&fixture.generation_requests), 3);
         let error=super::forward_for_test_surface(state.clone(),route,provider,None,codebuddy_headers("workbuddy-value-share","owner@example.com","media"),Bytes::from(json!({"model":"glm-5.2","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://invalid.example/image.png"}}]}]}).to_string())).await.unwrap_err();
-        assert_eq!(error.error_code(), "cc_switch_invalid_request");
+        assert_eq!(error.error_code(), "tokenswitch_invalid_request");
         assert_eq!(error.status, StatusCode::BAD_REQUEST);
         assert_eq!(fixture.count(&fixture.generation_requests), 3);
         server.abort();

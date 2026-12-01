@@ -11,24 +11,24 @@
 >
 > 不得据此判断当前目录结构、行号、测试数量、能力状态或产品边界。文档索引见 [`docs/README.md`](../README.md)。
 
-> **历史/探索性文档（非当前权威计划）**：当前产品方向已调整为先从 `cc-switch-server` 与 `cc-switch-router` 完整剔除旧 Token Market，只保留 Client + Router、Router Share Market 与 Client Market。当前权威计划见 [`token-market-decoupling-plan.md`](token-market-decoupling-plan.md)。本文仅保留此前对 sub2api 及独立 Market 形态的可行性研究；不应据此开始 fork、迁移或替换实施。
+> **历史/探索性文档（非当前权威计划）**：当前产品方向已调整为先从 `tokenswitch-client` 与 `tokenswitch-router` 完整剔除旧 Token Market，只保留 Client + Router、Router Share Market 与 Client Market。当前权威计划见 [`token-market-decoupling-plan.md`](token-market-decoupling-plan.md)。本文仅保留此前对 sub2api 及独立 Market 形态的可行性研究；不应据此开始 fork、迁移或替换实施。
 >
 > 状态：**历史评估，未实施（已被当前解耦计划取代）**
 >
 > 评估日期：2026-08-18
 >
-> 适用范围：`cc-switch-server`、`cc-switch-router`、`cc-switch-market`、`/data/projects/proxy/sub2api`
+> 适用范围：`tokenswitch-client`、`tokenswitch-router`、`tokenswitch-market`、`/data/projects/proxy/sub2api`
 >
 > 本文只记录现状、边界、决策门禁和迁移路线。不授权删除仓库、修改业务代码、迁移数据库、切换流量或关闭旧 Market。
 
 ## 1. 结论先行
 
-这个方向**有条件地合理**：把独立的 `cc-switch-market` 从 Server/Router 的财务与交易耦合中剥离，并以 `sub2api` 的 PostgreSQL/Redis/用户、支付、计费和运营基础设施为底座，能够降低当前 Rust Market 的维护成本，也更适合把 Market 做成独立产品。
+这个方向**有条件地合理**：把独立的 `tokenswitch-market` 从 Server/Router 的财务与交易耦合中剥离，并以 `sub2api` 的 PostgreSQL/Redis/用户、支付、计费和运营基础设施为底座，能够降低当前 Rust Market 的维护成本，也更适合把 Market 做成独立产品。
 
 但它不是“换一个二进制”或“fork 后改几个 URL”：
 
 ```text
-错误的理解：fork sub2api → 改路由 → 删除 cc-switch-market
+错误的理解：fork sub2api → 改路由 → 删除 tokenswitch-market
 
 正确的理解：保留 Router 的 Share entitlement/edge kernel
            + 重新定义 Market ↔ Router ↔ Server contract
@@ -42,7 +42,7 @@
 
 这里的“完全剔除”应拆成三个层次：
 
-1. **必须剔除**：Server/Router 对旧 `cc-switch-market` 的 direct URL、旧 bearer/session、旧 webhook/credential、旧 request-log adapter 和旧 Market 专属 readiness/deployment 依赖。
+1. **必须剔除**：Server/Router 对旧 `tokenswitch-market` 的 direct URL、旧 bearer/session、旧 webhook/credential、旧 request-log adapter 和旧 Market 专属 readiness/deployment 依赖。
 2. **应迁移**：旧 Market 的用户资金、价格、订单、usage settlement、provider earnings/payout、运营后台和交易数据，全部迁到新的 sub2api-derived Market。
 3. **不能默认剔除**：Router 的 Share entitlement、grant/revoke、edge headroom/concurrency、ingress Share identity，以及 Server 的 managed grant/usage observation。这些是当前系统的运行时安全内核，不是旧 Market 的实现细节。
 
@@ -54,15 +54,15 @@
 
 | 仓库 | 角色 | 审计基线 | 工作树注意事项 |
 | --- | --- | --- | --- |
-| `/data/projects/cc-switch-server` | Router 的 Client installation / token server | `2c2caa9` | 有用户已有 Web/UI、`web-dist` 和文档改动，不能覆盖或回退 |
-| `/data/projects/cc-switch-router` | 公网 Router、隧道、边缘授权 | `47b4374` | 有 Telegram/notification/schema 等未提交改动；本规划不把 dirty diff 当作已发布行为 |
-| `/data/projects/cc-switch-market` | 旧的独立计费/交易 Market | `2530348` | `src/api_keys.rs` 有未提交改动；capability source-of-truth 尚未冻结 |
+| `/data/projects/tokenswitch-client` | Router 的 Client installation / token server | `2c2caa9` | 有用户已有 Web/UI、`web-dist` 和文档改动，不能覆盖或回退 |
+| `/data/projects/tokenswitch-router` | 公网 Router、隧道、边缘授权 | `47b4374` | 有 Telegram/notification/schema 等未提交改动；本规划不把 dirty diff 当作已发布行为 |
+| `/data/projects/tokenswitch-market` | 旧的独立计费/交易 Market | `2530348` | `src/api_keys.rs` 有未提交改动；capability source-of-truth 尚未冻结 |
 | `/data/projects/proxy/sub2api` | 计划作为定制 Market 基座 | `8869775ed` | 审计时工作树干净 |
 
 ### 2.2 术语约定
 
 - **consumer**：使用 Claude/Codex/Gemini CLI 或 API 的最终调用方。
-- **Router Client installation**：运行 `cc-switch-server` 的安装实例；它注册 installation identity 并建立反向隧道。
+- **Router Client installation**：运行 `tokenswitch-client` 的安装实例；它注册 installation identity 并建立反向隧道。
 - **Market user/API key**：计费和订单主体，不等于 Router Client installation。
 - **Share**：Server 上绑定 Provider/Account 的可路由资源；Router 只持有其边缘身份和实时状态，不应持有 Provider token 明文。
 - **entitlement/grant**：某个 buyer/consumer 对 Share、app、模型、并发和 token policy 的授权。
@@ -76,11 +76,11 @@
 consumer
    │ API key / Router Share URL
    ▼
-cc-switch-router
+tokenswitch-router
    │ 公网入口、edge auth、Share entitlement、并发/headroom
    │ SSH reverse tunnel + signed ingress v2
    ▼
-cc-switch-server（Client installation）
+tokenswitch-client（Client installation）
    │ Share binding → Provider bundle → bound Account/OAuth credential
    ▼
 upstream provider
@@ -92,16 +92,16 @@ API key → 价格/余额 → reserve → 选择 Share → Router proxy/lease
 
 必须区分三个已有边界：
 
-1. `cc-switch-server` 是 Provider/Account 凭据、Share binding、协议适配、上游转发和 Server usage observation 的权威。
-2. `cc-switch-router` 是公网入口、installation/tunnel、ingress 签名、实时 Share entitlement、边缘并发和可达性的权威。
-3. 旧 `cc-switch-market` 是用户余额、预授权、价格、usage 解析、ledger、provider earnings/payout 的权威；Router 内建 Market 模块不是这本资金账本。
+1. `tokenswitch-client` 是 Provider/Account 凭据、Share binding、协议适配、上游转发和 Server usage observation 的权威。
+2. `tokenswitch-router` 是公网入口、installation/tunnel、ingress 签名、实时 Share entitlement、边缘并发和可达性的权威。
+3. 旧 `tokenswitch-market` 是用户余额、预授权、价格、usage 解析、ledger、provider earnings/payout 的权威；Router 内建 Market 模块不是这本资金账本。
 
-### 3.2 独立 `cc-switch-market` 的现状
+### 3.2 独立 `tokenswitch-market` 的现状
 
 旧 Market README 描述的链路是：
 
 ```text
-API 用户 → cc-switch-market → Router market proxy
+API 用户 → tokenswitch-market → Router market proxy
          → Client tunnel → 上游模型服务
 ```
 
@@ -123,7 +123,7 @@ reserved → streaming → settled
 reserved → failed_released
 ```
 
-关键表包括 `request_charges`、`request_idempotency`、`router_shares`、`share_health`、`router_request_log_sync_state`、`provider_claim_profiles`、`payout_requests`、`settlement_batches` 等（`/data/projects/cc-switch-market/src/db.rs`）。
+关键表包括 `request_charges`、`request_idempotency`、`router_shares`、`share_health`、`router_request_log_sync_state`、`provider_claim_profiles`、`payout_requests`、`settlement_batches` 等（`/data/projects/tokenswitch-market/src/db.rs`）。
 
 这套实现已经暴露出迁移时不能照搬的风险：Dodo webhook sentinel/验签边界、settlement affected-rows 和业务事件唯一性、monthly cap 并发超支、`risk_loss` 无稳定熔断、object store 与 DB reference 非原子、migration 链脆弱、session secret 可为占位值、API key 文件权限/原子写不统一、malformed JSON 降级为空对象，以及默认 `0.0.0.0:8080`/permissive CORS。
 
@@ -173,7 +173,7 @@ Router 的 headroom/feedback 语义也必须保留：`ShareHeadroomRequest` 查�
 
 Router request-log sync 对 `request_id` 做 upsert，并按 `usage_revision` 合并较新的 usage 状态；这可作为新 Market event dedup 的参考，但不应直接当作资金结算唯一键。
 
-### 3.5 `cc-switch-server` 的不可转移边界
+### 3.5 `tokenswitch-client` 的不可转移边界
 
 Server 当前支持：
 
@@ -270,13 +270,13 @@ Custom Share Market（sub2api-derived）
    └─ signed market-gateway adapter
             │ Ed25519 + body hash + idempotency
             ▼
-cc-switch-router（edge kernel）
+tokenswitch-router（edge kernel）
    ├─ gateway identity / installation / tunnel lease
    ├─ Share entitlement + revoke enforcement
    ├─ online / headroom / concurrency / feedback
    └─ signed ingress
             ▼
-cc-switch-server（data plane）
+tokenswitch-client（data plane）
    ├─ Share binding / Provider / Account credential
    ├─ Claude/Codex/Gemini protocol adapter
    ├─ upstream forwarding
@@ -556,7 +556,7 @@ Market domain service
 
 ## 11. 不能删除的内容
 
-即使独立 `cc-switch-market` 被最终下线，也不能因“剔除 Market”删除以下 Server/Router 能力：
+即使独立 `tokenswitch-market` 被最终下线，也不能因“剔除 Market”删除以下 Server/Router 能力：
 
 - Router installation identity、SSH/reverse tunnel lease、signed ingress v2；
 - Server Share descriptor、binding invariant、Provider/Account credential store；
@@ -590,7 +590,7 @@ Market domain service
 
 ### 13.1 本地和静态门禁
 
-按 `cc-switch-server/AGENTS.md`，代码实施后至少运行：
+按 `tokenswitch-client/AGENTS.md`，代码实施后至少运行：
 
 ```bash
 cargo fmt --check
@@ -652,9 +652,9 @@ RUN_TESTS=0 RUN_REAL=0 scripts/release-readiness.sh
 
 以下路径是本次判断的主要证据（行号随代码变化，仅作当前基线定位）：
 
-- 旧 Market：`/data/projects/cc-switch-market/README.md`、`src/db.rs`、`src/proxy.rs`、`src/router_client.rs`、`src/router_request_logs.rs`；
-- Router entitlement/billing：`/data/projects/cc-switch-router/src/share_market.rs`、`src/market_billing.rs`、`src/market_access.rs`、`src/scheduling_signals.rs`、`src/api.rs`、`src/store.rs`、`schema/0001_baseline.sql`；
-- Router Gateway：`/data/projects/cc-switch-router/src/api.rs` 中 `/v1/gateways/register`、`/v1/gateway/*` 和 `src/store.rs` 的 request-log upsert/revision 合并；
-- Server contract：`/data/projects/cc-switch-server/src/domain/sharing/router_contract.rs`、`src/clients/router/client.rs`、`src/proxy/forwarder.rs`、`src/proxy/usage.rs`、`src/state.rs`；
+- 旧 Market：`/data/projects/tokenswitch-market/README.md`、`src/db.rs`、`src/proxy.rs`、`src/router_client.rs`、`src/router_request_logs.rs`；
+- Router entitlement/billing：`/data/projects/tokenswitch-router/src/share_market.rs`、`src/market_billing.rs`、`src/market_access.rs`、`src/scheduling_signals.rs`、`src/api.rs`、`src/store.rs`、`schema/0001_baseline.sql`；
+- Router Gateway：`/data/projects/tokenswitch-router/src/api.rs` 中 `/v1/gateways/register`、`/v1/gateway/*` 和 `src/store.rs` 的 request-log upsert/revision 合并；
+- Server contract：`/data/projects/tokenswitch-client/src/domain/sharing/router_contract.rs`、`src/clients/router/client.rs`、`src/proxy/forwarder.rs`、`src/proxy/usage.rs`、`src/state.rs`；
 - sub2api：`/data/projects/proxy/sub2api/README.md`、`README_CN.md`、`LICENSE`、`backend/internal/repository/usage_billing_repo.go`、`backend/internal/service/usage_billing.go`、`backend/ent/schema/`；
 - 三方总体审计：[`system-audit-and-normalization-plan.md`](system-audit-and-normalization-plan.md)。

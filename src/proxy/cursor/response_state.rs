@@ -45,7 +45,7 @@ pub struct CursorResponseScopeInput<'a> {
 impl CursorResponseScope {
     pub fn derive(input: CursorResponseScopeInput<'_>) -> Self {
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-server:cursor-response-scope:v1\0");
+        digest.update(b"tokenswitch-client:cursor-response-scope:v1\0");
         for (label, value) in [
             ("app", input.app.to_string()),
             ("provider", input.provider_id.to_string()),

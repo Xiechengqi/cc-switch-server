@@ -12,7 +12,7 @@ function distribution(value, count, label) {
 
 // This validates a frozen local measurement, never vendor or deployment acceptance.
 export function auditCodexServerProbe(report, codecProbe) {
-  assert.equal(report.format, "cc-switch-codex-server-loopback-probe");
+  assert.equal(report.format, "tokenswitch-codex-server-loopback-probe");
   assert.equal(report.schemaVersion, 1);
   assert.equal(report.evidenceState, "offline_loopback_test_assembly_measurement");
   assert.equal(report.targetState, "working_tree");
@@ -81,28 +81,28 @@ export function auditCodexServerProbe(report, codecProbe) {
     const find = (name, fragment) => metrics.filter(([key]) => key.startsWith(`${name}{`) && key.includes(fragment));
     const required = (name, fragment, count = row.samples) => {
       const selected = find(name, fragment).filter(([key]) =>
-        name === "cc_switch_request_memory_high_water_bytes" || key.includes("scope=request,"));
+        name === "tokenswitch_request_memory_high_water_bytes" || key.includes("scope=request,"));
       assert.equal(selected.length, 1, `${label}: missing/ambiguous ${name}/${fragment}`);
       distribution(selected[0][1], count === null ? undefined : count, `${label}/${name}/${fragment}`);
     };
-    required("cc_switch_forward_milestone_seconds", "phase=owner_released,");
-    required("cc_switch_request_memory_high_water_bytes", "outcome=");
+    required("tokenswitch_forward_milestone_seconds", "phase=owner_released,");
+    required("tokenswitch_request_memory_high_water_bytes", "outcome=");
     if (row.path.endsWith("ws")) {
-      required("cc_switch_forward_milestone_seconds", "phase=downstream_write_completed,");
-      required("cc_switch_forward_wait_seconds", "phase=downstream_write,", null);
+      required("tokenswitch_forward_milestone_seconds", "phase=downstream_write_completed,");
+      required("tokenswitch_forward_wait_seconds", "phase=downstream_write,", null);
     }
-    const results = find("cc_switch_forward_duration_seconds", "scope=request,");
+    const results = find("tokenswitch_forward_duration_seconds", "scope=request,");
     assert.equal(results.length, 1, `${label}: mixed request results`);
     assert(results[0][0].includes(`result=${row.case === "cancel" ? "cancelled" : "complete"},`), `${label}: wrong request result`);
     distribution(results[0][1], row.samples, `${label}/result`);
     // HTTP cancellation may occur at bootstrap bytes, before semantic content.
     if (row.case !== "cancel" || row.path.endsWith("ws")) {
-      const semantic = find("cc_switch_forward_milestone_seconds", "phase=first_semantic,")
+      const semantic = find("tokenswitch_forward_milestone_seconds", "phase=first_semantic,")
         .filter(([key]) => key.includes("scope=request,"));
       assert.equal(semantic.length, 1, `${label}: missing semantic content`);
       distribution(semantic[0][1], row.samples, `${label}/first semantic`);
     }
-    if (row.case === "cancel") required("cc_switch_forward_wait_seconds", "phase=cancel_drain,");
+    if (row.case === "cancel") required("tokenswitch_forward_wait_seconds", "phase=cancel_drain,");
   }
   assert.equal(remaining.size, 0);
 }

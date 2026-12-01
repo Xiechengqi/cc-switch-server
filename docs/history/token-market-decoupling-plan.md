@@ -15,9 +15,9 @@
 >
 > 版本：2026-08-18 / v2.1（含 Gateway inventory 隐私收口）。
 >
-> 适用仓库：`/data/projects/cc-switch-server`（Client）与 `/data/projects/cc-switch-router`（Router）。
+> 适用仓库：`/data/projects/tokenswitch-client`（Client）与 `/data/projects/tokenswitch-router`（Router）。
 >
-> `/data/projects/cc-switch-market` 不属于本轮修改范围，也不再是 Client + Router 的运行时依赖。
+> `/data/projects/tokenswitch-market` 不属于本轮修改范围，也不再是 Client + Router 的运行时依赖。
 >
 > 收尾审查与受控残留分类见 [`token-market-decoupling-review.md`](token-market-decoupling-review.md)。
 
@@ -31,11 +31,11 @@
 CLI / Code Agent
        │
        ▼
-cc-switch-server (Client)
+tokenswitch-client (Client)
   Provider / Account / Share / proxy / usage
        │ Client + Share tunnel、Contract v2
        ▼
-cc-switch-router (Router)
+tokenswitch-router (Router)
   public ingress / Share Market / Client Market
   market_access / market_billing / neutral Gateway adapter
 
@@ -251,4 +251,4 @@ cd frontend && npm run lint && npm run build
 - 多 Router 隔离、错误码、能力版本和负向 fixture；
 - Router seat/service billing 与平台下游 token billing 的单一责任边界。
 
-不得复用旧 Market email、subdomain、`forSale=Yes` 或自报 owner email 充当跨 Router tenant，也不得把旧 `cc-switch-market` active path重新接回 Client/Router。
+不得复用旧 Market email、subdomain、`forSale=Yes` 或自报 owner email 充当跨 Router tenant，也不得把旧 `tokenswitch-market` active path重新接回 Client/Router。

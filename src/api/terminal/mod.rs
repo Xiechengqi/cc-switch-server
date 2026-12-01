@@ -162,7 +162,7 @@ async fn ensure_enabled(state: &ServerState) -> Result<(), ApiError> {
     }
     if !config.is_web_terminal_enabled() {
         return Err(ApiError::feature_disabled(
-            "web terminal is disabled; set enableWebTerminal=true or unset CC_SWITCH_ENABLE_WEB_TERMINAL=0",
+            "web terminal is disabled; set enableWebTerminal=true or unset TOKENSWITCH_ENABLE_WEB_TERMINAL=0",
         ));
     }
     Ok(())

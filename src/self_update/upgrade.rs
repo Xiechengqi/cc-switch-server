@@ -1418,7 +1418,7 @@ mod tests {
 
     #[test]
     fn persisted_snapshot_round_trips() {
-        let dir = std::env::temp_dir().join(format!("cc-switch-upgrade-test-{}", new_task_id()));
+        let dir = std::env::temp_dir().join(format!("tokenswitch-upgrade-test-{}", new_task_id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(STATE_FILENAME);
         let snapshot = UpgradeStatusSnapshot {
@@ -1442,7 +1442,7 @@ mod tests {
 
     #[test]
     fn cgroup_memory_preflight_rejects_low_limits_and_low_headroom() {
-        let dir = std::env::temp_dir().join(format!("cc-switch-memory-test-{}", new_task_id()));
+        let dir = std::env::temp_dir().join(format!("tokenswitch-memory-test-{}", new_task_id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("memory.events"), "oom 1\noom_kill 1\n").unwrap();
 
@@ -1470,7 +1470,7 @@ mod tests {
     #[test]
     fn cgroup_memory_preflight_excludes_reclaimable_inactive_file_cache() {
         let dir =
-            std::env::temp_dir().join(format!("cc-switch-memory-cache-test-{}", new_task_id()));
+            std::env::temp_dir().join(format!("tokenswitch-memory-cache-test-{}", new_task_id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("memory.max"), (128 * 1024 * 1024).to_string()).unwrap();
         std::fs::write(dir.join("memory.current"), (120 * 1024 * 1024).to_string()).unwrap();
@@ -1505,8 +1505,8 @@ mod tests {
     fn cgroup_v2_path_resolves_the_current_process_scope_safely() {
         let root = Path::new("/sys/fs/cgroup");
         assert_eq!(
-            cgroup_v2_path(root, "0::/system.slice/cc-switch-server.service\n"),
-            Some(root.join("system.slice/cc-switch-server.service"))
+            cgroup_v2_path(root, "0::/system.slice/tokenswitch-client.service\n"),
+            Some(root.join("system.slice/tokenswitch-client.service"))
         );
         assert_eq!(cgroup_v2_path(root, "0::/\n"), Some(root.to_path_buf()));
         assert_eq!(cgroup_v2_path(root, "0::/../../tmp\n"), None);
@@ -1559,7 +1559,8 @@ mod tests {
 
     #[test]
     fn unreadable_upgrade_state_does_not_block_server_startup() {
-        let dir = std::env::temp_dir().join(format!("cc-switch-upgrade-corrupt-{}", new_task_id()));
+        let dir =
+            std::env::temp_dir().join(format!("tokenswitch-upgrade-corrupt-{}", new_task_id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(STATE_FILENAME), b"{not-json").unwrap();
         assert!(UpgradeRegistry::load(&dir).is_ok());

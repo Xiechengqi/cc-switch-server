@@ -1,6 +1,6 @@
 # 五类供应商反代深度对比与增强计划 R6F
 
-> 当前实施跟踪：[增强总账 §24](../../cc-switch-server-enhance.md#enhance-r6-implementation-20261127)。用户已授权逐类实施；下方“未实施”和 planned 均记录原研究交付时点，当前进度与验证结果以总账为准。
+> 当前实施跟踪：[增强总账 §24](../../tokenswitch-client-enhance.md#enhance-r6-implementation-20261127)。用户已授权逐类实施；下方“未实施”和 planned 均记录原研究交付时点，当前进度与验证结果以总账为准。
 
 > 状态：**研究计划，全部 planned，未实施**。日期：2026-11-27。承接 [R6 总体研究](proxy-comparison-plan-2026-11-27.md)，聚焦 Claude、OpenAI/Codex、Grok、Antigravity/Agy、CodeBuddy/WorkBuddy。
 >
@@ -79,7 +79,7 @@ CLIProxyAPI 的 `46c3467a2` 在 active turn 的 Ping/Pong 上续 liveness deadli
 
 Server 已有 [Responses 解码](../../src/proxy/responses_transport.rs) 的严格活性 allowlist、[容量分类](../../src/proxy/openai_capacity_shed.rs)、[interrupt 状态机](../../src/proxy/providers/codex/control.rs)，以及提交后结果不确定性保护。`forwarder.rs:607` 的大 payload 分片写入让 reader 消费 Ping；`:54149` 有双向 Ping lane 回归。CLI 版本也有 [codex_identity.rs](../../src/codex_identity.rs) 的受限后台 release 同步和缓存，不能仅按默认常量 0.169.0 判断版本停滞。
 
-**术语与生效范围：**此项指 Codex Responses 专用的上游 WebSocket 连接缓存。`forwarder.rs:638` 的 `CachedResponsesWebSocket` 保存实际 socket；`:681` 的类型虽名为 `ResponsesWebSocketPool`，其作用是按 key 暂存闲置 socket，供后续下游 WS 连接复用。`:15947` 仅在没有进行中的响应、没有待确认 interrupt 时归还，`:16025` 从缓存取出。当前源码默认最多缓存 64 个连接、闲置 5 分钟、总寿命 55 分钟；`CC_SWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 禁止留存。`:13690` 只为 Codex mode 且存在 session 的目标生成缓存 key。这里没有研究运行进程的实际配置；该缺口的缓存复用影响以相应路径和留存条件成立为前提，不能泛指所有 OpenAI HTTP 请求、通用 HTTP 连接管理或账号调度。
+**术语与生效范围：**此项指 Codex Responses 专用的上游 WebSocket 连接缓存。`forwarder.rs:638` 的 `CachedResponsesWebSocket` 保存实际 socket；`:681` 的类型虽名为 `ResponsesWebSocketPool`，其作用是按 key 暂存闲置 socket，供后续下游 WS 连接复用。`:15947` 仅在没有进行中的响应、没有待确认 interrupt 时归还，`:16025` 从缓存取出。当前源码默认最多缓存 64 个连接、闲置 5 分钟、总寿命 55 分钟；`TOKENSWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 禁止留存。`:13690` 只为 Codex mode 且存在 session 的目标生成缓存 key。这里没有研究运行进程的实际配置；该缺口的缓存复用影响以相应路径和留存条件成立为前提，不能泛指所有 OpenAI HTTP 请求、通用 HTTP 连接管理或账号调度。
 
 **R6F-OA-01 的完整静态链：**
 

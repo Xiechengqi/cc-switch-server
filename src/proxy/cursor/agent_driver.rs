@@ -567,7 +567,7 @@ fn resolve_local_task_state(
 
 fn local_task_origin_digest(text: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:cursor-local-task-origin:v1\0");
+    digest.update(b"tokenswitch-client:cursor-local-task-origin:v1\0");
     digest.update(text.trim().as_bytes());
     hex::encode(digest.finalize())
 }
@@ -1030,7 +1030,10 @@ fn sync_cursor_response_memory(
 
 fn cursor_stream_error_events(writer: &mut AgentSseWriter, error: &ProxyError) -> Vec<String> {
     if error.is_request_memory_exhausted() {
-        writer.error_events_with_code(error.client_message(), "cc_switch_request_memory_exhausted")
+        writer.error_events_with_code(
+            error.client_message(),
+            "tokenswitch_request_memory_exhausted",
+        )
     } else {
         writer.error_events(&error.message)
     }
@@ -2458,7 +2461,7 @@ async fn stream_semantic_response(
                 let mut events = if error.is_request_memory_exhausted() {
                     writer.error_events_with_code(
                         error.client_message(),
-                        "cc_switch_request_memory_exhausted",
+                        "tokenswitch_request_memory_exhausted",
                     )
                 } else {
                     writer.error_events(&error.message)
@@ -3027,7 +3030,7 @@ async fn handle_exec_event(
     if !exec_dedup.track(&event) {
         return Ok(ExecHandling::Continue);
     }
-    let reason = "cc-switch-server Cursor AgentService driver does not execute built-in tools";
+    let reason = "tokenswitch-client Cursor AgentService driver does not execute built-in tools";
     let frame = match event {
         ExecServerEvent::RequestContext {
             exec_msg_id,
@@ -4949,7 +4952,7 @@ fn cursor_affinity_id_from_components(
     components: &[(&str, &str)],
 ) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:cursor-conversation-affinity:v1\0");
+    hasher.update(b"tokenswitch-client:cursor-conversation-affinity:v1\0");
     for (label, value) in components {
         hasher.update((label.len() as u64).to_be_bytes());
         hasher.update(label.as_bytes());
@@ -5040,7 +5043,7 @@ fn cursor_oauth_scope_principal(
     ))
     .map_err(|_| ProxyError::bad_gateway("Cursor OAuth request identity is invalid"))?;
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:cursor-oauth-state-identity:v1\0");
+    digest.update(b"tokenswitch-client:cursor-oauth-state-identity:v1\0");
     digest.update(material);
     Ok(format!(
         "oauth:{}:{}:{}:{}:{:x}",
@@ -5229,7 +5232,7 @@ mod tests {
                 host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
                 port: 0,
                 config_dir: Some(
-                    std::env::temp_dir().join(format!("cc-switch-cursor-{name}-{nanos}")),
+                    std::env::temp_dir().join(format!("tokenswitch-cursor-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -7806,7 +7809,7 @@ fn cursor_api_key_exchange_url(stored: &StoredProvider) -> Result<String, ProxyE
     configured_cursor_endpoint_with_default(
         stored,
         &["CURSOR_APIKEY_EXCHANGE_ENDPOINT"],
-        &["CC_SWITCH_CURSOR_APIKEY_EXCHANGE_ENDPOINT"],
+        &["TOKENSWITCH_CURSOR_APIKEY_EXCHANGE_ENDPOINT"],
         "Cursor API key exchange endpoint",
         DEFAULT_API_KEY_EXCHANGE_URL,
     )
@@ -7870,13 +7873,13 @@ fn cursor_agentservice_override(
         CursorProtocolRail::OAuthCli => configured_cursor_endpoint_override(
             stored,
             &["CURSOR_OAUTH_AGENT_ENDPOINT"],
-            &["CC_SWITCH_CURSOR_OAUTH_AGENT_ENDPOINT"],
+            &["TOKENSWITCH_CURSOR_OAUTH_AGENT_ENDPOINT"],
             "Cursor OAuth CLI AgentService endpoint",
         ),
         CursorProtocolRail::ApiKeySdk => configured_cursor_endpoint_override(
             stored,
             &["CURSOR_APIKEY_AGENT_ENDPOINT"],
-            &["CC_SWITCH_CURSOR_APIKEY_AGENT_ENDPOINT"],
+            &["TOKENSWITCH_CURSOR_APIKEY_AGENT_ENDPOINT"],
             "Cursor API key SDK AgentService endpoint",
         ),
     }
@@ -7886,7 +7889,7 @@ fn cursor_server_config_url(stored: &StoredProvider) -> Result<String, ProxyErro
     configured_cursor_endpoint_with_default(
         stored,
         &["CURSOR_SERVER_CONFIG_ENDPOINT"],
-        &["CC_SWITCH_CURSOR_SERVER_CONFIG_ENDPOINT"],
+        &["TOKENSWITCH_CURSOR_SERVER_CONFIG_ENDPOINT"],
         "Cursor ServerConfig discovery endpoint",
         default_cursor_server_config_url(),
     )

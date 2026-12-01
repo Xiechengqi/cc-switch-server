@@ -14,7 +14,7 @@ test("technical dependency markers fail outside immutable history", () => {
   assert.match(
     technicalDependencyViolations(
       ".github/workflows/build.yml",
-      "CC_SWITCH_PROVIDER_AUDIT_ROOT=/tmp/provider",
+      "TOKENSWITCH_PROVIDER_AUDIT_ROOT=/tmp/provider",
     ).join("\n"),
     /external Provider checkout root/,
   );

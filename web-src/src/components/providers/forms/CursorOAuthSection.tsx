@@ -258,7 +258,7 @@ export const CursorOAuthSection: React.FC<CursorOAuthSectionProps> = ({
             disabled={isImportingCursorLocalAuth}
             title={t("cursorOauth.importLocalServerTitle", {
               defaultValue:
-                "从运行 cc-switch-server 的这台机器读取 Cursor IDE 或 cursor-agent 登录状态",
+                "从运行 tokenswitch-client 的这台机器读取 Cursor IDE 或 cursor-agent 登录状态",
             })}
           >
             {isImportingCursorLocalAuth ? (

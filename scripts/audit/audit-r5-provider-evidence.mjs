@@ -9,7 +9,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const reviewed = new Map([
   ["shared_core", { file: "r5-shared-core.json", digest: "28784e02c009539aef37d795afe9266019de2789ed0de33ea9f777b2063563b3" }],
   ["web_session", { file: "r5-web-sessions.json", digest: "899a0361ed4098073a111c9b6bb692e5cbd4f72a8622ee6f45e3f55886f7af2a" }],
-  ["static_profiles", { file: "r5-static-profiles.json", digest: "f59bf17743333f6aa0373d64d46957335c413918b656beb252231241b9416377" }],
+  ["static_profiles", { file: "r5-static-profiles.json", digest: "72d958df3d3c8eeb930bc2edf06c37dae02ad1fe95877ec1e6ab21db63aabd8b" }],
   ["deepseek_account", { file: "r5-deepseek.json", digest: "d08a5450f0db6fa71c26bff3df1d7ea4644b9f4c7ae311a0eef83018b284c047" }],
   ["trae", { file: "r5-trae.json", digest: "e49e8d1774c5d8430643db52386b928d3fc12cc9aa560898db8f25fb9a4ea9b9" }],
   ["buddy", { file: "r5-buddy.json", digest: "9e1f11a63803a5a9aba0ade07ffd5f2137891c16752f8387e2cdf342ccf243df" }],
@@ -20,7 +20,7 @@ const reviewed = new Map([
   ["antigravity_agy", { file: "r5-antigravity.json", digest: "9e17c97b52a597541ee0e5ad65bd92dcc0657a0840dab534f5683ec9ac74cf2c" }],
   ["ollama_cloud", { file: "r5-ollama-cloud.json", digest: "ce8fb36718693f1ed5241ae46a72ab9b6c15419592dadbc74c79d5e621747804" }],
   ["kimi_code", { file: "r5-kimi-code.json", digest: "545a5aecc860705b6c5392d3829896e0de1bae489f72b3653c6bb281864fdf0f" }],
-  ["gemini_cli", { file: "r5-gemini-cli.json", digest: "c717a2ff873bde0894c4fe47f5b8fdb33c41594bffa2cf93cd0fe7744808076a" }],
+  ["gemini_cli", { file: "r5-gemini-cli.json", digest: "ab6352873906ff1d5062e96d22c5795f277a9fe636ef07b22d6a32a3198f6144" }],
 ]);
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);

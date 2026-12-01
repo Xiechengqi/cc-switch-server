@@ -52,7 +52,7 @@ Router 新字段须显式协商，旧 reader 省略；具体字段、刷新和�
 
 本轮整体 review 已修复 WorkBuddy→Claude 的提前终止、后台额度刷新遗漏、额度卡手动刷新使用旧产品、公开目录遗漏出站检查、现代套餐错误分类丢失、官方明细缺失请求 ID 导致少计等问题。回归包含产品 × 站点 × 四入口 × 流/非流、签名 Share 目录、原生登录 platform/cookie、刷新与第二次 401、取消与截断、导入预览/原子回滚/持久化、同 UID 隔离和历史重复 token 刷新前拒绝。
 
-独立真实回执合同为 `assets/contract/workbuddy-protocol.json`。执行 `node scripts/smoke/workbuddy-real-receipt.mjs --site cn` 或 `--site intl`，变量见 `.env.example` 中 `WORKBUDDY_*` / `CC_SWITCH_WORKBUDDY_*`。回执 family、账号 scope 字段、catalog/runtime/绑定摘要的 domain 均与 CodeBuddy 分开；另一产品回执不能互认。缺输入返回 `blocked_inputs / live_pending`，fixture 模式只允许 `contract_verified / live_pending`；真实通过需要仓库外 mode 0600 的私有回执与当前 Server 精确绑定再次核对。
+独立真实回执合同为 `assets/contract/workbuddy-protocol.json`。执行 `node scripts/smoke/workbuddy-real-receipt.mjs --site cn` 或 `--site intl`，变量见 `.env.example` 中 `WORKBUDDY_*` / `TOKENSWITCH_WORKBUDDY_*`。回执 family、账号 scope 字段、catalog/runtime/绑定摘要的 domain 均与 CodeBuddy 分开；另一产品回执不能互认。缺输入返回 `blocked_inputs / live_pending`，fixture 模式只允许 `contract_verified / live_pending`；真实通过需要仓库外 mode 0600 的私有回执与当前 Server 精确绑定再次核对。
 
 2026-11-02 前一轮 WorkBuddy 接入验证：Rust 全量 4137 项通过、3 项既有忽略；Node 审计 2111 项、smoke 单测 13 项、Web 单测 289 项全部通过。格式、Clippy、类型检查、前端构建、契约及文档审计、本地启动 smoke 通过。离线 readiness 的 failures=0，但缺真实输入时 decision=blocked；双站真实验收仍为 live_pending / blocked_inputs，未执行部署，不据此宣称发布就绪。
 
@@ -175,6 +175,6 @@ Responses 工具桥接支持 namespace 内混合 function/custom：custom 使用
 
 发送前沿用快照原本的 8 分钟 fresh TTL，相同内容刷新不延长旧请求 TTL；transient-only stale 保持原最多 24 小时的显式准备路径。失败管理刷新仅将 cache 标 stale，不凭空制造新的撤权事实。TTL 自然流逝不追溯取消已准入响应；已知权威换代则通过现有 currentness/失败结算结束，保留已观察 usage，不补成功、不重发。
 
-双产品×双站点×三 App 的生产准备/native-send 反例旧实现各发出 1 次旧生成，修复后均为零；最新默认值重新准备后可正常发送。6 项本轮回归及 260 项 Buddy 回归、2207 项后端审计和严格 all-target Clippy 通过；这组新反例不冒充完整 Router ingress 验证或厂商接受性。范围与摘要见 [R6 证据](../../assets/contract/r6-buddy.json) 和[增强总账 §24](../../cc-switch-server-enhance.md#enhance-r6-implementation-20261127)。
+双产品×双站点×三 App 的生产准备/native-send 反例旧实现各发出 1 次旧生成，修复后均为零；最新默认值重新准备后可正常发送。6 项本轮回归及 260 项 Buddy 回归、2207 项后端审计和严格 all-target Clippy 通过；这组新反例不冒充完整 Router ingress 验证或厂商接受性。范围与摘要见 [R6 证据](../../assets/contract/r6-buddy.json) 和[增强总账 §24](../../tokenswitch-client-enhance.md#enhance-r6-implementation-20261127)。
 
 身份差分 BD-02 保留受审 CLI 2.142.0：Hub CLI 2.168.2 与 cli2api CLI 2.176.0 对 conversation-request/root 的关系有冲突，缺独立同版本/产品/站点的接受证据，未组合升级请求头。默认推理仍始终使用绑定目录的默认值，不从会话头推断历史存储、缓存或延迟收益；不扩展产品/站点/账号权限。

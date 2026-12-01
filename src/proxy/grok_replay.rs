@@ -77,7 +77,7 @@ impl GrokReplayScope {
             return None;
         }
         let mut hasher = Sha256::new();
-        hasher.update(b"cc-switch-server:grok-reasoning-replay:v2\0");
+        hasher.update(b"tokenswitch-client:grok-reasoning-replay:v2\0");
         for value in [
             app,
             provider_id,
@@ -532,7 +532,7 @@ fn call_fingerprint(item: &Value) -> Option<String> {
     let arguments = item.get("arguments").unwrap_or(&Value::Null);
     let canonical = canonical_value(arguments);
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:grok-call:v1\0");
+    hasher.update(b"tokenswitch-client:grok-call:v1\0");
     hasher.update(name.as_bytes());
     hasher.update([0]);
     hasher.update(serde_json::to_vec(&canonical).ok()?);

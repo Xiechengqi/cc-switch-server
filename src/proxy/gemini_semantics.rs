@@ -52,7 +52,7 @@ pub(super) fn rpc_stream_error(status: StatusCode, reason: &str, message: &str) 
     json!({"error":{
         "code":status.as_u16(), "status":gemini_rpc_status(status), "message":message,
         "details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo",
-            "reason":reason.to_ascii_uppercase(),"domain":"cc-switch"}]
+            "reason":reason.to_ascii_uppercase(),"domain":"tokenswitch"}]
     }})
 }
 

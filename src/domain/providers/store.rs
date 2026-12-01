@@ -1045,7 +1045,7 @@ mod tests {
     #[test]
     fn saves_and_loads_provider_store() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-test-{}",
+            "tokenswitch-client-provider-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1079,7 +1079,7 @@ mod tests {
     #[test]
     fn runtime_load_normalizes_without_persisting_legacy_model_routing() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-routing-migration-{}",
+            "tokenswitch-client-provider-routing-migration-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1124,7 +1124,7 @@ mod tests {
     #[test]
     fn runtime_load_ignores_legacy_cost_fields_without_rewriting_s1() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-cost-s1-{}",
+            "tokenswitch-client-provider-cost-s1-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1194,7 +1194,7 @@ mod tests {
     #[test]
     fn runtime_load_persists_obsolete_provider_cleanup_for_s2() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-cost-s2-{}",
+            "tokenswitch-client-provider-cost-s2-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1291,7 +1291,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-permissions-{}",
+            "tokenswitch-client-provider-permissions-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1366,7 +1366,7 @@ mod tests {
     #[test]
     fn bundle_order_is_global_persisted_and_cleaned_after_last_surface_removal() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-bundle-order-test-{}",
+            "tokenswitch-client-bundle-order-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -1415,7 +1415,7 @@ mod tests {
     #[test]
     fn sort_order_preserves_revision_and_survives_restart() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-provider-order-test-{}",
+            "tokenswitch-client-provider-order-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

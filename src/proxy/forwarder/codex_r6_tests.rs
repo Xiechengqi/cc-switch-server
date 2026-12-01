@@ -341,11 +341,11 @@ impl CodexR6Fixture {
                     // Fixed server-side fixture identity represents verified
                     // ingress. Client headers never choose this Share/user.
                     headers.insert(
-                        "x-cc-switch-share-id",
+                        "x-tokenswitch-share-id",
                         HeaderValue::from_str(&share).unwrap(),
                     );
                     headers.insert(
-                        "x-cc-switch-user-email",
+                        "x-tokenswitch-user-email",
                         HeaderValue::from_static("owner@example.com"),
                     );
                     match forward_codex_responses_ws(state, headers, ws).await {

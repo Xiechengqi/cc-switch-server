@@ -1,8 +1,8 @@
 {
-  "format": "cc-switch-server-proxy-bridge-protocol",
+  "format": "tokenswitch-client-proxy-bridge-protocol",
   "schemaVersion": 1,
   "reasoningEnvelope": {
-    "prefix": "ccswitch-server-reasoning-v1:",
+    "prefix": "tokenswitch-client-reasoning-v1:",
     "authentication": "hmac_sha256",
     "keyDerivation": "hkdf_sha256_from_accounts_root_key",
     "maxPayloadBytes": 2097152,
@@ -10,7 +10,7 @@
   },
   "semanticGuard": {
     "enabledByDefault": true,
-    "rollbackEnvironmentVariable": "CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED",
+    "rollbackEnvironmentVariable": "TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED",
     "downstreamCommitBoundary": "first_business_or_terminal_event",
     "lifecycleCommitsDownstream": false,
     "providerFailureFailoverBoundary": "disabled_fixed_provider_binding",

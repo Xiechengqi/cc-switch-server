@@ -16,7 +16,7 @@ pub(super) fn encrypted_provider_payloads(
     }
     let root = root.context("providers.json is missing")?;
     ensure!(
-        root.get("format").and_then(Value::as_str) == Some("cc-switch-provider-store"),
+        root.get("format").and_then(Value::as_str) == Some("tokenswitch-provider-store"),
         "non-empty legacy Provider S1 store must be migrated to encrypted S2 before SQLite shadow import"
     );
     let records = root

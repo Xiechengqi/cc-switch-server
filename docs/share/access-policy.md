@@ -2,7 +2,7 @@
 
 > 状态：Server + Router 代码、迁移和本地测试已完成；真实 Router / OAuth / Share Market grant E2E 仍需独立输入与验收。
 >
-> 适用仓库：`cc-switch-server`（Client）与 `cc-switch-router`（Router）。
+> 适用仓库：`tokenswitch-client`（Client）与 `tokenswitch-router`（Router）。
 >
 > 更新：2026-08-18。
 

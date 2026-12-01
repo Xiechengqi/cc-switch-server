@@ -18,7 +18,7 @@
 
 每个断点向前最多检查 20 个 lookback position，只能命中此前真实写入过的断点。连续 `tool_use` block 合为一个 position，连续 `tool_result` block 也合为一个 position。thinking/redacted thinking 与空 text 不能作为断点。`ephemeral` 缺 TTL 或 `5m` 使用 300 秒，`1h` 使用 3600 秒；命中按条目自己保存的 TTL 滑动续期。混合 TTL 只允许 1h 断点位于 5m 断点之前。
 
-非法 type/TTL、不可缓存断点、冲突的 message/block 声明、超过四个断点和反向混合 TTL 都整次禁用本地缓存估算，不截断声明或制造部分命中。`cc_switch_kiro_prompt_cache_decisions_total{decision}` 使用固定低基数原因记录 auto、explicit、no-cache 与 fail-closed 结果。
+非法 type/TTL、不可缓存断点、冲突的 message/block 声明、超过四个断点和反向混合 TTL 都整次禁用本地缓存估算，不截断声明或制造部分命中。`tokenswitch_kiro_prompt_cache_decisions_total{decision}` 使用固定低基数原因记录 auto、explicit、no-cache 与 fail-closed 结果。
 
 ## KI-02：权威 usage 与比例守恒
 
@@ -34,9 +34,9 @@
 
 ## KI-03：SQLite 持久化
 
-请求线程只更新有界内存表和 dirty mutation map，并用容量为 2 的 non-blocking 通知队列唤醒专用 writer。writer 在请求路径之外合并更新，失败时按 25ms 到 2s 有界退避；响应不会等待磁盘，也不会因写失败声称 durable。指标分别记录 coalesced、queue full、write success/failure、startup load 和 shutdown flush，`cc_switch_kiro_prompt_cache_persistence_degraded` 明确当前 durability 状态。
+请求线程只更新有界内存表和 dirty mutation map，并用容量为 2 的 non-blocking 通知队列唤醒专用 writer。writer 在请求路径之外合并更新，失败时按 25ms 到 2s 有界退避；响应不会等待磁盘，也不会因写失败声称 durable。指标分别记录 coalesced、queue full、write success/failure、startup load 和 shutdown flush，`tokenswitch_kiro_prompt_cache_persistence_degraded` 明确当前 durability 状态。
 
-配置 `CC_SWITCH_KIRO_PROMPT_CACHE_PATH=/path/base` 时，新存储位于 `/path/base.sqlite`。旧 JSON 只在 SQLite 空库时读取一次，导入后保留原文件作为回滚输入，不再同步重写。SQLite 使用 WAL、`synchronous=FULL`、transactional upsert/delete、每条 mutation generation 与全局 generation CAS；过期清理和 4096 条容量限制在同一事务中完成。并发更新在内存中按 key/generation 合并，失败批次只在没有更新版本时回填。进程优雅退出在 HTTP drain 后执行有界 shutdown flush。
+配置 `TOKENSWITCH_KIRO_PROMPT_CACHE_PATH=/path/base` 时，新存储位于 `/path/base.sqlite`。旧 JSON 只在 SQLite 空库时读取一次，导入后保留原文件作为回滚输入，不再同步重写。SQLite 使用 WAL、`synchronous=FULL`、transactional upsert/delete、每条 mutation generation 与全局 generation CAS；过期清理和 4096 条容量限制在同一事务中完成。并发更新在内存中按 key/generation 合并，失败批次只在没有更新版本时回填。进程优雅退出在 HTTP drain 后执行有界 shutdown flush。
 
 本地验收覆盖 SQLite transaction 冲突回滚、不可写路径降级、后台写不阻塞请求、restart TTL 命中、断点/TTL/lookback 语义和 usage 守恒。它不替代断电时的文件系统保证，也不把缓存可用性提升为请求成功条件。
 

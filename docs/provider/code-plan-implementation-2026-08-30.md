@@ -1,6 +1,6 @@
 # Code Plan low-score implementation loop (2026-08-30)
 
-本页是 `/data/projects/proxy/cli2api/proxy.md` 新一轮评分表的实施真值。范围是循环启动时 `cc-switch-server` 分数低于 9 的全部 Code Plan，唯一排除项是“其他 IDE / CLI 订阅”。每一项按“最高分参考源码 → Server 差距 → 可落地设计 → 代码/合同 → 专项测试 → live gate”闭环；本地 fixture 通过不冒充真实订阅验收。表中“起始分”保留进入循环时的分数，避免已完成增强后项目从范围中消失。
+本页是 `/data/projects/proxy/cli2api/proxy.md` 新一轮评分表的实施真值。范围是循环启动时 `tokenswitch-client` 分数低于 9 的全部 Code Plan，唯一排除项是“其他 IDE / CLI 订阅”。每一项按“最高分参考源码 → Server 差距 → 可落地设计 → 代码/合同 → 专项测试 → live gate”闭环；本地 fixture 通过不冒充真实订阅验收。表中“起始分”保留进入循环时的分数，避免已完成增强后项目从范围中消失。
 
 ## 共同不变量
 
@@ -402,7 +402,7 @@
 
 ## 2026-09-02 proxy 分项追平循环
 
-本节接续 `/data/projects/proxy/cli2api/proxy.md` 的逐维评分，只纳入 **cc-switch-server 分项严格低于 cli2api** 的能力。总分高低不用于扩大范围；Trae 没有严格低分项，只作为相邻实现的回归门禁。所有实现仍固定为一个 Provider Bundle 绑定一个明确 Account，不引入账号池、选号、权重、容量调度、跨账号或跨 Provider fallback。
+本节接续 `/data/projects/proxy/cli2api/proxy.md` 的逐维评分，只纳入 **tokenswitch-client 分项严格低于 cli2api** 的能力。总分高低不用于扩大范围；Trae 没有严格低分项，只作为相邻实现的回归门禁。所有实现仍固定为一个 Provider Bundle 绑定一个明确 Account，不引入账号池、选号、权重、容量调度、跨账号或跨 Provider fallback。
 
 | Rail | 严格低分项 | 当前缺口 | 本轮最优落点 | 本地完成门槛 | Live gate |
 | --- | --- | --- | --- | --- | --- |

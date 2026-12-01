@@ -15,14 +15,14 @@ pub enum SelfUpdateError {
     Forbidden(String),
 }
 
-pub const SERVICE_UNIT: &str = "cc-switch-server.service";
-pub const SERVICE_NAME: &str = "cc-switch-server";
-pub const BINARY_INSTALL_PATH: &str = "/usr/local/bin/cc-switch-server";
-pub const BINARY_STAGING_PATH: &str = "/usr/local/bin/.cc-switch-server.new";
-pub const BINARY_ROLLBACK_PATH: &str = "/usr/local/bin/cc-switch-server.bak";
+pub const SERVICE_UNIT: &str = "tokenswitch-client.service";
+pub const SERVICE_NAME: &str = "tokenswitch-client";
+pub const BINARY_INSTALL_PATH: &str = "/usr/local/bin/tokenswitch-client";
+pub const BINARY_STAGING_PATH: &str = "/usr/local/bin/.tokenswitch-client.new";
+pub const BINARY_ROLLBACK_PATH: &str = "/usr/local/bin/tokenswitch-client.bak";
 const GITHUB_LATEST_RELEASE_API: &str =
-    "https://api.github.com/repos/Xiechengqi/cc-switch-server/releases/tags/latest";
-const GITHUB_REPO_API: &str = "https://api.github.com/repos/Xiechengqi/cc-switch-server";
+    "https://api.github.com/repos/Xiechengqi/tokenswitch-client/releases/tags/latest";
+const GITHUB_REPO_API: &str = "https://api.github.com/repos/Xiechengqi/tokenswitch-client";
 const RELEASE_REQUEST_ATTEMPTS: usize = 3;
 const RELEASE_RETRY_BASE_DELAY: Duration = Duration::from_millis(750);
 const RELEASE_RETRY_MAX_DELAY: Duration = Duration::from_secs(5);
@@ -53,16 +53,16 @@ struct GithubAnnotatedTag {
 }
 
 pub fn release_binary_url() -> &'static str {
-    let target = env!("CC_SWITCH_BUILD_TARGET");
+    let target = env!("TOKENSWITCH_BUILD_TARGET");
     if target.contains("aarch64") || target.contains("arm64") {
-        "https://github.com/Xiechengqi/cc-switch-server/releases/download/latest/cc-switch-server-linux-arm64"
+        "https://github.com/Xiechengqi/tokenswitch-client/releases/download/latest/tokenswitch-client-linux-arm64"
     } else {
-        "https://github.com/Xiechengqi/cc-switch-server/releases/download/latest/cc-switch-server-linux-amd64"
+        "https://github.com/Xiechengqi/tokenswitch-client/releases/download/latest/tokenswitch-client-linux-amd64"
     }
 }
 
 pub(crate) fn release_binary_url_for_cache_key(cache_key: &str) -> String {
-    format!("{}?cc-switch-upgrade={}", release_binary_url(), cache_key)
+    format!("{}?tokenswitch-upgrade={}", release_binary_url(), cache_key)
 }
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -83,7 +83,7 @@ pub struct ServiceStatus {
     pub unit_file_state: Option<String>,
 }
 
-pub fn service_cc_switch_started() -> bool {
+pub fn service_tokenswitch_started() -> bool {
     systemd_service_started() || openrc_service_started()
 }
 
@@ -250,7 +250,7 @@ pub(crate) async fn fetch_latest_release_commit(
 async fn fetch_latest_release(client: &reqwest::Client) -> Result<GithubLatestRelease, String> {
     let response = client
         .get(GITHUB_LATEST_RELEASE_API)
-        .header("User-Agent", "cc-switch-server/0.1 release-check")
+        .header("User-Agent", "tokenswitch-client/0.1 release-check")
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(8))
         .send()
@@ -276,7 +276,7 @@ async fn resolve_release_tag_commit(
     let url = format!("{GITHUB_REPO_API}/git/ref/tags/{tag_name}");
     let response = client
         .get(url)
-        .header("User-Agent", "cc-switch-server/0.1 release-check")
+        .header("User-Agent", "tokenswitch-client/0.1 release-check")
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(8))
         .send()
@@ -303,7 +303,7 @@ async fn resolve_annotated_tag_commit(
     let url = format!("{GITHUB_REPO_API}/git/tags/{tag_object_sha}");
     let response = client
         .get(url)
-        .header("User-Agent", "cc-switch-server/0.1 release-check")
+        .header("User-Agent", "tokenswitch-client/0.1 release-check")
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(8))
         .send()
@@ -336,7 +336,7 @@ async fn resolve_branch_head_commit(
     let url = format!("{GITHUB_REPO_API}/commits/{branch}");
     let response = client
         .get(url)
-        .header("User-Agent", "cc-switch-server/0.1 release-check")
+        .header("User-Agent", "tokenswitch-client/0.1 release-check")
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(8))
         .send()
@@ -411,7 +411,7 @@ pub async fn fetch_release_checksum(
     cache_key: &str,
 ) -> Result<String, SelfUpdateError> {
     let url = format!(
-        "{}.sha256?cc-switch-upgrade={}",
+        "{}.sha256?tokenswitch-upgrade={}",
         release_binary_url(),
         cache_key
     );
@@ -586,7 +586,7 @@ fn parse_release_checksum(body: &str) -> Result<String, SelfUpdateError> {
 }
 
 pub fn is_containerized() -> bool {
-    if std::env::var("CC_SWITCH_SERVER_ALLOW_CONTAINER_SELF_UPDATE").as_deref() == Ok("1") {
+    if std::env::var("TOKENSWITCH_CLIENT_ALLOW_CONTAINER_SELF_UPDATE").as_deref() == Ok("1") {
         return false;
     }
     std::path::Path::new("/.dockerenv").exists()
@@ -628,7 +628,7 @@ pub fn ensure_binary_writable() -> Result<(), SelfUpdateError> {
         ))
     })?;
     let probe = install_parent.join(format!(
-        ".cc-switch-server-write-probe-{}",
+        ".tokenswitch-client-write-probe-{}",
         std::process::id()
     ));
     std::fs::write(&probe, b"").map_err(|err| {
@@ -726,7 +726,7 @@ mod tests {
     fn release_checksum_parser_accepts_sha256sum_format() {
         let hash = "a".repeat(64);
         assert_eq!(
-            parse_release_checksum(&format!("{hash}  cc-switch-server-linux-amd64\n")).unwrap(),
+            parse_release_checksum(&format!("{hash}  tokenswitch-client-linux-amd64\n")).unwrap(),
             hash
         );
         assert!(parse_release_checksum("not-a-checksum").is_err());
@@ -735,7 +735,7 @@ mod tests {
     #[test]
     fn release_asset_urls_are_cache_busted_by_upgrade_task() {
         assert!(
-            release_binary_url_for_cache_key("task-123").ends_with("?cc-switch-upgrade=task-123")
+            release_binary_url_for_cache_key("task-123").ends_with("?tokenswitch-upgrade=task-123")
         );
     }
 

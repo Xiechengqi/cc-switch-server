@@ -20,14 +20,14 @@ describe("structured HTTP errors", () => {
   it.each([
     {
       error: "authentication mismatch",
-      code: "cc_switch_share_credential_source_mismatch",
+      code: "tokenswitch_share_credential_source_mismatch",
       details: { reason: "auth_mismatch" },
       retryable: false,
     },
     {
       error: {
         message: "authentication mismatch",
-        code: "cc_switch_share_credential_source_mismatch",
+        code: "tokenswitch_share_credential_source_mismatch",
         details: { reason: "auth_mismatch" },
         retryable: false,
       },
@@ -45,7 +45,7 @@ describe("structured HTTP errors", () => {
       name: "HttpResponseError",
       status: 409,
       message: "authentication mismatch",
-      code: "cc_switch_share_credential_source_mismatch",
+      code: "tokenswitch_share_credential_source_mismatch",
       details: { reason: "auth_mismatch" },
       retryable: false,
     });

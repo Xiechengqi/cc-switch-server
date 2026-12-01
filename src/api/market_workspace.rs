@@ -672,7 +672,7 @@ pub(super) async fn tenant(
         .filter(|g| {
             live && session::router_web_user_email(headers).as_deref() == Some(&g.tenant_email)
                 && headers
-                    .get("x-cc-switch-client-tunnel-subdomain")
+                    .get("x-tokenswitch-client-tunnel-subdomain")
                     .and_then(|v| v.to_str().ok())
                     == Some(&g.alias)
         })

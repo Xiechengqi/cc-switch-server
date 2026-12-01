@@ -304,9 +304,9 @@ mod tests {
     use std::time::Duration;
 
     fn bun() -> std::path::PathBuf {
-        std::env::var_os("CC_SWITCH_ZEN_TEST_BUN")
+        std::env::var_os("TOKENSWITCH_ZEN_TEST_BUN")
             .map(std::path::PathBuf::from)
-            .expect("set CC_SWITCH_ZEN_TEST_BUN to the pinned Bun executable")
+            .expect("set TOKENSWITCH_ZEN_TEST_BUN to the pinned Bun executable")
     }
 
     struct Disconnected(Arc<AtomicBool>);

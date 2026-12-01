@@ -9,7 +9,7 @@
 
 | Item | Value |
 | --- | --- |
-| Server minimum | 216 tests across the owned transform, streaming, adapter, and stream-transform modules (override with `CC_SWITCH_TRANSFORM_MIN_TESTS`) |
+| Server minimum | 216 tests across the owned transform, streaming, adapter, and stream-transform modules (override with `TOKENSWITCH_TRANSFORM_MIN_TESTS`) |
 | Gate | `node scripts/audit/audit-transform-coverage.mjs --check` from `scripts/static-checks.sh` |
 | Counted modules | `src/proxy/transforms.rs`, `src/proxy/streaming.rs`, `src/proxy/adapters.rs`, `src/proxy/stream_transforms.rs`, `src/proxy/openai_chat_compat.rs` |
 

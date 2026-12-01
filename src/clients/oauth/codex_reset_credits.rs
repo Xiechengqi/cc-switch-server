@@ -291,7 +291,7 @@ pub(crate) fn stable_auto_reset_redeem_request_id(
     credit_id: &str,
 ) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:codex-auto-reset:v1\0");
+    digest.update(b"tokenswitch-client:codex-auto-reset:v1\0");
     for value in [share_id, runtime_fingerprint, workspace_id, credit_id] {
         digest.update(value.trim().as_bytes());
         digest.update([0]);

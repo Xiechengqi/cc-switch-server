@@ -248,7 +248,7 @@ async fn zen_formal_probe_regression() {
             &state,
             &execution.stored,
             &config,
-            "cc-switch-manual",
+            "tokenswitch-manual",
         )
         .await
         .unwrap();

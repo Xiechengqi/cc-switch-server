@@ -17,7 +17,7 @@ pub(in crate::api) async fn web_invoke_compat(
         .ok_or_else(|| ApiError::web_invoke_unknown(command.clone()))?;
     if command_def.support == WebRuntimeCommandSupport::Excluded {
         return Err(ApiError::feature_disabled(format!(
-            "legacy invoke command '{command}' is excluded from cc-switch-server ({})",
+            "legacy invoke command '{command}' is excluded from tokenswitch-client ({})",
             command_def.feature
         )));
     }
@@ -1761,7 +1761,7 @@ async fn web_invoke_dispatch(
                 state,
                 &stored,
                 &config,
-                "cc-switch-manual",
+                "tokenswitch-manual",
             )
             .await
             .map_err(ApiError::internal)?;
@@ -1770,7 +1770,7 @@ async fn web_invoke_dispatch(
                     state,
                     &stored,
                     &probe,
-                    "cc-switch-manual",
+                    "tokenswitch-manual",
                 )
                 .await
             {
@@ -1809,7 +1809,7 @@ async fn web_invoke_dispatch(
                     state,
                     &stored,
                     &config,
-                    "cc-switch-manual",
+                    "tokenswitch-manual",
                 )
                 .await
                 .map_err(ApiError::internal)?;
@@ -1818,7 +1818,7 @@ async fn web_invoke_dispatch(
                         state,
                         &stored,
                         &probe,
-                        "cc-switch-manual",
+                        "tokenswitch-manual",
                     )
                     .await
                 {
@@ -2519,7 +2519,7 @@ async fn resolve_codex_provider_control_target(
         .unwrap_or_default();
     if expected_revision != revision {
         return Err(ApiError::conflict_code(
-            "cc_switch_provider_revision_conflict",
+            "tokenswitch_provider_revision_conflict",
             format!(
                 "Provider revision conflict: expected {}, current {revision}",
                 expected_revision
@@ -2539,7 +2539,7 @@ async fn resolve_codex_provider_control_target(
                 .cloned()
                 .ok_or_else(|| {
                     ApiError::conflict_code(
-                        "cc_switch_provider_account_identity_stale",
+                        "tokenswitch_provider_account_identity_stale",
                         "OpenAI OAuth Provider account binding is missing or stale",
                     )
                 })?;
@@ -2548,7 +2548,7 @@ async fn resolve_codex_provider_control_target(
                 || current.auth_identity_generation != account.auth_identity_generation
         }) {
             return Err(ApiError::conflict_code(
-                "cc_switch_provider_identity_conflict",
+                "tokenswitch_provider_identity_conflict",
                 "OpenAI OAuth Provider surfaces do not share one account identity",
             ));
         }
@@ -2582,7 +2582,7 @@ async fn resolve_codex_control_account(
             .is_some_and(|account_id| account_id != target.account.id)
         {
             return Err(ApiError::conflict_code(
-                "cc_switch_provider_account_binding_mismatch",
+                "tokenswitch_provider_account_binding_mismatch",
                 "requested account does not match the Provider binding",
             ));
         }
@@ -2604,7 +2604,7 @@ async fn resolve_codex_control_account(
     }
     let account = accounts.active_codex_oauth_account().ok_or_else(|| {
         ApiError::conflict_code(
-            "cc_switch_codex_inactive_account",
+            "tokenswitch_codex_inactive_account",
             "select the active Codex OAuth account before using banked reset credits",
         )
     })?;
@@ -2614,7 +2614,7 @@ async fn resolve_codex_control_account(
         .is_some_and(|requested| requested != account.id)
     {
         return Err(ApiError::conflict_code(
-            "cc_switch_codex_inactive_account",
+            "tokenswitch_codex_inactive_account",
             "Codex OAuth account is not active",
         ));
     }
@@ -2631,7 +2631,7 @@ fn ensure_codex_control_identity_unchanged(
         || before.workspace_id != after.workspace_id
     {
         return Err(ApiError::conflict_code(
-            "cc_switch_provider_account_identity_stale",
+            "tokenswitch_provider_account_identity_stale",
             "OpenAI OAuth account identity changed while consuming a reset credit",
         ));
     }

@@ -49,11 +49,11 @@ pub struct ClaudeCliIdentity {
 }
 
 pub fn claude_cli_identity() -> ClaudeCliIdentity {
-    let user_agent_override = std::env::var("CC_SWITCH_CLI_UA")
+    let user_agent_override = std::env::var("TOKENSWITCH_CLI_UA")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
-    let version_override_raw = std::env::var("CC_SWITCH_CLI_UA_VERSION")
+    let version_override_raw = std::env::var("TOKENSWITCH_CLI_UA_VERSION")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty());
@@ -136,14 +136,14 @@ pub fn claude_cch_version() -> String {
 }
 
 pub fn claude_cch_seed() -> u64 {
-    std::env::var("CC_SWITCH_CCH_SALT_HEX")
+    std::env::var("TOKENSWITCH_CCH_SALT_HEX")
         .ok()
         .and_then(|value| parse_cch_seed_hex(&value))
         .unwrap_or_else(|| claude_cch_seed_for_version(&claude_cli_version()))
 }
 
 pub fn claude_cc_entrypoint() -> String {
-    std::env::var("CC_SWITCH_CLAUDE_CC_ENTRYPOINT")
+    std::env::var("TOKENSWITCH_CLAUDE_CC_ENTRYPOINT")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -184,7 +184,7 @@ pub fn claude_billing_prompt_fingerprint(prompt: &str, version: &str) -> String 
 }
 
 pub fn claude_stainless_os(identity_seed: Option<&str>) -> String {
-    std::env::var("CC_SWITCH_CLI_STAINLESS_OS")
+    std::env::var("TOKENSWITCH_CLI_STAINLESS_OS")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -192,7 +192,7 @@ pub fn claude_stainless_os(identity_seed: Option<&str>) -> String {
 }
 
 pub fn claude_stainless_arch(identity_seed: Option<&str>) -> String {
-    std::env::var("CC_SWITCH_CLI_STAINLESS_ARCH")
+    std::env::var("TOKENSWITCH_CLI_STAINLESS_ARCH")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -200,7 +200,7 @@ pub fn claude_stainless_arch(identity_seed: Option<&str>) -> String {
 }
 
 pub fn claude_stainless_runtime() -> String {
-    std::env::var("CC_SWITCH_CLI_STAINLESS_RUNTIME")
+    std::env::var("TOKENSWITCH_CLI_STAINLESS_RUNTIME")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -208,8 +208,8 @@ pub fn claude_stainless_runtime() -> String {
 }
 
 pub fn claude_stainless_runtime_version() -> String {
-    std::env::var("CC_SWITCH_CLI_STAINLESS_RUNTIME_VERSION")
-        .or_else(|_| std::env::var("CC_SWITCH_CLI_NODE_VERSION"))
+    std::env::var("TOKENSWITCH_CLI_STAINLESS_RUNTIME_VERSION")
+        .or_else(|_| std::env::var("TOKENSWITCH_CLI_NODE_VERSION"))
         .or_else(|_| std::env::var("NODE_VERSION"))
         .ok()
         .map(|value| normalize_node_version(&value))
@@ -373,8 +373,8 @@ mod tests {
     #[test]
     fn resolved_identity_keeps_all_version_surfaces_coherent() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _ua = EnvGuard::unset("CC_SWITCH_CLI_UA");
-        let _version = EnvGuard::set("CC_SWITCH_CLI_UA_VERSION", "2.1.322");
+        let _ua = EnvGuard::unset("TOKENSWITCH_CLI_UA");
+        let _version = EnvGuard::set("TOKENSWITCH_CLI_UA_VERSION", "2.1.322");
 
         let identity = claude_cli_identity();
         assert_eq!(identity.version, "2.1.322");
@@ -390,10 +390,10 @@ mod tests {
     fn valid_full_user_agent_wins_and_conflict_is_visible() {
         let _lock = ENV_LOCK.lock().unwrap();
         let _ua = EnvGuard::set(
-            "CC_SWITCH_CLI_UA",
+            "TOKENSWITCH_CLI_UA",
             "claude-cli/2.1.323 (external, claude-vscode, agent-sdk/0.3.323)",
         );
-        let _version = EnvGuard::set("CC_SWITCH_CLI_UA_VERSION", "2.1.322");
+        let _version = EnvGuard::set("TOKENSWITCH_CLI_UA_VERSION", "2.1.322");
 
         let identity = claude_cli_identity();
         assert_eq!(identity.version, "2.1.323");
@@ -405,8 +405,8 @@ mod tests {
     #[test]
     fn invalid_overrides_fail_closed_to_the_wire_profile() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _ua = EnvGuard::set("CC_SWITCH_CLI_UA", "curl/8");
-        let _version = EnvGuard::set("CC_SWITCH_CLI_UA_VERSION", "latest");
+        let _ua = EnvGuard::set("TOKENSWITCH_CLI_UA", "curl/8");
+        let _version = EnvGuard::set("TOKENSWITCH_CLI_UA_VERSION", "latest");
 
         let identity = claude_cli_identity();
         assert_eq!(identity.version, CLAUDE_WIRE_PROFILE.claude_code_version);
@@ -418,8 +418,8 @@ mod tests {
     #[test]
     fn stale_overrides_are_rejected_instead_of_downgrading_the_profile() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _ua = EnvGuard::set("CC_SWITCH_CLI_UA", "claude-cli/2.1.236 (external, cli)");
-        let _version = EnvGuard::set("CC_SWITCH_CLI_UA_VERSION", "2.1.220");
+        let _ua = EnvGuard::set("TOKENSWITCH_CLI_UA", "claude-cli/2.1.236 (external, cli)");
+        let _version = EnvGuard::set("TOKENSWITCH_CLI_UA_VERSION", "2.1.220");
 
         let identity = claude_cli_identity();
         assert_eq!(identity.version, CLAUDE_WIRE_PROFILE.claude_code_version);
@@ -431,8 +431,8 @@ mod tests {
     #[test]
     fn a_fresh_version_override_survives_a_stale_full_user_agent() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _ua = EnvGuard::set("CC_SWITCH_CLI_UA", "claude-cli/2.1.236 (external, cli)");
-        let _version = EnvGuard::set("CC_SWITCH_CLI_UA_VERSION", "2.2.0");
+        let _ua = EnvGuard::set("TOKENSWITCH_CLI_UA", "claude-cli/2.1.236 (external, cli)");
+        let _version = EnvGuard::set("TOKENSWITCH_CLI_UA_VERSION", "2.2.0");
 
         let identity = claude_cli_identity();
         assert_eq!(identity.version, "2.2.0");
@@ -444,8 +444,8 @@ mod tests {
     #[test]
     fn billing_prompt_fingerprint_matches_official_utf16_vectors() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _ua = EnvGuard::unset("CC_SWITCH_CLI_UA");
-        let _version = EnvGuard::unset("CC_SWITCH_CLI_UA_VERSION");
+        let _ua = EnvGuard::unset("TOKENSWITCH_CLI_UA");
+        let _version = EnvGuard::unset("TOKENSWITCH_CLI_UA_VERSION");
         assert_eq!(claude_billing_prompt_fingerprint("ping", "2.1.258"), "1e2");
         assert_eq!(claude_billing_prompt_fingerprint("ping", "2.1.280"), "d7b");
         assert_eq!(
@@ -476,7 +476,7 @@ mod tests {
     #[test]
     fn cch_seed_accepts_hex_env_override() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _guard = EnvGuard::set("CC_SWITCH_CCH_SALT_HEX", "0x00000000000000ff");
+        let _guard = EnvGuard::set("TOKENSWITCH_CCH_SALT_HEX", "0x00000000000000ff");
 
         assert_eq!(claude_cch_seed(), 0xff);
     }
@@ -496,10 +496,11 @@ mod tests {
     #[test]
     fn stainless_env_overrides_are_used() {
         let _lock = ENV_LOCK.lock().unwrap();
-        let _os = EnvGuard::set("CC_SWITCH_CLI_STAINLESS_OS", "MacOS");
-        let _arch = EnvGuard::set("CC_SWITCH_CLI_STAINLESS_ARCH", "arm64");
-        let _runtime = EnvGuard::set("CC_SWITCH_CLI_STAINLESS_RUNTIME", "node");
-        let _runtime_version = EnvGuard::set("CC_SWITCH_CLI_STAINLESS_RUNTIME_VERSION", "22.17.0");
+        let _os = EnvGuard::set("TOKENSWITCH_CLI_STAINLESS_OS", "MacOS");
+        let _arch = EnvGuard::set("TOKENSWITCH_CLI_STAINLESS_ARCH", "arm64");
+        let _runtime = EnvGuard::set("TOKENSWITCH_CLI_STAINLESS_RUNTIME", "node");
+        let _runtime_version =
+            EnvGuard::set("TOKENSWITCH_CLI_STAINLESS_RUNTIME_VERSION", "22.17.0");
 
         assert_eq!(claude_stainless_os(Some("account-a")), "MacOS");
         assert_eq!(claude_stainless_arch(Some("account-a")), "arm64");

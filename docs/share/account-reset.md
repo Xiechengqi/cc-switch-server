@@ -2,7 +2,7 @@
 
 状态：本期实施、整体review及离线功能验收已完成；完整发布门禁仍为 `not-ready`（见末节）。未部署，所有供应商真实验收均为 `live_pending`。
 
-依据 `/tmp/cc-switch-server-account-reset-implementation-plan.md` 实施。本文描述实际实现、证据及保守边界，不把规划建议或上游假设当成已验证协议。线格式权威为 Router `PROTOCOL.md`。
+依据 `/tmp/tokenswitch-client-account-reset-implementation-plan.md` 实施。本文描述实际实现、证据及保守边界，不把规划建议或上游假设当成已验证协议。线格式权威为 Router `PROTOCOL.md`。
 
 | 交付状态 | 本轮结果 |
 | --- | --- |
@@ -58,7 +58,7 @@ streamIncarnation 区分恢复后的同步流；cycleSequence/cycleId 标识新�
 
 **逐来源发布与回退。**
 
-1. 先发布支持只读详情与六周期显示的 Router，旧 v8 Server 按已协商的草稿预览工作。发布兼容 Server 时设置 `CC_SWITCH_CODEX_RESET_CREDIT_SOURCES=shadow` 观察新规则识别但仍待核对的回执。旧逻辑已明确指出共享周桶的回执继续按原规则入账。
+1. 先发布支持只读详情与六周期显示的 Router，旧 v8 Server 按已协商的草稿预览工作。发布兼容 Server 时设置 `TOKENSWITCH_CODEX_RESET_CREDIT_SOURCES=shadow` 观察新规则识别但仍待核对的回执。旧逻辑已明确指出共享周桶的回执继续按原规则入账。
 2. 比对操作、候选 T、请求明细与金额后，将该环境变量改为逐个启用的不透明 `sourceRef` 列表，以逗号分隔。变量缺省或 `all` 对所有来源启用。按进程环境生效。对比两端的 cycleId、序号、修订、可选周期和各用户用量，包含离线重连场景。
 3. 需要暂停新识别规则时，在能读取新增持久化字段的同版 binary 上改回 `shadow`，保留已登记的回执、用量修订和在途结算。现场 11 月 29 日那笔旧兑换仍需分别查看两个候选 T 和 338,946 Token 差异，再由管理员定界。
 
@@ -254,4 +254,4 @@ quota跨域gate为 `workspace → share_quota_mutations → usage_persistence.ga
 
 以上均已核对Router HEAD，不是本期账号周期改动引入；没有回退市场改动、放宽这3条规则或将它们改名为live_pending。账号周期所需的审计版本断言已同步为Server普通v7/显式v8扩展、Router v8 reader。市场审计基线需在独立任务中对齐，完整发布门禁通过前不声称release-ready。
 
-本地证据目录为`/tmp/cc-switch-account-reset-verify.bQ9Mx0`，包含隔离smoke输出、offline-readiness.json、static-checks.log和Server前端构建。目录不含真实供应商输入；smoke日志含仅用于该临时目录的dummy登录令牌，不作为公开附件或提交材料。Server发布流程会从web-src重新构建资源，本轮没有覆盖已跟踪web-dist；Router未执行完整Next构建、浏览器或部署验收。
+本地证据目录为`/tmp/tokenswitch-account-reset-verify.bQ9Mx0`，包含隔离smoke输出、offline-readiness.json、static-checks.log和Server前端构建。目录不含真实供应商输入；smoke日志含仅用于该临时目录的dummy登录令牌，不作为公开附件或提交材料。Server发布流程会从web-src重新构建资源，本轮没有覆盖已跟踪web-dist；Router未执行完整Next构建、浏览器或部署验收。

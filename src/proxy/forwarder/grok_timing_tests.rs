@@ -634,7 +634,7 @@ impl metrics::Recorder for GrokTimingSamples {
         key: &metrics::Key,
         _: &metrics::Metadata<'_>,
     ) -> metrics::Histogram {
-        if !key.name().starts_with("cc_switch_forward_") {
+        if !key.name().starts_with("tokenswitch_forward_") {
             return metrics::Histogram::noop();
         }
         metrics::Histogram::from_arc(Arc::new(GrokTimingSample {
@@ -937,7 +937,7 @@ async fn grok_core03_media_401_has_independent_attempt_and_refresh_wait_without_
     );
     assert_eq!(
         samples.count(
-            "cc_switch_forward_duration_seconds",
+            "tokenswitch_forward_duration_seconds",
             &[
                 ("provider_type", "grok_oauth"),
                 ("scope", "attempt"),
@@ -1015,7 +1015,7 @@ async fn grok_core03_websocket_native_and_http_fallback_use_grok_labels_and_real
             let mut expected = labels.to_vec();
             expected.push(("phase", phase));
             tokio::time::timeout(Duration::from_secs(1), async {
-                while samples.count("cc_switch_forward_milestone_seconds", &expected) == 0 {
+                while samples.count("tokenswitch_forward_milestone_seconds", &expected) == 0 {
                     tokio::task::yield_now().await;
                 }
             })
@@ -1027,20 +1027,20 @@ async fn grok_core03_websocket_native_and_http_fallback_use_grok_labels_and_real
                 )
             });
             assert_eq!(
-                samples.count("cc_switch_forward_milestone_seconds", &expected),
+                samples.count("tokenswitch_forward_milestone_seconds", &expected),
                 1
             );
         }
         assert_eq!(
             samples.count(
-                "cc_switch_forward_milestone_seconds",
+                "tokenswitch_forward_milestone_seconds",
                 &[("provider_type", "codex_oauth")]
             ),
             0
         );
         assert_eq!(
             samples.count(
-                "cc_switch_forward_duration_seconds",
+                "tokenswitch_forward_duration_seconds",
                 &[
                     ("provider_type", "grok_oauth"),
                     ("scope", "request"),
@@ -1051,7 +1051,7 @@ async fn grok_core03_websocket_native_and_http_fallback_use_grok_labels_and_real
         );
         assert_eq!(
             samples.count(
-                "cc_switch_forward_duration_seconds",
+                "tokenswitch_forward_duration_seconds",
                 &[
                     ("provider_type", "grok_oauth"),
                     ("scope", "attempt"),
@@ -1140,7 +1140,7 @@ async fn grok_core03_websocket_header_and_body_abort_and_committed_protocol_erro
             tokio::time::timeout(Duration::from_secs(1), async {
                 let mut labels = base.to_vec();
                 labels.push(("phase", "send_started"));
-                while samples.count("cc_switch_forward_milestone_seconds", &labels) == 0 {
+                while samples.count("tokenswitch_forward_milestone_seconds", &labels) == 0 {
                     tokio::task::yield_now().await;
                 }
             })
@@ -1170,8 +1170,8 @@ async fn grok_core03_websocket_header_and_body_abort_and_committed_protocol_erro
         let mut owner_labels = base.to_vec();
         owner_labels.push(("phase", "owner_released"));
         tokio::time::timeout(Duration::from_secs(2), async {
-            while samples.count("cc_switch_forward_duration_seconds", &result_labels) == 0
-                || samples.count("cc_switch_forward_milestone_seconds", &owner_labels) == 0
+            while samples.count("tokenswitch_forward_duration_seconds", &result_labels) == 0
+                || samples.count("tokenswitch_forward_milestone_seconds", &owner_labels) == 0
             {
                 tokio::task::yield_now().await;
             }
@@ -1179,29 +1179,32 @@ async fn grok_core03_websocket_header_and_body_abort_and_committed_protocol_erro
         .await
         .unwrap_or_else(|_| panic!("stage={stage}: {:?}", samples.0.lock().unwrap()));
         assert_eq!(
-            samples.count("cc_switch_forward_duration_seconds", &result_labels),
+            samples.count("tokenswitch_forward_duration_seconds", &result_labels),
             1
         );
         assert_eq!(
-            samples.count("cc_switch_forward_milestone_seconds", &owner_labels),
+            samples.count("tokenswitch_forward_milestone_seconds", &owner_labels),
             1
         );
         for (phase, expected) in [("first_semantic", stage != 0), ("headers", stage != 0)] {
             let mut labels = base.to_vec();
             labels.push(("phase", phase));
             assert_eq!(
-                samples.count("cc_switch_forward_milestone_seconds", &labels),
+                samples.count("tokenswitch_forward_milestone_seconds", &labels),
                 usize::from(expected)
             );
         }
         if stage != 2 {
             let mut labels = base.to_vec();
             labels.push(("phase", "cancel_drain"));
-            assert_eq!(samples.count("cc_switch_forward_wait_seconds", &labels), 1);
+            assert_eq!(
+                samples.count("tokenswitch_forward_wait_seconds", &labels),
+                1
+            );
         }
         assert_eq!(
             samples.count(
-                "cc_switch_forward_duration_seconds",
+                "tokenswitch_forward_duration_seconds",
                 &[("provider_type", "grok_oauth"), ("result", "unfinished")]
             ),
             0

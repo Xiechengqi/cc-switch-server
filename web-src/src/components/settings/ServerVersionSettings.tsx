@@ -56,7 +56,7 @@ import {
 } from "@/lib/server-legacy-api";
 
 const SERVER_OFFICIAL_WEBSITE = "https://tokenswitch.org";
-const SERVER_GITHUB_URL = "https://github.com/Xiechengqi/cc-switch-server";
+const SERVER_GITHUB_URL = "https://github.com/Xiechengqi/tokenswitch-client";
 
 type UpgradeLogLevel = "info" | "success" | "warn" | "error" | string;
 

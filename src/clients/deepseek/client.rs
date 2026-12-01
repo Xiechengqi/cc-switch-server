@@ -437,7 +437,7 @@ mod tests {
     };
 
     fn solvable_pow_challenge() -> DeepSeekPowChallenge {
-        let salt = "cc_switch_test";
+        let salt = "tokenswitch_test";
         let expire_at = chrono::Utc::now().timestamp() + 60;
         let answer = 42_i64;
         let digest = deepseek_hash_v1(format!("{salt}_{expire_at}_{answer}").as_bytes());

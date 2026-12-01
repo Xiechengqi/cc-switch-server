@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-provider-registry",
+  "format": "tokenswitch-provider-registry",
   "schemaVersion": 10,
   "optionSchemas": [
     {"optionSchemaId":"oauth.claude.v1","fields":[]},

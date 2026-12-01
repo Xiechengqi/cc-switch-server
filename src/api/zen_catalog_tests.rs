@@ -39,7 +39,7 @@ async fn opencode_zen_catalog_invoke_requires_auth_and_never_creates_a_provider(
             .uri("/web-api/invoke/fetch_opencode_zen_models")
             .header("content-type", "application/json");
         if auth {
-            request = request.header("x-cc-switch-web-user-email", "owner@example.com");
+            request = request.header("x-tokenswitch-web-user-email", "owner@example.com");
         }
         let response = router
             .clone()

@@ -67,12 +67,12 @@ const MESSAGES_CLIENT_BETAS: &[&str] = &[
 ];
 const COUNT_TOKENS_CLIENT_BETAS: &[&str] = MESSAGES_CLIENT_BETAS;
 const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
-const CLAUDE_CACHE_TTL_ENV: &str = "CC_SWITCH_CLAUDE_CACHE_TTL";
-const CLAUDE_CCH_POLICY_ENV: &str = "CC_SWITCH_CLAUDE_CCH_POLICY";
-const CLAUDE_NATIVE_PASSTHROUGH_ENV: &str = "CC_SWITCH_CLAUDE_NATIVE_PASSTHROUGH";
-const CLAUDE_CACHE_REWRITE_ENV: &str = "CC_SWITCH_CLAUDE_CACHE_REWRITE";
-const CLAUDE_CUSTOM_TOOL_ALIAS_ENV: &str = "CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS";
-const CLAUDE_BETA_PROFILE_ENV: &str = "CC_SWITCH_CLAUDE_BETA_PROFILE";
+const CLAUDE_CACHE_TTL_ENV: &str = "TOKENSWITCH_CLAUDE_CACHE_TTL";
+const CLAUDE_CCH_POLICY_ENV: &str = "TOKENSWITCH_CLAUDE_CCH_POLICY";
+const CLAUDE_NATIVE_PASSTHROUGH_ENV: &str = "TOKENSWITCH_CLAUDE_NATIVE_PASSTHROUGH";
+const CLAUDE_CACHE_REWRITE_ENV: &str = "TOKENSWITCH_CLAUDE_CACHE_REWRITE";
+const CLAUDE_CUSTOM_TOOL_ALIAS_ENV: &str = "TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS";
+const CLAUDE_BETA_PROFILE_ENV: &str = "TOKENSWITCH_CLAUDE_BETA_PROFILE";
 const CLAUDE_CODE_PROMPT_MATCH_THRESHOLD: f64 = 0.5;
 const CLAUDE_CODE_TOOL_NAMES: &[&str] = &[
     "Read",
@@ -622,7 +622,7 @@ fn normalize_claude_oauth_tool_ids(body: &mut Value) {
         };
         let alias = aliases.entry(original.to_string()).or_insert_with(|| {
             let mut hash = Sha256::new();
-            hash.update(b"cc-switch-claude-tool-id\0");
+            hash.update(b"tokenswitch-claude-tool-id\0");
             hash.update(original.as_bytes());
             let base = format!("ctid_{}", URL_SAFE_NO_PAD.encode(hash.finalize()));
             let mut candidate = base.clone();
@@ -684,7 +684,7 @@ fn reserved_server_tool(tool: &Value) -> bool {
 
 fn custom_tool_alias(seed: &str, original_lookup: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:claude-tool-alias:v1\0");
+    digest.update(b"tokenswitch-client:claude-tool-alias:v1\0");
     digest.update(seed.as_bytes());
     digest.update(b"\0");
     digest.update(original_lookup.as_bytes());
@@ -2677,7 +2677,7 @@ fn validated_claude_session_id(
         Ok(())
     };
     for name in [
-        "x-cc-switch-session-id",
+        "x-tokenswitch-session-id",
         "x-claude-code-session-id",
         "claude-code-session-id",
     ] {
@@ -3187,7 +3187,7 @@ mod tests {
             json!({"metadata":{"user_id":identity,"session_id":session,"sessionId":session}});
         let mut headers = HeaderMap::new();
         for name in [
-            "x-cc-switch-session-id",
+            "x-tokenswitch-session-id",
             "x-claude-code-session-id",
             "claude-code-session-id",
         ] {

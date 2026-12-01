@@ -5,13 +5,13 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 
 #[derive(Debug, Clone, Parser)]
-#[command(name = "cc-switch-server")]
+#[command(name = "tokenswitch-client")]
 #[command(version = crate::build_info::VERSION_LINE, long_version = crate::build_info::LONG_VERSION)]
 #[command(about = "Headless code-agent token server for Claude, Codex and Gemini")]
 pub struct Cli {
     #[arg(
         long,
-        env = "CC_SWITCH_SERVER_HOST",
+        env = "TOKENSWITCH_CLIENT_HOST",
         default_value = "127.0.0.1",
         global = true
     )]
@@ -19,21 +19,21 @@ pub struct Cli {
 
     #[arg(
         long,
-        env = "CC_SWITCH_SERVER_PORT",
+        env = "TOKENSWITCH_CLIENT_PORT",
         default_value_t = 15721,
         global = true
     )]
     pub port: u16,
 
-    #[arg(long, env = "CC_SWITCH_SERVER_CONFIG_DIR", global = true)]
+    #[arg(long, env = "TOKENSWITCH_CLIENT_CONFIG_DIR", global = true)]
     pub config_dir: Option<PathBuf>,
 
-    #[arg(long, env = "CC_SWITCH_SERVER_WEB_DIST_DIR", global = true)]
+    #[arg(long, env = "TOKENSWITCH_CLIENT_WEB_DIST_DIR", global = true)]
     pub web_dist_dir: Option<PathBuf>,
 
     #[arg(
         long,
-        env = "CC_SWITCH_SERVER_LOG",
+        env = "TOKENSWITCH_CLIENT_LOG",
         default_value = "info",
         global = true
     )]
@@ -181,12 +181,12 @@ impl Cli {
             return Ok(path);
         }
 
-        if let Ok(value) = std::env::var("CC_SWITCH_SERVER_CONFIG_DIR") {
+        if let Ok(value) = std::env::var("TOKENSWITCH_CLIENT_CONFIG_DIR") {
             return Ok(PathBuf::from(value));
         }
 
         let home = std::env::var_os("HOME").context("HOME is not set; pass --config-dir")?;
-        Ok(PathBuf::from(home).join(".cc-switch-server"))
+        Ok(PathBuf::from(home).join(".tokenswitch-client"))
     }
 
     pub fn resolved_web_dist_dir(&self) -> Option<PathBuf> {
@@ -205,15 +205,20 @@ mod tests {
 
     #[test]
     fn default_host_is_loopback() {
-        let cli = Cli::try_parse_from(["cc-switch-server"]).unwrap();
+        let cli = Cli::try_parse_from(["tokenswitch-client"]).unwrap();
         assert_eq!(cli.host, IpAddr::V4(Ipv4Addr::LOCALHOST));
     }
 
     #[test]
     fn parses_legacy_startup_without_subcommand_as_serve() {
-        let cli =
-            Cli::try_parse_from(["cc-switch-server", "--host", "127.0.0.1", "--port", "15722"])
-                .unwrap();
+        let cli = Cli::try_parse_from([
+            "tokenswitch-client",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            "15722",
+        ])
+        .unwrap();
 
         assert_eq!(cli.host, IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(cli.port, 15722);
@@ -223,12 +228,12 @@ mod tests {
     #[test]
     fn parses_explicit_serve_with_global_options_after_subcommand() {
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "serve",
             "--host",
             "127.0.0.1",
             "--config-dir",
-            "/tmp/cc-switch-server-test",
+            "/tmp/tokenswitch-client-test",
         ])
         .unwrap();
 
@@ -236,30 +241,30 @@ mod tests {
         assert_eq!(cli.host, IpAddr::V4(Ipv4Addr::LOCALHOST));
         assert_eq!(
             cli.config_dir,
-            Some(PathBuf::from("/tmp/cc-switch-server-test"))
+            Some(PathBuf::from("/tmp/tokenswitch-client-test"))
         );
     }
 
     #[test]
     fn web_dist_dir_is_only_explicit_override() {
-        let cli = Cli::try_parse_from(["cc-switch-server"]).unwrap();
+        let cli = Cli::try_parse_from(["tokenswitch-client"]).unwrap();
         assert_eq!(cli.resolved_web_dist_dir(), None);
 
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "--web-dist-dir",
-            "/tmp/cc-switch-server-web",
+            "/tmp/tokenswitch-client-web",
         ])
         .unwrap();
         assert_eq!(
             cli.resolved_web_dist_dir(),
-            Some(PathBuf::from("/tmp/cc-switch-server-web"))
+            Some(PathBuf::from("/tmp/tokenswitch-client-web"))
         );
     }
 
     #[test]
     fn parses_config_validate_subcommand() {
-        let cli = Cli::try_parse_from(["cc-switch-server", "config", "validate"]).unwrap();
+        let cli = Cli::try_parse_from(["tokenswitch-client", "config", "validate"]).unwrap();
 
         assert!(matches!(
             cli.effective_command(),
@@ -272,7 +277,7 @@ mod tests {
     #[test]
     fn parses_provider_migration_preview_and_apply() {
         let preview =
-            Cli::try_parse_from(["cc-switch-server", "config", "migrate-providers"]).unwrap();
+            Cli::try_parse_from(["tokenswitch-client", "config", "migrate-providers"]).unwrap();
         assert!(matches!(
             preview.effective_command(),
             Command::Config {
@@ -280,9 +285,13 @@ mod tests {
             }
         ));
 
-        let apply =
-            Cli::try_parse_from(["cc-switch-server", "config", "migrate-providers", "--apply"])
-                .unwrap();
+        let apply = Cli::try_parse_from([
+            "tokenswitch-client",
+            "config",
+            "migrate-providers",
+            "--apply",
+        ])
+        .unwrap();
         assert!(matches!(
             apply.effective_command(),
             Command::Config {
@@ -294,7 +303,8 @@ mod tests {
     #[test]
     fn parses_provider_store_migration_actions() {
         let preview =
-            Cli::try_parse_from(["cc-switch-server", "config", "migrate-provider-store"]).unwrap();
+            Cli::try_parse_from(["tokenswitch-client", "config", "migrate-provider-store"])
+                .unwrap();
         assert!(matches!(
             preview.effective_command(),
             Command::Config {
@@ -307,7 +317,7 @@ mod tests {
         ));
 
         let rollback = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "config",
             "migrate-provider-store",
             "--rollback",
@@ -324,7 +334,7 @@ mod tests {
     #[test]
     fn parses_server_store_migration_actions() {
         let preview =
-            Cli::try_parse_from(["cc-switch-server", "config", "migrate-server-store"]).unwrap();
+            Cli::try_parse_from(["tokenswitch-client", "config", "migrate-server-store"]).unwrap();
         assert!(matches!(
             preview.effective_command(),
             Command::Config {
@@ -336,7 +346,7 @@ mod tests {
         ));
 
         let apply = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "config",
             "migrate-server-store",
             "--apply",
@@ -350,11 +360,11 @@ mod tests {
         ));
 
         let export = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "config",
             "migrate-server-store",
             "--rollback-export",
-            "/tmp/cc-switch-server-legacy-export",
+            "/tmp/tokenswitch-client-legacy-export",
         ])
         .unwrap();
         assert!(matches!(
@@ -364,23 +374,23 @@ mod tests {
                     rollback_export: Some(path),
                     ..
                 }
-            } if path == std::path::Path::new("/tmp/cc-switch-server-legacy-export")
+            } if path == std::path::Path::new("/tmp/tokenswitch-client-legacy-export")
         ));
 
         assert!(Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "config",
             "migrate-server-store",
             "--apply",
             "--rollback-export",
-            "/tmp/cc-switch-server-legacy-export",
+            "/tmp/tokenswitch-client-legacy-export",
         ])
         .is_err());
     }
 
     #[test]
     fn parses_version_subcommand() {
-        let cli = Cli::try_parse_from(["cc-switch-server", "version"]).unwrap();
+        let cli = Cli::try_parse_from(["tokenswitch-client", "version"]).unwrap();
 
         assert!(matches!(
             cli.effective_command(),
@@ -391,9 +401,9 @@ mod tests {
     #[test]
     fn parses_read_only_startup_contract_preflight() {
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "--config-dir",
-            "/tmp/cc-switch-server-preflight",
+            "/tmp/tokenswitch-client-preflight",
             "doctor",
             "--startup-contracts-only",
         ])
@@ -411,7 +421,7 @@ mod tests {
     #[test]
     fn parses_internal_self_update_helper_subcommand() {
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "self-update-helper",
             "--spec",
             "/tmp/upgrade-helper.json",
@@ -428,7 +438,7 @@ mod tests {
     #[test]
     fn parses_password_reset_subcommand() {
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "password",
             "reset",
             "--password",
@@ -450,9 +460,9 @@ mod tests {
     #[test]
     fn parses_init_subcommand() {
         let cli = Cli::try_parse_from([
-            "cc-switch-server",
+            "tokenswitch-client",
             "--config-dir",
-            "/tmp/cc-switch-server-init",
+            "/tmp/tokenswitch-client-init",
             "init",
             "--owner-email",
             "owner@example.com",
@@ -475,7 +485,7 @@ mod tests {
     #[test]
     fn parses_password_reset_stdin_subcommand() {
         let cli =
-            Cli::try_parse_from(["cc-switch-server", "password", "reset", "--stdin"]).unwrap();
+            Cli::try_parse_from(["tokenswitch-client", "password", "reset", "--stdin"]).unwrap();
 
         assert!(matches!(
             cli.effective_command(),

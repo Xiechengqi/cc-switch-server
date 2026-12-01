@@ -40,13 +40,13 @@ function readJson(relativePath) {
   }
 }
 
-if (contract.format !== "cc-switch-server-proxy-bridge-protocol") {
-  fail("format must be cc-switch-server-proxy-bridge-protocol");
+if (contract.format !== "tokenswitch-client-proxy-bridge-protocol") {
+  fail("format must be tokenswitch-client-proxy-bridge-protocol");
 }
 if (contract.schemaVersion !== 1) fail("schemaVersion must be 1");
 
 const reasoning = contract.reasoningEnvelope || {};
-if (reasoning.prefix !== "ccswitch-server-reasoning-v1:") {
+if (reasoning.prefix !== "tokenswitch-client-reasoning-v1:") {
   fail("reasoning envelope prefix drifted");
 }
 if (reasoning.authentication !== "hmac_sha256") {
@@ -61,7 +61,7 @@ if (reasoning.tamperPolicy !== "fail_closed") {
 
 const semantic = contract.semanticGuard || {};
 if (semantic.enabledByDefault !== true) fail("semantic guard must default to enabled");
-if (semantic.rollbackEnvironmentVariable !== "CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED") {
+if (semantic.rollbackEnvironmentVariable !== "TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED") {
   fail("semantic guard rollback environment variable drifted");
 }
 if (semantic.lifecycleCommitsDownstream !== false) {

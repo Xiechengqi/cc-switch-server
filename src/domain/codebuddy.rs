@@ -448,7 +448,7 @@ pub fn buddy_account_id(
     let mut digest = Sha256::new();
     digest.update(
         format!(
-            "cc-switch/{}/account-id/v2",
+            "tokenswitch/{}/account-id/v2",
             if provider_type == ProviderType::WorkBuddyOAuth {
                 "workbuddy"
             } else {
@@ -511,7 +511,7 @@ pub fn codebuddy_session_refresh_due(account: &Account, now_ms: i64) -> bool {
         return true;
     };
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch/codebuddy/session-refresh-jitter/v1\0");
+    digest.update(b"tokenswitch/codebuddy/session-refresh-jitter/v1\0");
     digest.update(account.id.as_bytes());
     let bytes = digest.finalize();
     let bucket = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as i64;

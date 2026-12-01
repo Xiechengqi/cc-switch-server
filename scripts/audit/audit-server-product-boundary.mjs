@@ -31,7 +31,7 @@ const forbiddenPaths = Object.freeze([
   "assets/contract/desktop-ui-sync.json",
   "docs/server-desktop-ui-parity-plan.md",
   "scripts/sync/convert-legacy-export.mjs",
-  "scripts/sync/export-current-cc-switch-fixtures.mjs",
+  "scripts/sync/export-current-tokenswitch-fixtures.mjs",
   "scripts/sync/import-desktop-export.mjs",
   "scripts/sync/sync-desktop-ui.mjs",
   "scripts/sync/sync-desktop-ui.test.mjs",

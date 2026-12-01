@@ -13,7 +13,7 @@
 
 > **Historical notice**：本文记录早期 Phase X 审计与实施状态，不能作为当前目录结构、行号、测试数量或完成状态的权威依据。当前三方现状、风险优先级和后续路线图见 [`docs/history/system-audit-and-normalization-plan.md`](system-audit-and-normalization-plan.md)。
 
-> **来源**：2026-07-06 对外部 Provider/协议证据、Server（本仓库 @ `6fce8e4`）和 Router（`cc-switch-router`）的交叉审计。审计**不采信任何既有规划文档的状态标记**，全部结论来自协议证据与实测（`cargo test` 595 passed / typecheck / Router 契约逐条核对）。
+> **来源**：2026-07-06 对外部 Provider/协议证据、Server（本仓库 @ `6fce8e4`）和 Router（`tokenswitch-router`）的交叉审计。审计**不采信任何既有规划文档的状态标记**，全部结论来自协议证据与实测（`cargo test` 595 passed / typecheck / Router 契约逐条核对）。
 > **定位约束**：Server 是独立 token 反代服务端；客户端专属功能（Skill/MCP/OpenClaw/Hermes/OMO/prompts/sessions/deeplink 等）维持排除，本计划不涉及。
 > **关联文档**：`assets/contract/web-runtime-contract.json`（Server 功能契约）、`UPSTREAM_IMPORT.md`（外部 Provider 审计台账）。
 > **后记（2026-07-22）**：Server 已删除模型成本计算、pricing store 和 provider 成本配置。下文 pricing 条目仅保留当时的审计与重构记录。
@@ -122,7 +122,7 @@
 
 ### X8 `styles.css` 过渡层削减收口
 
-- **状态（2026-07-07）**：**第一批已完成**。新增 `scripts/audit/audit-css-transition-layer.mjs` 并纳入 `scripts/static-checks.sh`；按源码 class 引用面机械删除零引用规则和零引用 selector 分支，`web-src/src/styles.css` 从 5817 行降到 2660 行，构建 CSS 资产约 173KB 降到约 126KB；默认门禁 `CC_SWITCH_STYLES_MAX_LINES=3000` 防止过渡层回涨。剩余 29 个零引用 class 多为状态/派生选择器和混合规则残留，后续需结合页面截图或组件内迁移继续收口，目标 <500 行暂未达到。
+- **状态（2026-07-07）**：**第一批已完成**。新增 `scripts/audit/audit-css-transition-layer.mjs` 并纳入 `scripts/static-checks.sh`；按源码 class 引用面机械删除零引用规则和零引用 selector 分支，`web-src/src/styles.css` 从 5817 行降到 2660 行，构建 CSS 资产约 173KB 降到约 126KB；默认门禁 `TOKENSWITCH_STYLES_MAX_LINES=3000` 防止过渡层回涨。剩余 29 个零引用 class 多为状态/派生选择器和混合规则残留，后续需结合页面截图或组件内迁移继续收口，目标 <500 行暂未达到。
 - **现状证据**：`web-src/src/styles.css` 5817 行 Server 过渡样式仍被 `main.tsx:13` 引入，存在两套样式层并存；需要按当前 Server 组件引用面收敛。
 - **实施细节**：
   1. ✅ 写入审计脚本：提取 `styles.css` 全部 class 名，grep `web-src/src` 统计仍被引用的 class 集合；

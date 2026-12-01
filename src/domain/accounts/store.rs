@@ -79,7 +79,7 @@ fn new_protocol_owner_id() -> String {
 
 fn legacy_kiro_prompt_cache_owner_id(account: &Account) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:kiro-prompt-cache-legacy-owner:v1\0");
+    digest.update(b"tokenswitch-client:kiro-prompt-cache-legacy-owner:v1\0");
     for component in [account.provider_type.as_str(), account.id.as_str()] {
         digest.update((component.len() as u64).to_be_bytes());
         digest.update(component.as_bytes());
@@ -127,7 +127,7 @@ fn claude_thread_owner_record(account: &Account, owner: &str) -> String {
 
 fn legacy_claude_thread_owner_record(account: &Account) -> String {
     let digest = Sha256::digest(format!(
-        "cc-switch-server:claude-thread-owner:legacy:v1\0{}",
+        "tokenswitch-client:claude-thread-owner:legacy:v1\0{}",
         account.id
     ));
     claude_thread_owner_record(account, &hex::encode(&digest[..16]))
@@ -814,7 +814,7 @@ pub fn grok_account_capability_evidence_present(
 
 fn configured_grok_capabilities() -> std::collections::BTreeSet<String> {
     parse_grok_capability_config(
-        &std::env::var("CC_SWITCH_GROK_OAUTH_CAPABILITIES").unwrap_or_default(),
+        &std::env::var("TOKENSWITCH_GROK_OAUTH_CAPABILITIES").unwrap_or_default(),
     )
 }
 
@@ -2569,7 +2569,7 @@ fn nested_secret_fingerprint(value: &Value) -> Option<[u8; 32]> {
     }
     secrets.sort();
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-account-nested-secret-v1\0");
+    digest.update(b"tokenswitch-account-nested-secret-v1\0");
     for (path, secret) in secrets {
         digest.update(path.as_bytes());
         digest.update([0]);
@@ -2837,7 +2837,7 @@ pub(crate) fn invalid_grant_requires_immediate_relogin(message: &str) -> bool {
 }
 
 fn native_refresh_failure_threshold() -> u32 {
-    std::env::var("CC_SWITCH_REFRESH_FAILURES_BEFORE_RELOGIN")
+    std::env::var("TOKENSWITCH_REFRESH_FAILURES_BEFORE_RELOGIN")
         .ok()
         .and_then(|value| value.trim().parse::<u32>().ok())
         .filter(|value| *value > 0)
@@ -3134,7 +3134,7 @@ fn account_secret_aad(context: &AccountSecretContext, path: &str) -> anyhow::Res
     if context.provider_type.is_empty() || context.account_id.is_empty() || path.is_empty() {
         anyhow::bail!("encrypted account secret is missing identity or field path");
     }
-    let mut aad = b"cc-switch-server/account-secret/v2\0".to_vec();
+    let mut aad = b"tokenswitch-client/account-secret/v2\0".to_vec();
     for component in [&context.provider_type, &context.account_id, path] {
         let length = u32::try_from(component.len())
             .map_err(|_| anyhow::anyhow!("account secret AAD component is too large"))?;
@@ -5840,7 +5840,7 @@ mod tests {
     #[test]
     fn save_encrypts_account_secret_fields_and_load_decrypts_them() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-account-store-test-{}",
+            "tokenswitch-client-account-store-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&config_dir);
@@ -5969,7 +5969,7 @@ mod tests {
     #[test]
     fn loading_encrypted_accounts_requires_existing_key_without_creating_one() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-account-store-missing-key-test-{}",
+            "tokenswitch-client-account-store-missing-key-test-{}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&config_dir);
@@ -6083,7 +6083,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "cc-switch-server-account-store-{name}-{}-{nanos}",
+            "tokenswitch-client-account-store-{name}-{}-{nanos}",
             std::process::id()
         ))
     }

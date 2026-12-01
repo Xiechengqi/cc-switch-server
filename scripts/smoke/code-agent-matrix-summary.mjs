@@ -78,8 +78,8 @@ function fixtureEvidenceFor(testCase) {
 
 function missingFor(testCase) {
   const missing = [];
-  if (testCase.requiresServerToken && !present("CC_SWITCH_SERVER_TOKEN")) {
-    missing.push("CC_SWITCH_SERVER_TOKEN");
+  if (testCase.requiresServerToken && !present("TOKENSWITCH_CLIENT_TOKEN")) {
+    missing.push("TOKENSWITCH_CLIENT_TOKEN");
   }
   if (testCase.requiresRouterToken && !present("ROUTER_API_TOKEN")) {
     missing.push("ROUTER_API_TOKEN");

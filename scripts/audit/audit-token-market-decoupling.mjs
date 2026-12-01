@@ -14,8 +14,8 @@ const serverRoot = path.resolve(
   "../..",
 );
 const routerRoot = path.resolve(
-  process.env.CC_SWITCH_ROUTER_AUDIT_ROOT ||
-    path.join(serverRoot, "../cc-switch-router"),
+  process.env.TOKENSWITCH_ROUTER_AUDIT_ROOT ||
+    path.join(serverRoot, "../tokenswitch-router"),
 );
 
 const failures = [];

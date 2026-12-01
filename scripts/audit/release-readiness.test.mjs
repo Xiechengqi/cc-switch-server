@@ -53,7 +53,7 @@ test("static checks and Rust regressions run independently and preserve the rele
   }
   assert.match(rustJob, /^          cargo test --locked codex_websocket_large_upload --lib -- --test-threads=1$/m);
   assert.match(rustJob, /^          bun-version: \d+\.\d+\.\d+$/m);
-  assert.match(rustJob, /^        run: CC_SWITCH_ZEN_TEST_BUN=.+ cargo test --locked zen_bun_ --lib -- --include-ignored$/m);
+  assert.match(rustJob, /^        run: TOKENSWITCH_ZEN_TEST_BUN=.+ cargo test --locked zen_bun_ --lib -- --include-ignored$/m);
   for (const script of [
     "scripts/audit/validate-local.sh",
     "scripts/release-readiness.sh",
@@ -70,7 +70,7 @@ test("static checks and Rust regressions run independently and preserve the rele
 
 test("skipped local contracts block release readiness and evidence", () => {
   const directory = fs.mkdtempSync(
-    path.join(os.tmpdir(), "cc-switch-release-readiness-"),
+    path.join(os.tmpdir(), "tokenswitch-release-readiness-"),
   );
   const evidenceFile = path.join(directory, "evidence.json");
   const environment = {
@@ -79,16 +79,16 @@ test("skipped local contracts block release readiness and evidence", () => {
     RUN_REAL: "0",
     RUN_DEPLOYMENT_TESTS: "0",
     EVIDENCE_FILE: evidenceFile,
-    CC_SWITCH_ROUTER_AUDIT_ROOT: path.join(directory, "missing-router"),
-    CC_SWITCH_SERVER_TOKEN: "",
+    TOKENSWITCH_ROUTER_AUDIT_ROOT: path.join(directory, "missing-router"),
+    TOKENSWITCH_CLIENT_TOKEN: "",
     ROUTER_BASE_URL: "",
     SHARE_ID: "",
-    CC_SWITCH_SHARE_URL: "",
+    TOKENSWITCH_SHARE_URL: "",
     ROUTER_API_TOKEN: "",
     CLAUDE_PROVIDER_TOKEN: "",
     CODEX_PROVIDER_TOKEN: "",
     GEMINI_PROVIDER_TOKEN: "",
-    CC_SWITCH_CODEX_IMAGES_SMOKE: "0",
+    TOKENSWITCH_CODEX_IMAGES_SMOKE: "0",
   };
 
   const result = spawnSync("bash", [readinessScript], {

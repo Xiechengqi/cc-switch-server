@@ -12,8 +12,8 @@ use tokio_tungstenite::tungstenite::handshake::client::{Request, Response};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use url::Url;
 
-const PROVISION_IP_FAMILY_ENV: &str = "CC_SWITCH_PROVISION_IP_FAMILY";
-pub const OUTBOUND_PROXY_ENV: &str = "CC_SWITCH_OUTBOUND_PROXY";
+const PROVISION_IP_FAMILY_ENV: &str = "TOKENSWITCH_PROVISION_IP_FAMILY";
+pub const OUTBOUND_PROXY_ENV: &str = "TOKENSWITCH_OUTBOUND_PROXY";
 const MAX_PROXY_RESPONSE_HEADER_BYTES: usize = 16 * 1024;
 
 /// Explicit outbound proxy for the Zen fetch child; never inherit ambient proxies.
@@ -226,20 +226,22 @@ pub(crate) fn outbound_proxy_config() -> anyhow::Result<Option<OutboundProxyConf
 }
 
 fn parse_outbound_proxy_config(value: &str) -> anyhow::Result<OutboundProxyConfig> {
-    let mut endpoint = Url::parse(value).context("parse CC_SWITCH_OUTBOUND_PROXY")?;
+    let mut endpoint = Url::parse(value).context("parse TOKENSWITCH_OUTBOUND_PROXY")?;
     if endpoint.scheme() != "http" {
-        anyhow::bail!("CC_SWITCH_OUTBOUND_PROXY must use http:// for shared HTTP CONNECT support");
+        anyhow::bail!(
+            "TOKENSWITCH_OUTBOUND_PROXY must use http:// for shared HTTP CONNECT support"
+        );
     }
     if endpoint.host_str().is_none() {
-        anyhow::bail!("CC_SWITCH_OUTBOUND_PROXY must include a host");
+        anyhow::bail!("TOKENSWITCH_OUTBOUND_PROXY must include a host");
     }
     if endpoint.path() != "/" || endpoint.query().is_some() || endpoint.fragment().is_some() {
-        anyhow::bail!("CC_SWITCH_OUTBOUND_PROXY must not include a path, query, or fragment");
+        anyhow::bail!("TOKENSWITCH_OUTBOUND_PROXY must not include a path, query, or fragment");
     }
     let username = (!endpoint.username().is_empty()).then(|| endpoint.username().to_string());
     let password = endpoint.password().map(str::to_string);
     if username.is_none() && password.is_some() {
-        anyhow::bail!("CC_SWITCH_OUTBOUND_PROXY must not include a password without a username");
+        anyhow::bail!("TOKENSWITCH_OUTBOUND_PROXY must not include a password without a username");
     }
     endpoint
         .set_username("")

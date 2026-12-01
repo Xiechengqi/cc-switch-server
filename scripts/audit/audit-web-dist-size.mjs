@@ -5,7 +5,7 @@ import process from "node:process";
 const root = "web-dist";
 const indexFile = `${root}/index.html`;
 // Reviewed ceiling for the Server-owned UI, including four locales and chart/editor chunks.
-const maxBytes = Number(process.env.CC_SWITCH_WEB_DIST_MAX_BYTES || 4503592);
+const maxBytes = Number(process.env.TOKENSWITCH_WEB_DIST_MAX_BYTES || 4503592);
 
 function fileSize(path) {
   return fs.statSync(path).size;

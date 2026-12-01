@@ -1,12 +1,12 @@
 {
-  "format": "cc-switch-web-session-source-baseline",
+  "format": "tokenswitch-web-session-source-baseline",
   "schemaVersion": 1,
   "capturedAt": "2026-08-30T00:00:00Z",
   "sources": [
     {
       "id": "omniroute",
       "commit": "b342c1a361f2f72293b6ce853024c4198cd3f0ff",
-      "rootEnv": "CC_SWITCH_WEB_SESSION_OMNIROUTE_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_WEB_SESSION_OMNIROUTE_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/OmniRoute",
       "files": [
         {"path": "open-sse/config/providers/registry/grok-web/index.ts", "sha256": "f406695462a015f4791b19f44ffd92284bcc1b0278e5780ba3eab27417f7bcd1"},
@@ -20,7 +20,7 @@
     {
       "id": "9router",
       "commit": "90b52e06ffd666b7929554211474d01588f6b1f8",
-      "rootEnv": "CC_SWITCH_WEB_SESSION_9ROUTER_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_WEB_SESSION_9ROUTER_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/9router",
       "files": [
         {"path": "open-sse/providers/registry/grok-web.js", "sha256": "9f3747848bddbc96135298b5d45ca2c66a44e80dea5a0d045e29f06e75492328"},

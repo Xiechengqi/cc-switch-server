@@ -90,8 +90,8 @@ impl metrics::Recorder for Samples {
         key: &metrics::Key,
         _: &metrics::Metadata<'_>,
     ) -> metrics::Histogram {
-        if !key.name().starts_with("cc_switch_forward_")
-            && key.name() != "cc_switch_request_memory_high_water_bytes"
+        if !key.name().starts_with("tokenswitch_forward_")
+            && key.name() != "tokenswitch_request_memory_high_water_bytes"
         {
             return metrics::Histogram::noop();
         }
@@ -118,7 +118,7 @@ impl Samples {
             .unwrap()
             .iter()
             .filter(|(key, _)| {
-                key.starts_with("cc_switch_forward_milestone_seconds{")
+                key.starts_with("tokenswitch_forward_milestone_seconds{")
                     && key.contains("phase=owner_released,")
                     && key.contains("scope=request,")
             })
@@ -131,7 +131,7 @@ impl Samples {
             .lock()
             .unwrap()
             .iter()
-            .filter(|(key, _)| key.starts_with("cc_switch_request_memory_high_water_bytes{"))
+            .filter(|(key, _)| key.starts_with("tokenswitch_request_memory_high_water_bytes{"))
             .map(|(_, values)| values.len())
             .sum()
     }
@@ -162,7 +162,7 @@ impl Samples {
             .unwrap()
             .iter()
             .filter(|(key, _)| {
-                key.starts_with("cc_switch_forward_duration_seconds{")
+                key.starts_with("tokenswitch_forward_duration_seconds{")
                     && key.contains(&label)
                     && key.contains("scope=request,")
             })
@@ -411,7 +411,7 @@ impl Fixture {
             axum::serve(listener, upstream_app).await.unwrap();
         });
         let directory = Directory(std::env::temp_dir().join(format!(
-            "cc-switch-codex-server-probe-{}-{}",
+            "tokenswitch-codex-server-probe-{}-{}",
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         )));
@@ -566,7 +566,7 @@ fn signed_headers(method: &str, body: &[u8]) -> HeaderMap {
     };
     let encoded = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&context).unwrap());
     let mut mac = Hmac::<Sha256>::new_from_slice(SECRET.as_bytes()).unwrap();
-    mac.update(b"cc-switch-router-ingress-v2\n");
+    mac.update(b"tokenswitch-router-ingress-v2\n");
     mac.update(ingress::PROTOCOL_EPOCH.as_bytes());
     mac.update(b"\n");
     mac.update(encoded.as_bytes());
@@ -787,11 +787,11 @@ async fn measure_row(
         let metrics = samples.0.lock().unwrap();
         assert!(metrics
             .keys()
-            .any(|key| key.starts_with("cc_switch_forward_wait_seconds{")
+            .any(|key| key.starts_with("tokenswitch_forward_wait_seconds{")
                 && key.contains("phase=downstream_write,")
                 && key.contains("scope=request,")));
         assert!(metrics.iter().any(|(key, values)| key
-            .starts_with("cc_switch_forward_milestone_seconds{")
+            .starts_with("tokenswitch_forward_milestone_seconds{")
             && key.contains("phase=downstream_write_completed,")
             && key.contains("scope=request,")
             && values.len() == count));
@@ -815,11 +815,12 @@ async fn measure_row(
 #[ignore = "opt-in Linux loopback measurement; use scripts/bench/codex-server-probe.py"]
 async fn codex_server_loopback_measurement() {
     let input = PathBuf::from(
-        std::env::var_os("CC_SWITCH_CODEX_PROBE_INPUT_DIR").expect("probe fixture directory"),
+        std::env::var_os("TOKENSWITCH_CODEX_PROBE_INPUT_DIR").expect("probe fixture directory"),
     );
-    let output =
-        PathBuf::from(std::env::var_os("CC_SWITCH_CODEX_PROBE_OUTPUT").expect("probe output file"));
-    let count = std::env::var("CC_SWITCH_CODEX_PROBE_SAMPLES")
+    let output = PathBuf::from(
+        std::env::var_os("TOKENSWITCH_CODEX_PROBE_OUTPUT").expect("probe output file"),
+    );
+    let count = std::env::var("TOKENSWITCH_CODEX_PROBE_SAMPLES")
         .unwrap()
         .parse::<usize>()
         .unwrap();
@@ -879,7 +880,7 @@ async fn codex_server_loopback_measurement() {
         fixture.shutdown().await;
     }
     let binary = std::env::current_exe().unwrap();
-    let report = json!({"format":"cc-switch-codex-server-loopback-probe","schemaVersion":1,
+    let report = json!({"format":"tokenswitch-codex-server-loopback-probe","schemaVersion":1,
         "capturedAt":chrono::Utc::now().to_rfc3339(),"profile":"cargo-test debug unoptimized with debuginfo",
         "binarySha256":sha_file(&binary),"testBinary":binary,"workerThreads":4,
         "scope":"production API router and signed Share ingress; loopback CodexOAuth HTTP/WS endpoint overrides exist only under cfg(test)",

@@ -1602,7 +1602,7 @@ impl ShareStore {
                 } else {
                     outcomes.push(disable_share_for_integrity(
                         share,
-                        "cc_switch_share_binding_integrity_failed",
+                        "tokenswitch_share_binding_integrity_failed",
                         "Share has no bindings and its primary Provider does not exist",
                     ));
                     continue;
@@ -1612,7 +1612,7 @@ impl ShareStore {
             if let Err(message) = validate_share_provider_bindings(share, providers) {
                 outcomes.push(disable_share_for_integrity(
                     share,
-                    "cc_switch_share_provider_reference_invalid",
+                    "tokenswitch_share_provider_reference_invalid",
                     &message,
                 ));
                 continue;
@@ -1869,7 +1869,7 @@ impl ShareStore {
         let Some(share) = self.shares.iter_mut().find(|item| item.id == share_id) else {
             return Err(ShareInvocationRejection {
                 reason: ShareRejectReason::NotFound,
-                message: "Share not found on this cc-switch.".to_string(),
+                message: "Share not found on this tokenswitch.".to_string(),
                 status_changed: false,
                 concurrency: None,
             });
@@ -4259,15 +4259,17 @@ pub enum SharePatchError {
 impl SharePatchError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::NotFound => "cc_switch_share_not_found",
-            Self::BindingImmutable => "cc_switch_share_binding_immutable",
-            Self::PolicyDivergent(_) => "cc_switch_share_policy_divergent",
-            Self::RevisionConflict { .. } => "cc_switch_share_revision_conflict",
-            Self::GrantRevisionConflict { .. } => "cc_switch_share_user_grant_revision_conflict",
-            Self::UsageTargetBelowObserved { .. } => "cc_switch_share_usage_target_below_observed",
-            Self::ManagedGrantReadOnly(_) => "cc_switch_share_market_grant_read_only",
+            Self::NotFound => "tokenswitch_share_not_found",
+            Self::BindingImmutable => "tokenswitch_share_binding_immutable",
+            Self::PolicyDivergent(_) => "tokenswitch_share_policy_divergent",
+            Self::RevisionConflict { .. } => "tokenswitch_share_revision_conflict",
+            Self::GrantRevisionConflict { .. } => "tokenswitch_share_user_grant_revision_conflict",
+            Self::UsageTargetBelowObserved { .. } => {
+                "tokenswitch_share_usage_target_below_observed"
+            }
+            Self::ManagedGrantReadOnly(_) => "tokenswitch_share_market_grant_read_only",
             Self::QuotaCycleConflict { .. } => "QUOTA_CYCLE_CONFLICT",
-            Self::Invalid(_) => "cc_switch_share_invalid_patch",
+            Self::Invalid(_) => "tokenswitch_share_invalid_patch",
         }
     }
 
@@ -7766,7 +7768,7 @@ mod tests {
                 .integrity_error
                 .as_ref()
                 .map(|error| error.code.as_str()),
-            Some("cc_switch_share_provider_reference_invalid")
+            Some("tokenswitch_share_provider_reference_invalid")
         );
         let disabled = outcomes
             .iter()
@@ -7776,7 +7778,7 @@ mod tests {
         assert!(disabled.changed);
 
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-share-integrity-{}",
+            "tokenswitch-share-integrity-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

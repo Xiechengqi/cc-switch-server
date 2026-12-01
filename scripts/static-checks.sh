@@ -94,6 +94,7 @@ node scripts/audit/audit-ui-provider-matrix.mjs --check
 node scripts/audit/audit-server-product-boundary.mjs
 node scripts/audit/audit-server-web-boundary.mjs
 node scripts/audit/audit-source-provenance.mjs
+node scripts/audit/audit-brand-name.mjs
 node scripts/audit/audit-web-i18n-literals.mjs
 node scripts/audit/audit-web-runtime-contract.mjs
 

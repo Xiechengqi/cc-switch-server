@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-provider-registry-expectations",
+  "format": "tokenswitch-provider-registry-expectations",
   "schemaVersion": 1,
   "counts": {
     "families": 40,

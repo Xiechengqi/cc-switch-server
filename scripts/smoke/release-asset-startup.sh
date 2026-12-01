@@ -8,7 +8,7 @@ case "$ARCH" in
   amd64|arm64) ;;
   *) echo "unsupported release architecture: $ARCH" >&2; exit 2 ;;
 esac
-CONFIG_DIR="$(mktemp -d /tmp/cc-switch-release-asset.XXXXXX)"
+CONFIG_DIR="$(mktemp -d /tmp/tokenswitch-release-asset.XXXXXX)"
 LOG_FILE="${CONFIG_DIR}/server.log"
 PORT="${PORT:-18121}"
 PID=""

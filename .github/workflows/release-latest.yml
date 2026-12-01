@@ -23,7 +23,7 @@ jobs:
     # cancellation after deleting the old Release could leave `latest` absent.
     # The freshness check below makes queued stale jobs exit without publishing.
     concurrency:
-      group: cc-switch-server-latest-publish
+      group: tokenswitch-client-latest-publish
       cancel-in-progress: false
 
     steps:
@@ -37,17 +37,17 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           path: artifacts
-          pattern: cc-switch-server-linux-*
+          pattern: tokenswitch-client-linux-*
 
       - name: Prepare release files
         run: |
           mkdir -p release-files
           find artifacts -maxdepth 2 -type f -exec cp {} release-files/ \;
           for asset in \
-            cc-switch-server-linux-amd64 \
-            cc-switch-server-linux-amd64.sha256 \
-            cc-switch-server-linux-arm64 \
-            cc-switch-server-linux-arm64.sha256
+            tokenswitch-client-linux-amd64 \
+            tokenswitch-client-linux-amd64.sha256 \
+            tokenswitch-client-linux-arm64 \
+            tokenswitch-client-linux-arm64.sha256
           do
             test -s "release-files/${asset}" || {
               echo "required release asset is missing or empty: ${asset}" >&2
@@ -55,8 +55,8 @@ jobs:
             }
           done
           test "$(find release-files -maxdepth 1 -type f | wc -l)" -eq 4
-          (cd release-files && sha256sum -c cc-switch-server-linux-amd64.sha256)
-          (cd release-files && sha256sum -c cc-switch-server-linux-arm64.sha256)
+          (cd release-files && sha256sum -c tokenswitch-client-linux-amd64.sha256)
+          (cd release-files && sha256sum -c tokenswitch-client-linux-arm64.sha256)
           ls -lh release-files/
 
       - name: Confirm this is still the newest main commit
@@ -152,11 +152,11 @@ jobs:
 
             ### Downloads
 
-            - Linux AMD64: `cc-switch-server-linux-amd64`
-            - Linux ARM64: `cc-switch-server-linux-arm64`
+            - Linux AMD64: `tokenswitch-client-linux-amd64`
+            - Linux ARM64: `tokenswitch-client-linux-arm64`
             - SHA256 files are published next to each binary.
 
-            <!-- cc-switch-latest-run:${{ github.run_id }}:${{ github.run_attempt }} -->
+            <!-- tokenswitch-latest-run:${{ github.run_id }}:${{ github.run_attempt }} -->
           files: release-files/*
           draft: true
           prerelease: false
@@ -175,7 +175,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           owned_draft="$(gh release view latest --json isDraft,body \
-            --jq ".isDraft and (.body | contains(\"cc-switch-latest-run:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}\"))" \
+            --jq ".isDraft and (.body | contains(\"tokenswitch-latest-run:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}\"))" \
             2>/dev/null || true)"
           if [[ "${owned_draft}" == "true" ]]; then
             gh release delete latest --yes || true

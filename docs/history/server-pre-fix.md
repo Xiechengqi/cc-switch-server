@@ -1,4 +1,4 @@
-# cc-switch-server 审查报告（修复前）
+# tokenswitch-client 审查报告（修复前）
 
 > **归档文档 · 只读 · 不代表当前实现**
 >
@@ -13,7 +13,7 @@
 
 > **历史快照 / 已废止**：本文记录 2026-08-06 修复前状态，其中关于 Router Token Market、按 app 售价和旧 Share sale contract 的判断已经失效。当前产品边界以 [`docs/history/token-market-decoupling-plan.md`](token-market-decoupling-plan.md) 和根目录 `AGENTS.md` 为准；不得按本文恢复旧 Token Market 代码或协议。
 
-- **仓库**：`/data/projects/cc-switch-server`
+- **仓库**：`/data/projects/tokenswitch-client`
 - **分支**：`main`，HEAD `bb004b0 refactor(server): consolidate runtime files under config directory`
 - **审查日期**：2026-08-06
 - **审查范围**：① 技术债盘点 ② 多 app(claude/codex/gemini) provider bundle 合并实现正确性 ③ 前端 UI 样式与 UX 交互
@@ -73,7 +73,7 @@
 | 关注点 | 结论 | 证据 |
 |---|---|---|
 | **App 解析歧义** | 无歧义。纯 URL 路径驱动，无 header / 模型名推断，无默认回退，未匹配即 404 | axum 路由 `api/mod.rs:548-658` → `ProxyRoute::app()` `proxy/router.rs:26-34` → `forwarder.rs:1148` 读一次 |
-| **Header 信任边界** | 正确。无条件剥离客户端传入的 `x-cc-switch-share-id` / `x-cc-switch-user-email` / `user-country` / `request-id`，仅从 HMAC 校验通过的 ingress context 重新注入。**无法伪造 share-id 或用户身份** | `verify_router_ingress` `api/mod.rs:676-709`；注入 `api/mod.rs:711-765`；`require_router_share_ingress` `api/mod.rs:659` |
+| **Header 信任边界** | 正确。无条件剥离客户端传入的 `x-tokenswitch-share-id` / `x-tokenswitch-user-email` / `user-country` / `request-id`，仅从 HMAC 校验通过的 ingress context 重新注入。**无法伪造 share-id 或用户身份** | `verify_router_ingress` `api/mod.rs:676-709`；注入 `api/mod.rs:711-765`；`require_router_share_ingress` `api/mod.rs:659` |
 | **凭证刷新共享** | 正确。刷新锁键为 `(provider_type, account_id)` 而非按 app；`try_lock_owned()` → `lock_owned().await` 单飞。同 bundle 各 surface 携带相同 `auth_binding.account_id`，天然竞争同一把锁。**无双刷新** | `accounts/managers.rs:1066-1068`、`293-315`；`bundle.rs:272-281` |
 | **认证失败冷却** | 60s 冷却跨 app 共享——**这是对的**，失败是认证源的属性而非 app 的属性 | `managers.rs:216-229`、`372-378` |
 | **用量计费** | 按 `(app, provider_id)` 记账，一次请求写且仅写一个桶。**无重复计费、无漏记** | — |
@@ -144,7 +144,7 @@ bundle create → 409 Conflict
 ```
 
 因为 `state.rs:5031-5036` 把那个无关的普通 provider 归类为"已存在的 bundle surface"。一旦进入该状态，
-`state.rs:5072-5084` 的 familyId 不可变检查（`cc_switch_provider_bundle_family_conflict`，
+`state.rs:5072-5084` 的 familyId 不可变检查（`tokenswitch_provider_bundle_family_conflict`，
 "Provider Bundle family is immutable"）会让该 bundle **永久无法编辑**。
 
 **附带问题**：`delete_provider_bundle_command` 从未调用 `ensure_ordinary_provider_not_bundle_managed`，
@@ -197,7 +197,7 @@ if bindings.len() > 1 && candidate.is_none() {
 ```
 建 share → 400 Bad Request
 {"error":"Provider claude/g-bundle does not support credential-source reuse",
- "code":"cc_switch_share_credential_source_mismatch"}
+ "code":"tokenswitch_share_credential_source_mismatch"}
 ```
 
 `google_oauth` 是 ManagedAccount 家族，各 surface 携带相同 `account_id`（`bundle.rs:272-281`），

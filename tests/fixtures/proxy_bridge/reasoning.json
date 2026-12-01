@@ -1,7 +1,7 @@
 {
   "id": "reasoning-authenticated-roundtrip",
   "category": "reasoning",
-  "envelopePrefix": "ccswitch-server-reasoning-v1:",
+  "envelopePrefix": "tokenswitch-client-reasoning-v1:",
   "openAiItem": {
     "id": "rs_contract",
     "type": "reasoning",

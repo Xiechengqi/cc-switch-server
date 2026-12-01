@@ -6,26 +6,26 @@ use sha2::{Digest, Sha256};
 use std::collections::{HashMap, VecDeque};
 
 pub const PROTOCOL_EPOCH: &str = "namespace-flat-1";
-pub const INGRESS_CONTEXT_HEADER: &str = "x-cc-switch-ingress-context";
-pub const INGRESS_SIGNATURE_HEADER: &str = "x-cc-switch-ingress-signature";
+pub const INGRESS_CONTEXT_HEADER: &str = "x-tokenswitch-ingress-context";
+pub const INGRESS_SIGNATURE_HEADER: &str = "x-tokenswitch-ingress-signature";
 /// Router 为本次请求实际应用的请求体上限（字节，十进制）。
 ///
 /// 该头**不参与签名**，也无需参与：本端永远取 `min(本地上限, 声明值)`，
 /// 伪造只能把上限压低。Router 侧会剥离来自公网的同名头。
 /// 旧版 Router 不发送该头，此时回退到历史硬编码档位。
-pub const INGRESS_BODY_LIMIT_HEADER: &str = "x-cc-switch-ingress-body-limit";
-pub const INTERNAL_INGRESS_ERROR_HEADER: &str = "x-cc-switch-internal-ingress-error";
-pub const INTERNAL_INGRESS_AGE_MS_HEADER: &str = "x-cc-switch-internal-ingress-age-ms";
+pub const INGRESS_BODY_LIMIT_HEADER: &str = "x-tokenswitch-ingress-body-limit";
+pub const INTERNAL_INGRESS_ERROR_HEADER: &str = "x-tokenswitch-internal-ingress-error";
+pub const INTERNAL_INGRESS_AGE_MS_HEADER: &str = "x-tokenswitch-internal-ingress-age-ms";
 pub const INTERNAL_INGRESS_SERVER_TIME_MS_HEADER: &str =
-    "x-cc-switch-internal-ingress-server-time-ms";
+    "x-tokenswitch-internal-ingress-server-time-ms";
 pub const DEFAULT_MAX_CONTEXT_AGE_MS: i64 = 30_000;
 pub const DEFAULT_FUTURE_CLOCK_SKEW_MS: i64 = 5_000;
 pub const SIGNATURE_VERSION_V1: u8 = 1;
 pub const SIGNATURE_VERSION_V2: u8 = 2;
 pub const CURRENT_SIGNATURE_VERSION: u8 = SIGNATURE_VERSION_V2;
 pub const V1_COMPAT_UNTIL_MS: i64 = 1_788_825_600_000;
-const V1_SIGNING_DOMAIN: &str = "cc-switch-router-ingress-v1";
-const V2_SIGNING_DOMAIN: &str = "cc-switch-router-ingress-v2";
+const V1_SIGNING_DOMAIN: &str = "tokenswitch-router-ingress-v1";
+const V2_SIGNING_DOMAIN: &str = "tokenswitch-router-ingress-v2";
 const SHA256_HEX_LENGTH: usize = 64;
 const MAX_REQUEST_ID_BYTES: usize = 128;
 const MAX_PATH_AND_QUERY_BYTES: usize = 16 * 1024;

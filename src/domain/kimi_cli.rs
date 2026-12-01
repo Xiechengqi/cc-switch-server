@@ -42,7 +42,7 @@ impl KimiDeviceIdentity {
 
     pub fn stable_for_account(account_id: &str) -> Self {
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-server:kimi-device:v1:");
+        digest.update(b"tokenswitch-client:kimi-device:v1:");
         digest.update(account_id.trim().as_bytes());
         let digest = digest.finalize();
         Self::with_device_id(hex::encode(&digest[..16]))

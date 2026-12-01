@@ -21,7 +21,7 @@ use crate::domain::settings::ui_settings::{self, LOG_API_MAX_TAIL_LINES};
 pub const RING_BUFFER_CAPACITY: usize = 5_000;
 const LOG_TAIL_FILE_SCAN_MAX_BYTES: u64 = 512 * 1024;
 const LOG_DIRECTORY: &str = "log";
-const PERSISTENT_LOG_FILENAME: &str = "cc-switch-server.log";
+const PERSISTENT_LOG_FILENAME: &str = "tokenswitch-client.log";
 const PROCESS_LOG_FILENAME: &str = "server.log";
 const RESTART_HELPER_LOG_FILENAME: &str = "restart-helper.log";
 
@@ -272,18 +272,18 @@ mod tests {
             .expect("system clock")
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "cc-switch-server-log-path-{name}-{}-{nanos}",
+            "tokenswitch-client-log-path-{name}-{}-{nanos}",
             std::process::id()
         ))
     }
 
     #[test]
     fn application_logs_resolve_under_config_log_directory() {
-        let config_dir = Path::new("/srv/cc-switch-server-data");
+        let config_dir = Path::new("/srv/tokenswitch-client-data");
         assert_eq!(log_dir(config_dir), config_dir.join("log"));
         assert_eq!(
             persistent_log_path(config_dir),
-            config_dir.join("log/cc-switch-server.log")
+            config_dir.join("log/tokenswitch-client.log")
         );
         assert_eq!(
             process_log_path(config_dir),

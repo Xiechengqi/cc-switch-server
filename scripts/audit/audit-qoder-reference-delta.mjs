@@ -1055,7 +1055,7 @@ for (const review of contract.r4Reviews ?? []) {
 assert(r4Ids.size === 0, "Qoder R4 review coverage is incomplete");
 const historyDelta = readJson(path.join(repoRoot, "assets/contract/qoder-r4-history-delta.json"));
 assert(
-  historyDelta.format === "cc-switch-qoder-r4-history-delta" && historyDelta.schemaVersion === 1 &&
+  historyDelta.format === "tokenswitch-qoder-r4-history-delta" && historyDelta.schemaVersion === 1 &&
     historyDelta.liveAcceptance === "live_pending" &&
     historyDelta.referenceObservation?.commit === "d15137eb59d4d85bdc27ae563c37fcf9b0edebcd" &&
     historyDelta.referenceObservation.evidence === "read_only_source_observation_not_an_executed_reference_payload_or_live_receipt",

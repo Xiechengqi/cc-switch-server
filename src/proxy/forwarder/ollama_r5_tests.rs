@@ -690,7 +690,10 @@ async fn ollama_r5_done_without_finish_or_finish_without_done_is_not_success() {
                     && !text.contains("event: message_delta"),
                 "{route:?}: {text}"
             );
-            assert!(text.contains("cc_switch_stream_error"), "{route:?}: {text}");
+            assert!(
+                text.contains("tokenswitch_stream_error"),
+                "{route:?}: {text}"
+            );
             let usage = state.usage_snapshot().await;
             let log = usage.logs.last().unwrap();
             assert_ne!(

@@ -273,11 +273,11 @@ async fn value_quota_native_text_surfaces_admit_before_send_and_settle_exactly()
                     let mut headers = HeaderMap::new();
                     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
                     headers.insert(
-                        "x-cc-switch-share-id",
+                        "x-tokenswitch-share-id",
                         HeaderValue::from_static("fixture-value-share"),
                     );
                     headers.insert(
-                        "x-cc-switch-user-email",
+                        "x-tokenswitch-user-email",
                         HeaderValue::from_static("owner@example.test"),
                     );
 
@@ -376,7 +376,7 @@ async fn value_quota_native_text_surfaces_admit_before_send_and_settle_exactly()
                             {
                                 "quota_unavailable"
                             } else {
-                                "cc_switch_invalid_request"
+                                "tokenswitch_invalid_request"
                             };
                             assert_eq!(error.error_code(), expected, "{action}");
                             assert_eq!(calls.load(Ordering::SeqCst), 0);

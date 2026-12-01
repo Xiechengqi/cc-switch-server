@@ -1,5 +1,5 @@
 /** Credentials are scoped to this Client window and never written to browser storage. */
-const HEADER = "x-cc-switch-client-web-session";
+const HEADER = "x-tokenswitch-client-web-session";
 let credential: { token: string; expiresAt: number } | null = null;
 let pending: Promise<void> | null = null;
 let disabled = false;
@@ -90,7 +90,7 @@ export async function initializeEmbeddedAuth(): Promise<void> {
     window.addEventListener("message", (event) => {
       if (event.source !== window.parent || event.origin !== origin || event.data?.type !== "cc-client-login-reset") return;
       clearEmbeddedSession();
-      window.dispatchEvent(new CustomEvent("cc-switch-server-auth-expired"));
+      window.dispatchEvent(new CustomEvent("tokenswitch-client-auth-expired"));
     });
   }
   pending = new Promise<void>((resolve) => {

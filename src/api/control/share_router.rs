@@ -2,7 +2,7 @@ use super::*;
 use sha2::{Digest, Sha256};
 
 const SHARE_ROUTER_REQUEST_LOGS_LIMIT: usize = 100;
-const SHARE_ROUTER_SHARE_ID_HEADER: &str = "x-cc-switch-share-id";
+const SHARE_ROUTER_SHARE_ID_HEADER: &str = "x-tokenswitch-share-id";
 
 pub(crate) async fn share_router_health(
     State(state): State<ServerState>,
@@ -155,7 +155,7 @@ pub(crate) async fn share_router_model_health(
         &provider,
         &accounts,
         &config,
-        "cc-switch-router-probe",
+        "tokenswitch-router-probe",
     )
     .await
     .map_err(ApiError::internal)?;
@@ -294,7 +294,7 @@ async fn share_router_model_health_batch_inner(
     }
 
     let config = web_provider_health_check_config(&state).await;
-    let source = format!("cc-switch-router-cycle:{}", input.cycle_id);
+    let source = format!("tokenswitch-router-cycle:{}", input.cycle_id);
     let checks = crate::api::provider_health_scheduler::check_share_bindings_batch(
         &state, targets, &config, &source,
     )
@@ -444,7 +444,7 @@ fn model_health_observation_id(
     health_fingerprint: &str,
 ) -> Result<String, ApiError> {
     let canonical = serde_json::to_vec(&(
-        "cc-switch-model-health-observation-v2",
+        "tokenswitch-model-health-observation-v2",
         installation_id,
         cycle_id,
         app.as_str(),

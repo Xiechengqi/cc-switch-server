@@ -768,7 +768,7 @@ fn qoder_test_state(name: &str) -> ServerState {
             host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 0,
             config_dir: Some(
-                std::env::temp_dir().join(format!("cc-switch-server-qoder-{name}-{nanos}")),
+                std::env::temp_dir().join(format!("tokenswitch-client-qoder-{name}-{nanos}")),
             ),
             web_dist_dir: None,
             log_level: "warn".to_string(),
@@ -940,15 +940,15 @@ fn qoder_headers(share_id: &str, user: &str, session: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(
-        "x-cc-switch-share-id",
+        "x-tokenswitch-share-id",
         HeaderValue::from_str(share_id).unwrap(),
     );
     headers.insert(
-        "x-cc-switch-user-email",
+        "x-tokenswitch-user-email",
         HeaderValue::from_str(user).unwrap(),
     );
     headers.insert(
-        "x-cc-switch-session-id",
+        "x-tokenswitch-session-id",
         HeaderValue::from_str(session).unwrap(),
     );
     headers
@@ -2473,7 +2473,7 @@ fn qoder_r4_review_optional_alias_pressure_keeps_completed_response_successful()
             .unwrap();
             assert_eq!(next.status(), StatusCode::OK);
             let body = String::from_utf8(collect(next).await).unwrap();
-            assert!(!body.contains("cc_switch_request_memory_exhausted"));
+            assert!(!body.contains("tokenswitch_request_memory_exhausted"));
             let usage = state.usage_snapshot().await;
             assert_eq!(usage.logs.last().unwrap().outcome, UsageOutcome::Success);
             assert_eq!(fixture.count(&fixture.model_requests), 1);
@@ -2519,7 +2519,7 @@ fn qoder_request_memory_rejects_all_surfaces_before_any_upstream_request() {
             .await
             .unwrap_err();
             assert!(error.is_request_memory_exhausted(), "{app:?}: {error:?}");
-            assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+            assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
             assert_eq!(fixture.count(&fixture.model_requests), 0, "{app:?}");
             assert_eq!(fixture.count(&fixture.generation_requests), 0, "{app:?}");
             server.abort();
@@ -2630,7 +2630,7 @@ fn qoder_stream_tool_state_exhaustion_emits_one_redacted_terminal() {
         assert_eq!(response.status(), StatusCode::OK);
         let body = String::from_utf8(collect(response).await).unwrap();
         assert_eq!(
-            body.matches("cc_switch_request_memory_exhausted").count(),
+            body.matches("tokenswitch_request_memory_exhausted").count(),
             1,
             "{body}"
         );
@@ -4106,7 +4106,7 @@ fn qoder_core03_original_auth_recovery_keeps_separate_attempts_on_every_rail() {
                     assert_eq!(
                         samples
                             .iter()
-                            .filter(|key| key.name() == "cc_switch_forward_duration_seconds"
+                            .filter(|key| key.name() == "tokenswitch_forward_duration_seconds"
                                 && [
                                     ("provider_type", "qoder_cosy"),
                                     ("scope", scope),

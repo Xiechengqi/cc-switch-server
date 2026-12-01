@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn provider_health_store_round_trips_separate_snapshot_file() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-provider-health-{}-{}",
+            "tokenswitch-provider-health-{}-{}",
             std::process::id(),
             now_ms()
         ));

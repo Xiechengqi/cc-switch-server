@@ -213,16 +213,16 @@ mod tests {
     #[tokio::test]
     async fn attach_detach_keeps_session_and_replays_output() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-terminal-test-{}",
+            "tokenswitch-terminal-test-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("CC_SWITCH_TERMINAL_SHELL", "/bin/sh");
-        std::env::set_var("CC_SWITCH_TERMINAL_CWD", dir.display().to_string());
-        std::env::set_var("CC_SWITCH_TERMINAL_IDLE_DETACH_SECS", "3600");
+        std::env::set_var("TOKENSWITCH_TERMINAL_SHELL", "/bin/sh");
+        std::env::set_var("TOKENSWITCH_TERMINAL_CWD", dir.display().to_string());
+        std::env::set_var("TOKENSWITCH_TERMINAL_IDLE_DETACH_SECS", "3600");
 
         let manager = OpsTerminalManager::new();
         let session = manager
@@ -298,16 +298,16 @@ mod tests {
     #[tokio::test]
     async fn second_owner_is_rejected_while_session_alive() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-terminal-busy-{}",
+            "tokenswitch-terminal-busy-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("CC_SWITCH_TERMINAL_SHELL", "/bin/sh");
-        std::env::set_var("CC_SWITCH_TERMINAL_CWD", dir.display().to_string());
-        std::env::set_var("CC_SWITCH_TERMINAL_IDLE_DETACH_SECS", "3600");
+        std::env::set_var("TOKENSWITCH_TERMINAL_SHELL", "/bin/sh");
+        std::env::set_var("TOKENSWITCH_TERMINAL_CWD", dir.display().to_string());
+        std::env::set_var("TOKENSWITCH_TERMINAL_IDLE_DETACH_SECS", "3600");
 
         let manager = OpsTerminalManager::new();
         manager

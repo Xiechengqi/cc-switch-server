@@ -6,7 +6,7 @@ set -euo pipefail
 ROUTER_BASE_URL="${ROUTER_BASE_URL:-}"
 ROUTER_API_TOKEN="${ROUTER_API_TOKEN:-}"
 ROUTER_API_TOKEN_HEADER="${ROUTER_API_TOKEN_HEADER:-Authorization}"
-CC_SWITCH_SHARE_URL="${CC_SWITCH_SHARE_URL:-}"
+TOKENSWITCH_SHARE_URL="${TOKENSWITCH_SHARE_URL:-}"
 SHARE_ID="${SHARE_ID:-}"
 RUN_REAL="${RUN_REAL:-0}"
 
@@ -31,7 +31,7 @@ fi
 
 probe_get() {
   local label="$1" url="$2" expected="$3" out status
-  out="$(mktemp /tmp/cc-switch-router-share-smoke.XXXXXX)"
+  out="$(mktemp /tmp/tokenswitch-router-share-smoke.XXXXXX)"
   status="$(curl -sS -L --max-time 30 -o "$out" -w '%{http_code}' "${auth_args[@]}" "$url" || true)"
   echo "$label: status=$status"
   sed -n '1,8p' "$out"
@@ -43,11 +43,11 @@ probe_get() {
 probe_get "router health" "$router_base/v1/healthz" '^2'
 probe_get "retired Token Market route" "$router_base/v1/markets" '^410$'
 
-if [[ -n "$CC_SWITCH_SHARE_URL" && "$CC_SWITCH_SHARE_URL" != \<* ]]; then
-  share_base="${CC_SWITCH_SHARE_URL%/}"
+if [[ -n "$TOKENSWITCH_SHARE_URL" && "$TOKENSWITCH_SHARE_URL" != \<* ]]; then
+  share_base="${TOKENSWITCH_SHARE_URL%/}"
   probe_get "share route" "$share_base/health" '^2'
 else
-  warn "CC_SWITCH_SHARE_URL missing; skipped Share route probe"
+  warn "TOKENSWITCH_SHARE_URL missing; skipped Share route probe"
 fi
 
 if [[ -n "$SHARE_ID" && "$SHARE_ID" != \<* ]]; then

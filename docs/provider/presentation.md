@@ -26,7 +26,7 @@ Bundle ID 相同且展示内容一致才合并多绑定。不能证明同一 Bun
 node scripts/generate-provider-presentation.mjs
 node scripts/generate-provider-presentation.mjs --check
 # 仅联合发布时明确导出冻结数据，不是构建/测试/运行时依赖。
-node scripts/generate-provider-presentation.mjs --export-router /path/to/cc-switch-router
+node scripts/generate-provider-presentation.mjs --export-router /path/to/tokenswitch-router
 ```
 
 Server 使用本地源资产及同一生成契约，Router 独立消费已提交的冻结包；各自构建不读取

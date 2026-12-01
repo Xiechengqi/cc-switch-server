@@ -1,6 +1,6 @@
 # R6 / R6F 实施与整体 review
 
-> 状态：本轮 21 项离线实施、条件研究与整体 review 完成。以下验证绑定明确的完整源快照；真实厂商接受性保持 `live_pending`。实施入口与逐类记录见 [增强总账 §24](../../cc-switch-server-enhance.md#enhance-r6-implementation-20261127)。
+> 状态：本轮 21 项离线实施、条件研究与整体 review 完成。以下验证绑定明确的完整源快照；真实厂商接受性保持 `live_pending`。实施入口与逐类记录见 [增强总账 §24](../../tokenswitch-client-enhance.md#enhance-r6-implementation-20261127)。
 
 范围是 [R6 十项](proxy-comparison-plan-2026-11-27.md) 与 [R6F 十一项](proxy-provider-focus-plan-2026-11-27.md)。保持原计划允许的条件研究退出，不把缺少独立协议依据的能力标为已开放。既有 R5 不重做；并行主仓改动保留，本回执验证的是下述隔离快照，不能扩大到其后新增的 Client 健康同步修改。
 
@@ -64,7 +64,7 @@ Rust 按不同 test target 合计 4870 项通过、6 项原有 opt-in 忽略；�
 
 整体运行发现并维护了三处已有测试：并发 setup 保留单一密码/hint 的断言，改为显式执行后台通知；连续心跳 401 保留失败阈值与注册次数断言，并验证 Client 未就绪时 Share 同步仍待处理；API setup 验证通知异步返回、尚无投递、初始化和密码/hint 保留。后续 503 投递失败继续由既有 state 回归覆盖。修改前两项库测试和一项 API 测试确实失败，修正后的单项及完整目标均通过。`setup.rs/state.rs` 测试模块之前的生产源码经字节比较不变；writer inventory 按两份实际源码分别通过生成脚本更新并验证。
 
-本地 HTTP smoke 通过 health/version、静态页 HTTP fallback、初始化、密码登录、API Token 轮换/登录、Provider 和 Share 创建。使用动态 `127.0.0.1` 端口及独立临时配置，结束后配置删除、匹配进程为零。隔离 worktree 的 `.git` 是文件，而既有 `build.rs` 监听 `.git/HEAD/index` 并生成动态构建时间；日志显示 `cargo run` 再编译约 30 秒，与原 smoke 的 30 秒启动等待冲突。最终只在仓外副本把启动命令替换为预构建二进制，逐字核对其余 HTTP 步骤不变，仓内 smoke/build 脚本未改。实际启动二进制 SHA-256 为 `77f424259e7625da313c2c14dd4aac74ceee7d32ee5d405e68f8532f99d23086`；仓内脚本摘要为 `1eb78148499079cfc5ffa54200d818e92d50621056b5ce9b12ab9a85be025f3e`。这证明本地 API 流程，不是原 `cargo run` 启动方式或部署验收通过。
+本地 HTTP smoke 通过 health/version、静态页 HTTP fallback、初始化、密码登录、API Token 轮换/登录、Provider 和 Share 创建。使用动态 `127.0.0.1` 端口及独立临时配置，结束后配置删除、匹配进程为零。隔离 worktree 的 `.git` 是文件，而既有 `build.rs` 监听 `.git/HEAD/index` 并生成动态构建时间；日志显示 `cargo run` 再编译约 30 秒，与原 smoke 的 30 秒启动等待冲突。最终只在仓外副本把启动命令替换为预构建二进制，逐字核对其余 HTTP 步骤不变，仓内 smoke/build 脚本未改。实际启动二进制 SHA-256 为 `77f424259e7625da313c2c14dd4aac74ceee7d32ee5d405e68f8532f99d23086`；仓内脚本摘要为 `f4874e7b7211426b74e0cd293751fc7346e22631a69dd7f05b2c36074df2874b`。这证明本地 API 流程，不是原 `cargo run` 启动方式或部署验收通过。
 
 离线 readiness 按 `RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0` 实际返回 `blocked_inputs`（退出 1）：本地检查失败 0、警告 2，8 项真实输入与未执行部署合计 9 项外部阻断，另有内嵌测试未运行的 1 项内部阻断。另行执行的上述测试结果独立报告，不改写 readiness 的判断，也不宣称 release-ready。
 

@@ -39,7 +39,7 @@ curl -fsS -X POST http://127.0.0.1:15721/api/setup/bootstrap \
 ### 2.3 CLI 初始化（启动 HTTP 前写本地配置）
 
 ```bash
-cc-switch-server init \
+tokenswitch-client init \
   --owner-email owner@example.com \
   --router-url https://sgptokenswitch.cc \
   --password password123
@@ -117,7 +117,7 @@ RUN_TESTS=1 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=1 scripts/release-readiness.sh
 
 ```bash
 set -a
-source /tmp/cc-switch-server-real.env
+source /tmp/tokenswitch-client-real.env
 set +a
 STRICT=1 scripts/smoke/real-acceptance-env-check.sh
 RUN_REAL=1 STREAM_PROBE=1 scripts/smoke/router-share-smoke.sh
@@ -125,7 +125,7 @@ RUN_REAL=1 STREAM_PROBE=1 scripts/smoke/code-agent-regression.sh
 RUN_REAL=1 scripts/release-readiness.sh
 ```
 
-真实验收脚本只输出脱敏摘要；缺真实输入、skeleton 未退场或部署未测时不会标记为通过。真实密钥只能存在于 shell 环境或私有临时文件（如 `/tmp/cc-switch-server-real.env`），仓库里只允许提交 `.env.example` 的占位符。
+真实验收脚本只输出脱敏摘要；缺真实输入、skeleton 未退场或部署未测时不会标记为通过。真实密钥只能存在于 shell 环境或私有临时文件（如 `/tmp/tokenswitch-client-real.env`），仓库里只允许提交 `.env.example` 的占位符。
 
 完整剧本见 [`../acceptance/real-acceptance-runbook.md`](../acceptance/real-acceptance-runbook.md)。
 

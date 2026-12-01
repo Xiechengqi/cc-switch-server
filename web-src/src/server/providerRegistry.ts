@@ -170,7 +170,7 @@ export interface ProviderCustomRecipe {
 }
 
 export interface ProviderRegistrySnapshot {
-  format: "cc-switch-provider-registry";
+  format: "tokenswitch-provider-registry";
   schemaVersion: number;
   families: ProviderFamilySpec[];
   profiles: ProviderRegistryProfile[];

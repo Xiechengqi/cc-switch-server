@@ -913,14 +913,14 @@ mod tests {
     fn google_oauth_test_env() -> (MutexGuard<'static, ()>, Vec<EnvGuard>) {
         let guard = OAUTH_ENV_LOCK.lock().expect("oauth env lock");
         let vars = vec![
-            EnvGuard::set("CC_SWITCH_SERVER_AGY_CLIENT_ID", "agy-client-fixture"),
-            EnvGuard::set("CC_SWITCH_SERVER_AGY_CLIENT_SECRET", "agy-secret-fixture"),
+            EnvGuard::set("TOKENSWITCH_CLIENT_AGY_CLIENT_ID", "agy-client-fixture"),
+            EnvGuard::set("TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET", "agy-secret-fixture"),
             EnvGuard::set(
-                "CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_ID",
+                "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID",
                 "antigravity-client-fixture",
             ),
             EnvGuard::set(
-                "CC_SWITCH_SERVER_ANTIGRAVITY_CLIENT_SECRET",
+                "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET",
                 "antigravity-secret-fixture",
             ),
         ];

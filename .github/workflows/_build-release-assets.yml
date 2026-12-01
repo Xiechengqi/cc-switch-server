@@ -4,7 +4,7 @@ on:
   workflow_call:
     inputs:
       ref:
-        description: Exact cc-switch-server Git commit to build
+        description: Exact tokenswitch-client Git commit to build
         required: true
         type: string
 
@@ -17,8 +17,8 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       RUST_MIN_STACK: "67108864"
-      CC_SWITCH_ROUTER_AUDIT_ROOT: ${{ github.workspace }}/provider-audit/cc-switch-router
-      CC_SWITCH_ROUTER_ROOT: ${{ github.workspace }}/provider-audit/cc-switch-router
+      TOKENSWITCH_ROUTER_AUDIT_ROOT: ${{ github.workspace }}/provider-audit/tokenswitch-router
+      TOKENSWITCH_ROUTER_ROOT: ${{ github.workspace }}/provider-audit/tokenswitch-router
     steps:
       - name: Checkout exact commit
         uses: actions/checkout@v4
@@ -29,9 +29,9 @@ jobs:
       - name: Checkout pinned Router audit baseline
         uses: actions/checkout@v4
         with:
-          repository: Xiechengqi/cc-switch-router
+          repository: Xiechengqi/tokenswitch-router
           ref: 0b737e09e78a268e0dbb2de7c4aec0b61ee7e04d
-          path: provider-audit/cc-switch-router
+          path: provider-audit/tokenswitch-router
           fetch-depth: 0
 
       - name: Install static-check dependencies
@@ -120,7 +120,7 @@ jobs:
           bun-version: 1.4.4
 
       - name: Validate Zen fetch process lifecycle
-        run: CC_SWITCH_ZEN_TEST_BUN="$(command -v bun)" cargo test --locked zen_bun_ --lib -- --include-ignored
+        run: TOKENSWITCH_ZEN_TEST_BUN="$(command -v bun)" cargo test --locked zen_bun_ --lib -- --include-ignored
 
   # The committed web-dist can lag web-src. Generate release assets once and
   # pass exactly those bytes to both architecture builds.
@@ -171,10 +171,10 @@ jobs:
         include:
           - arch: amd64
             target: x86_64-unknown-linux-musl
-            asset: cc-switch-server-linux-amd64
+            asset: tokenswitch-client-linux-amd64
           - arch: arm64
             target: aarch64-unknown-linux-musl
-            asset: cc-switch-server-linux-arm64
+            asset: tokenswitch-client-linux-arm64
 
     steps:
       - name: Checkout exact commit
@@ -247,15 +247,15 @@ jobs:
       - name: Export build metadata
         run: |
           {
-            echo "CC_SWITCH_BUILD_COMMIT=$(git rev-parse HEAD)"
-            echo "CC_SWITCH_BUILD_COMMIT_SHORT=$(git rev-parse --short=12 HEAD)"
-            echo "CC_SWITCH_BUILD_COMMIT_MESSAGE=$(git log -1 --format=%s)"
-            echo "CC_SWITCH_BUILD_COMMIT_TIME=$(git log -1 --format=%cI)"
-            echo "CC_SWITCH_BUILD_TIME=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
-            echo "CC_SWITCH_BUILD_TARGET=${{ matrix.target }}"
-            echo "CC_SWITCH_BUILD_PROFILE=release"
-            echo "CC_SWITCH_BUILD_RUSTC_VERSION=$(rustc --version)"
-            echo "CC_SWITCH_BUILD_DIRTY=false"
+            echo "TOKENSWITCH_BUILD_COMMIT=$(git rev-parse HEAD)"
+            echo "TOKENSWITCH_BUILD_COMMIT_SHORT=$(git rev-parse --short=12 HEAD)"
+            echo "TOKENSWITCH_BUILD_COMMIT_MESSAGE=$(git log -1 --format=%s)"
+            echo "TOKENSWITCH_BUILD_COMMIT_TIME=$(git log -1 --format=%cI)"
+            echo "TOKENSWITCH_BUILD_TIME=$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+            echo "TOKENSWITCH_BUILD_TARGET=${{ matrix.target }}"
+            echo "TOKENSWITCH_BUILD_PROFILE=release"
+            echo "TOKENSWITCH_BUILD_RUSTC_VERSION=$(rustc --version)"
+            echo "TOKENSWITCH_BUILD_DIRTY=false"
           } >> "$GITHUB_ENV"
 
       - name: Build release binary
@@ -263,7 +263,7 @@ jobs:
 
       - name: Prepare release asset
         run: |
-          cp "target/${{ matrix.target }}/release/cc-switch-server" "${{ matrix.asset }}"
+          cp "target/${{ matrix.target }}/release/tokenswitch-client" "${{ matrix.asset }}"
           chmod +x "${{ matrix.asset }}"
           sha256sum "${{ matrix.asset }}" > "${{ matrix.asset }}.sha256"
           ls -lh "${{ matrix.asset }}" "${{ matrix.asset }}.sha256"

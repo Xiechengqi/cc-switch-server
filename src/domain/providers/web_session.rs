@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use super::registry::ProviderKey;
 
-pub const WEB_SESSION_REGISTRY_FORMAT: &str = "cc-switch-web-session-registry";
+pub const WEB_SESSION_REGISTRY_FORMAT: &str = "tokenswitch-web-session-registry";
 pub const WEB_SESSION_REGISTRY_SCHEMA_VERSION: u32 = 1;
 pub const WEB_SESSION_CREDENTIAL_SLOT: &str = "/settingsConfig/webSession/cookie";
 pub const GROK_WEB_SESSION_DRIVER_ID: &str = "special.grok_web_session";
@@ -519,7 +519,7 @@ impl ParsedWebSessionCredential {
             .collect::<Vec<_>>()
             .join("; ");
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-web-session-credential-v1\0");
+        digest.update(b"tokenswitch-web-session-credential-v1\0");
         digest.update(profile.profile_id.as_bytes());
         digest.update(b"\0");
         digest.update(cookie_header.as_bytes());

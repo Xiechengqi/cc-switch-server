@@ -307,7 +307,7 @@ export function ProviderBundlesPage({
           rel="noreferrer"
           className="hidden shrink-0 text-lg font-semibold text-foreground transition-colors hover:text-primary sm:block"
         >
-          CC Switch Server
+          TokenSwitch Client
         </a>
         {toolbarActions}
         <div className="ml-auto flex shrink-0 items-center gap-1">

@@ -50,9 +50,9 @@ Chat 向 Messages 或 Responses 转换时，跨增量的工具名和参数先完
 
 Zen 推理使用固定 Bun 1.4.4 的 `fetch`，不再通过共享 reqwest/rustls 推理。系统消息与传输是同机同模型差分确认的两个兼容条件；强制 TLS 1.3、换 UA 或回退旧端点均不能独立证明有效。目录请求仍使用共享 Rust HTTP client。
 
-Server 在首个真实生成的计量之前准备运行时：从官方固定版本下载，分别验证 archive 与解压 binary 的 SHA-256，原子安装在 `<config-dir>/runtime/opencode-zen/bun-1.4.4/<platform>/bun`。Linux amd64 使用 baseline，覆盖 glibc/musl 与 arm64。运行时不会追随 latest，也不依赖安装 OpenCode CLI。离线部署可预置校验清单对应的 binary，并通过绝对路径 `CC_SWITCH_ZEN_BUN_PATH` 指定；不匹配的 binary 会拒绝执行。下载失败或超时属于请求前检查失败，不产生已发送的生成计量。单个进程合并准备，后续请求复用已验证的 runtime。
+Server 在首个真实生成的计量之前准备运行时：从官方固定版本下载，分别验证 archive 与解压 binary 的 SHA-256，原子安装在 `<config-dir>/runtime/opencode-zen/bun-1.4.4/<platform>/bun`。Linux amd64 使用 baseline，覆盖 glibc/musl 与 arm64。运行时不会追随 latest，也不依赖安装 OpenCode CLI。离线部署可预置校验清单对应的 binary，并通过绝对路径 `TOKENSWITCH_ZEN_BUN_PATH` 指定；不匹配的 binary 会拒绝执行。下载失败或超时属于请求前检查失败，不产生已发送的生成计量。单个进程合并准备，后续请求复用已验证的 runtime。
 
-每个上游请求使用独立子进程和有界 stdio 协议，不监听推理 HTTP 端口，不将请求写入磁盘。子进程环境只保留所需的信任库配置；出站只使用显式 `CC_SWITCH_OUTBOUND_PROXY`，不继承环境中的其他代理或 OpenCode 凭据。上游地址与六条路径固定受审，不跟随重定向。Rust 校验 16KiB metadata，按 32KiB 增量读取，正常 EOF 还须子进程成功退出；失败不能伪装干净 EOF。取消任一阶段或丢弃未读响应都会杀掉子进程；stdout 背压、总 deadline、首语义/空闲超时与既有 Rust 解析和计量生命周期共用。
+每个上游请求使用独立子进程和有界 stdio 协议，不监听推理 HTTP 端口，不将请求写入磁盘。子进程环境只保留所需的信任库配置；出站只使用显式 `TOKENSWITCH_OUTBOUND_PROXY`，不继承环境中的其他代理或 OpenCode 凭据。上游地址与六条路径固定受审，不跟随重定向。Rust 校验 16KiB metadata，按 32KiB 增量读取，正常 EOF 还须子进程成功退出；失败不能伪装干净 EOF。取消任一阶段或丢弃未读响应都会杀掉子进程；stdout 背压、总 deadline、首语义/空闲超时与既有 Rust 解析和计量生命周期共用。
 
 ## 流式、终态与资源
 
@@ -122,7 +122,7 @@ Messages、Chat、Responses 入口的推理强度、JSON Schema、temperature/to
 
 工具别名只恢复协议位置，工具 input/arguments/结果保持原样；原生 Messages 的历史 tool_use 同步改名。若上游调用为兼容指纹而注入、但客户端没有声明的 read/shell 工具，返回明确失败。非流成功响应校验 envelope、assistant、终态、工具参数和 usage；Chat → Messages 等待独立 usage 尾帧，避免提前结束丢失用量。Responses 流只公开已审核事件，并启用公共重复输出保护。
 
-每个进程只有一条 public lane，所有 Provider/Share 共用并发上限；`CC_SWITCH_ZEN_MAX_CONCURRENCY` 启动时读取，1..32，默认 4，最多排队 32。队列服从总 deadline，取消释放排队资格；SSE 响应体持有许可直到终结或取消。429 按模型冷却，401/403 按通道冷却，使用受限 Retry-After 或默认 30 秒；不自动重放，不轮换出口。一次非流续写沿用首次准入快照、控制参数和剩余输出预算，续写失败也记录冷却。
+每个进程只有一条 public lane，所有 Provider/Share 共用并发上限；`TOKENSWITCH_ZEN_MAX_CONCURRENCY` 启动时读取，1..32，默认 4，最多排队 32。队列服从总 deadline，取消释放排队资格；SSE 响应体持有许可直到终结或取消。429 按模型冷却，401/403 按通道冷却，使用受限 Retry-After 或默认 30 秒；不自动重放，不轮换出口。一次非流续写沿用首次准入快照、控制参数和剩余输出预算，续写失败也记录冷却。
 
 仅有 HTTP 429 时，检测结果归类为 `rateLimit`，表示请求受限；不能据此断言免费额度耗尽或具体重置周期。本地冷却也使用同一分类。Zen 的手动和自动模型检测均只尝试一次，不受全局检测重试次数影响，保留首次拒绝的原因。Web 的限流和额度提示适用于实际供应商，并保留脱敏错误详情，不套用其他服务的 Coding Plan 说明。
 

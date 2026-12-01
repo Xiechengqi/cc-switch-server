@@ -33,30 +33,30 @@ const railSpecs = Object.freeze({
     providerType: "antigravity_oauth",
     driverId: "special.antigravity",
     accountEnv: "ANTIGRAVITY_OAUTH_TEST_ACCOUNT",
-    shareEnv: "CC_SWITCH_ANTIGRAVITY_OAUTH_SHARE_ID",
+    shareEnv: "TOKENSWITCH_ANTIGRAVITY_OAUTH_SHARE_ID",
     receiptEnv: "ANTIGRAVITY_OAUTH_REAL_RECEIPT_FILE",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID",
-      gemini: "CC_SWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID",
+      claude: "TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID",
+      gemini: "TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID",
     }),
     modelEnvs: Object.freeze({
-      claude: "CC_SWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL",
-      gemini: "CC_SWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL",
+      claude: "TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL",
+      gemini: "TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL",
     }),
   }),
   agy_oauth: Object.freeze({
     providerType: "agy_oauth",
     driverId: "special.agy",
     accountEnv: "AGY_OAUTH_TEST_ACCOUNT",
-    shareEnv: "CC_SWITCH_AGY_OAUTH_SHARE_ID",
+    shareEnv: "TOKENSWITCH_AGY_OAUTH_SHARE_ID",
     receiptEnv: "AGY_OAUTH_REAL_RECEIPT_FILE",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID",
-      gemini: "CC_SWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID",
+      claude: "TOKENSWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID",
+      gemini: "TOKENSWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID",
     }),
     modelEnvs: Object.freeze({
-      claude: "CC_SWITCH_AGY_OAUTH_CLAUDE_MODEL",
-      gemini: "CC_SWITCH_AGY_OAUTH_GEMINI_MODEL",
+      claude: "TOKENSWITCH_AGY_OAUTH_CLAUDE_MODEL",
+      gemini: "TOKENSWITCH_AGY_OAUTH_GEMINI_MODEL",
     }),
   }),
 });
@@ -117,7 +117,7 @@ function gitCommit() {
   }
 }
 
-const rail = argValue("--rail", env("CC_SWITCH_ANTIGRAVITY_REAL_RAIL"));
+const rail = argValue("--rail", env("TOKENSWITCH_ANTIGRAVITY_REAL_RAIL"));
 const spec = railSpecs[rail];
 if (!spec) {
   console.log(
@@ -130,10 +130,10 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env("CC_SWITCH_ANTIGRAVITY_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_ANTIGRAVITY_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env(spec.accountEnv);
@@ -145,7 +145,7 @@ const models = Object.fromEntries(
   Object.entries(spec.modelEnvs).map(([app, name]) => [app, env(name)]),
 );
 const receiptFile = env(spec.receiptEnv, env("ANTIGRAVITY_REAL_RECEIPT_FILE"));
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -153,8 +153,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.accountEnv, accountSelector],
   [spec.shareEnv, shareId],
@@ -195,7 +195,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -682,7 +682,7 @@ function validateReceipt(receipt, expectedScopeDigest, targetCommit, account, bi
     receipt.generations?.authIdentityGeneration !== account.authIdentityGeneration ||
     receipt.generations?.tokenRefreshGeneration !== account.tokenRefreshGeneration ||
     receipt.generations?.providerBindingDigest !==
-      digest("cc-switch-server:antigravity-provider-bindings:v1", bindingState.bindings) ||
+      digest("tokenswitch-client:antigravity-provider-bindings:v1", bindingState.bindings) ||
     receipt.generations?.shareRevision !== bindingState.shareRevision
   ) {
     fail("Antigravity receipt generations do not match the selected binding");

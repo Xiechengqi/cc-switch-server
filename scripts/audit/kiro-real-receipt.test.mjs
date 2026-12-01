@@ -46,7 +46,7 @@ function digest(domain, value) {
 
 function catalogDigest(app, data) {
   return digest(
-    `cc-switch-server:kiro-${app}-catalog:v1`,
+    `tokenswitch-client:kiro-${app}-catalog:v1`,
     [...data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
   );
 }
@@ -60,10 +60,10 @@ function spec(authKind, region) {
   return {
     scope,
     accountEnv: `KIRO_${scope}_TEST_ACCOUNT`,
-    claudeProviderEnv: `CC_SWITCH_KIRO_${scope}_CLAUDE_PROVIDER_ID`,
-    codexProviderEnv: `CC_SWITCH_KIRO_${scope}_CODEX_PROVIDER_ID`,
-    shareEnv: `CC_SWITCH_KIRO_${scope}_SHARE_ID`,
-    modelEnv: `CC_SWITCH_KIRO_${scope}_MODEL`,
+    claudeProviderEnv: `TOKENSWITCH_KIRO_${scope}_CLAUDE_PROVIDER_ID`,
+    codexProviderEnv: `TOKENSWITCH_KIRO_${scope}_CODEX_PROVIDER_ID`,
+    shareEnv: `TOKENSWITCH_KIRO_${scope}_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_KIRO_${scope}_MODEL`,
     receiptEnv: `KIRO_${scope}_REAL_RECEIPT_FILE`,
   };
 }
@@ -112,20 +112,20 @@ function updateCatalogDigests(value, { raw = false } = {}) {
     const data = value.modelDataByApp?.[app] ?? value.modelData;
     // Raw digests let malformed fixtures reach the catalog gate in the old validator.
     value.catalogs[app].digest = raw
-      ? digest(`cc-switch-server:kiro-${app}-catalog:v1`, data)
+      ? digest(`tokenswitch-client:kiro-${app}-catalog:v1`, data)
       : catalogDigest(app, data);
   }
 }
 
 function userNamespaceDigest(value) {
   return digest(
-    "cc-switch-server:kiro-signed-user:v1",
+    "tokenswitch-client:kiro-signed-user:v1",
     value.signedUser.toLowerCase(),
   );
 }
 
 function sessionDigest(value) {
-  return digest("cc-switch-server:kiro-session:v1", value.sessionId);
+  return digest("tokenswitch-client:kiro-session:v1", value.sessionId);
 }
 
 function generations(value) {
@@ -136,28 +136,28 @@ function generations(value) {
     claudeProviderRevision: value.claudeProviderRevision,
     codexProviderRevision: value.codexProviderRevision,
     shareRevision: value.shareRevision,
-    credentialIdentityDigest: digest("cc-switch-server:kiro-credential:v1", {
+    credentialIdentityDigest: digest("tokenswitch-client:kiro-credential:v1", {
       accountId: value.accountId,
       authKind: value.authKind,
       region: value.region,
       authIdentityGeneration: value.authIdentityGeneration,
       tokenRefreshGeneration: value.tokenRefreshGeneration,
     }),
-    claudeBindingDigest: digest("cc-switch-server:kiro-provider-binding:v1", {
+    claudeBindingDigest: digest("tokenswitch-client:kiro-provider-binding:v1", {
       app: "claude",
       providerId: value.claudeProviderId,
       runtimeFingerprint: value.claudeRuntimeFingerprint,
       accountId: value.accountId,
       authIdentityGeneration: value.authIdentityGeneration,
     }),
-    codexBindingDigest: digest("cc-switch-server:kiro-provider-binding:v1", {
+    codexBindingDigest: digest("tokenswitch-client:kiro-provider-binding:v1", {
       app: "codex",
       providerId: value.codexProviderId,
       runtimeFingerprint: value.codexRuntimeFingerprint,
       accountId: value.accountId,
       authIdentityGeneration: value.authIdentityGeneration,
     }),
-    shareBindingDigest: digest("cc-switch-server:kiro-share-binding:v1", {
+    shareBindingDigest: digest("tokenswitch-client:kiro-share-binding:v1", {
       shareId: value.shareId,
       shareRevision: value.shareRevision,
       claudeProviderId: value.claudeProviderId,
@@ -169,7 +169,7 @@ function generations(value) {
 
 function scopeDigest(value) {
   const scopedGenerations = generations(value);
-  return digest("cc-switch-server:kiro-real-scope:v1", {
+  return digest("tokenswitch-client:kiro-real-scope:v1", {
     authKind: value.authKind,
     region: value.region,
     targetCommit,
@@ -261,8 +261,8 @@ function writeReceipt(file, value, overrides = {}) {
 function clearedMatrixEnv() {
   const cleared = {
     KIRO_TEST_ACCOUNT: "",
-    CC_SWITCH_KIRO_SIGNED_USER: "",
-    CC_SWITCH_KIRO_SESSION_ID: "",
+    TOKENSWITCH_KIRO_SIGNED_USER: "",
+    TOKENSWITCH_KIRO_SESSION_ID: "",
   };
   for (const authKind of authKinds) {
     for (const region of regions) {
@@ -293,13 +293,13 @@ function runScript(value, overrides = {}) {
           ...process.env,
           ...clearedMatrixEnv(),
           RUN_REAL: "1",
-          CC_SWITCH_KIRO_HARNESS_MODE: "fixture",
+          TOKENSWITCH_KIRO_HARNESS_MODE: "fixture",
           SERVER_URL: "",
-          CC_SWITCH_SERVER_TOKEN: "",
-          CC_SWITCH_SHARE_URL: "",
+          TOKENSWITCH_CLIENT_TOKEN: "",
+          TOKENSWITCH_SHARE_URL: "",
           ROUTER_API_TOKEN: "",
           ROUTER_API_TOKEN_HEADER: "Authorization",
-          CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+          TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
           ...overrides,
         },
         stdio: ["ignore", "pipe", "pipe"],
@@ -531,11 +531,11 @@ async function startMockServer(
 function completeEnv(value, origin, receiptFile) {
   return {
     SERVER_URL: origin,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: origin,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: origin,
     ROUTER_API_TOKEN: routerSecret,
-    CC_SWITCH_KIRO_SIGNED_USER: value.signedUser,
-    CC_SWITCH_KIRO_SESSION_ID: value.sessionId,
+    TOKENSWITCH_KIRO_SIGNED_USER: value.signedUser,
+    TOKENSWITCH_KIRO_SESSION_ID: value.sessionId,
     [value.spec.accountEnv]: value.accountId,
     [value.spec.claudeProviderEnv]: value.claudeProviderId,
     [value.spec.codexProviderEnv]: value.codexProviderId,

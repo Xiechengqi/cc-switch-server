@@ -338,7 +338,7 @@ impl AuditLog {
         let read_cache = Arc::new(Mutex::new(None));
         let writer_read_cache = read_cache.clone();
         let writer = std::thread::Builder::new()
-            .name("cc-switch-audit-writer".to_string())
+            .name("tokenswitch-audit-writer".to_string())
             .spawn(move || {
                 let mut pending_line = None;
                 let mut retry_delay = AUDIT_WRITE_RETRY_INITIAL;
@@ -381,7 +381,7 @@ impl AuditLog {
                                     .store(retry_attempts, Ordering::Release);
                                 writer_recovery_state.store(true, Ordering::Release);
                                 tracing::info!(
-                                    target: "cc_switch_server::audit_spool",
+                                    target: "tokenswitch_client::audit_spool",
                                     component = "audit_spool",
                                     failure_kind = "file_write",
                                     retry_attempts,
@@ -395,7 +395,7 @@ impl AuditLog {
                             retry_attempts = retry_attempts.saturating_add(1);
                             if !writer_state.swap(true, Ordering::AcqRel) {
                                 tracing::error!(
-                                    target: "cc_switch_server::audit_spool",
+                                    target: "tokenswitch_client::audit_spool",
                                     component = "audit_spool",
                                     failure_kind = "file_write",
                                     error_kind = ?error.kind(),
@@ -537,7 +537,7 @@ impl AuditLog {
         let dropped = self.dropped_events.fetch_add(1, Ordering::Relaxed) + 1;
         if dropped == 1 || dropped.is_power_of_two() {
             tracing::warn!(
-                target: "cc_switch_server::audit_spool",
+                target: "tokenswitch_client::audit_spool",
                 component = "audit_spool",
                 failure_kind = "event_drop",
                 dropped,
@@ -555,7 +555,7 @@ impl AuditLog {
         let first = !self.queue_overflowed.swap(true, Ordering::AcqRel);
         if first || dropped.is_power_of_two() {
             tracing::warn!(
-                target: "cc_switch_server::audit_spool",
+                target: "tokenswitch_client::audit_spool",
                 component = "audit_spool",
                 failure_kind = "queue_overflow",
                 dropped,
@@ -568,7 +568,7 @@ impl AuditLog {
         if self.queue_overflowed.swap(false, Ordering::AcqRel) {
             let dropped = self.queue_dropped_events.swap(0, Ordering::AcqRel);
             tracing::info!(
-                target: "cc_switch_server::audit_spool",
+                target: "tokenswitch_client::audit_spool",
                 component = "audit_spool",
                 failure_kind = "queue_overflow",
                 dropped,
@@ -764,14 +764,14 @@ impl Drop for AuditLog {
             .take()
             .is_some_and(|writer| writer.join().is_err())
         {
-            eprintln!("cc-switch-server audit log writer panicked during shutdown");
+            eprintln!("tokenswitch-client audit log writer panicked during shutdown");
         }
     }
 }
 
 pub fn opaque_ref(kind: &str, value: &str) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server-audit-ref-v1\n");
+    digest.update(b"tokenswitch-client-audit-ref-v1\n");
     digest.update(kind.as_bytes());
     digest.update(b"\n");
     digest.update(value.trim().as_bytes());
@@ -1207,7 +1207,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "cc-switch-server-audit-{name}-{}-{nonce}",
+            "tokenswitch-client-audit-{name}-{}-{nonce}",
             std::process::id()
         ))
     }

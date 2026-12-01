@@ -3,24 +3,24 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const shareUrl = (process.env.CC_SWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
+const shareUrl = (process.env.TOKENSWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
 const routerToken = (process.env.ROUTER_API_TOKEN || "").trim();
 const routerTokenHeader = (process.env.ROUTER_API_TOKEN_HEADER || "Authorization").trim();
 const serverUrl = (process.env.SERVER_URL || "").trim().replace(/\/+$/, "");
-const serverToken = (process.env.CC_SWITCH_SERVER_TOKEN || "").trim();
+const serverToken = (process.env.TOKENSWITCH_CLIENT_TOKEN || "").trim();
 const accountSelector = (process.env.GITHUB_COPILOT_TEST_ACCOUNT || "").trim();
 const expectedDomain = normalizeDomain(process.env.GITHUB_COPILOT_GITHUB_DOMAIN || "");
-const requestedModel = (process.env.CC_SWITCH_COPILOT_MODEL || "").trim();
+const requestedModel = (process.env.TOKENSWITCH_COPILOT_MODEL || "").trim();
 const providerIds = Object.freeze({
-  claude: (process.env.CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID || "").trim(),
-  codex: (process.env.CC_SWITCH_COPILOT_CODEX_PROVIDER_ID || "").trim(),
+  claude: (process.env.TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID || "").trim(),
+  codex: (process.env.TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID || "").trim(),
 });
 const providerSurfaces = Object.freeze([
   { app: "claude", providerId: providerIds.claude },
   { app: "codex", providerId: providerIds.codex },
 ]);
 const evidenceFile = (process.env.EVIDENCE_FILE || "").trim();
-const configuredTimeoutMs = Number(process.env.CC_SWITCH_REAL_TIMEOUT_MS || 120_000);
+const configuredTimeoutMs = Number(process.env.TOKENSWITCH_REAL_TIMEOUT_MS || 120_000);
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(300_000, Math.trunc(configuredTimeoutMs)))
   : 120_000;
@@ -101,13 +101,13 @@ function writeEvidence(status, verificationState, notes = "") {
 
 const missingInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
   ["GITHUB_COPILOT_TEST_ACCOUNT", accountSelector],
-  ["CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID", providerIds.claude],
-  ["CC_SWITCH_COPILOT_CODEX_PROVIDER_ID", providerIds.codex],
+  ["TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID", providerIds.claude],
+  ["TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID", providerIds.codex],
 ]
   .filter(([, value]) => !isUsable(value))
   .map(([name]) => name);

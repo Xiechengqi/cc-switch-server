@@ -12,7 +12,7 @@ use super::shares::{shares_path, ShareStore};
 
 const RETIRED_ARCHIVE_DIRECTORY: &str = "legacy-token-market-archive";
 const RETIREMENT_AUDIT_FILE: &str = "data-retirement-audit.json";
-const AUDIT_FORMAT: &str = "cc-switch-server-data-retirement-audit";
+const AUDIT_FORMAT: &str = "tokenswitch-client-data-retirement-audit";
 const AUDIT_VERSION: u32 = 1;
 const RETIRED_COMPONENT: &str = "share-contract-v1-token-market-fields";
 
@@ -461,7 +461,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "cc-switch-retired-capacity-binding-{name}-{}",
+            "tokenswitch-retired-capacity-binding-{name}-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

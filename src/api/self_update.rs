@@ -295,7 +295,7 @@ pub(super) async fn start_authorized_upgrade(
     }
     map_self_update_error(ensure_binary_writable())?;
     let client = crate::infra::http::self_update_client_builder()
-        .user_agent("cc-switch-server/0.1 upgrade")
+        .user_agent("tokenswitch-client/0.1 upgrade")
         .build()
         .map_err(|err| ApiError::internal(format!("upgrade client failed: {err}")))?;
     let result = match task_id {

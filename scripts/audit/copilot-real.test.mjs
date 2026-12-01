@@ -22,19 +22,19 @@ function runScript(overrides = {}) {
       env: {
         ...process.env,
         RUN_REAL: "1",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
         GITHUB_COPILOT_TEST_ACCOUNT: "",
         GITHUB_COPILOT_GITHUB_DOMAIN: "",
         GITHUB_COPILOT_TOKEN_FIXTURE: "",
-        CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: "",
-        CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: "",
-        CC_SWITCH_COPILOT_MODEL: "",
+        TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID: "",
+        TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID: "",
+        TOKENSWITCH_COPILOT_MODEL: "",
         EVIDENCE_FILE: "",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -262,14 +262,14 @@ async function startMockServer({ failAccountsWith = "" } = {}) {
 
 function fullEnv(url) {
   return {
-    CC_SWITCH_SHARE_URL: url,
+    TOKENSWITCH_SHARE_URL: url,
     ROUTER_API_TOKEN: "router-secret-for-test",
     SERVER_URL: url,
-    CC_SWITCH_SERVER_TOKEN: "server-secret-for-test",
+    TOKENSWITCH_CLIENT_TOKEN: "server-secret-for-test",
     GITHUB_COPILOT_TEST_ACCOUNT: "copilot@example.test",
     GITHUB_COPILOT_GITHUB_DOMAIN: "github.example.test",
-    CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID: providerIds.claude,
-    CC_SWITCH_COPILOT_CODEX_PROVIDER_ID: providerIds.codex,
+    TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID: providerIds.claude,
+    TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID: providerIds.codex,
   };
 }
 
@@ -298,7 +298,7 @@ test("Copilot real gate verifies one Account generation across two protocol surf
 test("Copilot real gate reports missing real inputs as a non-passing skip", async () => {
   const result = await runScript({ RUN_REAL: "0" });
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /^\[SKIP\].*RUN_REAL=1.*CC_SWITCH_SHARE_URL/m);
+  assert.match(result.stdout, /^\[SKIP\].*RUN_REAL=1.*TOKENSWITCH_SHARE_URL/m);
   assert.doesNotMatch(result.stdout, /\[PASS\]/);
   assert.equal(result.stderr, "");
 });
@@ -311,7 +311,7 @@ test("Copilot real gate redacts bearer and configured token values on failure", 
   try {
     const result = await runScript({
       ...fullEnv(mock.url),
-      CC_SWITCH_SERVER_TOKEN: secret,
+      TOKENSWITCH_CLIENT_TOKEN: secret,
     });
     assert.equal(result.code, 1, result.stdout);
     assert.match(result.stderr, /\[FAIL\]/);

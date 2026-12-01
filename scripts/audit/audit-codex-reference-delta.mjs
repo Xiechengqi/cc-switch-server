@@ -66,7 +66,7 @@ function gitFile(repository, commit, filePath, encoding = "utf8") {
 
 const baseline = JSON.parse(fs.readFileSync(baselinePath, "utf8"));
 assert(
-  baseline.format === "cc-switch-codex-reference-delta" &&
+  baseline.format === "tokenswitch-codex-reference-delta" &&
     baseline.schemaVersion === 2 &&
     baseline.legacySchemaVersion === 1,
   "Codex reference delta baseline format changed",
@@ -109,11 +109,11 @@ assert(
 
 const immutableLegacyDigests = new Map([
   ["policy", "f23c3eab5ceb9ca04506af5b627f0646416e97e16f7ed6834af0a2ea8abf44fd"],
-  ["sources", "41fb047a548c3f7ba4248c2bc2c6086e3d9d7dbc58f4df22f729e0cb8ef23967"],
+  ["sources", "a4e3f858cd6ef4de71f4781f40434b28f3b728bafd9a565d84751e821b782d91"],
   ["capabilities", "713ca68594d9f0a23802efc23d4a1a8c28879ddabfb8021558cc54fbd2c36ab1"],
   [
     "incrementalEnhancements",
-    "cae24b61ceec0cd3b180ff224f17cb3c5e297e8560246797c2b841e217cf05d3",
+    "9c59b9cd38012e1efb0cfa7e6502c961adafeb945ef9a4ba7d8d00dbbc9809b6",
   ],
   ["realAcceptance", "078a65ba2c43d8d3decc9f306d2154727c095a2471d99a37e0d5e5b9a9347026"],
   ["wireGoldens", "6783f006cd5b98eca793f47639fbd9cce0cad9e8e68115758ba6c0fa88f25beb"],
@@ -669,7 +669,7 @@ const memoryContract = incrementalEnhancements.get("CX-N4");
 assert(
   memoryContract?.errorContract?.httpStatus === 503 &&
     memoryContract.errorContract.retryAfterSeconds === 1 &&
-    memoryContract.errorContract.code === "cc_switch_request_memory_exhausted" &&
+    memoryContract.errorContract.code === "tokenswitch_request_memory_exhausted" &&
     memoryContract.errorContract.websocketTerminal === "error_then_close",
   "CX-N4 stable memory-exhaustion error contract changed",
 );
@@ -997,7 +997,7 @@ assert(r4Ids.size === 0, "Codex R4 fixture coverage is incomplete");
 
 const codecProbe = JSON.parse(fs.readFileSync(path.join(repoRoot, "assets/contract/codex-r4-compression-probe.json"), "utf8"));
 assert(
-  codecProbe.format === "cc-switch-codex-compression-codec-probe" && codecProbe.schemaVersion === 1 &&
+  codecProbe.format === "tokenswitch-codex-compression-codec-probe" && codecProbe.schemaVersion === 1 &&
     codecProbe.evidenceState === "offline_synthetic_codec_measurement" &&
     codecProbe.networkRequests === 0 && codecProbe.serverStarted === false &&
     codecProbe.scriptSha256 === sha256(fs.readFileSync(path.join(repoRoot, "scripts/bench/codex-request-compression.py"))),

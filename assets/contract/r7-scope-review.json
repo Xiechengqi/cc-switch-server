@@ -20,11 +20,11 @@
     },
     {
       "path": "assets/contract/provider-conformance-evidence.json",
-      "sha256": "438d146dbf1cedc07b693d364bfea0728a0918a2c1a1c5235aa66bfad7c93862"
+      "sha256": "abf575db274047899145a161b79befb1d264e9486aac497db32227347a621277"
     },
     {
       "path": "src/domain/accounts/managers.rs",
-      "sha256": "101736996b7d30a3733feb66fc6860c35f44aece326a6d85f817f9af39694c9f"
+      "sha256": "7613944025fcd5a60cb80050c6bad78a4ca5c77943fb06056df0bbf2d35e977b"
     }
   ],
   "counts": {

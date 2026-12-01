@@ -284,7 +284,7 @@ fn validate_tool(tool: &mut Value, fallback: bool) -> Result<(), ProxyError> {
 }
 
 pub(crate) fn validate_tool_schemas(body: &mut Value) -> Result<(), ProxyError> {
-    let fallback = std::env::var("CC_SWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK")
+    let fallback = std::env::var("TOKENSWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK")
         .ok()
         .is_some_and(|value| matches!(value.as_str(), "1" | "true"));
     validate_tool_schemas_with_policy(body, fallback)

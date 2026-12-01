@@ -78,10 +78,10 @@ impl CredentialSourceError {
             | Self::SourceMismatch { .. }
             | Self::EndpointMismatch { .. }
             | Self::ExtraHeadersMismatch { .. }
-            | Self::AuthMismatch { .. } => "cc_switch_share_credential_source_mismatch",
-            Self::InvalidBindingCount { .. } => "cc_switch_share_binding_integrity_failed",
+            | Self::AuthMismatch { .. } => "tokenswitch_share_credential_source_mismatch",
+            Self::InvalidBindingCount { .. } => "tokenswitch_share_binding_integrity_failed",
             Self::Resolution { .. } | Self::CapacityPoolDerivation { .. } => {
-                "cc_switch_share_capacity_pool_derivation_failed"
+                "tokenswitch_share_capacity_pool_derivation_failed"
             }
         }
     }
@@ -272,7 +272,7 @@ impl CredentialSourceIdentity {
     pub fn capacity_pool_id(&self, key: &[u8; 32]) -> anyhow::Result<String> {
         let mut mac = Hmac::<Sha256>::new_from_slice(key)
             .map_err(|error| anyhow::anyhow!("initialize capacity pool HMAC: {error}"))?;
-        mac.update(b"cc-switch-share-capacity-pool-v1\0");
+        mac.update(b"tokenswitch-share-capacity-pool-v1\0");
         mac.update(self.family.as_bytes());
         mac.update(b"\0");
         mac.update(&self.digest);
@@ -288,7 +288,7 @@ pub fn isolated_capacity_pool_id(
 ) -> anyhow::Result<String> {
     let mut mac = Hmac::<Sha256>::new_from_slice(key)
         .map_err(|error| anyhow::anyhow!("initialize isolated capacity pool HMAC: {error}"))?;
-    mac.update(b"cc-switch-share-isolated-capacity-pool-v1\0");
+    mac.update(b"tokenswitch-share-isolated-capacity-pool-v1\0");
     mac.update(app.as_str().as_bytes());
     mac.update(b"\0");
     mac.update(provider_id.as_bytes());
@@ -561,7 +561,7 @@ pub fn resolve_stored_provider_credential_source(
     };
 
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-credential-source-v1\0");
+    digest.update(b"tokenswitch-credential-source-v1\0");
     digest.update(family.family_id.as_bytes());
     digest.update(b"\0");
     digest.update(material);
@@ -859,7 +859,7 @@ mod tests {
             error,
             CredentialSourceError::SourceMismatch { .. }
         ));
-        assert_eq!(error.code(), "cc_switch_share_credential_source_mismatch");
+        assert_eq!(error.code(), "tokenswitch_share_credential_source_mismatch");
     }
 
     #[test]
@@ -1009,7 +1009,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let original_v1 = serde_json::to_vec(&(
-            "cc-switch-custom-credential-source-v1",
+            "tokenswitch-custom-credential-source-v1",
             "https://custom.example/",
             ("header", "authorization", "Bearer "),
             "shared-custom-secret",

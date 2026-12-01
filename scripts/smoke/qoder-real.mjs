@@ -17,31 +17,31 @@ const railSpecs = Object.freeze({
   global_oauth: Object.freeze({
     site: "global",
     accountEnv: "QODER_GLOBAL_OAUTH_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_GLOBAL_OAUTH_MODEL",
-    shareEnv: "CC_SWITCH_QODER_GLOBAL_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_GLOBAL_OAUTH_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_GLOBAL_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
     }),
   }),
   global_pat: Object.freeze({
     site: "global",
     accountEnv: "QODER_GLOBAL_PAT_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_GLOBAL_PAT_MODEL",
-    shareEnv: "CC_SWITCH_QODER_GLOBAL_PAT_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_GLOBAL_PAT_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_GLOBAL_PAT_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
     }),
   }),
   cn_oauth: Object.freeze({
     site: "cn",
     accountEnv: "QODER_CN_OAUTH_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_CN_OAUTH_MODEL",
-    shareEnv: "CC_SWITCH_QODER_CN_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_CN_OAUTH_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_CN_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
     }),
   }),
 });
@@ -98,7 +98,7 @@ function fail(message) {
   throw new Error(message);
 }
 
-const rail = argValue("--rail", env("CC_SWITCH_QODER_REAL_RAIL"));
+const rail = argValue("--rail", env("TOKENSWITCH_QODER_REAL_RAIL"));
 const spec = railSpecs[rail];
 if (!spec) {
   console.log(
@@ -114,10 +114,10 @@ if (!spec) {
 const oracleRail = oracle.rails.find((candidate) => candidate.id === rail);
 if (!oracleRail || oracleRail.site !== spec.site) fail(`frozen oracle is missing rail ${rail}`);
 
-const fixtureMode = env("CC_SWITCH_QODER_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_QODER_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env(spec.accountEnv);
@@ -127,7 +127,7 @@ const providerIds = Object.fromEntries(
 );
 const requestedModel = env(spec.modelEnv);
 const receiptFile = env("QODER_REAL_RECEIPT_FILE");
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "120000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "120000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(300_000, Math.trunc(configuredTimeoutMs)))
   : 120_000;
@@ -135,8 +135,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.accountEnv, accountSelector],
   [spec.shareEnv, shareId],
@@ -177,7 +177,7 @@ function assertSafeOrigin(value, label, { share = false } = {}) {
 }
 
 assertSafeOrigin(serverUrl, "SERVER_URL");
-assertSafeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+assertSafeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!path.isAbsolute(receiptFile)) fail("QODER_REAL_RECEIPT_FILE must be an absolute path");
 const receiptRelative = path.relative(repoRoot, path.resolve(receiptFile));
 if (!receiptRelative.startsWith("..") && !path.isAbsolute(receiptRelative)) {
@@ -436,13 +436,13 @@ async function validateBindings(account) {
     surfaceBindings[app] = {
       providerRevision,
       runtimeFingerprintDigest: digest(
-        `cc-switch-server:qoder-${app}-runtime:v1`,
+        `tokenswitch-client:qoder-${app}-runtime:v1`,
         runtimeFingerprint,
       ),
     };
   }
   return {
-    digest: digest("cc-switch-server:qoder-provider-bindings:v2", bindings),
+    digest: digest("tokenswitch-client:qoder-provider-bindings:v2", bindings),
     surfaceBindings,
   };
 }
@@ -489,8 +489,8 @@ async function validateShareBinding() {
   }
   return {
     shareRevision,
-    shareIdentityDigest: digest("cc-switch-server:qoder-share-identity:v1", shareId),
-    shareBindingDigest: digest("cc-switch-server:qoder-share-binding:v2", {
+    shareIdentityDigest: digest("tokenswitch-client:qoder-share-identity:v1", shareId),
+    shareBindingDigest: digest("tokenswitch-client:qoder-share-binding:v2", {
       shareId,
       shareRevision,
       bindings: Object.entries(providerIds)
@@ -546,7 +546,7 @@ async function validateCatalogs(requiredModel = requestedModel) {
       stale: false,
       fetchedAtMs: catalog.fetchedAtMs,
       digest: digest(
-        `cc-switch-server:qoder-${app}-catalog:v1`,
+        `tokenswitch-client:qoder-${app}-catalog:v1`,
         [...catalog.data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
       ),
       models,
@@ -782,8 +782,8 @@ async function validateClaude(model) {
     terminalCount: terminals.length,
     eof: true,
     bodyHashes: {
-      nonstream: digest("cc-switch-server:qoder-claude-nonstream-body:v1", nonstreamBody),
-      stream: digest("cc-switch-server:qoder-claude-stream-body:v1", streamBody),
+      nonstream: digest("tokenswitch-client:qoder-claude-nonstream-body:v1", nonstreamBody),
+      stream: digest("tokenswitch-client:qoder-claude-stream-body:v1", streamBody),
     },
   };
 }
@@ -850,8 +850,8 @@ async function validateCodex(model) {
     terminalCount: terminals.length,
     eof: true,
     bodyHashes: {
-      nonstream: digest("cc-switch-server:qoder-codex-nonstream-body:v1", nonstreamBody),
-      stream: digest("cc-switch-server:qoder-codex-stream-body:v1", streamBody),
+      nonstream: digest("tokenswitch-client:qoder-codex-nonstream-body:v1", nonstreamBody),
+      stream: digest("tokenswitch-client:qoder-codex-stream-body:v1", streamBody),
     },
   };
 }
@@ -1108,14 +1108,14 @@ async function main() {
   // whole rail by itself.
   const verificationState = fixtureMode ? "contract_verified" : "partial_live_verified";
   const liveState = "live_pending";
-  const accountIdentityDigest = digest("cc-switch-server:qoder-account:v2", {
+  const accountIdentityDigest = digest("tokenswitch-client:qoder-account:v2", {
     id: finalAccount.id,
     site: spec.site,
     rail,
     authIdentityGeneration: finalAccount.authIdentityGeneration,
     tokenRefreshGeneration: finalAccount.tokenRefreshGeneration,
   });
-  const scopeDigest = digest("cc-switch-server:qoder-real-scope:v3", {
+  const scopeDigest = digest("tokenswitch-client:qoder-real-scope:v3", {
     targetCommit,
     harnessRevision: HARNESS_REVISION,
     rail,
@@ -1159,7 +1159,7 @@ async function main() {
     otherAccountRequests: 0,
     otherProviderRequests: 0,
     otherSiteRequests: 0,
-    pathHeaderSchemaDigest: digest("cc-switch-server:qoder-path-header:v1", {
+    pathHeaderSchemaDigest: digest("tokenswitch-client:qoder-path-header:v1", {
       site: oracleRail.site,
       credentialRail: oracleRail.credentialRail,
       origins: oracleRail.origins,

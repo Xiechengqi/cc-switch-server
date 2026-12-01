@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-qoder-capability-extension",
+  "format": "tokenswitch-qoder-capability-extension",
   "schemaVersion": 1,
   "capturedAt": "2026-11-06",
   "driverContractRevision": 3,

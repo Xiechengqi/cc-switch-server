@@ -15,15 +15,15 @@
 >
 > 审计日期：2026-08-18
 >
-> 适用仓库：`cc-switch-server`、`cc-switch-router`、`cc-switch-market`
+> 适用仓库：`tokenswitch-client`、`tokenswitch-router`、`tokenswitch-market`
 >
-> 本文仅保留旧三方架构审计的历史证据。文中关于独立 `cc-switch-market`、三方运行拓扑、Market 资金风险和对应路线图的“当前”表述均已失效，不得据此恢复旧 Token Market。
+> 本文仅保留旧三方架构审计的历史证据。文中关于独立 `tokenswitch-market`、三方运行拓扑、Market 资金风险和对应路线图的“当前”表述均已失效，不得据此恢复旧 Token Market。
 >
 > 当前产品边界和实施记录以 [`docs/history/token-market-decoupling-plan.md`](token-market-decoupling-plan.md) 为准；Server 的现行开发约束以仓库根目录 `AGENTS.md` 为准。
 
 ## 1. 文档定位与阅读规则
 
-`cc-switch-server` 是独立的 Server 产品。它不是 desktop `cc-switch` 的整仓 fork，外部仓库只能作为 Provider 类型、协议行为和缺陷证据来源。本文的代码规整计划必须遵守仓库根目录 `AGENTS.md` 的边界、依赖方向、状态写入和 UI 契约约束。
+`tokenswitch-client` 是独立的 Server 产品。它不是 desktop `tokenswitch` 的整仓 fork，外部仓库只能作为 Provider 类型、协议行为和缺陷证据来源。本文的代码规整计划必须遵守仓库根目录 `AGENTS.md` 的边界、依赖方向、状态写入和 UI 契约约束。
 
 本文优先级约定：
 
@@ -39,9 +39,9 @@
 
 | 仓库 | 系统角色 | 审计时 committed baseline | 审计时工作树 | 说明 |
 | --- | --- | --- | --- | --- |
-| `/data/projects/cc-switch-server` | Router 的 Client installation / token server | `2c2caa9` | 代码树干净；本次新增本文档及用户已有 Web 改动不属于该 baseline | 结论以该提交的实现为准 |
-| `/data/projects/cc-switch-router` | 公网 Router、隧道、边缘授权 | `47b4374` | 有大量未提交 Telegram/notification/schema 改动 | dirty diff 不归因于 committed baseline；本审计中的 ingress 结论以 committed code 为准 |
-| `/data/projects/cc-switch-market` | 独立计费/交易 Market | `2530348` | 仅 `src/api_keys.rs` 有未提交改动 | capability 过滤的变更单独记录，不当作已发布行为 |
+| `/data/projects/tokenswitch-client` | Router 的 Client installation / token server | `2c2caa9` | 代码树干净；本次新增本文档及用户已有 Web 改动不属于该 baseline | 结论以该提交的实现为准 |
+| `/data/projects/tokenswitch-router` | 公网 Router、隧道、边缘授权 | `47b4374` | 有大量未提交 Telegram/notification/schema 改动 | dirty diff 不归因于 committed baseline；本审计中的 ingress 结论以 committed code 为准 |
+| `/data/projects/tokenswitch-market` | 独立计费/交易 Market | `2530348` | 仅 `src/api_keys.rs` 有未提交改动 | capability 过滤的变更单独记录，不当作已发布行为 |
 
 ### 2.2 已通过的本地/静态检查
 
@@ -64,7 +64,7 @@
 
 ### 3.1 “Client”一词的两个含义
 
-在 Router 协议中，`cc-switch-server` 进程是 **Client installation**：它注册 installation identity、建立 SSH reverse tunnel，并接受 Router 签名的 ingress。最终使用 Claude/Codex/Gemini CLI 的人或程序是外部 consumer，不是该协议意义上的 Client installation。Market 中的 client/API key 又是计费主体。后续文档必须分别使用 `consumer`、`Router Client installation`、`Market user/API key`，避免把三者混称为 client。
+在 Router 协议中，`tokenswitch-client` 进程是 **Client installation**：它注册 installation identity、建立 SSH reverse tunnel，并接受 Router 签名的 ingress。最终使用 Claude/Codex/Gemini CLI 的人或程序是外部 consumer，不是该协议意义上的 Client installation。Market 中的 client/API key 又是计费主体。后续文档必须分别使用 `consumer`、`Router Client installation`、`Market user/API key`，避免把三者混称为 client。
 
 ### 3.2 最小数据流
 
@@ -76,10 +76,10 @@ Claude/Codex/Gemini CLI (consumer)
         └── 使用 Market API URL / API key
                     │
                     ▼
-        cc-switch-router（公网入口、边缘鉴权、Share entitlement、并发）
+        tokenswitch-router（公网入口、边缘鉴权、Share entitlement、并发）
                     │  SSH reverse tunnel + HMAC ingress v2
                     ▼
-        cc-switch-server（Client installation）
+        tokenswitch-client（Client installation）
           Share binding → Provider → bound Account/OAuth credential
                     │
                     ▼
@@ -116,7 +116,7 @@ Market API key/session
 4. Market → Router：Market 的库存/价格决策不能替代 Router 的实时 entitlement；同步延迟和撤销语义必须写入契约。
 5. Admin/owner → Web terminal：这是潜在的主机级运维权限，不应被普通“管理面”标签掩盖。
 
-## 4. `cc-switch-server` 当前整体架构
+## 4. `tokenswitch-client` 当前整体架构
 
 ### 4.1 模块分层
 
@@ -185,7 +185,7 @@ image-capabilities/         图片 capability 文件
 OAuth pending/recovery/quarantine、upgrade/restart、audit/log spool
 ```
 
-`server.json`、`providers.json` 等 server-native 文件存在，不等于 SQLite 兼容、旧 cc-switch DB 读取、全量迁移、跨 store snapshot 已完成。新代码仍必须通过 `ServerStateInner` 域方法写状态；跨存储写操作按 `config → providers → accounts → usage → shares → ui_settings → sessions → oauth_logins` 获取锁；shares 只能使用既有的 `mutate_*`/`replace_shares`/`validate_share_invocation` 路径。
+`server.json`、`providers.json` 等 server-native 文件存在，不等于 SQLite 兼容、旧 tokenswitch DB 读取、全量迁移、跨 store snapshot 已完成。新代码仍必须通过 `ServerStateInner` 域方法写状态；跨存储写操作按 `config → providers → accounts → usage → shares → ui_settings → sessions → oauth_logins` 获取锁；shares 只能使用既有的 `mutate_*`/`replace_shares`/`validate_share_invocation` 路径。
 
 ### 4.5 端点和可达性矩阵
 
@@ -199,24 +199,24 @@ OAuth pending/recovery/quarantine、upgrade/restart、audit/log spool
 | Client Web tunnel | 静态资源与 `/web-api/*` | Router 先做 owner/admin/API token，再签 ingress；Server 仍复验 | `/api/*`、`/v1/*` 不经该 tunnel |
 | 内部控制 | `/_ctl/*`、`/_share-router/*` | `/_ctl/*` 公网 404；Share router 路径要求控制签名 | 保持 nonce/timestamp/HMAC 和 header stripping |
 
-systemd 示例直接监听 `0.0.0.0:15721`，本地默认是 `127.0.0.1:15721`；默认配置目录也分别是 `$HOME/.cc-switch-server` 与 `/var/lib/cc-switch-server`。这些差异必须和 CORS、反向代理、备份、setup 暴露一起描述。
+systemd 示例直接监听 `0.0.0.0:15721`，本地默认是 `127.0.0.1:15721`；默认配置目录也分别是 `$HOME/.tokenswitch-client` 与 `/var/lib/tokenswitch-client`。这些差异必须和 CORS、反向代理、备份、setup 暴露一起描述。
 
 ### 4.6 Router ingress v2
 
-Server 与当前 Router 实现使用 `SIGNATURE_VERSION = 2` 和签名域 `cc-switch-router-ingress-v2`。v2 将以下内容纳入可信请求绑定：
+Server 与当前 Router 实现使用 `SIGNATURE_VERSION = 2` 和签名域 `tokenswitch-router-ingress-v2`。v2 将以下内容纳入可信请求绑定：
 
 - HMAC、Router identity、installation identity、protocol epoch。
 - method、path/query、body SHA-256。
 - `issued_at_ms`：最多接受过去 30 秒、最多接受未来 5 秒。
 - 16,384 项 replay cache；重放和容量达到上限时 fail-closed。
-- Server 剥离客户端伪造的 `x-cc-switch-*`/ingress headers，再注入已验证的 Share/user/web identity。
+- Server 剥离客户端伪造的 `x-tokenswitch-*`/ingress headers，再注入已验证的 Share/user/web identity。
 - 内部 ingress 诊断响应头只供 Router 读取，不能泄露给公网调用方。
 
-Server 仍兼容 v1 到 `1_788_825_600_000`（2026-09-08 00:00 UTC，代码使用 `<=`）；过期后必须 fail-closed。Router 的 `PROTOCOL.md` 仍写 `cc-switch-router-ingress-v1`，并引用旧行号，未记录 v2 body binding、replay、内部诊断头和 cutoff。这是发布协调风险，不是单纯文案问题。
+Server 仍兼容 v1 到 `1_788_825_600_000`（2026-09-08 00:00 UTC，代码使用 `<=`）；过期后必须 fail-closed。Router 的 `PROTOCOL.md` 仍写 `tokenswitch-router-ingress-v1`，并引用旧行号，未记录 v2 body binding、replay、内部诊断头和 cutoff。这是发布协调风险，不是单纯文案问题。
 
 推荐升级顺序：先升级 Router（能识别并剥离新的 internal ingress diagnostics），再升级依赖 v2 的 Server；回滚时先回滚 Server，再回滚 Router。应在两仓库增加同一组签名 fixture 和 cutoff contract test。
 
-## 5. `cc-switch-router` 与 `cc-switch-market` 当前架构
+## 5. `tokenswitch-router` 与 `tokenswitch-market` 当前架构
 
 ### 5.1 Router
 
@@ -254,7 +254,7 @@ Market 的关键资金状态是 `user_reserved → user_cash/provider payable/co
 | S-03 Web session 非原子写与同步阻塞 | P1/P2 /高 | `src/domain/web_auth.rs` 在 async 请求中持 `std::sync::Mutex`，命中 token 后同步 `fs::write` 覆盖 JSON | 高并发管理请求会阻塞 Tokio worker；崩溃/断电可能截断 `web-auth-sessions.json`，导致 session 全失效 | temp+fsync+rename+目录 fsync；将认证热路径与持久化解耦或限频；保留父目录权限修复，不把当前问题误报为必然凭据泄露 |
 | S-04 backup/restore 不是完整一致性快照 | P1 /高 | `state.rs::backup_targets` 只列主要 JSON/store；未覆盖 web sessions、ui settings、router-control SQLite、image capabilities、audit/OAuth/upgrade spool | 备份可恢复“主要数据”但不能承诺完整恢复；多文件替换中断会留下新旧混合状态；README 与 deployment 对边界表述不一致 | 先定义 RPO/RTO 和敏感 session 是否纳入；增加 manifest、跨文件 transaction marker/recovery、故障注入和 restore rehearsal；统一文档措辞 |
 | S-05 管理面暴露与 permissive CORS | P2 /高 | `src/api/mod.rs` 使用 `CorsLayer::permissive()`；health/version/metrics 基本公开 | 直接公网监听时扩大浏览器跨源读取和诊断信息暴露面；不是单独的 auth bypass，但会放大配置错误影响 | 生产默认 loopback/反代；按 endpoint 制定 CORS allowlist、health/metrics/version 暴露矩阵 |
-| S-06 Web terminal 是主机级权限 | 高影响信任边界 /事实高 | `enable_web_terminal` 默认可开；`require_web_admin_session` 接受 Router delegated owner/admin；`CC_SWITCH_TERMINAL_PERMIT_WRITE` 默认 true | Router owner/admin 经 Client Web tunnel 可执行 Server 主机 shell，默认可写；Router 被接管等同 Server 运维面被接管 | 必须明确“Router admin 是否等同 Server admin”；决定 local-owner-only、生产默认关闭/只读、独立高权限角色和审计。未经决定不直接禁用或扩权 |
+| S-06 Web terminal 是主机级权限 | 高影响信任边界 /事实高 | `enable_web_terminal` 默认可开；`require_web_admin_session` 接受 Router delegated owner/admin；`TOKENSWITCH_TERMINAL_PERMIT_WRITE` 默认 true | Router owner/admin 经 Client Web tunnel 可执行 Server 主机 shell，默认可写；Router 被接管等同 Server 运维面被接管 | 必须明确“Router admin 是否等同 Server admin”；决定 local-owner-only、生产默认关闭/只读、独立高权限角色和审计。未经决定不直接禁用或扩权 |
 | S-07 client subdomain adoption 跨文件非原子 | P2 /高 | `state.rs::commit_client_subdomain_adoption` 先写 `shares.json`、再写 `server.json`、最后更新内存 | 第二次写失败或进程崩溃会让 Share 子域名和 Server tunnel 配置分叉 | transaction marker + 启动恢复/对账；加故障注入测试 |
 | S-08 God Object/超大热路径 | P2 /高 | `state.rs`、`forwarder.rs`、`transforms.rs`、`adapters.rs` 行数和职责集中 | 任意小功能触碰全局状态/stream 语义；锁、测试和 review 半径过大；机械搬文件会放大回归 | 先冻结 contract/invariant，再按 capability、stream lifecycle、usage contract 拆分；保留 state façade 和既有依赖方向 |
 | S-09 文档与脚本漂移 | P1（发布流程）/高 | `docs/history/architecture-refactor-plan.md`、`docs/history/code-audit-gap-plan.md` 仍大量引用不存在的 `src/http.rs`、`src/core/*`；OAuth smoke 使用旧 test filter | 新贡献者会按旧路径改错代码；CI 可能在 0 tests 时假通过 | 本文作为 current roadmap；旧文档标记 historical；脚本对过滤器命中数为 0 直接失败，并增加 docs path/protocol drift audit |
@@ -293,7 +293,7 @@ Market 的关键资金状态是 `user_reserved → user_cash/provider payable/co
 3. Router delegated owner/admin 是否等同 Server 主机管理员？Web terminal 是否 local-owner-only、默认关闭或只读？
 4. `needs_review`、overage、risk_loss 的终态、限额、人工审批和退款语义是什么？
 5. Market 的 Share capability 权威是 Router raw JSON、Market DB 字段，还是带版本的组合契约？
-6. Server 是否继续多 JSON，还是迁移到统一 SQLite/libSQL？旧 cc-switch DB 的读取/迁移范围、RPO/RTO 和跨进程部署方式是什么？
+6. Server 是否继续多 JSON，还是迁移到统一 SQLite/libSQL？旧 tokenswitch DB 的读取/迁移范围、RPO/RTO 和跨进程部署方式是什么？
 7. v1 ingress 在 2026-09-08 cutoff 前后的发布、回滚和灰度策略是什么？
 
 ## 8. 文档规整计划

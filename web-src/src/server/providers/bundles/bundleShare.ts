@@ -411,7 +411,7 @@ export async function saveBundleShare(
     if (!preflight.canShare) {
       throw new HttpResponseError(i18n.t(`providerBundle.sharePreflight.${preflight.reason ?? "resolution_failed"}`, {
         defaultValue: "Unable to verify a common credential source. Check the enabled Apps' endpoints and credentials before sharing.",
-      }), 400, { code: "cc_switch_share_credential_source_mismatch", details: preflight.details ?? { reason: preflight.reason } });
+      }), 400, { code: "tokenswitch_share_credential_source_mismatch", details: preflight.details ?? { reason: preflight.reason } });
     }
   }
   const initializations = Object.fromEntries(Object.entries(draft.userValueUsageInitializations).filter(([email]) =>

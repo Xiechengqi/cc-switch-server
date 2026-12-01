@@ -374,7 +374,7 @@ impl std::fmt::Display for SemanticProtocolError {
 impl std::error::Error for SemanticProtocolError {}
 
 pub(super) fn semantic_guard_enabled() -> bool {
-    std::env::var("CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED")
+    std::env::var("TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED")
         .map(|value| {
             !matches!(
                 value.trim().to_ascii_lowercase().as_str(),
@@ -385,7 +385,7 @@ pub(super) fn semantic_guard_enabled() -> bool {
 }
 
 pub(super) fn responses_sse_normalizer_enabled() -> bool {
-    std::env::var("CC_SWITCH_CODEX_RESPONSES_SSE_NORMALIZER_ENABLED")
+    std::env::var("TOKENSWITCH_CODEX_RESPONSES_SSE_NORMALIZER_ENABLED")
         .map(|value| {
             !matches!(
                 value.trim().to_ascii_lowercase().as_str(),

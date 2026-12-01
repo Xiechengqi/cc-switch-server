@@ -388,12 +388,12 @@ async fn r7_amazon_q_state_recreation_fences_a_paused_discovery() {
 }
 
 // The process parent is initialized once. Run this fixture alone in a fresh
-// test process with CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=1 (see execution ledger).
+// test process with TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=1 (see execution ledger).
 #[tokio::test]
-#[ignore = "requires isolated process with CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=1"]
+#[ignore = "requires isolated process with TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=1"]
 async fn r7_amazon_q_forwarder_parent_capacity_is_local_503_without_network() {
     assert_eq!(
-        std::env::var("CC_SWITCH_PROCESS_MEMORY_BUDGET_MB").as_deref(),
+        std::env::var("TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB").as_deref(),
         Ok("1")
     );
     let calls = Arc::new(AtomicUsize::new(0));

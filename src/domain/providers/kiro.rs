@@ -15,12 +15,12 @@ impl KiroApiDomain {
         static CONFIGURED: std::sync::OnceLock<Result<KiroApiDomain, &'static str>> =
             std::sync::OnceLock::new();
         *CONFIGURED.get_or_init(
-            || match std::env::var("CC_SWITCH_KIRO_API_DOMAIN").as_deref() {
+            || match std::env::var("TOKENSWITCH_KIRO_API_DOMAIN").as_deref() {
                 Err(std::env::VarError::NotPresent) | Ok("") | Ok("amazonaws") => {
                     Ok(Self::Amazonaws)
                 }
                 Ok("kiro") => Ok(Self::Kiro),
-                _ => Err("CC_SWITCH_KIRO_API_DOMAIN must be amazonaws or kiro"),
+                _ => Err("TOKENSWITCH_KIRO_API_DOMAIN must be amazonaws or kiro"),
             },
         )
     }

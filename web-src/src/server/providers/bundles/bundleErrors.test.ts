@@ -9,8 +9,8 @@ import {
 describe("Bundle conflict diagnostics", () => {
   it("only asks to refresh a real revision or preview conflict", () => {
     for (const code of [
-      "cc_switch_provider_revision_conflict",
-      "cc_switch_provider_preview_conflict",
+      "tokenswitch_provider_revision_conflict",
+      "tokenswitch_provider_preview_conflict",
     ]) {
       expect(
         isBundleRefreshConflict(new HttpResponseError("stale", 409, { code })),
@@ -18,9 +18,9 @@ describe("Bundle conflict diagnostics", () => {
     }
     for (const code of [
       undefined,
-      "cc_switch_share_credential_source_mismatch",
+      "tokenswitch_share_credential_source_mismatch",
       "quota_revision_conflict",
-      "cc_switch_provider_account_binding_in_use",
+      "tokenswitch_provider_account_binding_in_use",
     ]) {
       expect(
         isBundleRefreshConflict(
@@ -38,7 +38,7 @@ describe("Bundle conflict diagnostics", () => {
     ["extra_headers_mismatch", "headers"],
   ])("maps %s to the correct field", (reason, field) => {
     const error = new HttpResponseError("raw error", 409, {
-      code: "cc_switch_share_credential_source_mismatch",
+      code: "tokenswitch_share_credential_source_mismatch",
       details: { reason, app: "codex", firstApp: "claude" },
     });
     expect(bundleCredentialConflict(error, i18n.t)).toMatchObject({
@@ -50,7 +50,7 @@ describe("Bundle conflict diagnostics", () => {
     expect(
       bundleCredentialConflict(
         new HttpResponseError("unknown", 409, {
-          code: "cc_switch_share_credential_source_mismatch",
+          code: "tokenswitch_share_credential_source_mismatch",
           details: { reason: "unknown", app: "arbitrary" },
         }),
         i18n.t,

@@ -1491,7 +1491,7 @@ pub fn encode_rich_request_context_response(
 ) -> Bytes {
     let wd = normalize_working_directory(working_directory);
     let env_inner = concat_bytes(&[
-        encode_string(RCE_HOSTNAME, "cc-switch"),
+        encode_string(RCE_HOSTNAME, "tokenswitch"),
         encode_string(RCE_WORKING_DIR, wd),
         encode_string(RCE_SHELL, "sh"),
         encode_bool(RCE_FLAG_5, false),
@@ -2917,7 +2917,7 @@ mod tests {
         let rich_body = request_context_body(&rich);
         assert!(find_bytes_field(&rich_body, RCS_TOOLS).is_none());
         let env = field_bytes(&rich_body, RCS_ENV);
-        assert_eq!(field_string(env, RCE_HOSTNAME), "cc-switch");
+        assert_eq!(field_string(env, RCE_HOSTNAME), "tokenswitch");
         assert_eq!(field_string(env, RCE_WORKING_DIR), "/tmp/project");
         assert_eq!(field_string(env, RCE_CWD_ALT), "/tmp/project");
         assert_eq!(field_string(env, RCE_CWD_ALT2), "/tmp/project");
@@ -2946,7 +2946,7 @@ mod tests {
             "Bash".to_string(),
             "run bash".to_string(),
             serde_json::json!({"type":"object"}),
-            "cc-switch".to_string(),
+            "tokenswitch".to_string(),
             "Bash".to_string(),
         );
         let empty = encode_request_context_response(1, "exec-a", &[]);

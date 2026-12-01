@@ -12,7 +12,7 @@ use super::registry::{
 use super::runtime::RuntimeConfigurationState;
 use super::store::StoredProvider;
 
-pub const SECRET_KEEP_SENTINEL: &str = "__CC_SWITCH_SECRET_KEEP__";
+pub const SECRET_KEEP_SENTINEL: &str = "__TOKENSWITCH_SECRET_KEEP__";
 
 const KNOWN_JSON_SECRET_POINTERS: &[&str] = &[
     "/settingsConfig/auth/OPENAI_API_KEY",

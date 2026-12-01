@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:15721}"
-API_TOKEN="${CC_SWITCH_SERVER_TOKEN:-}"
+API_TOKEN="${TOKENSWITCH_CLIENT_TOKEN:-}"
 EVIDENCE_FILE="${EVIDENCE_FILE:-}"
 RUN_LOCAL_TESTS="${RUN_LOCAL_TESTS:-1}"
 FAILURES=0
@@ -71,7 +71,7 @@ check_any_var() {
 check_grok_external_gate() {
   local missing=()
   local var
-  for var in GROK_OAUTH_TEST_ACCOUNT CC_SWITCH_SHARE_URL ROUTER_API_TOKEN; do
+  for var in GROK_OAUTH_TEST_ACCOUNT TOKENSWITCH_SHARE_URL ROUTER_API_TOKEN; do
     if ! env_present "$var"; then
       missing+=("$var")
     fi
@@ -83,7 +83,7 @@ check_grok_external_gate() {
     GROK_GATE_STATUS="blocked-inputs"
     echo "[EXTERNAL-BLOCKED] Grok OAuth live smoke missing $(join_missing "${missing[@]}")"
   fi
-  for var in GROK_OAUTH_CALLBACK_URL GROK_OAUTH_REFRESH_TOKEN_FIXTURE GROK_OAUTH_AUTH_JSON_FIXTURE CC_SWITCH_GROK_MODEL CC_SWITCH_GROK_MEDIA_SMOKE; do
+  for var in GROK_OAUTH_CALLBACK_URL GROK_OAUTH_REFRESH_TOKEN_FIXTURE GROK_OAUTH_AUTH_JSON_FIXTURE TOKENSWITCH_GROK_MODEL TOKENSWITCH_GROK_MEDIA_SMOKE; do
     if env_present "$var"; then
       echo "[EXTERNAL-SET] $var"
     else
@@ -95,7 +95,7 @@ check_grok_external_gate() {
 check_copilot_external_gate() {
   local missing=()
   local var
-  for var in GITHUB_COPILOT_TEST_ACCOUNT SERVER_URL CC_SWITCH_SERVER_TOKEN CC_SWITCH_SHARE_URL ROUTER_API_TOKEN CC_SWITCH_COPILOT_CLAUDE_PROVIDER_ID CC_SWITCH_COPILOT_CODEX_PROVIDER_ID; do
+  for var in GITHUB_COPILOT_TEST_ACCOUNT SERVER_URL TOKENSWITCH_CLIENT_TOKEN TOKENSWITCH_SHARE_URL ROUTER_API_TOKEN TOKENSWITCH_COPILOT_CLAUDE_PROVIDER_ID TOKENSWITCH_COPILOT_CODEX_PROVIDER_ID; do
     if ! env_present "$var"; then
       missing+=("$var")
     fi
@@ -107,7 +107,7 @@ check_copilot_external_gate() {
     COPILOT_GATE_STATUS="blocked-inputs"
     echo "[EXTERNAL-BLOCKED] GitHub Copilot two-surface smoke missing $(join_missing "${missing[@]}")"
   fi
-  for var in GITHUB_COPILOT_GITHUB_DOMAIN GITHUB_COPILOT_TOKEN_FIXTURE CC_SWITCH_COPILOT_MODEL; do
+  for var in GITHUB_COPILOT_GITHUB_DOMAIN GITHUB_COPILOT_TOKEN_FIXTURE TOKENSWITCH_COPILOT_MODEL; do
     if env_present "$var"; then
       echo "[EXTERNAL-SET] $var"
     else
@@ -119,7 +119,7 @@ check_copilot_external_gate() {
 check_amazon_q_external_gate() {
   local missing=()
   local var
-  for var in AMAZON_Q_TEST_ACCOUNT SERVER_URL CC_SWITCH_SERVER_TOKEN CC_SWITCH_SHARE_URL ROUTER_API_TOKEN CC_SWITCH_AMAZON_Q_CLAUDE_PROVIDER_ID CC_SWITCH_AMAZON_Q_CODEX_PROVIDER_ID; do
+  for var in AMAZON_Q_TEST_ACCOUNT SERVER_URL TOKENSWITCH_CLIENT_TOKEN TOKENSWITCH_SHARE_URL ROUTER_API_TOKEN TOKENSWITCH_AMAZON_Q_CLAUDE_PROVIDER_ID TOKENSWITCH_AMAZON_Q_CODEX_PROVIDER_ID; do
     if ! env_present "$var"; then
       missing+=("$var")
     fi
@@ -131,7 +131,7 @@ check_amazon_q_external_gate() {
     AMAZON_Q_GATE_STATUS="blocked-inputs"
     echo "[EXTERNAL-BLOCKED] Amazon Q two-surface smoke missing $(join_missing "${missing[@]}")"
   fi
-  for var in AMAZON_Q_REFRESH_TOKEN_FIXTURE CC_SWITCH_AMAZON_Q_MODEL CC_SWITCH_AMAZON_Q_RUNTIME_REGION CC_SWITCH_AMAZON_Q_PROFILE_ARN; do
+  for var in AMAZON_Q_REFRESH_TOKEN_FIXTURE TOKENSWITCH_AMAZON_Q_MODEL TOKENSWITCH_AMAZON_Q_RUNTIME_REGION TOKENSWITCH_AMAZON_Q_PROFILE_ARN; do
     if env_present "$var"; then
       echo "[EXTERNAL-SET] $var"
     else
@@ -176,7 +176,7 @@ fi
 
 echo "== capability guard =="
 if [[ -z "$API_TOKEN" ]]; then
-  warn "CC_SWITCH_SERVER_TOKEN not set; skipped live capability guard"
+  warn "TOKENSWITCH_CLIENT_TOKEN not set; skipped live capability guard"
   OAUTH_GATE_STATUS="blocked-inputs"
 else
   accounts="$(curl -fsS -H "Authorization: Bearer $API_TOKEN" "$SERVER_URL/api/accounts/capabilities")"

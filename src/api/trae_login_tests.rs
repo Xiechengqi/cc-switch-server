@@ -91,7 +91,7 @@ async fn trae_test_pending_flow(
         .bind_device_flow_principal(
             provider_type,
             start.flow_id.clone(),
-            "local-admin@cc-switch.local:admin".to_string(),
+            "local-admin@tokenswitch.local:admin".to_string(),
             start.expires_at,
             now,
         )
@@ -289,7 +289,7 @@ async fn trae_wrong_session_provider_owner_and_cancel_never_redeem_the_code() {
         .bind_device_flow_principal(
             ProviderType::TraeSolo,
             flow_id.clone(),
-            "local-admin@cc-switch.local:admin".into(),
+            "local-admin@tokenswitch.local:admin".into(),
             i64::MAX,
             0,
         )

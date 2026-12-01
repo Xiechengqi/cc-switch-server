@@ -81,7 +81,7 @@ impl OverflowCompactPlan {
 
 pub(super) fn enabled() -> bool {
     enabled_value(
-        std::env::var("CC_SWITCH_CODEX_OVERFLOW_AUTO_COMPACT")
+        std::env::var("TOKENSWITCH_CODEX_OVERFLOW_AUTO_COMPACT")
             .ok()
             .as_deref(),
     )

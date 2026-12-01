@@ -5,15 +5,15 @@
   "currentSourceEvidence": [
     {
       "path": "src/admin.rs",
-      "sha256": "5505da7de7463bc9e29c975a3525a5e67e632f8bf5e51ffd577d584fd1e38d09"
+      "sha256": "1ebf768c8c342d97edeb7f70bbcc157f62d204f4d94cad92581053cb750a82c2"
     },
     {
       "path": "src/api/invoke/dispatch.rs",
-      "sha256": "431bda681e3b68683f978362b499ebe6c8abbcb6c7e166f8c44901c73318ee4b"
+      "sha256": "b551973798e06f1324e02b0160b451c41f20702f8354cdb450fcbac96ef7b225"
     },
     {
       "path": "src/api/providers.rs",
-      "sha256": "f717f10e430b3d32616f6791ee5cce71807dda04b0e450e574ef109696752469"
+      "sha256": "e14c06aeabfe6e9b5ac58c4749ee38e5f5152f5950195af3cd3def1d3b325adb"
     },
     {
       "path": "src/api/types/providers.rs",
@@ -21,39 +21,39 @@
     },
     {
       "path": "src/domain/providers/credentials.rs",
-      "sha256": "681f785d19340e74d5bb98c071386b1b0db16479660a0f154db0effaf20ba43f"
+      "sha256": "720d70546d6597b5b352d79ba14b501a1cfd9045aa772bb1da1726561e3ee575"
     },
     {
       "path": "src/domain/providers/migrate.rs",
-      "sha256": "46a38f2271665dd22576c746e7032625717b7023c0aa06633ead0c011e529b15"
+      "sha256": "a0c832bbdea70e0d539e7f5f794c6445bc73de3b8525fedb5e20dc4389092bb3"
     },
     {
       "path": "src/domain/providers/storage_migration.rs",
-      "sha256": "22b1531049e8b5202f55c4b9929cfb74340eb74a112b361462498973d8f7c78e"
+      "sha256": "4b5b1452a63e6e1a0c0026ee27a1fd349073bc36da52c1269cd72602055e1dfc"
     },
     {
       "path": "src/domain/providers/store.rs",
-      "sha256": "944af897d63f624a1c1cfd6a38eced1819a70c9d8e8872a47e68325334ea26e5"
+      "sha256": "9b5d44175f6b7dab17ed2b9c1a3e1c542d8c392885696b98035bd459f8a83fe1"
     },
     {
       "path": "src/domain/providers/store_v2.rs",
-      "sha256": "80889128872713ab220187e58a32ee193d21ed4c8dcfb2d0f3cc5eeb60557020"
+      "sha256": "80e694f2849d70e62793221acde174b004a4c204b9bea10acdeaffdbef6fe3d6"
     },
     {
       "path": "src/infra/backup.rs",
-      "sha256": "098a22cd53fcbbbde9b051f97d73697ba60422522059aab3d7fb3409c038aac0"
+      "sha256": "2004d93a62932a9dbd2582548fa3577f8e355f71f4eb7eade9f802ede9f6555a"
     },
     {
       "path": "src/infra/credentials.rs",
-      "sha256": "2d77f5cccdbe7e532c0a131f76a10e1703e45765ffb1856d16dc502e69d2fb5e"
+      "sha256": "4cd38b2320795b102780d39e6222866140f82c83ec504e3e4a429db7a6dd6303"
     },
     {
       "path": "src/state.rs",
-      "sha256": "05b8f10df3a55d046b0d474411407a2967510a9d5673895a918aff34147d99f1"
+      "sha256": "e122afa831b6b720abe6b2b1bcf86fc49de76182a7eef9b456b15d7d16786eda"
     },
     {
       "path": "src/state/provider_bundle.rs",
-      "sha256": "1e1da31569004d8e04e8a65fb7dab0f2f6f863f067641da376e2f28d1008416f"
+      "sha256": "9b9eb36fb010e095018e01ce4e73627e1d6a994064e9150c4e9129a98be0a279"
     }
   ],
   "entries": [

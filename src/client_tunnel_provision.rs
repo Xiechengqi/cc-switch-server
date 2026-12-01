@@ -741,7 +741,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let config_dir =
-            std::env::temp_dir().join(format!("cc-switch-client-tunnel-{name}-{nanos}"));
+            std::env::temp_dir().join(format!("tokenswitch-client-tunnel-{name}-{nanos}"));
         test_state_at(config_dir)
     }
 

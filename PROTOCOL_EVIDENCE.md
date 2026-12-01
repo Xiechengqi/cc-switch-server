@@ -8,31 +8,31 @@ Public protocol bridges, Gemini v1internal decoding and usage observation recogn
 
 Copilot warmup requires a recognized single-user probe at a one-token budget. Authenticated model limits apply before and after conversion, including both output ceilings on non-streaming Messages. Grok direct OAuth uses exhausted request/token windows and a valid Retry-After to determine the bound account's deadline. The tests inspect observed outbound models, rejected generation counts and persisted account deadlines. [Copilot tests](src/proxy/forwarder/copilot_native_tests.rs) · [Grok tests](src/proxy/forwarder/grok_r6_tests.rs)
 
-Reference revisions, operation boundaries and the local fixture inputs are recorded in the enhancement plan. Subscription acceptance and new endpoint capabilities still require independent operation-specific receipts. [Research and acceptance criteria](cc-switch-server-enhance.md#enhance-all-accounts-order-4d8e53c)
+Reference revisions, operation boundaries and the local fixture inputs are recorded in the enhancement plan. Subscription acceptance and new endpoint capabilities still require independent operation-specific receipts. [Research and acceptance criteria](tokenswitch-client-enhance.md#enhance-all-accounts-order-4d8e53c)
 
 ## 2026-11-29 Gemini completion, Codex reset times, Copilot capabilities and Buddy usage
 
-Local forwarding fixtures exercise Gemini content-filter terminals on the public key, Antigravity IDE and Agy CLI paths. Across 72 local operations, Codex fixtures compare the account deadline and client retry interval on HTTP 429, fragmented SSE, aggregated responses, native WebSocket and WebSocket-to-HTTP fallback. The WebSocket cases include a nested `body.error` with conflicting retry hints both before and after text delivery. Copilot fixtures exercise image inputs in messages and tool receipts, per-account catalog changes, and the separate non-streaming Messages output limit. [Implementation and tests](cc-switch-server-enhance.md#enhance-subscriptions-implementation)
+Local forwarding fixtures exercise Gemini content-filter terminals on the public key, Antigravity IDE and Agy CLI paths. Across 72 local operations, Codex fixtures compare the account deadline and client retry interval on HTTP 429, fragmented SSE, aggregated responses, native WebSocket and WebSocket-to-HTTP fallback. The WebSocket cases include a nested `body.error` with conflicting retry hints both before and after text delivery. Copilot fixtures exercise image inputs in messages and tool receipts, per-account catalog changes, and the separate non-streaming Messages output limit. [Implementation and tests](tokenswitch-client-enhance.md#enhance-subscriptions-implementation)
 
-Three archived CodeBuddy Intl CLI 2.142.0 usage frames for `default-model` report 3,840, 3,840 and 22,784 input cache hits with zero cached tokens under completion details. The official CLI at the same version reads the input cache from input-side fields and reads reasoning from completion details. Replaying the three sets of counters through Chat Completions, Responses, Messages and Gemini in both delivery modes produced 24 local ledger entries. Each entry preserves the original prompt total, fresh input, cache reads and completion total. Current vendor acceptance remains `live_pending`. [Counters and package digest](cc-switch-server-enhance.md#enhance-subscriptions-buddy-usage) · [Historical capture provenance](docs/provider/codebuddy-oauth.md) · [Forwarding regression](src/proxy/forwarder/codebuddy_http_tests.rs#L3563)
+Three archived CodeBuddy Intl CLI 2.142.0 usage frames for `default-model` report 3,840, 3,840 and 22,784 input cache hits with zero cached tokens under completion details. The official CLI at the same version reads the input cache from input-side fields and reads reasoning from completion details. Replaying the three sets of counters through Chat Completions, Responses, Messages and Gemini in both delivery modes produced 24 local ledger entries. Each entry preserves the original prompt total, fresh input, cache reads and completion total. Current vendor acceptance remains `live_pending`. [Counters and package digest](tokenswitch-client-enhance.md#enhance-subscriptions-buddy-usage) · [Historical capture provenance](docs/provider/codebuddy-oauth.md) · [Forwarding regression](src/proxy/forwarder/codebuddy_http_tests.rs#L3563)
 
-The final backend run passed 4,959 Rust tests, 2,218 Node audit tests and all 10 local HTTP smoke checks. The operation index contains 233 fixture records and nine historical records. Offline release readiness reports `blocked_inputs` with zero failures. [Full counts and remaining evidence](cc-switch-server-enhance.md#enhance-subscriptions-final-review)
+The final backend run passed 4,959 Rust tests, 2,218 Node audit tests and all 10 local HTTP smoke checks. The operation index contains 233 fixture records and nine historical records. Offline release readiness reports `blocked_inputs` with zero failures. [Full counts and remaining evidence](tokenswitch-client-enhance.md#enhance-subscriptions-final-review)
 
 ## 2026-11-29 R9 subscription forwarding
 
-The baseline contains 301 local loopback operations across selected subscription and provider-key paths. Its passing diagnostic tests include reproduced failures. The implementation regressions exercise Chat choice failures and delayed usage, Qoder cache aliases on three credential paths, Antigravity/Agy candidate failures before and after delivery, public Gemini multi-candidate completion, Codex capacity scope and retry time, Copilot authenticated catalog restrictions, and Zen context-window exhaustion. The plan lists the reference revisions, per-path observations and production-entry-point tests. [Research baseline](cc-switch-server-enhance.md#enhance-r9-recheck) · [Implementation and verification](cc-switch-server-enhance.md#enhance-r9-implementation)
+The baseline contains 301 local loopback operations across selected subscription and provider-key paths. Its passing diagnostic tests include reproduced failures. The implementation regressions exercise Chat choice failures and delayed usage, Qoder cache aliases on three credential paths, Antigravity/Agy candidate failures before and after delivery, public Gemini multi-candidate completion, Codex capacity scope and retry time, Copilot authenticated catalog restrictions, and Zen context-window exhaustion. The plan lists the reference revisions, per-path observations and production-entry-point tests. [Research baseline](tokenswitch-client-enhance.md#enhance-r9-recheck) · [Implementation and verification](tokenswitch-client-enhance.md#enhance-r9-implementation)
 
 The fixtures use synthetic credentials and loopback upstreams. Vendor acceptance remains `live_pending`. The operation evidence index counts independent receipt records and does not include a new live receipt for these changes.
 
 ## 2026-11-29 R8 subscription forwarding
 
-The comparison pins 18 local reference repositories in §27.2 of the enhancement plan. Server-side evidence comes from bound-account or provider-key loopback operations on the 29 November working tree. Each operation in the conformance index identifies its Profile, upstream transport, client surface and stream mode. Login, refresh, model listing, inference, and subscription quota have independent evidence. The observed infrastructure and credentials were synthetic. [Reference revisions and source files](cc-switch-server-enhance.md#enhance-r8-reference-set) · [Server operations](assets/contract/provider-conformance-evidence.json)
+The comparison pins 18 local reference repositories in §27.2 of the enhancement plan. Server-side evidence comes from bound-account or provider-key loopback operations on the 29 November working tree. Each operation in the conformance index identifies its Profile, upstream transport, client surface and stream mode. Login, refresh, model listing, inference, and subscription quota have independent evidence. The observed infrastructure and credentials were synthetic. [Reference revisions and source files](tokenswitch-client-enhance.md#enhance-r8-reference-set) · [Server operations](assets/contract/provider-conformance-evidence.json)
 
-Antigravity IDE and Agy CLI independently replayed two same-name, different-ID calls through the Gemini and Claude surfaces. Comparing the actual second v1internal request established the position and uniqueness of the restored signature for joined or adjacent receipts. Local Gemini SSE from admission and streaming regressions was decoded with `google.golang.org/genai v1.79.1`. The Go client preserved preceding text and exposed one typed APIError for each of 403/PERMISSION_DENIED, 502/UNAVAILABLE, and 503/UNAVAILABLE. Each SDK replay made one request. [Two-turn and SDK observations](cc-switch-server-enhance.md#enhance-r8-final-review)
+Antigravity IDE and Agy CLI independently replayed two same-name, different-ID calls through the Gemini and Claude surfaces. Comparing the actual second v1internal request established the position and uniqueness of the restored signature for joined or adjacent receipts. Local Gemini SSE from admission and streaming regressions was decoded with `google.golang.org/genai v1.79.1`. The Go client preserved preceding text and exposed one typed APIError for each of 403/PERMISSION_DENIED, 502/UNAVAILABLE, and 503/UNAVAILABLE. Each SDK replay made one request. [Two-turn and SDK observations](tokenswitch-client-enhance.md#enhance-r8-final-review)
 
-Ollama Cloud and Copilot models explicitly routed to Chat were tested through their forwarding entries. Their Chat bridges conserve the declared tool identity, response identity, terminal semantics and reported token counts across network chunk boundaries. Expected stream failures after an HTTP 200 remain failures in the usage ledger. Buddy's two products and sites additionally validate the canonical wire before SSE conversion or JSON aggregation. Fable 5.2 compatibility was verified at the custom Anthropic Messages driver, and Codex billing errors at native HTTP/SSE and WebSocket entries. [Local cases and scope](cc-switch-server-enhance.md#enhance-r8-final-review)
+Ollama Cloud and Copilot models explicitly routed to Chat were tested through their forwarding entries. Their Chat bridges conserve the declared tool identity, response identity, terminal semantics and reported token counts across network chunk boundaries. Expected stream failures after an HTTP 200 remain failures in the usage ledger. Buddy's two products and sites additionally validate the canonical wire before SSE conversion or JSON aggregation. Fable 5.2 compatibility was verified at the custom Anthropic Messages driver, and Codex billing errors at native HTTP/SSE and WebSocket entries. [Local cases and scope](tokenswitch-client-enhance.md#enhance-r8-final-review)
 
-The Moonshot recordings use `api.moonshot.ai` and report matching root totals after choice usage. Server preserves unknown subscription metering when Kimi K3 supplies no recognized root count. Root zero remains observed, and a root total takes precedence over a conflicting choice. Kimi account quota and static plan windows have separate fixtures. Buddy's generic cumulative-argument example lacks product, site and generation identity. Both products continue to reject ambiguous or incomplete argument JSON. [Conditional observations](cc-switch-server-enhance.md#enhance-current-buddy-kimi)
+The Moonshot recordings use `api.moonshot.ai` and report matching root totals after choice usage. Server preserves unknown subscription metering when Kimi K3 supplies no recognized root count. Root zero remains observed, and a root total takes precedence over a conflicting choice. Kimi account quota and static plan windows have separate fixtures. Buddy's generic cumulative-argument example lacks product, site and generation identity. Both products continue to reject ambiguous or incomplete argument JSON. [Conditional observations](tokenswitch-client-enhance.md#enhance-current-buddy-kimi)
 
 ## 2026-11-27 R6 Grok request data boundaries
 
@@ -54,7 +54,7 @@ Server's administrator-selected default is **gpt-6.2-sol**, superseding the stal
 
 Explicit experimental `images` transport uses the bound Codex origin's `/images/generations` or `/images/edits`, outer managed OAuth and existing once-only same-account 401 recovery. Its top-level model is the requested canonical image model, independent of text single-model mapping. JSON edits preserve inlined inputs/mask and validated options. Native Images JSON/SSE is parsed into Server-owned partial/completed/failure events, sharing image signature/output limits, strict terminals, heartbeat, cancellation, capability storage and usage finalization. Direct completion counts are native resource evidence, not assumed text-driver usage. Existing unverified image variants remain independently gated.
 
-Reference tests are controlled upstream fixtures, not evidence of this deployment's OAuth entitlement or real pricing. Current environment lacks `CC_SWITCH_SHARE_URL`, `ROUTER_API_TOKEN` and the opt-in image smoke inputs; real generation, Router/Cloudflare transport and account rights remain **live_pending** for both transports. No production process or account settings are changed by local validation.
+Reference tests are controlled upstream fixtures, not evidence of this deployment's OAuth entitlement or real pricing. Current environment lacks `TOKENSWITCH_SHARE_URL`, `ROUTER_API_TOKEN` and the opt-in image smoke inputs; real generation, Router/Cloudflare transport and account rights remain **live_pending** for both transports. No production process or account settings are changed by local validation.
 
 Validation was isolated on base `503bcef`, excluding concurrent Share work. Full Rust snapshot `fb85af955fede85155ad741a7f01f606bcaedfbcc517f2d6321d9232e4e59848` (484 sorted src/tests paths, NUL, contents, NUL) passed all targets: library 4651 passed / 5 existing opt-in ignores, main 1/1, API integration 139/139, and two independent fixtures 1/1 each. The ignores require live Ollama, pinned Bun (two), the quota capacity benchmark, or the Codex loopback benchmark.
 
@@ -197,7 +197,7 @@ The 24 model probes cover `hy4-flash-free` and `deepseek-v4.1-flash-free`, each 
 
 Frozen Rust src/tests SHA-256 is `8289c1cde3564780eb564b7d67af356446aae90579b9db3ccf1072987a2406d4` (466 sorted paths, NUL, contents, NUL). Additional local asset SHA-256: fetch helper `69b010766b1048b9434836ac7684a4615f15c951b2cb6113dd3cad2f941da626`, system profile `962fbf3cb3ec659c9a5244425ee2e7bb141ad4428f489a630a7738566880dc6a`, runtime manifest `7b8c3269fb7cbf6199ce954ff3791480af02fcd51cffa27c5d84304a870753ab`. The base advanced independently to `2dd02d44e199`; its `gpt-6.2-sol` default is preserved and the stale API-contract assertion is aligned with that existing default.
 
-Final verification on that unchanged source: `CARGO_INCREMENTAL=0 RUST_MIN_STACK=67108864 cargo test --locked -j 1 --all-targets --no-fail-fast -- --test-threads=4` passed library 4574 / 0 failed / 5 ignored, API contracts 139/139, and two independent integration targets 1/1 each. The 66 passing Zen name/module regressions include the HY4 tail on all three routes and both modes, invalid/conflicting/repeated tails, nonstream aggregation, continuation accounting and formal complete-response probes. Two of the five opt-in ignores are the pinned-runtime process tests; both separately passed with `CC_SWITCH_ZEN_TEST_BUN` pointing to official Bun 1.4.4 (`cargo test --locked zen_bun_ --lib -- --include-ignored`). The remaining three are the existing optional live Ollama, quota-capacity and Codex benchmark checks.
+Final verification on that unchanged source: `CARGO_INCREMENTAL=0 RUST_MIN_STACK=67108864 cargo test --locked -j 1 --all-targets --no-fail-fast -- --test-threads=4` passed library 4574 / 0 failed / 5 ignored, API contracts 139/139, and two independent integration targets 1/1 each. The 66 passing Zen name/module regressions include the HY4 tail on all three routes and both modes, invalid/conflicting/repeated tails, nonstream aggregation, continuation accounting and formal complete-response probes. Two of the five opt-in ignores are the pinned-runtime process tests; both separately passed with `TOKENSWITCH_ZEN_TEST_BUN` pointing to official Bun 1.4.4 (`cargo test --locked zen_bun_ --lib -- --include-ignored`). The remaining three are the existing optional live Ollama, quota-capacity and Codex benchmark checks.
 
 The unmodified `scripts/static-checks.sh` completed under Node 20.20.2: strict all-targets Clippy `-D warnings`, all src/include rustfmt, backend Node audit 2205/2205 plus smoke-script tests 13/13, Web typecheck and 61 files / 451 tests, generated contracts/coverage/UI matrix, source provenance, docs index, write discipline, proxy policy and dependency direction all passed. `cargo fmt --check`, final `cargo check --locked -j 1`, static binary build and all ten local HTTP smoke steps passed. Smoke used the exact copied verification binary through a temporary Cargo launch shim, avoiding unrelated build-lock/startup timing; the smoke script and product sources were unchanged. The Web production build had passed on the same unchanged Web source/assets. Provider Phase 0 fingerprints were regenerated after reviewing the writer evidence, then its six regressions and check passed.
 
@@ -429,7 +429,7 @@ Review 的本仓发包回归先在未修正实现上复现：目录已被成功�
 
 ## 2026-11-06 Qoder 单账号 capability revision 3
 
-本轮仅增强 `cc-switch-server` 的单绑定 Qoder 反代，不新增账号池、自动切站、跨账号/Provider fallback 或额外重试。Global OAuth、Global PAT job-token、CN OAuth 三 rail 及 Account/Provider/Share/generation fencing、同绑定账号唯一一次 eligible pre-business 401 恢复、唯一终态与 EOF 合同均保持。CN PAT 仍是 R4-QD-02 独立候选门禁，未以 Global PAT 冒充实现。
+本轮仅增强 `tokenswitch-client` 的单绑定 Qoder 反代，不新增账号池、自动切站、跨账号/Provider fallback 或额外重试。Global OAuth、Global PAT job-token、CN OAuth 三 rail 及 Account/Provider/Share/generation fencing、同绑定账号唯一一次 eligible pre-business 401 恢复、唯一终态与 EOF 合同均保持。CN PAT 仍是 R4-QD-02 独立候选门禁，未以 Global PAT 冒充实现。
 
 主证据为原已冻结官方 `@qoder-ai/qodercli@1.1.32` / `@qodercn-ai/qoderclicn@1.1.32` 归档。本轮重新校验 npm integrity，仅提取 package metadata 与 bundle，Global bundle SHA-256 为 `24de5b12520cbe49c0027b53654eaee02bddd857e3d9f19a6198824e365d89bf`、CN 为 `5a82eeffbeb015d78c4945b7f4ed989494d2ea8cc7fdf2dbfc6ad04c17418f8b`。只读核对 D7a/Azi/R5t/S7a/P7a/y7a 的图片与历史映射、Zlr/zN/gUA 的参数和最终 COSY builder、NW 的 context 菜单；在无 process/fs/network 的隔离 Node vm 中只运行选取的纯图片/reasoning/采样映射，不执行 CLI bootstrap、postinstall 或外仓测试。新观测和所选函数摘要单独存入 `qoder-capability-extension.json`，Node 独立摘要/变异检查防止 fixture 与生产投影同时漂移，Rust 对照最终生产 payload。原 `qoder-cli-oracle.json`、65/9/7 历史验证元数据及 reference-delta 的 schema-v1 内容全部保留；revision 3 绑定是新增 extension，不改历史 revision 2。
 
@@ -451,7 +451,7 @@ Review 的本仓发包回归先在未修正实现上复现：目录已被成功�
 
 ## 2026-11-06 积分获取范围收敛：只借鉴国内自动签到
 
-用户明确决定：cc-switch-server 的外部积分获取自动化只借鉴已实现的 WorkBuddy CN
+用户明确决定：tokenswitch-client 的外部积分获取自动化只借鉴已实现的 WorkBuddy CN
 个人账号 billing 自动签到。新手任务、桌面任务、增长连续登录、奖励领取/兑换、抽奖、
 国际每日活跃均排除，包括用户正常使用客户端达标后的自动领取/兑换。
 原有国内签到的账号资格、显式开启、状态查证和持久化合同保持；
@@ -1007,7 +1007,7 @@ Grok主桶、Qoder status/稳定scope、Antigravity/AGY summary与Share模型覆
 
 本次依据是用户报告的拒绝及其给出的最低版本，没有将参考项目的更高版本当作接受性证据。旧 observation/GR-N4 extension 保持不可变历史，当前身份变更单独记录于 `assets/contract/grok-reference-delta.json` 的 `cliIdentityUpdate`。没有新增出站 header；group header、remote compaction 与真实 operation receipt 的门槛保持原状。离线回归不能证明固定账号已接受新版本，真实验收仍为 `live_pending`。
 
-`cc-switch-server` 的 Provider 产品范围、身份和运行时行为由本仓库维护，当前权威来源是：
+`tokenswitch-client` 的 Provider 产品范围、身份和运行时行为由本仓库维护，当前权威来源是：
 
 - `assets/contract/server-provider-requirements.json`：必须覆盖的 ProviderType 与 App Surface；
 - `assets/contract/provider-registry.json`：Family、Profile、Driver、凭据与模型策略；
@@ -1028,7 +1028,7 @@ node scripts/audit/audit-ui-provider-matrix.mjs --check
 
 ## 2026-10-20 Codex OAuth 带序号 keepalive 的 Responses SSE 兼容边界
 
-远程 Router 的只读故障调查显示，目标 Share 在 2026-10-19 UTC 有 1,293 次 502、925 次 200；其中 1,283 次 502 在 30–35 秒结束。目标 Server 上传的失败审计同属 `response_finalize / cc_switch_forward_failed`，留存的错误响应为 `Responses SSE liveness event contained a non-liveness payload`。Router 到目标 Server 的隧道连接失败会走 503，而这里的 502 是目标 Server 在业务帧提交前的协议拒绝。生产原始上游心跳帧没有留存，不能据此断定每次失败的确切字段；约 31 秒的聚集时间也不是本地默认 120 秒首事件超时的证据。部署版本 `6545191` 与本地修复前的该解析器一致。
+远程 Router 的只读故障调查显示，目标 Share 在 2026-10-19 UTC 有 1,293 次 502、925 次 200；其中 1,283 次 502 在 30–35 秒结束。目标 Server 上传的失败审计同属 `response_finalize / tokenswitch_forward_failed`，留存的错误响应为 `Responses SSE liveness event contained a non-liveness payload`。Router 到目标 Server 的隧道连接失败会走 503，而这里的 502 是目标 Server 在业务帧提交前的协议拒绝。生产原始上游心跳帧没有留存，不能据此断定每次失败的确切字段；约 31 秒的聚集时间也不是本地默认 120 秒首事件超时的证据。部署版本 `6545191` 与本地修复前的该解析器一致。
 
 只读核对干净的 `CLIProxyAPI@ae3ee3be303fb07fb8173279923413005bf32177`：`internal/runtime/executor/codex_executor_grokbuild_keepalive_test.go::TestCodexExecutorExecuteStream_GrokBuildConvertsKeepaliveToSSEComment` 明确使用 `event: keepalive` 和 `{"type":"keepalive","sequence_number":3}`，并将其转换为下游 SSE comment。次选 `codex2api@5ee6c29273773a2398531d061d23f199ca8c25f7` 的 `proxy/executor.go::ReadSSEStreamWithEvent` 对 SSE data 不做该字段形状拒绝，但其宽松读取不是本 Server 的成功/失败合同。官方 [OpenAI Docs Responses streaming 指南](https://developers.openai.com/api/docs/guides/streaming-responses) 说明公开 SSE 用法，不定义私有 OAuth keepalive 字段，也不能证明生产每一帧与参考 fixture 相同。
 
@@ -1176,7 +1176,7 @@ node scripts/audit/audit-ui-provider-matrix.mjs --check
 
 ## 2026-10-08 Antigravity catalog publication fence and partial replay differential
 
-本轮只读对照 `CLIProxyAPI@0f96f568e4dbf6f84ad7399a74b78344c5eac7e6`（tree `f43e8e15ea31e3d1dd1cf83250d9fdb627c06525`）的 `sdk/cliproxy/antigravity_models.go::fetchAntigravityModelCapabilityHintsForAuth` 与 `antigravity_models_fencing_test.go::TestAntigravityProbeFencesOlderTokenResult`；参考通过 account/route key 和 probe revision 阻止旧 token 探测晚返回覆盖新目录，且 `models:{}` 是权威空目录。目标起点是 `cc-switch-server@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）。目标既有缓存键缺 token generation，成功响应会按账号清其它代际，能力证据也只复核 auth generation；本轮工作树在 `src/clients/oauth/antigravity_models.rs`、`src/api/providers.rs`、`src/state.rs` 独立加入精确 token/项目/URL 缓存作用域、请求发布序号、写前账号 token/项目复核和持久化证据 CAS。空目录会清除旧逐模型 search 能力记录；stale 仍不写能力证据。A 旧 token 挂起、B 新 token 空目录先发布、A 晚返回的 loopback 测试、旧代际失败不得删除新 key、旧项目不得写新账号证据及“新凭据代际优先于旧调用序号”的 fixture 均为离线合同，不代表真实 Google 目录验收；无账号池或跨绑定 fallback。
+本轮只读对照 `CLIProxyAPI@0f96f568e4dbf6f84ad7399a74b78344c5eac7e6`（tree `f43e8e15ea31e3d1dd1cf83250d9fdb627c06525`）的 `sdk/cliproxy/antigravity_models.go::fetchAntigravityModelCapabilityHintsForAuth` 与 `antigravity_models_fencing_test.go::TestAntigravityProbeFencesOlderTokenResult`；参考通过 account/route key 和 probe revision 阻止旧 token 探测晚返回覆盖新目录，且 `models:{}` 是权威空目录。目标起点是 `tokenswitch-client@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）。目标既有缓存键缺 token generation，成功响应会按账号清其它代际，能力证据也只复核 auth generation；本轮工作树在 `src/clients/oauth/antigravity_models.rs`、`src/api/providers.rs`、`src/state.rs` 独立加入精确 token/项目/URL 缓存作用域、请求发布序号、写前账号 token/项目复核和持久化证据 CAS。空目录会清除旧逐模型 search 能力记录；stale 仍不写能力证据。A 旧 token 挂起、B 新 token 空目录先发布、A 晚返回的 loopback 测试、旧代际失败不得删除新 key、旧项目不得写新账号证据及“新凭据代际优先于旧调用序号”的 fixture 均为离线合同，不代表真实 Google 目录验收；无账号池或跨绑定 fallback。
 
 AG-D3 只读差分另参照 `Antigravity-Manager@b601f5e7375343343922ccab5e50653bc3450c3b`（tree `9211a067165c376775c98ecf3d522b5562380ffa`）的 `src-tauri/src/proxy/thinking_store.rs::is_wrapped_claude_payload` / `ensure_raw_claude_thought_signature`，以及 CLIProxyAPI 同 HEAD 的 `internal/runtime/executor/antigravity_reasoning_replay_test.go` context fingerprint/reused ID 用例。目标本地 fixture 证明双层 CAQS 作为 opaque 字节随签名 replay 保留，多图顺序改变导致历史 hash 不匹配、并行 tool/result 必须完整、未见 terminal 的断连不写 replay；既有 CAQS v4 round-trip 与碎片 SSE terminal 测试同属离线证据。Manager 的双层签名判别与预算/模型后缀策略未直接迁入：目标 REST/Claude 作用域及真实验收尚不足以把其转换规则当作 Google wire 权威。AG-D3 的思考预算/模型后缀和 terminal 后下游断连仍需独立差分与私有 receipt，故这里只记 `partial_fixture_verified_uncommitted`，不宣称 AG-D3 完成。未进行 UI 自动化或部署测试。
 
@@ -1264,7 +1264,7 @@ Antigravity 已冻结 reference-delta `--check-sources`、Provider contract/Phas
 
 ## 2026-10-08 Cross-provider implementation review
 
-第三轮跨类别复核使用当前 `cc-switch-server` 工作树，不将未提交实现称为 committed evidence。全量 Rust library 为 3269 passed / 1 ignored；本地 audit/smoke Node 单测为 163/163。七类可合规复核的 reference-delta `--check-sources` 以及 Qoder 自包含默认 audit、Provider coverage/UI matrix 和文档索引均通过；Qoder 最新 TokenRouter 仍禁止业务源码复核，不能因默认 audit 通过而提升 `unreviewed_skill_gate`。没有进行 UI 自动化、部署或真实账号验收。
+第三轮跨类别复核使用当前 `tokenswitch-client` 工作树，不将未提交实现称为 committed evidence。全量 Rust library 为 3269 passed / 1 ignored；本地 audit/smoke Node 单测为 163/163。七类可合规复核的 reference-delta `--check-sources` 以及 Qoder 自包含默认 audit、Provider coverage/UI matrix 和文档索引均通过；Qoder 最新 TokenRouter 仍禁止业务源码复核，不能因默认 audit 通过而提升 `unreviewed_skill_gate`。没有进行 UI 自动化、部署或真实账号验收。
 
 Review 发现 Claude thread alias 缓存原称 `MAX_BYTES=8 MiB`，但只核算 alias 文本，没有计入 BTreeMap/FIFO 两份作用域键和消息 ID。精确超长 session fixture 先红后绿；现在单项 64 KiB 与全局 8 MiB 均按键、Entry 和 alias 文本/结构容量计算，过大作用域不写入状态，不扩大身份或恢复权限。`src/state.rs` 新增缓存域方法也令 Phase 0 Provider writer inventory 的该文件 SHA-256 失效；核对 Provider writer 实现未改变后，将 `assets/contract/provider-writer-inventory.json` 的当前源码摘要更新为 `21ce629989161eb8d75c1326b05f95ca86c10db23d0211ba22119923c639ed26`，Phase 0 Node 测试随后 6/6 通过。该清单只是当前文件完整性锚点，不是 Claude 新行为的真实 receipt。
 
@@ -1272,13 +1272,13 @@ Review 发现 Claude thread alias 缓存原称 `MAX_BYTES=8 MiB`，但只核算 
 
 ### 八类接续后的中期复核（2026-10-08）
 
-本段更新上述较早的中期测试快照，不追改其当时结论。当前 `cc-switch-server` HEAD 仍为 `ac69ecb1c652c0ac924394203617df3b57fa2498`；43 个已跟踪路径改动、1 个未跟踪实现文件尚无新提交对象。CLIProxyAPI、Antigravity-Manager、codex2api、OmniRoute、grok2api、sub2api、kiro.rs、cli2api 的当前 HEAD/tree 与增强计划第 18.1 节冻结点逐一一致；七类可访问的 reference-delta `--check-sources` 通过，但只核对既有 committed-source/target observation。Qoder 的 `project-doc` 技能门禁仍未满足，仅自包含默认 delta 与 CLI oracle 通过，不能称其最新业务源码已审。
+本段更新上述较早的中期测试快照，不追改其当时结论。当前 `tokenswitch-client` HEAD 仍为 `ac69ecb1c652c0ac924394203617df3b57fa2498`；43 个已跟踪路径改动、1 个未跟踪实现文件尚无新提交对象。CLIProxyAPI、Antigravity-Manager、codex2api、OmniRoute、grok2api、sub2api、kiro.rs、cli2api 的当前 HEAD/tree 与增强计划第 18.1 节冻结点逐一一致；七类可访问的 reference-delta `--check-sources` 通过，但只核对既有 committed-source/target observation。Qoder 的 `project-doc` 技能门禁仍未满足，仅自包含默认 delta 与 CLI oracle 通过，不能称其最新业务源码已审。
 
 全量 Rust library 为 3283 passed / 1 ignored，其他目标 124 + 1 + 1 passed；rustfmt、`cargo check`、Clippy、Node audit 329/329、Node smoke 13/13、Provider contract/Phase 0/coverage/UI matrix、文档索引、差分空白检查通过。八类合同当前主体共有 28 个 `receipt=null/live_pending`，Claude Opus 5.5 与 Codex Astra 扩展各 1 个，合计 30 个独立真实验收项；Antigravity v2 对原两 rail 的重述不重复计数。`RUN_TESTS=0 RUN_REAL=0 RUN_DEPLOYMENT_TESTS=0` 的离线 readiness 返回 `blocked_inputs`、0 failures、八个真实输入缺口和 `deployment-not-tested`；该命令的 `local-contracts-unverified` 只说明它跳过内置测试，与前述独立全量测试不冲突。此处不是最终完成审计：新增工作树实现缺 committed-target observation，所有真实 receipt 仍缺，GR-N4/KI-N5/CB-N4 等专项门禁未提升。按用户约束未运行 UI 自动化或部署测试。
 
 ## 2026-10-08 CodeBuddy downstream-disconnect differential
 
-CB-D3 只读参考是 `cli2api@ead3202649032c95cf8dd4783bc9860c24a3ce79`（tree `753dfc6b9ab24108c8b790a2633cc9643b38401e`）的 `internal/gateway/compat_stream.go::streamLogStatus` 和各 Surface 调用点；该文件提交态 SHA-256 为 `f5c9b660ce0f2d13093fefb3d6c0c3256248fb1e16271eddd85857e656246d89`。参考当前 HEAD 是 `a6502521e1e509a4257153025c642240c39cd54b`（tree `876656d0780afde26af9b1ab0a87e0ea58d8c752`），工作树的 `proxy.html`、`proxy.md` 两个未跟踪文件继续排除；`ead3202..HEAD` 没有修改 `compat_stream.go`、`native_responses.go`、`responses.go` 或 `openai_stream.go` 的收尾逻辑。目标起点是 `cc-switch-server@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）；本轮工作树实现尚未冻结提交态 target object。
+CB-D3 只读参考是 `cli2api@ead3202649032c95cf8dd4783bc9860c24a3ce79`（tree `753dfc6b9ab24108c8b790a2633cc9643b38401e`）的 `internal/gateway/compat_stream.go::streamLogStatus` 和各 Surface 调用点；该文件提交态 SHA-256 为 `f5c9b660ce0f2d13093fefb3d6c0c3256248fb1e16271eddd85857e656246d89`。参考当前 HEAD 是 `a6502521e1e509a4257153025c642240c39cd54b`（tree `876656d0780afde26af9b1ab0a87e0ea58d8c752`），工作树的 `proxy.html`、`proxy.md` 两个未跟踪文件继续排除；`ead3202..HEAD` 没有修改 `compat_stream.go`、`native_responses.go`、`responses.go` 或 `openai_stream.go` 的收尾逻辑。目标起点是 `tokenswitch-client@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）；本轮工作树实现尚未冻结提交态 target object。
 
 Intl/CN × Claude Messages、Codex Responses、Gemini 三个 Surface 的 loopback 差分表明：在 `[DONE]` 前、收到 `[DONE]` 但上游 EOF 未到，以及已有 `finish_reason` 后 EOF 未到时断连，`ShareStreamInterruptGuard` 均将 UsageLog 标为 `client_cancelled` / `Interrupted`，并释放上游 body 与两类租约；HTTP 200 已提交不能再改写，但不因此把账务 outcome 标为 success。完整消费到 EOF 的正常流仍记 `completed`。另有一个先红后绿的真实局部竞态：Claude/Codex 在上游 EOF 验证后产出的最终 terminal chunk 已被下游取走，若客户端不再 poll，原 CodeBuddy 分支的成功记账位于 `yield` 后而不会执行，guard 反而误记取消。现仅在 CodeBuddy EOF 收尾分支先提交成功账务、再 yield 已生成的最终 chunk；`[DONE]` 唯一性、EOF、runtime generation 和 transform 检查均仍在其前，Gemini 的早期 `finishReason` 不被当作 EOF。
 
@@ -1363,7 +1363,7 @@ Qoder receipt Node 为 21/21；CLI oracle、默认 reference-delta、Server Prov
 
 ## 2026-10-08 Kiro terminal-tool recovery and usage shadow
 
-本轮仅用只读的已提交 `kiro.rs@9066e9c4fe90c7e97d241900a6ce8eb52cc46903`（tree `5d22f040f0e4b0aa775e61547540b3c040293cd8`）作差分。`src/anthropic/stream.rs` 的该提交态 SHA-256 为 `1c2168d5f67ab8ce8cbcc1e2b7a97c5bdafb6ba598f179e1e169e86abdc6c1b0`，`src/anthropic/handlers.rs` 为 `ca41d9f8d49a6ffc339b83759a0ff8fc0826633a11585d3dafb30a33f7f9e3f4`。相关历史提交：无参工具 `93459b55f05f55558ea721ad59f7d7a14757a2dc`；流式 usage `700fbdbba2a854f52cd6d54ddf60159d1628ea71`；非流式 usage `baacf84216833a1662918d9dc5b9e5c23cd6c8dc`；web-search 循环 `dbb8d9c79889b52c7b7e767843c8b773f02c05fa`。目标起点是 `cc-switch-server@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）；本轮实现仍在工作树，未冻结新的 target commit/tree，故未追加要求 committed target object 的 reference-delta v2 observation。
+本轮仅用只读的已提交 `kiro.rs@9066e9c4fe90c7e97d241900a6ce8eb52cc46903`（tree `5d22f040f0e4b0aa775e61547540b3c040293cd8`）作差分。`src/anthropic/stream.rs` 的该提交态 SHA-256 为 `1c2168d5f67ab8ce8cbcc1e2b7a97c5bdafb6ba598f179e1e169e86abdc6c1b0`，`src/anthropic/handlers.rs` 为 `ca41d9f8d49a6ffc339b83759a0ff8fc0826633a11585d3dafb30a33f7f9e3f4`。相关历史提交：无参工具 `93459b55f05f55558ea721ad59f7d7a14757a2dc`；流式 usage `700fbdbba2a854f52cd6d54ddf60159d1628ea71`；非流式 usage `baacf84216833a1662918d9dc5b9e5c23cd6c8dc`；web-search 循环 `dbb8d9c79889b52c7b7e767843c8b773f02c05fa`。目标起点是 `tokenswitch-client@ac69ecb1c652c0ac924394203617df3b57fa2498`（tree `af3aba76cb72a21f61c1c4e3e8aa0e76df5408da`）；本轮实现仍在工作树，未冻结新的 target commit/tree，故未追加要求 committed target object 的 reference-delta v2 observation。
 
 KI-N4 的精确红灯是 `toolUseEvent(stop=false,input="")` 后 `endEvent`：流与非流均漏掉无参工具；若先有文本，流仍可能发正常 `message_stop`。目标现改为仅在真正零字节 pending 时恢复 `{}`，多工具按 ID 排序并经过当前请求的名称注册表/工具桥接；任何非空未完成参数在生成成功终态前返回 `TOOL_JSON_INCOMPLETE`。显式 `stop=true` 的合法工具及已有“已停止但坏 JSON、另有可用输出时丢弃坏工具”边界不变。离线 Rust fixture 先红后绿，包含两 Surface、文本前缀、多工具、namespace 和非空半截拒绝；这不是上游真实账号验收。
 
@@ -1595,7 +1595,7 @@ Codex 关键词回归 399 项及新增 steering、reported-model 专项均已通
 
 ## 2026-10-08 Codex native arguments and client tool-schema differential
 
-第三轮只读参考分别是 `CLIProxyAPI@5d8bb3d9`（tree `bfd6871b2e69151de407d17d56cda3439d8ca1bc`）的 `internal/translator/codex/openai/responses/codex_openai-responses_request.go::normalizeEmptyFunctionCallArguments`，以及 `@71a5f1f6`（tree `2ef57457a1c05e09879fcafa7e13b935ea86d7ca`）和 `@67cb32b6`（tree `48e1d16d4545d02793175314b228b650f50fd154`）的 `internal/client/codex/tool-schema/tool_schema.go`、`internal/runtime/executor/helps/payload_helpers.go`。目标起点为 `cc-switch-server@ba85f5fe611de0b8c8d3e9b2c320402cac47f071`（tree `583a799ab04fe133a74451e9c9fbfa0f9df82453`）；外部源码仅作此次只读研究证据。
+第三轮只读参考分别是 `CLIProxyAPI@5d8bb3d9`（tree `bfd6871b2e69151de407d17d56cda3439d8ca1bc`）的 `internal/translator/codex/openai/responses/codex_openai-responses_request.go::normalizeEmptyFunctionCallArguments`，以及 `@71a5f1f6`（tree `2ef57457a1c05e09879fcafa7e13b935ea86d7ca`）和 `@67cb32b6`（tree `48e1d16d4545d02793175314b228b650f50fd154`）的 `internal/client/codex/tool-schema/tool_schema.go`、`internal/runtime/executor/helps/payload_helpers.go`。目标起点为 `tokenswitch-client@ba85f5fe611de0b8c8d3e9b2c320402cac47f071`（tree `583a799ab04fe133a74451e9c9fbfa0f9df82453`）；外部源码仅作此次只读研究证据。
 
 CX-N13 先用 `codex_oauth_blank_function_arguments_are_exactly_normalized` 复现红灯：Codex OAuth 原生 Responses 历史 `input[*].type=function_call` 的空/全空白字符串 `arguments` 未转为字符串 `"{}"`。当前工作树只在该精确位置归一；非空坏 JSON、custom tool、消息正文与同名用户字段保持原样。`codex_oauth_blank_function_arguments_cover_http_compact_and_websocket` 另覆盖 HTTP、Compact、WS `response.create` 和 WS→HTTP fallback 的同一准备语义。CX-D3 的精确整数参数 fixture 也先复现红灯；独立修复仅对已识别的 Codex CLI/TUI 客户端、非 Codex 目标身份、参考列出的 `exec_command` / `write_stdin` 等工具及指定直接属性执行 `number`→`integer`，保留普通数值字段、嵌套字段、非官方客户端、Codex→Codex 和无变化请求的原始 body；namespace、`additional_tools`、Claude/Gemini 风格声明及类型数组去重有对照用例。该预适配步骤不改变 Provider/Account/Share 选择或请求恢复边界。
 
@@ -1619,7 +1619,7 @@ Grok 关键词回归为 224/224，Clippy、格式、reference-delta 默认审计
 
 本轮只读复核确认推荐的 `grok2api` 已提交 HEAD 仍为 `7c889a960e2638341b4dae9a5c81af0e0f38c87f`（tree `eec71f0920553af1a1cc67daec838399d364ea92`），相对先前冻结的 `5e5ad755` 仅 README 与图片变化；`sub2api` HEAD 仍为 `ab99d56e9626e6cd731592dae8553c9758a0efa2`，六项未提交文件全部排除。`grok2api@9dda42ae` 的 `backend/internal/infra/provider/cli/adapter.go` 确实为其 Build 1.0.40 发送 `x-grok-conv-group-id`，但仍不能证明目标的固定账号会接受该 header 或新版本。
 
-目标起点 `cc-switch-server@ba85f5fe611de0b8c8d3e9b2c320402cac47f071` 的 `GrokForwardContract` 自身不产生 group header；差分检查发现 `account.extra_headers` 经共享 `apply_account_header_overrides` 可注入 `X-Grok-Conv-Group-Id`，绕开 GR-N4 的 disabled 决策。`grok_oauth_account_headers_cannot_override_cli_contract` 先复现红灯；当前工作树把该名称加入精确 Grok OAuth 受控头集合，并由 `grok_account_cannot_inject_unreviewed_conversation_group_header` 验证绑定账号注入在发网前返回 400，原有 `x-grok-conv-id` 不被替换。默认 CLI profile 另断言 group header 仍缺席。此修复不发送新 header，不改 `0.2.111`、目录、模型、请求体、WS 恢复或账号选择。
+目标起点 `tokenswitch-client@ba85f5fe611de0b8c8d3e9b2c320402cac47f071` 的 `GrokForwardContract` 自身不产生 group header；差分检查发现 `account.extra_headers` 经共享 `apply_account_header_overrides` 可注入 `X-Grok-Conv-Group-Id`，绕开 GR-N4 的 disabled 决策。`grok_oauth_account_headers_cannot_override_cli_contract` 先复现红灯；当前工作树把该名称加入精确 Grok OAuth 受控头集合，并由 `grok_account_cannot_inject_unreviewed_conversation_group_header` 验证绑定账号注入在发网前返回 400，原有 `x-grok-conv-id` 不被替换。默认 CLI profile 另断言 group header 仍缺席。此修复不发送新 header，不改 `0.2.111`、目录、模型、请求体、WS 恢复或账号选择。
 
 Grok 本地关键词 226/226，三项 operation 的 receipt Node 门禁 11/11，reference-delta 已提交源对象复核、Provider coverage/UI matrix 通过。`RUN_REAL=0` 的 inference、media、remote_compaction 均只返回 `blocked_inputs/live_pending`，没有真实请求。现有 inference receipt 的 `version_gate` 检查标志本身也不包含同账号 catalog/HTTP/WS 的具体版本和 header 接受/拒绝事实，不能单独关闭 GR-N4；还需 fresh、脱敏的固定 Account header-level receipt。三项 operation 与 GR-N4 仍各自 `receipt=null/live_pending`，remote compaction 仍 disabled。本轮未做 UI 自动化或部署测试，工作树尚无 implementation commit/tree。
 
@@ -1854,7 +1854,7 @@ CL-N5 与 CL-N6 冻结在 `assets/contract/claude-reference-delta.json` 的 `CL-
 
 独立实现冻结在 `77940334fda6291706d3807d0d3cdcb49c767d65`（tree `96d2d8dd85812e90a490426d32867ca262cbe84d`）。Anthropic→Responses 的流式与非流式转换会把相邻 text block 合并为一个 assistant message/output item；citation 的 `start_index` / `end_index` 以累计 Unicode scalar 计算，并在新上游 text block 处重置局部搜索起点，避免重复 cited text 回指前一 block。thinking、tool、server tool、refusal 与 terminal 仍是明确边界，不会跨语义粘连。
 
-Claude OAuth 对不符合 `^[A-Za-z0-9_-]{1,64}$` 的普通 custom/MCP 名称默认生成有域分离的请求级可逆 alias；合法自定义名逐字节保留，既有 Claude Code builtin canonical case 和 server tool 行为不变。declaration、forced choice、历史 `tool_use` / `tool_reference`、JSON 和碎片化 SSE 响应共用同一 map；大小写声明、既有合法 wire 名或 alias 碰撞全部在发网前返回 400，不做有损截断。`CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS=disabled` 只保留为事故回滚。
+Claude OAuth 对不符合 `^[A-Za-z0-9_-]{1,64}$` 的普通 custom/MCP 名称默认生成有域分离的请求级可逆 alias；合法自定义名逐字节保留，既有 Claude Code builtin canonical case 和 server tool 行为不变。declaration、forced choice、历史 `tool_use` / `tool_reference`、JSON 和碎片化 SSE 响应共用同一 map；大小写声明、既有合法 wire 名或 alias 碰撞全部在发网前返回 400，不做有损截断。`TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS=disabled` 只保留为事故回滚。
 
 Claude 关键词回归为 270/270，Anthropic 关键词回归为 131/131；Clippy、wire profile、reference-delta 默认审计与 committed-object 复核均通过。CL-N5/CL-N6 只提升为 `fixture_verified`；没有真实 Anthropic 凭据，`oauth_inference`、Max 5x/20x、Fable 5.1、Opus 5.5 和非法 MCP 名称的真实接受性仍保持各自 `live_pending`，本轮没有引入账号池或跨 Account/Provider/rail/site fallback。
 
@@ -1876,7 +1876,7 @@ CORE-N2 的 CodeBuddy 切片冻结在 `assets/contract/codebuddy-reference-delta
 
 生产实现冻结在 `573dc478b21ebcd2d43a4efafc19796c0416990f`（tree `b99432ce78c4c540b648aa84496a884f1449b410`）。它只为精确的 `ProviderType::CodeBuddyOAuth` 启用 sticky budget，并覆盖 Claude、Codex、Gemini 三个 Surface。canonical JSON、runtime/catalog、prepared payload、JSON wire、请求 ID、目标 headers、错误 body/解析工作集、SSE transport chunk/rolling buffer/event parse/canonical `Bytes` owner、非流 content/reasoning/tool-call 聚合与最终 `Value`，以及三 Surface 下游 bridge retained state 都在分配或增长前核算。
 
-Intl/CN 同账号 pre-commit 401 recovery 前后复用同一预算；耗尽是 sticky 的，未提交响应稳定返回 `503 / cc_switch_request_memory_exhausted`，已提交 stream 只发送一个脱敏 terminal。usage 归类 `memory_capacity`，Provider outcome 为 `CapacityShed`，不会 replay、refresh、换 Account/Provider/site，也不会记为 `NetworkFailure`。分发边界堆化 `forward_codebuddy` future，避免大型异步状态依赖提高 Tokio 默认测试线程栈。
+Intl/CN 同账号 pre-commit 401 recovery 前后复用同一预算；耗尽是 sticky 的，未提交响应稳定返回 `503 / tokenswitch_request_memory_exhausted`，已提交 stream 只发送一个脱敏 terminal。usage 归类 `memory_capacity`，Provider outcome 为 `CapacityShed`，不会 replay、refresh、换 Account/Provider/site，也不会记为 `NetworkFailure`。分发边界堆化 `forward_codebuddy` future，避免大型异步状态依赖提高 Tokio 默认测试线程栈。
 
 专项验证为 CodeBuddy 66/66、request-memory 26/26、memory-exhaustion 15/15，`cargo check --lib`、Clippy `--all-targets -D warnings`、格式与差异检查均通过。15 条 append-only observation 与 `CORE-N2-CODEBUDDY=fixture_verified` 只证明本地容量合同；Intl/CN 两站真实订阅 receipt 仍分别为 `null/live_pending`，CB-N4、企业与多模态能力继续保持 disabled/未提升。
 
@@ -1886,7 +1886,7 @@ CORE-N2 的 Kiro 切片冻结在 `assets/contract/kiro-reference-delta.json` 的
 
 生产实现冻结在 `7526159242d3279ec9fd2eca56a6efacf0c3c9da`（tree `76f89befd1e2f28a227e37d2998c874011dcecde`）。它只为精确的 `ProviderType::KiroOAuth` 与 `ProviderType::AmazonQOAuth` 启用 sticky budget，覆盖 Claude Messages、Codex Chat Completions/Responses 的非流与流式 EventStream；raw/decoded body、canonical JSON、prepared request、序列化 wire body、目标 headers、prompt-cache 临时状态、非流响应 wire/解压/聚合/转换，以及 EventStream decoder/frame、tool JSON、tool leak filter、SSE builder、usage parser 与 downstream transform 共享同一请求预算。图片路径在 base64 decode 前预留 decoded upper bound，并核算像素 decode、resize、RGB、JPEG 与重新 base64 的工作集。
 
-同账号 401 replay 前后不会重置预算；容量耗尽是 sticky 的，未提交响应返回稳定 `503 / cc_switch_request_memory_exhausted`，已提交 200 的 stream 发送同码 503 terminal。usage 归类 `memory_capacity`，Provider outcome 归类 capacity shed，不会进入普通 `NetworkFailure`，也不会重放、换 Account、Provider、auth kind 或 region。prepared/canonical reservation 跟随流式 Response body 生命周期；内外两层 stream 堆化，避免大型状态按值穿过 `Poll` 导致默认测试线程栈溢出。
+同账号 401 replay 前后不会重置预算；容量耗尽是 sticky 的，未提交响应返回稳定 `503 / tokenswitch_request_memory_exhausted`，已提交 200 的 stream 发送同码 503 terminal。usage 归类 `memory_capacity`，Provider outcome 归类 capacity shed，不会进入普通 `NetworkFailure`，也不会重放、换 Account、Provider、auth kind 或 region。prepared/canonical reservation 跟随流式 Response body 生命周期；内外两层 stream 堆化，避免大型状态按值穿过 `Poll` 导致默认测试线程栈溢出。
 
 专项验证为 Kiro 102/102、request-memory 21/21、Amazon Q 14/14，`cargo check --lib`、Clippy `--all-targets -D warnings`、格式与差异检查均通过。14 条 append-only observation 与 `CORE-N2-KIRO=fixture_verified` 只证明本地容量合同，不是八个 auth-kind × region scope 的真实 OAuth/长流/内存压力 receipt；八份 receipt 继续分别为 `null/live_pending`，remote compaction 与 shared cache 仍保持 runtime disabled。
 
@@ -1956,7 +1956,7 @@ CORE-N2 的 Grok 切片冻结在 `assets/contract/grok-reference-delta.json` 的
 
 生产实现冻结在 `2eca08a97fcf3c2059d1ffa9a15782d95a98b073`（tree `098e4fe6df005d3623601cbdf6f8863c016b0cad`）。它只为精确的 `ProviderType::GrokOAuth` 启用 sticky budget，并让 HTTP JSON/SSE、Responses WebSocket turn 与 Grok media 共用同一容量语义；同一请求的 401、reasoning rejection recovery、WS→HTTP fallback 和 terminal 都不能重置预算。replay cache 在复制 proof 前先 reserve，request parse/apply、capture、stream accumulator、retry payload 与 WS 读写继续使用原请求预算；binding drift 重新准备时也不创建未核算副本。
 
-核算范围还包括 SSE terminal/usage/transform state、completed-search set 与长 ID 摘要、multipart/base64 image-edit 扩张、媒体 raw/decoded/normalized body、响应 wire/解压 body，以及图片 JSON/SSE stream buffer。耗尽后 HTTP 返回稳定 `503 / cc_switch_request_memory_exhausted`，已提交 SSE 发同码 terminal，WebSocket 发 error 后 Close；当前上游被取消，不再 replay、换 Account/Provider/rail，也不记为普通 `NetworkFailure`。流状态本身改为堆上持有，避免大型 `try_unfold` state 按值穿过 `Poll` 层造成测试线程栈溢出。
+核算范围还包括 SSE terminal/usage/transform state、completed-search set 与长 ID 摘要、multipart/base64 image-edit 扩张、媒体 raw/decoded/normalized body、响应 wire/解压 body，以及图片 JSON/SSE stream buffer。耗尽后 HTTP 返回稳定 `503 / tokenswitch_request_memory_exhausted`，已提交 SSE 发同码 terminal，WebSocket 发 error 后 Close；当前上游被取消，不再 replay、换 Account/Provider/rail，也不记为普通 `NetworkFailure`。流状态本身改为堆上持有，避免大型 `try_unfold` state 按值穿过 `Poll` 层造成测试线程栈溢出。
 
 专项验证为 Grok 184/184；完整 Rust lib 为 3153 passed、1 ignored、0 failed，Clippy `-D warnings`、格式与差异检查均通过。11 条 append-only observation 与 `CORE-N2-GROK=fixture_verified` 只证明本地容量合同，不是 inference、media 或 remote-compaction 的真实 OAuth/长流/内存压力 receipt；GR-N2 三个 operation 继续分别保持 `receipt=null`、`live_pending`，remote compaction 仍为 `runtimeEnabled=false`。
 
@@ -1966,7 +1966,7 @@ CORE-N2 的 Cursor 切片冻结在 `assets/contract/cursor-reference-delta.json`
 
 `3e0f5ff` 的独立实现对精确的 `ProviderType::CursorOAuth` 与 `ProviderType::CursorApiKey` 启用同一个 sticky request budget，并覆盖 Claude Messages、Codex Responses/Chat Completions 与 Gemini GenerateContent surface。Share 与 pinned Provider test 在 AgentService 发网前核算最终 normalized body；预算随后显式传入 Provider facade、driver 与 h2 transport，同一请求的 OAuth 401 replay 和 semantic retry 共用总量，耗尽即返回 `DeniedBudget`，不换 Account、Provider 或 rail。
 
-核算范围包括 Agent plan/JSON、模型与工具 schema、图片 decoded bytes、protobuf body、unbounded h2 write queue、parser growth、gzip expansion、decoded/pending frame、错误 body、SSE writer/marker/dedup、semantic buffered events 和 completed-response replay clone。parked session 保留原 reservation；continuation 必须先向新请求预算预留 session、parser 与 pending frame，再释放旧预算，close、expiry 和失败 guard 均清理 retained state。reservation 跟随最终 `Bytes` owner；已提交 200 的四种 surface 使用稳定 `cc_switch_request_memory_exhausted` 终止码，usage 标为 `memory_capacity`，Provider outcome 记为 capacity shed 而非网络故障。
+核算范围包括 Agent plan/JSON、模型与工具 schema、图片 decoded bytes、protobuf body、unbounded h2 write queue、parser growth、gzip expansion、decoded/pending frame、错误 body、SSE writer/marker/dedup、semantic buffered events 和 completed-response replay clone。parked session 保留原 reservation；continuation 必须先向新请求预算预留 session、parser 与 pending frame，再释放旧预算，close、expiry 和失败 guard 均清理 retained state。reservation 跟随最终 `Bytes` owner；已提交 200 的四种 surface 使用稳定 `tokenswitch_request_memory_exhausted` 终止码，usage 标为 `memory_capacity`，Provider outcome 记为 capacity shed 而非网络故障。
 
 当前专项验证为 Cursor 304/304、request-memory 16/16、`cargo check --lib` 与 Clippy `-D warnings` 通过；reference-delta 默认和 `--check-sources` 审计均通过。8 条 append-only observation 与 `CORE-N2-CURSOR=fixture_verified` 只证明本地容量合同，不是 OAuth/API-key 真实长流或内存压力 receipt；两条 rail 仍分别保持 `live_pending`，不得因本切片升级。
 
@@ -1978,7 +1978,7 @@ CORE-N2 的 Claude 切片冻结在 `assets/contract/claude-reference-delta.json`
 
 核算范围包括 raw/decoded/normalized request body、buffered response，以及 Claude 压缩 SSE 的完整 wire body 和解压 body；解压上限按预算剩余量收窄，decoded `Bytes` 的 reservation 跟随 backing owner 到最后一个 clone/view drop。流式路径在每次可能增长前预留并在处理后缩回实际 retained bytes，覆盖 Anthropic inspector 的 pending/open blocks/tool partial JSON、terminal detector、usage decoder、Claude error detector、工具名 alias/buffer 与通用 stream transformer。请求转换同时移除整棵 JSON 和 alias map 的不必要 clone，不改变 header/wire golden。
 
-低预算 fixture 证明 Share 与 pinned Provider test 在发网前零请求拒绝，raw+decoded+normalized 合计超限，压缩 SSE 膨胀只请求一次且不触发 transport retry，以及已返回 200 后 tool partial JSON 累积只能发送稳定的 `503 / cc_switch_request_memory_exhausted` 终止帧。完整 Rust 回归为 lib 3132 passed/1 ignored、API contract 124 passed、两个独立 integration 各 1 passed。13 个 source delta 与 15 条 append-only observation 只支持 `CORE-N2-CLAUDE=fixture_verified`；`oauth_inference`、`max_5x_plan`、`max_20x_plan`、`fable_5_1` 四个 operation 仍为 `live_pending`，不得因本切片升级。
+低预算 fixture 证明 Share 与 pinned Provider test 在发网前零请求拒绝，raw+decoded+normalized 合计超限，压缩 SSE 膨胀只请求一次且不触发 transport retry，以及已返回 200 后 tool partial JSON 累积只能发送稳定的 `503 / tokenswitch_request_memory_exhausted` 终止帧。完整 Rust 回归为 lib 3132 passed/1 ignored、API contract 124 passed、两个独立 integration 各 1 passed。13 个 source delta 与 15 条 append-only observation 只支持 `CORE-N2-CLAUDE=fixture_verified`；`oauth_inference`、`max_5x_plan`、`max_20x_plan`、`fable_5_1` 四个 operation 仍为 `live_pending`，不得因本切片升级。
 
 ## 2026-09-19 Antigravity request-lifecycle memory freeze
 
@@ -1986,7 +1986,7 @@ CORE-N2 的 Antigravity 切片冻结在 `assets/contract/antigravity-reference-d
 
 Server 的独立实现只为最终绑定到 `antigravity_oauth` 或 `agy_oauth` 的请求启用已有 sticky budget，不把同属 Claude/Gemini App 的其他 Provider 纳入。Share 请求在解压前按实际 Provider binding 初始化，pinned Provider test 按 `ProviderExecution` 初始化；最终 execution 选择后的代际漂移兜底会补齐 raw/decoded reservation。预算在所有 retry 间共享，耗尽后关闭后续 replay，并统一核算 raw/decoded/normalized body、reasoning replay cache clone/snapshot/stream accumulator，以及 grounding/citation、web-search gating、tool context 和 Chat canonicalizer pending state。
 
-Normalized body reservation 跟随最终 `Bytes` backing owner，直到最后一个 clone/view drop 才释放；replay previous chain 使用共享 owner，accumulator 超限后立即丢弃内容。流式 retained state 超限时取消当前上游并发送稳定的 `503 / cc_switch_request_memory_exhausted` 终止帧，不再发起 retry；取消、错误和正常终态均由生命周期测试验证 reservation 归零。错误与指标不包含 prompt、citation URL、凭据或 Provider/Account 身份。
+Normalized body reservation 跟随最终 `Bytes` backing owner，直到最后一个 clone/view drop 才释放；replay previous chain 使用共享 owner，accumulator 超限后立即丢弃内容。流式 retained state 超限时取消当前上游并发送稳定的 `503 / tokenswitch_request_memory_exhausted` 终止帧，不再发起 retry；取消、错误和正常终态均由生命周期测试验证 reservation 归零。错误与指标不包含 prompt、citation URL、凭据或 Provider/Account 身份。
 
 当前 67 个 Antigravity Rust 关键词测试和 17 条 append-only observation 只支持 `CORE-N2-ANTIGRAVITY=fixture_verified`。它们不是 Google OAuth、长流或真实内存压力 receipt；`antigravity_oauth`、`agy_oauth` 两条 rail、AG-N6 requestType 与 compaction 继续保持 `live_pending`，不得因本切片升级。
 
@@ -2014,7 +2014,7 @@ CX-N1 在 HTTP JSON、SSE、WS 与 Lite 共用的 Responses 分类器中，只�
 
 CX-N3 将上游 Responses WebSocket 拆成单 reader/single writer actor、有界读写队列和 32 KiB continuation frame；大上传期间双向 Ping/Pong 与下游取消均有冻结时限。写入已提交、peer terminal 与 stale cached socket 的 replay 边界保持保守：只允许原 Provider、原 Account、原 rail 的 pre-commit WS→HTTP fallback，已发送或已产生业务输出时不重放，也不切换身份或站点。
 
-CX-N4 为每个 Codex HTTP 请求或 Responses WebSocket turn 建立独立 sticky budget，统一计入 raw/decoded/normalized body、响应 wire/decoded body、transport pending、semantic prelude、tool arguments、normalized event 及 WS read/write queue。重试共享原预算；耗尽立即取消/丢弃当前上游，禁止继续 HTTP replay、账号/Provider/rail/site fallback，并返回稳定 HTTP 503（`Retry-After: 1`、`cc_switch_request_memory_exhausted`）或 WS error 后 Close。reservation 与最终 `Bytes` owner 绑定，terminal、cancel 和最后一个 body view drop 后释放；指标只含低基数组件、结果、字节数、limit 与 high-water，不记录内容、凭据或身份。默认 256 MiB，可由 `requestBodyLimits.memoryBudgetMb` 或 `CC_SWITCH_REQUEST_MEMORY_BUDGET_MB` 在 16～1024 MiB 内配置。
+CX-N4 为每个 Codex HTTP 请求或 Responses WebSocket turn 建立独立 sticky budget，统一计入 raw/decoded/normalized body、响应 wire/decoded body、transport pending、semantic prelude、tool arguments、normalized event 及 WS read/write queue。重试共享原预算；耗尽立即取消/丢弃当前上游，禁止继续 HTTP replay、账号/Provider/rail/site fallback，并返回稳定 HTTP 503（`Retry-After: 1`、`tokenswitch_request_memory_exhausted`）或 WS error 后 Close。reservation 与最终 `Bytes` owner 绑定，terminal、cancel 和最后一个 body view drop 后释放；指标只含低基数组件、结果、字节数、limit 与 high-water，不记录内容、凭据或身份。默认 256 MiB，可由 `requestBodyLimits.memoryBudgetMb` 或 `TOKENSWITCH_REQUEST_MEMORY_BUDGET_MB` 在 16～1024 MiB 内配置。
 
 上述四项均为本仓库 `fixture_verified`。26 个 Codex WebSocket 回归覆盖 ping、公平写入、取消、handshake fallback、stale socket 与零 post-commit replay；压缩膨胀、raw+decoded+normalized 合计、稳定错误和 `Bytes` 生命周期另有专项测试。它们不构成真实 ChatGPT entitlement、生产网络性能或任何仍为 CX-03/CX-05/CX-06 `live_pending` 能力的 receipt。
 
@@ -2194,7 +2194,7 @@ OpenAI Chat Completions 的流式 `chat.completion.chunk.created` 是 Unix 秒�
 
 EVID-N1 随后将 Qoder reference delta 迁为 append-only schema v2。`2cc8a017dee0f5ca1ab4189ad87db35c391669ea` 中原 schema-v1 文件 SHA-256、target commit/tree、全部 11 个历史字段的 canonical/逐字段 digest 均已冻结；新增干净的 `TokenRouter@7faf9469bc6957716923b5b4a98665c0fb9715e0` / tree `b205061c4f0d9b53fbffb0242f34796e10b18251` committed-object snapshot，以及 11 条不可变 observation，完整映射 QD-01～03、QD-N1/N2、CORE-N1/N2、LIVE-N1 与 QD-R1～R3。三条 reject 分别固定账号池/轮换/affinity 和跨边界 fallback、商业计费/Key/渠道/维护调度/多租户后台，以及外仓运行时依赖、fixture 冒充 live 和缺唯一 terminal + EOF 仍成功。每条 observation 绑定 source commit/tree/path/symbol/digest 与本仓库 committed target object；默认审计不读取外部 checkout，只有显式 `--check-sources` 才复核冻结对象。
 
-2026-09-19 的 CORE-N2 在 `348557182e1a513dac3cc2de45202b7371411349` 完成精确 `qoder_cosy` 生命周期内存预算。Global OAuth、Global PAT、CN OAuth 的同账号 pre-commit 401 recovery 与 Claude、Codex、Gemini 三个 Surface 全部复用原 sticky budget；canonical JSON、runtime/catalog、prepared payload、COSY plain/编码/签名工作集、headers、错误 body、SSE chunk、decoder/canonical event、非流聚合和下游 bridge retained state 均在分配或增长前核算。最终响应/流 chunk 的 reservation 跟随 owner；耗尽稳定为 `503 / cc_switch_request_memory_exhausted`、usage `memory_capacity` 和 `CapacityShed`，不 replay、refresh 或记成 `NetworkFailure`，已提交流只产生一次脱敏 terminal。三条真实 rail receipt 仍为 `null/live_pending`。
+2026-09-19 的 CORE-N2 在 `348557182e1a513dac3cc2de45202b7371411349` 完成精确 `qoder_cosy` 生命周期内存预算。Global OAuth、Global PAT、CN OAuth 的同账号 pre-commit 401 recovery 与 Claude、Codex、Gemini 三个 Surface 全部复用原 sticky budget；canonical JSON、runtime/catalog、prepared payload、COSY plain/编码/签名工作集、headers、错误 body、SSE chunk、decoder/canonical event、非流聚合和下游 bridge retained state 均在分配或增长前核算。最终响应/流 chunk 的 reservation 跟随 owner；耗尽稳定为 `503 / tokenswitch_request_memory_exhausted`、usage `memory_capacity` 和 `CapacityShed`，不 replay、refresh 或记成 `NetworkFailure`，已提交流只产生一次脱敏 terminal。三条真实 rail receipt 仍为 `null/live_pending`。
 
 `QD-OBS-0011` 冻结 TokenRouter 同一 committed object 的 `backend/internal/pkg/qoder/client.go`、`backend/internal/service/qoder_gateway_service.go` 与 `backend/internal/service/gateway_service.go`。参考实现的控制面 JSON 有 4 MiB `LimitReader`，Qoder SSE scanner 有显式 line ceiling，但共享默认值是 500 MiB，非流路径还会把事件保留在数组中；这些只能证明 retained state 应有界，不能证明统一 request-lifecycle budget、COSY 编码/签名膨胀、下游 transform、sticky exhaustion 或 capacity 分类。`CORE-N2-QODER=fixture_verified` 因而绑定本仓库独立实现及 committed fixture，而不是把参考项目能力外推为本地 live 结论。
 
@@ -2248,7 +2248,7 @@ oracle schema v2 额外用审计脚本内的独立摘要冻结三 rail 的精确
 
 2026-09-03 的查漏补缺继续把外部仓库限制为只读交叉证据：TokenRouter `5f94cbcf2d1f4e74badf449c192c1431dc4e5c8e` 的 `qoder_gateway_service.go`（SHA-256 `1fd0f4b37b96c04927a6c3e9dc7a6711ed0bd3422eec1f7e100ab42f103b7d22`）与 `gateway_forward_as_chat_completions.go`（`25fe31a1ca48f74a49da43a3178cfd33ae34525a560a60b5239782240491af6b`）用于核对 response/tool envelope；cli2api `b67278960df9c160d45a7520ee3110b5ccb84126` 的 `worker/src/plaintext.mjs`（`1f25273ac8b8b7b156ea70945bcbedcca38007cc5fea55d7360fa2d4ca85a413`）、`sse.mjs`（`a3620d3bcf49674136c55b536a41d6f161ae2bc5513ff29fab2452d5462686a6`）与 `errors.mjs`（`d22ed21e6cbc1fe3e807de662760cb218e6f8943c7806c4118a8e76eb1d47650`）用于核对工具历史、SSE 与 Retry-After。吸收内容只包含单绑定账号内的 bounded compatibility、错误/脱敏和容量治理；没有吸收账号池、权重、轮询选号、跨账号/跨站 fallback，也没有采用“缺失终态仍成功”或旧 Center refresh 行为。文件摘要与安全不变量冻结在 oracle 的 `compatibilityPolicy`。
 
-CN `cosy-clientip` 现由 Server 自身出站路由决定并在 catalog、quota、auth-status、generation 四条链路共用：目标路由优先，remote-DNS 情况下允许不发包的默认路由探测，运维可用 `CC_SWITCH_QODER_CN_CLIENT_IP` 提供规范 IPv4；任何下游 forwarded header 都不可信。Global 保持 machine-ID client IP 语义。响应兼容统一 OpenAI final-message/content-block/reasoning/usage 与 Anthropic-style content/tool/message envelope，工具 result 只在当前 batch 唯一关联；这些归一化不改变唯一 terminal + EOF 才成功的规则。
+CN `cosy-clientip` 现由 Server 自身出站路由决定并在 catalog、quota、auth-status、generation 四条链路共用：目标路由优先，remote-DNS 情况下允许不发包的默认路由探测，运维可用 `TOKENSWITCH_QODER_CN_CLIENT_IP` 提供规范 IPv4；任何下游 forwarded header 都不可信。Global 保持 machine-ID client IP 语义。响应兼容统一 OpenAI final-message/content-block/reasoning/usage 与 Anthropic-style content/tool/message envelope，工具 result 只在当前 batch 唯一关联；这些归一化不改变唯一 terminal + EOF 才成功的规则。
 
 oracle 的 `verification` 单源仍维护 65 项既有 Rust Qoder 专项、9 项 Node mutation、7 项 loopback real-harness fixture；生成 coverage 继续只读取该 65/9/7 元数据。CORE-N2 另增的生命周期容量 fixture 使当前 Qoder 关键词测试为 74/74、request-memory 关键词测试为 24/24。Node audit 还精确校验 lifecycle method/path/timing/header/body/response、三 rail 隔离、quota、bounded compatibility 与 EOF terminal；Rust 测试直接消费同一 oracle 的 lifecycle URL builder、payload/header/catalog、quota parser、SSE decoder 与 Provider facade scope。终态只有在唯一 authoritative terminal 后读到上游 EOF 才成立。`scripts/smoke/qoder-real.mjs` 的三条真实 rail receipt 仍未提供，因此这些加固只提高离线 wire 可信度，当前证据仍只允许 `fixture_verified` / `live_pending`，不得写成 live verified。
 
@@ -3169,7 +3169,7 @@ R4-CX-04 的 control.rs 使用精确活动 response ID、物理连接身份、mo
 
 R4-CX-02 从审核过的新旧 rate-limit 方言及额度 headers 白名单提取稀疏快照，保留零与false、primary/secondary、plan 和完整 credits 布尔对，balance 有独立时间戳。每个显式 bucket selector 都必须匹配默认codex；metered/Spark、混合方言、未知routing/model/Authorization headers不能污染主窗口。reset乘加与期限有界，逐字段时间/权威查询时间和 Provider revision、账号 incarnation/auth/token generation 共同拒绝旧观察。读取帧时不等待DB，最多64个排队身份、每项向父预算保守预留8KiB、100ms合并、提交最多三次尝试。发布走state域方法；关闭/溢出/本地容量/提交失败不影响生成，权威额度查询负责恢复。被动观察不写推理token、Share消耗或Account cooldown，weekly-cycle仍走单独的、带token栅栏的既有观察入口。
 
-R4-CORE-02 先把现有 request reservations 与 Codex观察队列接入进程父账本，默认只观测；CC_SWITCH_PROCESS_MEMORY_BUDGET_MB 可显式设置部署硬阈值。增长失败不改变父/子已占用量，子预算保持sticky exhausted，缩容和RAII释放不受exhaustion或上限下降阻挡；共享Bytes owner只记一次。aggregate used/high-water/limit/active reservations/rejections是逻辑保留量，不代表RSS或所有独立缓存已审核。跨类别cache/session owner切片及部署阈值测量仍是未完成项目；没有复制参考的128MiB默认值。
+R4-CORE-02 先把现有 request reservations 与 Codex观察队列接入进程父账本，默认只观测；TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB 可显式设置部署硬阈值。增长失败不改变父/子已占用量，子预算保持sticky exhausted，缩容和RAII释放不受exhaustion或上限下降阻挡；共享Bytes owner只记一次。aggregate used/high-water/limit/active reservations/rejections是逻辑保留量，不代表RSS或所有独立缓存已审核。跨类别cache/session owner切片及部署阈值测量仍是未完成项目；没有复制参考的128MiB默认值。
 
 R4-CX-05 的独立 scripts/bench/codex-request-compression.py 只测宿主libzstd与合成JSON，51次/组的四种输入及脚本摘要冻结在codex-r4-compression-probe.json。短请求55→64字节、工具历史约1.47MB→401KB且编码CPU中位约7.5ms，说明需要大小/收益门槛；不证明Rust Server的TTFT、取消、并发RSS或上游接受。未启用新的HTTP/下游/WS压缩，也不采纳任意400后重发或仅为模仿身份默认开启的策略。
 
@@ -3237,7 +3237,7 @@ Codex本类17文件增量已同步主仓，876个无关文件保持不变，Phas
 
 目标原有 running/parked request reservation 已接父预算，但 completed Responses、token/cooldown、model/endpoint cache、single-flight 和冷续接 claims 未独立归属。现以独立 RAII owner 接入同一进程账本；缓存有界 B-tree 避免空 HashMap capacity 在条目释放后滞留，稀疏索引采用保守逻辑估算。计数不冒充 RSS/allocator。completed-cache 的 serialized size 改为有上限的计数 writer，不先分配完整 JSON 副本；独立缓存仍是惰性过期，parked h2 保留既有主动 timer。
 
-新 flight 容量拒绝发生在发网前；claims 全批预留后才发布，父预算失败返回既有 cc_switch_request_memory_exhausted，不消费半批 ID。替换失败移除同 key 旧目录/endpoint/token/context，避免旧授权复活；已到达的本次目录/endpoint/token 结果可以交还调用者而不缓存，未伪造跨 rail fallback。关闭 session 释放 Vec/String/HashMap 的实际容量并在移除索引后缩容；仍存活的 Arc 外壳直到最后 drop 才归还费用，不能把 registry 删除当所有内存归零。首次定向测试 360 通过/1 失败揭示旧“关闭即归零”断言仍持 Arc，记录保留并改为最后 owner 释放后归零；h2 夹具首编的 Unpin 类型错误另已修正。
+新 flight 容量拒绝发生在发网前；claims 全批预留后才发布，父预算失败返回既有 tokenswitch_request_memory_exhausted，不消费半批 ID。替换失败移除同 key 旧目录/endpoint/token/context，避免旧授权复活；已到达的本次目录/endpoint/token 结果可以交还调用者而不缓存，未伪造跨 rail fallback。关闭 session 释放 Vec/String/HashMap 的实际容量并在移除索引后缩容；仍存活的 Arc 外壳直到最后 drop 才归还费用，不能把 registry 删除当所有内存归零。首次定向测试 360 通过/1 失败揭示旧“关闭即归零”断言仍持 Arc，记录保留并改为最后 owner 释放后归零；h2 夹具首编的 Unpin 类型错误另已修正。
 
 16 项 R4 用例覆盖父预算压力、独立请求 clone、替换/淘汰/惰性到期、原子 claim、parked 转移失败和外壳释放。纯回环 h2 夹具实际观察取消/首内容超时、两 rail 的停放到期/容量淘汰后上游 request 关闭及 response owner drop；新 token 代际的迟到结果不能获取旧 stream。它不是 TLS/厂商接受性、生产 RSS/并发容量或独立进程性能测量；已有 firstTokenMs 仍从 native driver 入口计时，只接受非终态批次的渐进业务输出，没有新增成功 socket write 计量。协议、身份与 receipt schema 不变，八条旧 observation 不改，implementationCommit=null，两条 rail 继续独立 live_pending。最终离线检查范围与主仓同步见计划 §20.5；未做 UI 自动化、部署测试、提交或推送。
 
@@ -3385,7 +3385,7 @@ CodeBuddy CORE-03 主仓同步与本类收口：7个源/文档文件按上一类
 
 ## 2026-10-27 R4 当前主仓完整集成与最终review
 
-最终验证范围为/data/projects/cc-switch-server当前未提交工作树，HEAD=075924cb3730eca0a300648a9d4c87e83c2c8dea。398份构建输入（332份Rust）已包含冻结时保留的并行Share Market修改，全部Rust步骤间摘要不变；后端审计连同脚本共冻结484份输入。include/fmt明确退出后依次check、完整cargo test、build、严格全目标Clippy全部通过：Rust4028通过/2忽略/零失败；后端Node1921/1921、另28项来源/合同/静态/脱敏检查均通过。本次成绩来自当前主仓，不以旧隔离树结果替代。八类reference-delta各自默认及--check-sources通过，仅证明已声明冻结来源范围，不等于外仓全HEAD审计。
+最终验证范围为/data/projects/tokenswitch-client当前未提交工作树，HEAD=075924cb3730eca0a300648a9d4c87e83c2c8dea。398份构建输入（332份Rust）已包含冻结时保留的并行Share Market修改，全部Rust步骤间摘要不变；后端审计连同脚本共冻结484份输入。include/fmt明确退出后依次check、完整cargo test、build、严格全目标Clippy全部通过：Rust4028通过/2忽略/零失败；后端Node1921/1921、另28项来源/合同/静态/脱敏检查均通过。本次成绩来自当前主仓，不以旧隔离树结果替代。八类reference-delta各自默认及--check-sources通过，仅证明已声明冻结来源范围，不等于外仓全HEAD审计。
 
 当前主仓新构建二进制的本地后端smoke10/10通过；strip-debug副本与构建产物全部SHF_ALLOC节一致，临时listener/config/launcher清理完成，日志0600。CodeBuddy收口至全部验证结束，仓库文件清单和摘要未变。最终文档收口只更新本计划及本证据文件，不改Rust、fixture或构建输入。
 
@@ -3469,7 +3469,7 @@ Server 在 Buddy 共用 SSE 解码器中按本次生成请求的工具 schema �
 
 ## 2026-11-12 Buddy 图片数量限制独立化
 
-依据为本仓 `codebuddy_runtime/images.rs`、共享 `remote_image.rs` 与双产品 Driver 调用链。线上旧版本 2d2641d 的受控请求中，16 个小图片块成功，17 个普通/历史/工具结果图片块均返回本地 `cc_switch_invalid_request`；客户端请求 claude-opus-5-5，成功响应标记实际模型 kimi-k3-1。该证据不证明上游 17 图失败或成功。
+依据为本仓 `codebuddy_runtime/images.rs`、共享 `remote_image.rs` 与双产品 Driver 调用链。线上旧版本 2d2641d 的受控请求中，16 个小图片块成功，17 个普通/历史/工具结果图片块均返回本地 `tokenswitch_invalid_request`；客户端请求 claude-opus-5-5，成功响应标记实际模型 kimi-k3-1。该证据不证明上游 17 图失败或成功。
 
 现仅删除 Buddy 本地数量检查，保留单图/总内联解码预算、格式校验、图片能力准入与请求生命周期保护；未改共享常量或其他 Provider，未引入外部代码依赖。新增底层数量/累计字节回归，并将双产品、双站、四入口、双流模式图片回环提升至 17 图。部署与真实上游超 16 图验收仍 pending。
 
@@ -3502,7 +3502,7 @@ Thread 只持久化协议 betas、政策摘要和工具别名，不保存 token�
 本轮离线实现与整体 review 完成；全部真实 operation 仍为 live_pending。旧 5.1 receipt、合成样例和 loopback 不能证明真实 Anthropic 接受性，尚不能承诺生产断网/compact 后的实际 CLI 续接成功。未提交、推送、部署、调用生产推理或修改参考仓库。
 ## 2026-11-16 Agy native-first 与旧 Gemini CLI 退役
 
-本轮只读核对 cc-switch `4f92be183104696c1a68a30ed649fe0c4a83b3bb` 的 `services/agy_account/{oauth,quota}.rs`、`agy_config.rs` 和 `commands/model_fetch.rs`，CLIProxyAPI `14144df573c77e8e0e1eeaa450d3e63a068372df` 的 Antigravity executor / zero-output / TOS 分类，以及 Antigravity-Manager `9b82fb7ef51c42e9d1662a14bd5b718da0525cd8` 的 JSON Schema 投影。外仓只作协议证据，不复制实现或引入运行/测试依赖；既有 R5 冻结记录保持原样。
+本轮只读核对 tokenswitch `4f92be183104696c1a68a30ed649fe0c4a83b3bb` 的 `services/agy_account/{oauth,quota}.rs`、`agy_config.rs` 和 `commands/model_fetch.rs`，CLIProxyAPI `14144df573c77e8e0e1eeaa450d3e63a068372df` 的 Antigravity executor / zero-output / TOS 分类，以及 Antigravity-Manager `9b82fb7ef51c42e9d1662a14bd5b718da0525cd8` 的 JSON Schema 投影。外仓只作协议证据，不复制实现或引入运行/测试依赖；既有 R5 冻结记录保持原样。
 
 产品选择：`gemini_cli` 只保留旧数据 reader，不再创建、登录、刷新或推理，不自动转换为 Agy 凭据；普通 Gemini API-key 不受影响。Agy 与 Hub 保持独立 OAuth client、身份、账号和能力证据；Agy 控制面使用独立 PKCE/scopes、daily 站点和 `retrieveUserQuotaSummary`，额度 bucket 不充当模型目录。Gemini native 为增强主线，Claude 已有兼容保持，不增加 OpenAI Surface。Schema object union、原生流首帧/异常终态和精确 TOS 分类均以本仓合成回归验收，不迁入换号、prompt 文本清洗、输出后重放或自动 onboarding。
 
@@ -3534,7 +3534,7 @@ Thread 只持久化协议 betas、政策摘要和工具别名，不保存 token�
 
 故障：deepseek harness 调 WorkBuddy OAuth Provider 的 OpenAI Chat 接口，上游 400 /
 `11128 / Illegal API invocation from an unapproved channel`，Server 按绑定产品包装为
-`cc_switch_invalid_request`，非重试。
+`tokenswitch_invalid_request`，非重试。
 
 已核对事实与来源置信度：
 - 出站头不是根因：`src/proxy/forwarder.rs` 的连接测试与真实 chat 都调用

@@ -3,7 +3,7 @@
 当前 Claude 与 Codex 两个 Profile 覆盖三个凭据 rail。`gemini.qoder_cosy` 仅用于读取历史记录。当前验收使用 receipt v3 / harness 3，完整要求见 `currentRealAcceptance`。
 
 
-本文定义 cc-switch-server 的 `qoder_cosy` Provider 边界。一个 Qoder Provider 固定绑定一个 Qoder Account；Server 不实现账号池、轮询、权重、按配额/并发选号、自动切站，或 OAuth/PAT/其他 Provider 之间的 fallback。
+本文定义 tokenswitch-client 的 `qoder_cosy` Provider 边界。一个 Qoder Provider 固定绑定一个 Qoder Account；Server 不实现账号池、轮询、权重、按配额/并发选号、自动切站，或 OAuth/PAT/其他 Provider 之间的 fallback。
 
 当前 `special.qoder_cosy` Driver contract revision 为 **3**。`assets/contract/qoder-reference-delta.json` 把该 revision 与历史快照中的三个 Profile、当时的生产入口、官方 CLI oracle、生成 coverage、三 rail conformance 和真实验收状态映射在一起；`scripts/audit/audit-qoder-reference-delta.mjs` 对这些来源做交叉校验。新增图片/历史 reasoning/采样证据另存 `assets/contract/qoder-capability-extension.json`，不重写原 oracle。`supported` 只表示实现入口存在，`fixture_verified` 与 `live_pending` 仍分别表达离线合同证据和缺失的真实证据，三者不得互相替代。
 
@@ -24,7 +24,7 @@ Device Flow 是控制面短生命周期状态，不是账号池：同一管理�
 
 两站 Device OAuth refresh 都固定为 OpenAPI `POST /api/v1/deviceToken/refresh`，body 只有 `refresh_token`，header 只有 JSON Accept/Content-Type 与 `User-Agent: qoder/1.1.32`，不得携带 Authorization、COSY identity、Proxy Authorization 或路由账号头。响应主字段是 `device_token`、轮换后的 `refresh_token` 与 `expires_at`；旧 Global center `/algo/api/v3/user/jobToken` 不是 fallback。轮换 receipt 必须先 durable commit，随后才允许 userinfo/CN auth-status 完成 identity closure；失败结果未知或 identity drift 时 fail closed。
 
-CN 的 catalog、quota、auth-status 与 generation 都必须发送非空规范单播 IPv4 `cosy-clientip`。默认按目标路由询问内核选择本机出站 IPv4；remote-DNS proxy 令目标解析不可用时，仅用 UDP connect 的默认路由探测兜底（不发送数据报）；`CC_SWITCH_QODER_CN_CLIENT_IP` 可显式覆盖。Server 永不采信下游 `Forwarded`/`X-Forwarded-For`。Global 继续使用原 machine identity 规则，不进入 CN resolver。
+CN 的 catalog、quota、auth-status 与 generation 都必须发送非空规范单播 IPv4 `cosy-clientip`。默认按目标路由询问内核选择本机出站 IPv4；remote-DNS proxy 令目标解析不可用时，仅用 UDP connect 的默认路由探测兜底（不发送数据报）；`TOKENSWITCH_QODER_CN_CLIENT_IP` 可显式覆盖。Server 永不采信下游 `Forwarded`/`X-Forwarded-For`。Global 继续使用原 machine identity 规则，不进入 CN resolver。
 
 ## 动态模型目录与 capability
 

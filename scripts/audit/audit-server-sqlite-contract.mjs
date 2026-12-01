@@ -78,8 +78,8 @@ assert(
   "offline SQLite apply/rollback-export CLI is incomplete",
 );
 assert(
-  metrics.includes("cc_switch_server_sqlite_commits_total") &&
-    metrics.includes("cc_switch_server_sqlite_commit_duration_seconds"),
+  metrics.includes("tokenswitch_client_sqlite_commits_total") &&
+    metrics.includes("tokenswitch_client_sqlite_commit_duration_seconds"),
   "SQLite commit metrics are missing",
 );
 const usageUpsertStart = repository.indexOf("pub(crate) fn upsert_usage_log");

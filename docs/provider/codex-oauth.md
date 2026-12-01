@@ -1,6 +1,6 @@
 # Codex OAuth 单账号反代
 
-本文描述 cc-switch-server 对 OpenAI/Codex OAuth 的生产边界、账号绑定、数据面行为和验收方式。目标是把 Provider Bundle 明确绑定的 ChatGPT OAuth 账号稳定暴露给 Codex/OpenAI-compatible 客户端；不提供账号池、轮询、权重调度、配额溢出或跨账号故障转移。
+本文描述 tokenswitch-client 对 OpenAI/Codex OAuth 的生产边界、账号绑定、数据面行为和验收方式。目标是把 Provider Bundle 明确绑定的 ChatGPT OAuth 账号稳定暴露给 Codex/OpenAI-compatible 客户端；不提供账号池、轮询、权重调度、配额溢出或跨账号故障转移。
 
 ## R5 离线差分
 
@@ -133,7 +133,7 @@ Responses Lite 请求信号在模型 policy 完成后，以最终映射模型的
 
 `gpt-6-astra` 在冷启动目录中声明 text/image、`max` reasoning、priority 与 Responses Lite 兼容能力。结构化输出的字符串 `minLength` / `maxLength` 只在最终模型为 Astra、最终传输为原生 WebSocket 且 Lite 已启用时保留；HTTP、WS→HTTP fallback、非 Lite 和其他模型继续删除这些约束。该例外不作用于工具参数 schema。
 
-Codex 429 继续按证据决定作用域：`usage_limit_reached` 或已耗尽的 5h/7d 窗口冷却当前 Account；缺少账号额度证据的 model-capacity/模型限流只冷却 Share/runtime/model。`cc_switch_codex_rate_limit_scope_total` 以有界标签记录作用域、原因、证据与 `gpt_6_astra|other` 模型族。当前没有证据证明 Astra 的 `usage_limit_reached` 是独立额度，因此不会改为模型级，也不接入已被参考项目回退的 Prism 旁路。
+Codex 429 继续按证据决定作用域：`usage_limit_reached` 或已耗尽的 5h/7d 窗口冷却当前 Account；缺少账号额度证据的 model-capacity/模型限流只冷却 Share/runtime/model。`tokenswitch_codex_rate_limit_scope_total` 以有界标签记录作用域、原因、证据与 `gpt_6_astra|other` 模型族。当前没有证据证明 Astra 的 `usage_limit_reached` 是独立额度，因此不会改为模型级，也不接入已被参考项目回退的 Prism 旁路。
 
 已有 `x-codex-turn-metadata` 和 body `client_metadata` 会在 HTTP、同账号 401 replay、原生 WebSocket、WS→HTTP fallback 与 Dedicated Images 的最终出站点统一清洗：workspace path 变为 account/auth-generation/workspace/runtime 分域的稳定占位符，remote URL 集合删除，非空 commit hash 变为稳定 40 位十六进制占位值。清洗幂等，不凭空新增客户端未携带的身份字段；malformed 或超过 32 KiB 的可选 turn metadata header 直接丢弃且不回显原文。
 
@@ -163,7 +163,7 @@ OpenAI OAuth 上游最终会删除不支持的 `previous_response_id`。Share �
 - 第二次 401、429、403、5xx、网络错误或流内错误都不能切换 Provider/账号。
 - `server_is_overloaded` / `slow_down` 是请求级容量降载，不是账号故障。HTTP SSE、下游非流聚合、Images 和 WS→HTTP fallback 在尚未向下游提交业务输出时，允许对同一 binding 做有界重试（最多再发两次，含短抖动，仍受总 retry 预算约束）。Share pin 禁止换号，但不禁止这条同账号重试。重试成功不得留下第一次失败的 Provider outcome；用尽后也不得因此写入账号 cooldown。
 - 已向下游提交业务输出后绝不透明重放完整生成。此时把 `server_is_overloaded` / `slow_down` 改写为客户端可退避的 `server_error`，保留原始 message；`rate_limit_exceeded` 与 `invalid_request` 不改码、不走容量重试。
-- `CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 时没有生命周期缓冲，无法静默重试，只做已写出帧的错误码改写。
+- `TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 时没有生命周期缓冲，无法静默重试，只做已写出帧的错误码改写。
 - 启动期 `response.content_part.added` / `response.output_item.added` 只有在已知文本 part 真正为空时才按 Lifecycle 缓冲：`text` 为空且 `annotations`、`logprobs` 均缺失或为空数组；非空引用、logprobs 或未知 part 字段视为 Business。可缓冲的 message/reasoning/function_call/custom_tool_call 输出项本身也只接受各自已知的身份、状态及空内容字段；未知 item 字段或非字符串身份元数据视为 Business，立即关闭透明恢复窗口。正常空数组公告仍保留兼容；HTTP JSON/SSE、WebSocket 和 WS→HTTP fallback 复用同一分类器。官方 [Responses 类型参考](https://developers.openai.com/api/reference/resources/responses) 列出 `output_text.annotations`；这不证明私有 Codex 订阅实际会发该组合。
 - Token 换票 / refresh / Device 流使用与推理同源的官方 `originator` + User-Agent，凭据面不发 `version` 头。推理面继续配对 `originator` / User-Agent / `version`。关闭 Codex 版本同步并长期停在内置 `0.144.1` 会提高被上游优先降载的概率。
 - 非流式 `response.failed` 和 SSE semantic failure 会保留 OpenAI 错误语义；容量降载的改码是唯一例外。
@@ -176,8 +176,8 @@ OpenAI OAuth 上游最终会删除不支持的 `previous_response_id`。Share �
 - 同一已解码上游批次内，终态后最多接受一个可选 `[DONE]`；重复结束标记会在转发或非流聚合前判为协议错误，不把两个 `[DONE]` 都传给下游。流式转发在确认终态后主动结束并取消上游 body，因此此检查不宣称观察到随后才到达的批次，也不要求上游必须发送 `[DONE]`。官方 OpenAI Docs 的 [Responses streaming 指南](https://developers.openai.com/api/docs/guides/streaming-responses) 以 `response.completed` 作为成功完成事件；`[DONE]` 是此处的兼容性尾标记，不是成功依据。
 - 同一已解码上游批次内，`response.completed` 等首个终态之后若又出现完成、失败、不完整或错误帧，流式检查和非流聚合均按本地协议错误失败；不会把先成功后失败的矛盾批次记为成功。普通后置 JSON 与单个可选 `[DONE]` 仍沿用既有处理。流式转发可能在首批终态后取消上游 body，因此此门槛只承诺已解码批次内的一致性，不声称能观察后续网络批次；离线反例也不能证明真实订阅账号权益。
 - 首事件 timeout 是每次实际上游尝试从发送请求之前开始的一次绝对预算，HTTP headers、lifecycle 和 liveness 都不重置；首个业务/终态事件之后才切换到 business-idle 预算。OAuth refresh 属于请求准备，使用独立 30 秒有界 singleflight，不消耗首事件预算；原账号首次 401 强刷后重放时会为这次新尝试创建一份完整的新预算，但仍不得更换账号或 Provider。SSE 未完成事件和完整事件分别受 2 MiB 与 128 MiB 上限约束，Dedicated Images 继续使用自身更严格的累计上限。
-- 普通文本 SSE 只在首个业务或终态事件已经提交后启动 `: keepalive`，默认 15 秒；首包前不发 comment。心跳有独立下游时钟，不推进上游 first-event/idle deadline，因而不会把真实上游静默伪装成健康流。`CC_SWITCH_CODEX_RESPONSES_KEEPALIVE_MS=0` 可关闭，非零值限制为 5 到 60 秒。
-- `CC_SWITCH_CODEX_RESPONSES_SSE_NORMALIZER_ENABLED=0` 仅用于事故回滚，默认必须开启。`CC_SWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED=1` 可实验性启用活动 HTTP/2 连接的协议级 PING，默认关闭；interval/timeout 默认 45/20 秒并分别限制为 10..300 秒与 5..60 秒。它不替代 Responses 业务首事件、idle 和 terminal 判定。
+- 普通文本 SSE 只在首个业务或终态事件已经提交后启动 `: keepalive`，默认 15 秒；首包前不发 comment。心跳有独立下游时钟，不推进上游 first-event/idle deadline，因而不会把真实上游静默伪装成健康流。`TOKENSWITCH_CODEX_RESPONSES_KEEPALIVE_MS=0` 可关闭，非零值限制为 5 到 60 秒。
+- `TOKENSWITCH_CODEX_RESPONSES_SSE_NORMALIZER_ENABLED=0` 仅用于事故回滚，默认必须开启。`TOKENSWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED=1` 可实验性启用活动 HTTP/2 连接的协议级 PING，默认关闭；interval/timeout 默认 45/20 秒并分别限制为 10..300 秒与 5..60 秒。它不替代 Responses 业务首事件、idle 和 terminal 判定。
 - Images generation/edit 使用固定 Codex bridge、身份头和 body 上限；401 重放后仍返回原始上游错误 body，不用另一个账号掩盖错误。
 - models manifest 与 alpha search 只访问固定 ChatGPT Codex endpoint，并采用同账号一次 401 refresh 边界。
 
@@ -214,7 +214,7 @@ Codex OAuth 图片入口覆盖 Share URL 下的 `POST /v1/images/generations`、
 
 下游 `stream=true` 会立即发送 `: connected`，空闲期间每 15 秒发送 `: keepalive`；partial、completed 和 error 按 Images SSE 事件输出。`stream=false` 仍保持一个合法 JSON 文档：先发送 JSON 合法空白，并每 15 秒发送空白心跳，最终再写入 JSON 对象。这样 Cloudflare 可以持续看到源站字节，而 Server 不需要把整个生成结果缓冲到内存后才响应。
 
-首个有效上游事件使用 `STREAM_FIRST_BYTE_TIMEOUT_MS`，之后使用 `STREAM_IDLE_TIMEOUT_MS`。`response.failed`、`response.incomplete`、cancel/error 事件、缺失终止事件的 EOF、超限、网络错误和超时都不会记为 Provider 成功。客户端中断会记为 HTTP `499`/`client_cancelled`，并在 usage 与 Share 终态记账完成后归还账号与 Share in-flight lease。`CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 只回滚普通 Responses 的语义提交门禁，不关闭图片传输的最小 lifecycle/terminal 检查。
+首个有效上游事件使用 `STREAM_FIRST_BYTE_TIMEOUT_MS`，之后使用 `STREAM_IDLE_TIMEOUT_MS`。`response.failed`、`response.incomplete`、cancel/error 事件、缺失终止事件的 EOF、超限、网络错误和超时都不会记为 Provider 成功。客户端中断会记为 HTTP `499`/`client_cancelled`，并在 usage 与 Share 终态记账完成后归还账号与 Share in-flight lease。`TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 只回滚普通 Responses 的语义提交门禁，不关闭图片传输的最小 lifecycle/terminal 检查。
 
 由于首个空白或 SSE comment 已提交 HTTP headers，后续流内失败不能再把 wire status 从 `200` 改成 `502/504`：stream 模式返回 `event: error`，JSON 模式返回标准 error JSON；本地 usage log 的 `statusCode`、`streamStatus` 和 `errorMessage` 记录真实终态。调用方不能只看初始 HTTP 200 判断图片成功，必须消费完整 Body 并验证 completed/data 或 error。
 
@@ -223,7 +223,7 @@ Codex OAuth 图片入口覆盖 Share URL 下的 `POST /v1/images/generations`、
 URL 模式不会返回伪造或上游私有 URL。Server 将解码后的图片放入持久化 capability store，并返回同源 `/v1/images/files/<256-bit-token>`：
 
 - token 具有 256-bit 随机熵并只标识短期文件能力；GET/HEAD 仍必须经同一 Router Share ingress，token 不能绕过 Router 鉴权。
-- TTL 为 1 小时，最多 128 项、合计 256 MiB；达到上限会淘汰最旧项。默认目录是 `<config-dir>/image-capabilities`，也可用 `CC_SWITCH_IMAGE_STORE_DIR` 指定绝对路径或相对 config dir 的路径。过期、孤立、元数据损坏、长度或 SHA-256 不匹配的条目会在启动、读写或命中校验时清理。
+- TTL 为 1 小时，最多 128 项、合计 256 MiB；达到上限会淘汰最旧项。默认目录是 `<config-dir>/image-capabilities`，也可用 `TOKENSWITCH_IMAGE_STORE_DIR` 指定绝对路径或相对 config dir 的路径。过期、孤立、元数据损坏、长度或 SHA-256 不匹配的条目会在启动、读写或命中校验时清理。
 - payload 先以 `0600` 数据文件原子落盘，随后才提交带长度、MIME、SHA-256 和过期时间的元数据；所有读写通过同一锁文件串行化。因此同一目录中的 URL 可跨进程重启继续使用，也可由挂载该目录的其他副本读取。
 - 多副本共享目录必须支持跨进程 advisory file lock、同一文件系统内的 atomic rename 和目录同步，并让所有副本以兼容的文件权限访问。无法满足这些条件时，每个副本使用独立 store，并对生成请求及后续 GET/HEAD 配置粘性回源。
 - 下载响应带 `private, no-store`、`nosniff`、准确 Content-Type/Length，不应被 Cloudflare Cache、浏览器或下游代理持久化。
@@ -236,7 +236,7 @@ Capability URL 的 host 来自 Router 签名 context，不依赖 Worker 转发�
 
 - 透传或正确生成公开 Host、`CF-Visitor`/`X-Forwarded-Proto`，不要覆盖 Server 的 `Cache-Control: no-store` 和 `X-Accel-Buffering: no`。
 - 对 Images SSE/JSON 关闭 Worker 自定义缓冲、响应重写和 cache；允许至少每 15 秒一个很小的 chunk 立即流向客户端。
-- `/v1/images/files/<token>` 的 GET/HEAD 必须继续经过同一个 Router Share URL 并携带 Router 用户令牌；Router 为其生成签名 Share ingress 后才可到达共享同一 `CC_SWITCH_IMAGE_STORE_DIR` 的任一 Server 副本。副本没有共享目录时才要求回到生成实例，不要缓存 capability 响应。
+- `/v1/images/files/<token>` 的 GET/HEAD 必须继续经过同一个 Router Share URL 并携带 Router 用户令牌；Router 为其生成签名 Share ingress 后才可到达共享同一 `TOKENSWITCH_IMAGE_STORE_DIR` 的任一 Server 副本。副本没有共享目录时才要求回到生成实例，不要缓存 capability 响应。
 - 确认 WAF、请求体和上传规则允许 Codex Images 的 48 MiB HTTP envelope（解码图片聚合仍为 32 MiB）；真实验证首块、15 秒以上生成、URL 下载和客户端取消。
 
 Cloudflare 524 是否消失、Worker 是否实际 flush 小 chunk、订阅账号是否拥有 image entitlement，仍是外部部署/真实 OAuth gate，离线测试不能替代。
@@ -245,7 +245,7 @@ Cloudflare 524 是否消失、Worker 是否实际 flush 小 chunk、订阅账号
 
 ## WebSocket 与 HTTP Fallback
 
-Codex Responses WebSocket 会有界保留闲置的上游物理 WS，供后续下游连接复用；这是连接缓存，与供应商账号池无关。默认最多 64 条、闲置 5 分钟、寿命 55 分钟；`CC_SWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 禁止留存。
+Codex Responses WebSocket 会有界保留闲置的上游物理 WS，供后续下游连接复用；这是连接缓存，与供应商账号池无关。默认最多 64 条、闲置 5 分钟、寿命 55 分钟；`TOKENSWITCH_CODEX_WS_CACHE_MAX_CONNECTIONS=0` 禁止留存。
 
 R6 的缓存身份由最终握手快照生成：完成账号覆盖、客户端协商合并、metadata 清洗和 routing hint 移除后，再按进程、Provider/runtime、Share/已认证用户、session、endpoint、凭据/workspace/CLI 身份及协商值隔离。Header 名与顺序归一化；beta、turn-state、timing-metrics、attestation、响应裁剪参与协商身份，逐轮 `x-client-request-id` 与 `x-codex-turn-metadata` 不导致连接碎片。正常建连、目标重建和同账号 401 刷新共用此边界。
 
@@ -266,12 +266,12 @@ R6 的缓存身份由最终握手快照生成：完成账号覆盖、客户端�
 - HTTP fallback 的发送/退避阶段收到中断时保持本地拒绝；SSE 读取阶段只有精确匹配的有效中断才收到本地 `response.interrupt.failed/error.code=interrupt_not_supported`（`error.source=proxy`），原生成继续。HTTP 无法确认厂商停止或履行 `discard_partial_items`，因此不伪造 accepted/incomplete，不丢弃部分 output。实际关闭客户端连接仍走现有取消和 usage 路径。
 - 精确闭集及形状的 `response.metadata`、`codex.response.metadata`、`codex.rate_limits`、`rate_limits.updated` 独立于业务内容：不推进首 token、业务提交或 first/idle deadline；活动响应前置帧仍有界缓冲，空闲期迟到 metadata 不交给下一轮。未知类型/字段保留原有保守业务语义，错误优先。账户额度观察与本次 token 用量仍是不同入口；R4-CX-02 的方言和异步发布合同见下文。
 - SSE 可见集合没有扩大：普通客户端仍过滤私有 metadata，native Codex SSE 的额外允许项仍只有 `codex.response.metadata`；SSE event 名和 payload.type 冲突继续拒绝。metadata 不计首内容并不撤销已发出 create 的 transport 提交。
-- 上游 Text/Binary 业务帧必须是顶层 JSON object；坏 JSON、scalar 和 array 都按协议错误终止，即使 `CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 也不会绕过这项 transport 校验。WebSocket Ping/Pong/Close 控制帧仍按协议独立处理。
+- 上游 Text/Binary 业务帧必须是顶层 JSON object；坏 JSON、scalar 和 array 都按协议错误终止，即使 `TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 也不会绕过这项 transport 校验。WebSocket Ping/Pong/Close 控制帧仍按协议独立处理。
 - `codexWebsocketEnabled=false` 可关闭 WS，但不影响 POST Responses HTTP/SSE。
 
 ## Context Overflow 自动压缩
 
-`CC_SWITCH_CODEX_OVERFLOW_AUTO_COMPACT=1` 可启用保守的 context overflow 恢复，默认关闭。它只作用于 Codex OAuth 的 HTTP Responses、Chat 和 Responses SSE，不作用于其他 Driver，也不替代显式 `/responses/compact`。
+`TOKENSWITCH_CODEX_OVERFLOW_AUTO_COMPACT=1` 可启用保守的 context overflow 恢复，默认关闭。它只作用于 Codex OAuth 的 HTTP Responses、Chat 和 Responses SSE，不作用于其他 Driver，也不替代显式 `/responses/compact`。
 
 当首次响应为 HTTP 400，或在任何业务输出提交前出现 `response.failed` 且错误为 `context_length_exceeded` 时：
 
@@ -362,11 +362,11 @@ OAuth refresh 在账号单飞锁内完成，并在发布新 token 前持久化�
 
 `rate_limits.primary/secondary`（`window_minutes`）及旧 `rate_limit.primary_window/secondary_window`（`limit_window_seconds`）映射为同一稀疏快照；`response.metadata` / `codex.response.metadata` 只采用额度头白名单。绝对 reset 优先于相对值，乘法、加法和窗口边界均检查；无效/溢出值不成为期限。每个显式 bucket selector 都必须是默认 `codex`，额外 metered/Spark bucket 和混合方言不覆盖主窗口。missing 不变成零，显式 `0`、`false` 保留；credits 只有同时存在两个合法布尔标志才更新，未提供 balance 时保留旧值。每字段按观察时间合并，时间相同的冲突保留先前值，重复帧幂等。
 
-HTTP 和 WS 入口提取有界快照后立即返回；最多 64 个排队身份，每项向进程父预算保守预留 8 KiB，100ms 合并批次，数据库失败最多尝试三次。队列满、预算拒绝、关闭观察或持久化失败不影响当前生成，也不请求额外生成/刷新/试号；既有权威 quota 查询负责恢复。`CC_SWITCH_CODEX_QUOTA_OBSERVER=0` 可关闭新入口；该环境项在 ServerState 加载时固定，更改需重启。队列不保留原始帧、请求、credentials 或 routing headers。
+HTTP 和 WS 入口提取有界快照后立即返回；最多 64 个排队身份，每项向进程父预算保守预留 8 KiB，100ms 合并批次，数据库失败最多尝试三次。队列满、预算拒绝、关闭观察或持久化失败不影响当前生成，也不请求额外生成/刷新/试号；既有权威 quota 查询负责恢复。`TOKENSWITCH_CODEX_QUOTA_OBSERVER=0` 可关闭新入口；该环境项在 ServerState 加载时固定，更改需重启。队列不保留原始帧、请求、credentials 或 routing headers。
 
 发布由 state 域方法完成，核对 Provider revision/绑定、账号 incarnation、auth/token generation 及权威查询时间；旧 token、删除重建账号及乱序字段不能污染新快照。`Account.codexPassiveQuota` 是带时间的被动观察，不修改本次 token 统计、权威 quota 查询结果或账号 cooldown。只有经过审核的 weekly duration/reset 才进入既有 quota-cycle 观察，仍有精确身份和 token 栅栏；不能把 metadata 当成新的 Share 消耗。重启保留已持久化快照，不恢复进行中的队列；过期观察不能作为新周期的 fresh 证据。
 
-现有 request reservations 共用进程父账本，默认 `CC_SWITCH_PROCESS_MEMORY_BUDGET_MB=0` 仅观测，可按部署测量配置硬上限。父预算不足时子预算不增加，当前请求保持 sticky exhausted；缩容和 RAII 释放不受阈值下降或 exhaustion 阻挡，Bytes 的共享 owner 只记一次。指标 `cc_switch_process_resident_memory_*` 是逻辑保留字节及 owners/rejections，不代表 RSS，配置、运行库内存和尚未接入的独立缓存不在这个口径内。各 Provider 的缓存归属和容量验收仍需逐类 review。
+现有 request reservations 共用进程父账本，默认 `TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB=0` 仅观测，可按部署测量配置硬上限。父预算不足时子预算不增加，当前请求保持 sticky exhausted；缩容和 RAII 释放不受阈值下降或 exhaustion 阻挡，Bytes 的共享 owner 只记一次。指标 `tokenswitch_process_resident_memory_*` 是逻辑保留字节及 owners/rejections，不代表 RSS，配置、运行库内存和尚未接入的独立缓存不在这个口径内。各 Provider 的缓存归属和容量验收仍需逐类 review。
 
 Codex 独立缓存也使用同一父账本：模型目录按模型/能力字符串及固定容量索引保留 owner；previous-response 缓存另计 JSON 分配容量、完整 scope、索引估值与 tombstone。其原有 64 MiB/8 MiB 上限继续指编码字节，新 `current_retained_bytes` / `high_water_retained_bytes` 指标与之区分。缓存容量拒绝不会改变账号健康或触发重放；所需 previous-response 上下文缺失仍沿用原有严格拒绝合同，不能退化成新会话。
 
@@ -402,12 +402,12 @@ referral 的会话 key/entry/索引 owner 随缓存和进行中的客户端 clon
 
 流式转换按 item identity 捕获 commentary/final_answer；稀疏 done 缺 phase 时保留已捕获值，冲突或未知值归为固定 unrecognized 分类，不保留任意原字符串。原有每 item 的 delta 去重继续使用；独立 completed 集合保证 done-only 的最终回答仍输出一次，重复旧 item 的快照不能关闭更新的文本块。缺 phase 的旧请求继续使用普通文本规则。
 
-`cc_switch_responses_phase_downgrade_total` 仅使用有界 target、direction、phase 标签，每次转换对每种显式阶段最多记录一次，区分请求历史降级和响应降级。没有以公开 commentary 冒充 reasoning；真正的 encrypted reasoning 仍使用既有带认证封装回放，文本与工具不借用其签名。转换状态中的 phase、item identity、去重集合、工具参数及 usage 保留量计入单请求预算和进程父账本；没有新增跨请求 phase cache。此合同有意保留文本，不承诺在缺少标准载体的协议上无损恢复阶段。
+`tokenswitch_responses_phase_downgrade_total` 仅使用有界 target、direction、phase 标签，每次转换对每种显式阶段最多记录一次，区分请求历史降级和响应降级。没有以公开 commentary 冒充 reasoning；真正的 encrypted reasoning 仍使用既有带认证封装回放，文本与工具不借用其签名。转换状态中的 phase、item identity、去重集合、工具参数及 usage 保留量计入单请求预算和进程父账本；没有新增跨请求 phase cache。此合同有意保留文本，不承诺在缺少标准载体的协议上无损恢复阶段。
 
 
 ## 转发时间观测（R4-CORE-03）
 
-`cc_switch_forward_milestone_seconds` 记录本地单调时钟里程碑；`scope=request/attempt` 分开统计。HTTP request 的起点是进入转发器，已经过 API 入口鉴权和 body 接收；WS 每个 `response.create` 从收到数据帧开始，连接握手前的入口处理不在该 turn 内。attempt 从本次准备开始，重试等待另计，不重置 request 起点。原有 `first_token_ms` 起点和用量合同保持不变。
+`tokenswitch_forward_milestone_seconds` 记录本地单调时钟里程碑；`scope=request/attempt` 分开统计。HTTP request 的起点是进入转发器，已经过 API 入口鉴权和 body 接收；WS 每个 `response.create` 从收到数据帧开始，连接握手前的入口处理不在该 turn 内。attempt 从本次准备开始，重试等待另计，不重置 request 起点。原有 `first_token_ms` 起点和用量合同保持不变。
 
 | phase | 含义与适用范围 |
 | --- | --- |
@@ -418,9 +418,9 @@ referral 的会话 key/entry/索引 owner 随缓存和进行中的客户端 clon
 | terminal | attempt 的语义终态；request 只发布最终接受 attempt 的终态时间，失败后恢复的中间 attempt 不提前结束 request |
 | owner_released | 最后一个已核算的 request budget owner 销毁；尚存 Bytes clone/slice 或 actor 持有者时不提前报告，不能解释为全进程 RSS 已归还 |
 
-`cc_switch_forward_wait_seconds` 区分 retry、headers、upstream_read、upstream_write、downstream_write、downstream_demand、cancel_drain。读取区间限于实际等待调用，不跨 HTTP yield 把下游暂停算成上游读取；downstream_demand 是两次取 body 之间的时间，不是 socket 写耗时。cancel_drain 只表示明确取消至已核算 owner 的末次释放，不代替异步用量结算完成。并行区间可能重叠，不得相加成 request 总耗时。
+`tokenswitch_forward_wait_seconds` 区分 retry、headers、upstream_read、upstream_write、downstream_write、downstream_demand、cancel_drain。读取区间限于实际等待调用，不跨 HTTP yield 把下游暂停算成上游读取；downstream_demand 是两次取 body 之间的时间，不是 socket 写耗时。cancel_drain 只表示明确取消至已核算 owner 的末次释放，不代替异步用量结算完成。并行区间可能重叠，不得相加成 request 总耗时。
 
-`cc_switch_forward_timelines_total` 和 `cc_switch_forward_duration_seconds` 使用 complete/incomplete/failed/cancelled/retried/unfinished 有界结果；未归类异常及没有受审核终态的路径保留 unfinished，不推断成功。所有新标签仅含固定 Provider 类型、surface、scope、phase、result，不含账号、用户、session、response ID、模型名或工具参数。这些观测不驱动重试、终态、token、Share 限额或 Provider 健康策略。部分功能关闭时可缺少相应里程碑。
+`tokenswitch_forward_timelines_total` 和 `tokenswitch_forward_duration_seconds` 使用 complete/incomplete/failed/cancelled/retried/unfinished 有界结果；未归类异常及没有受审核终态的路径保留 unfinished，不推断成功。所有新标签仅含固定 Provider 类型、surface、scope、phase、result，不含账号、用户、session、response ID、模型名或工具参数。这些观测不驱动重试、终态、token、Share 限额或 Provider 健康策略。部分功能关闭时可缺少相应里程碑。
 
 本切片只证明上述观测与既有转发/资源语义的离线合同。同输入实际Rust Server的p50/p95/p99、取消、阻塞与整进程RSS已完成下文的离线测量；它不证明生产提速或厂商接受。本类选择本轮保持现有HTTP/下游/WS编码，真实接受性继续live_pending。
 

@@ -3558,7 +3558,7 @@ mod tests {
                 error_message: Some(
                     "managed grant expected config revision 3, current revision is 4".into(),
                 ),
-                error_code: Some("cc_switch_share_revision_conflict".into()),
+                error_code: Some("tokenswitch_share_revision_conflict".into()),
                 retryable: Some(true),
                 current_config_revision: Some(4),
                 current_share: Some(ShareDescriptor {
@@ -4074,7 +4074,7 @@ mod tests {
             value["appVersion"],
             crate::build_info::router_registration_version()
         );
-        assert_eq!(value["commitId"], env!("CC_SWITCH_BUILD_COMMIT"));
+        assert_eq!(value["commitId"], env!("TOKENSWITCH_BUILD_COMMIT"));
         assert_eq!(value["logCollectionEnabled"], true);
         assert!(value.get("payload").is_none());
     }
@@ -5163,7 +5163,7 @@ mod tests {
             revision: 7,
             status: "rejected".into(),
             error_message: Some("conflict".into()),
-            error_code: Some("cc_switch_share_revision_conflict".into()),
+            error_code: Some("tokenswitch_share_revision_conflict".into()),
             retryable: Some(true),
             current_config_revision: Some(2),
             current_share: Some(ShareDescriptor {

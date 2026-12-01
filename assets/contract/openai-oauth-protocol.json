@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-openai-oauth-protocol",
+  "format": "tokenswitch-openai-oauth-protocol",
   "schemaVersion": 1,
   "oauth": {
     "authorizeUrl": "https://auth.openai.com/oauth/authorize",

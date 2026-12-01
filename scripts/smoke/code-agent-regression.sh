@@ -7,8 +7,8 @@ set -euo pipefail
 export RUST_MIN_STACK="${RUST_MIN_STACK:-67108864}"
 
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:15721}"
-API_TOKEN="${CC_SWITCH_SERVER_TOKEN:-}"
-SHARE_URL="${CC_SWITCH_SHARE_URL:-}"
+API_TOKEN="${TOKENSWITCH_CLIENT_TOKEN:-}"
+SHARE_URL="${TOKENSWITCH_SHARE_URL:-}"
 ROUTER_API_TOKEN="${ROUTER_API_TOKEN:-}"
 ROUTER_API_TOKEN_HEADER="${ROUTER_API_TOKEN_HEADER:-Authorization}"
 RUN_CONTRACT_TESTS="${RUN_CONTRACT_TESTS:-1}"
@@ -107,7 +107,7 @@ probe() {
   local body="$3"
   shift 3
   local out status
-  out="$(mktemp /tmp/cc-switch-server-regression.XXXXXX)"
+  out="$(mktemp /tmp/tokenswitch-client-regression.XXXXXX)"
   status="$(curl -LsS --max-time 60 -o "$out" -w "%{http_code}" \
     -H "Content-Type: application/json" "$@" -d "$body" "$url" || true)"
   echo "${label}: status=${status}"
@@ -166,7 +166,7 @@ if [[ -z "$MATRIX_SUMMARY_FILE" ]]; then
     mkdir -p "$(dirname "$EVIDENCE_FILE")"
     MATRIX_SUMMARY_FILE="$(dirname "$EVIDENCE_FILE")/code-agent-matrix-summary.json"
   else
-    matrix_temp="$(mktemp /tmp/cc-switch-server-matrix.XXXXXX.json)"
+    matrix_temp="$(mktemp /tmp/tokenswitch-client-matrix.XXXXXX.json)"
     MATRIX_SUMMARY_FILE="$matrix_temp"
   fi
 fi
@@ -215,10 +215,10 @@ fi
 
 echo "== server capability checks =="
 if [[ -z "$API_TOKEN" ]]; then
-  skip "CC_SWITCH_SERVER_TOKEN not set; skipped live server capability checks"
+  skip "TOKENSWITCH_CLIENT_TOKEN not set; skipped live server capability checks"
 else
   for endpoint in /api/proxy/capabilities /api/accounts/capabilities /api/provider-coverage /web-api/usage/requests?limit=5; do
-    status="$(curl -sS -o /tmp/cc-switch-server-regression-api.out -w "%{http_code}" "${auth_header[@]}" "$SERVER_URL$endpoint" || true)"
+    status="$(curl -sS -o /tmp/tokenswitch-client-regression-api.out -w "%{http_code}" "${auth_header[@]}" "$SERVER_URL$endpoint" || true)"
     echo "$endpoint status=${status}"
     if [[ "$status" =~ ^2 ]]; then
       pass "$endpoint"
@@ -261,7 +261,7 @@ if [[ -n "$SHARE_URL" && -n "$ROUTER_API_TOKEN" ]]; then
         "${router_auth_header[@]}"
     fi
 else
-  skip "CC_SWITCH_SHARE_URL or ROUTER_API_TOKEN missing; skipped Router Share probes"
+  skip "TOKENSWITCH_SHARE_URL or ROUTER_API_TOKEN missing; skipped Router Share probes"
 fi
 
 if [[ "$RUN_REAL" != "1" ]]; then
@@ -272,7 +272,7 @@ echo "== summary =="
 echo "failures=${FAILURES} warnings=${WARNINGS} skipped=${SKIPPED}"
 echo "matrixTotal=${MATRIX_TOTAL} matrixRunnable=${MATRIX_RUNNABLE} matrixSkipped=${MATRIX_SKIPPED} matrixSkeleton=${MATRIX_SKELETON} fixtureEvidenceComplete=${MATRIX_FIXTURE_EVIDENCE_COMPLETE} fixtureEvidenceMissing=${MATRIX_FIXTURE_EVIDENCE_MISSING}"
 
-gate_temp="$(mktemp /tmp/cc-switch-server-evidence-gate.XXXXXX.json)"
+gate_temp="$(mktemp /tmp/tokenswitch-client-evidence-gate.XXXXXX.json)"
 FAILURES="$FAILURES" CONTRACT_FAILURES="$CONTRACT_FAILURES" SKIPPED="$SKIPPED" \
 MATRIX_TOTAL="$MATRIX_TOTAL" MATRIX_RUNNABLE="$MATRIX_RUNNABLE" \
 MATRIX_SKIPPED="$MATRIX_SKIPPED" RUN_REAL="$RUN_REAL" \

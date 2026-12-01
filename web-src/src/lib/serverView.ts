@@ -1,4 +1,4 @@
-export const SERVER_VIEW_STORAGE_KEY = "cc-switch-server-view";
+export const SERVER_VIEW_STORAGE_KEY = "tokenswitch-client-view";
 export const SERVER_VIEW_QUERY_PARAM = "view";
 export const SERVER_VIEW_EMBED_PARAM = "embed";
 export const SERVER_SETTINGS_SECTION_PARAM = "section";

@@ -433,7 +433,7 @@
   "sourceExtensions": [
     {
       "id": "sub2api",
-      "rootEnv": "CC_SWITCH_GROK_SUB2API_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_GROK_SUB2API_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/sub2api",
       "commit": "ab99d56e9626e6cd731592dae8553c9758a0efa2",
       "files": [

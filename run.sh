@@ -4,4 +4,4 @@ BASEPATH=`dirname $(readlink -f ${BASH_SOURCE[0]})` && cd $BASEPATH
 
 ./build.sh
 
-./cc-switch-server
+./tokenswitch-client

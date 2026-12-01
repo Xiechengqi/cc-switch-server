@@ -1,7 +1,7 @@
 use serde_json::{json, Map, Value};
 
 pub(crate) const TOOL_MEDIA_MOVED_MARKER: &str =
-    "[cc-switch-server: tool result media moved to native content]";
+    "[tokenswitch-client: tool result media moved to native content]";
 const WHOLE_DATA_URL_MIN_BYTES: usize = 8 * 1024;
 const MAX_TRAVERSAL_DEPTH: usize = 128;
 const MAX_TRAVERSAL_NODES: usize = 4096;
@@ -326,7 +326,7 @@ pub(crate) fn queue_chat_media(pending: &mut Vec<Value>, call_id: &str, media: &
     }
     pending.push(json!({
         "type": "text",
-        "text": format!("[cc-switch-server: media output of tool call {call_id}]")
+        "text": format!("[tokenswitch-client: media output of tool call {call_id}]")
     }));
     pending.extend(parts);
 }

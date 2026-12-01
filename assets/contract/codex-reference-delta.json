@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-codex-reference-delta",
+  "format": "tokenswitch-codex-reference-delta",
   "schemaVersion": 2,
   "legacySchemaVersion": 1,
   "capturedAt": "2026-09-18T00:00:00Z",
@@ -19,7 +19,7 @@
   "sources": [
     {
       "id": "cliproxyapi",
-      "rootEnv": "CC_SWITCH_CODEX_CLIPROXYAPI_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_CODEX_CLIPROXYAPI_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Codex/CLIProxyAPI",
       "deltas": [
         {
@@ -146,7 +146,7 @@
     },
     {
       "id": "codex2api",
-      "rootEnv": "CC_SWITCH_CODEX_CODEX2API_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_CODEX_CODEX2API_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Codex/codex2api",
       "deltas": [
         {
@@ -367,14 +367,14 @@
           "anchors": [
             "decode_request_body_with_memory",
             "decode_response_body_with_memory",
-            "cc_switch_request_memory_exhausted"
+            "tokenswitch_request_memory_exhausted"
           ]
         }
       ],
       "errorContract": {
         "httpStatus": 503,
         "retryAfterSeconds": 1,
-        "code": "cc_switch_request_memory_exhausted",
+        "code": "tokenswitch_request_memory_exhausted",
         "websocketTerminal": "error_then_close"
       },
       "fallbackBoundary": "memory exhaustion cancels the active upstream and denies HTTP replay, account fallback, Provider fallback, rail fallback, and site fallback"
@@ -2841,7 +2841,7 @@
       ],
       "measurement": {
         "path": "assets/contract/codex-r4-server-probe.json",
-        "sha256": "b6d6d2d9a296c3a02e1df00c98891e584f0b8fd604f92e399caa87e2e23fb53d",
+        "sha256": "042c158555d9103998067ad9edf6506adb72311976eca7ffca64cfc9372b7e20",
         "evidenceState": "offline_loopback_test_assembly_measurement",
         "baselineSpeedupClaim": false,
         "productionCapacityClaim": false

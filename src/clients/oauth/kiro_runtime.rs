@@ -101,7 +101,7 @@ static CACHE: LazyLock<Mutex<RuntimeCache>> = LazyLock::new(|| Mutex::new(Runtim
 
 pub(crate) fn request_identity_fingerprint(account: &Account, access_token: &str) -> [u8; 32] {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:kiro-model-catalog-request-identity:v1\0");
+    digest.update(b"tokenswitch-client:kiro-model-catalog-request-identity:v1\0");
     let machine_id = account_string(account, &["/machineId", "/machine_id"])
         .unwrap_or_else(|| account.id.clone());
     let auth_kind = super::kiro::account_auth_kind(account);

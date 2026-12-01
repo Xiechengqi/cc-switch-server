@@ -65,7 +65,7 @@ pub(in crate::api) fn gemini_model_from_openai(
         name: gemini_model_name(&id),
         version: "001".to_string(),
         display_name: id.clone(),
-        description: format!("cc-switch provider model {id}"),
+        description: format!("tokenswitch provider model {id}"),
         input_token_limit: model.context_window,
         output_token_limit: model.max_output_tokens,
         supported_generation_methods: methods.iter().map(|method| (*method).to_owned()).collect(),

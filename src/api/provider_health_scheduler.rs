@@ -41,9 +41,9 @@ const QUOTA_BLOCK_REPEAT_INTERVAL_MS: u128 = 6 * 60 * 60 * 1000;
 const ROUTER_PROBE_FALLBACK_AFTER_MS: u128 = 45 * 60 * 1000;
 const PROBE_RETRY_DELAY: Duration = Duration::from_millis(250);
 const MAX_CONCURRENT_PROBES: usize = 3;
-const SCHEDULED_SOURCE: &str = "cc-switch-scheduled";
-const CONFIRMATION_SOURCE: &str = "cc-switch-scheduled-confirmation";
-const QUOTA_SOURCE: &str = "cc-switch-quota";
+const SCHEDULED_SOURCE: &str = "tokenswitch-scheduled";
+const CONFIRMATION_SOURCE: &str = "tokenswitch-scheduled-confirmation";
+const QUOTA_SOURCE: &str = "tokenswitch-quota";
 
 #[derive(Debug, Clone)]
 pub(crate) struct ShareBindingHealthCheck {
@@ -373,7 +373,7 @@ async fn recent_router_cycle_covers_provider(
             let recent_snapshot = health
                 .source
                 .as_deref()
-                .is_some_and(|source| source.starts_with("cc-switch-router-cycle:"))
+                .is_some_and(|source| source.starts_with("tokenswitch-router-cycle:"))
                 && health.checked_at_ms.is_some_and(|checked_at| {
                     now_ms().saturating_sub(checked_at) < ROUTER_PROBE_FALLBACK_AFTER_MS
                 });
@@ -385,7 +385,7 @@ async fn recent_router_cycle_covers_provider(
                             provider_id: Some(provider.provider.id.clone()),
                             is_health_check: Some(true),
                             health_fingerprint: Some(plan.health_fingerprint()),
-                            data_source_prefix: Some("cc-switch-router-cycle:".into()),
+                            data_source_prefix: Some("tokenswitch-router-cycle:".into()),
                             from_ms: Some(now_ms().saturating_sub(ROUTER_PROBE_FALLBACK_AFTER_MS)),
                             limit: Some(1),
                             ..Default::default()
@@ -992,7 +992,7 @@ async fn existing_cycle_result(
 
 fn router_cycle_source(at_ms: u128) -> String {
     format!(
-        "cc-switch-router-cycle:utc-{}",
+        "tokenswitch-router-cycle:utc-{}",
         (at_ms / 1_000 / 1_800) * 1_800
     )
 }
@@ -1004,7 +1004,7 @@ fn local_result_for_router_cycle(
     fingerprint: &str,
 ) -> Option<StreamCheckResult> {
     let slot: u128 = source
-        .strip_prefix("cc-switch-router-cycle:utc-")?
+        .strip_prefix("tokenswitch-router-cycle:utc-")?
         .parse()
         .ok()?;
     let in_slot = |at: u128| at / 1_000 / 1_800 * 1_800 == slot;
@@ -1711,7 +1711,7 @@ mod tests {
                 host: std::net::Ipv4Addr::LOCALHOST.into(),
                 port: 0,
                 config_dir: Some(std::env::temp_dir().join(format!(
-                    "cc-switch-health-scheduler-{:016x}",
+                    "tokenswitch-health-scheduler-{:016x}",
                     rand::random::<u64>()
                 ))),
                 web_dist_dir: None,
@@ -1860,7 +1860,7 @@ mod tests {
             max_retries: 0,
             ..Default::default()
         };
-        let source = "cc-switch-router-cycle:utc-1800";
+        let source = "tokenswitch-router-cycle:utc-1800";
         let make_batch = || async {
             let provider = state.providers_snapshot().await.providers[0].clone();
             vec![BatchShareBindingTarget {
@@ -1894,7 +1894,7 @@ mod tests {
             &state,
             make_batch().await,
             &config,
-            "cc-switch-router-cycle:utc-3600",
+            "tokenswitch-router-cycle:utc-3600",
         )
         .await
         .unwrap();
@@ -2043,7 +2043,7 @@ mod tests {
     fn router_cycle_recovery_rejects_a_previous_runtime_fingerprint() {
         let provider = provider();
         let share = share("share-1", "p1", true, "active");
-        let source = "cc-switch-router-cycle:utc-1800";
+        let source = "tokenswitch-router-cycle:utc-1800";
         let mut result = failed_probe_result(
             &provider,
             "gpt-test".to_string(),
@@ -2335,7 +2335,7 @@ mod tests {
         let recovered = local_result_for_router_cycle(
             &usage,
             &provider,
-            "cc-switch-router-cycle:utc-3600",
+            "tokenswitch-router-cycle:utc-3600",
             "fp",
         )
         .unwrap();
@@ -2346,14 +2346,14 @@ mod tests {
         assert!(local_result_for_router_cycle(
             &usage,
             &provider,
-            "cc-switch-router-cycle:utc-5400",
+            "tokenswitch-router-cycle:utc-5400",
             "fp"
         )
         .is_none());
         assert!(local_result_for_router_cycle(
             &usage,
             &provider,
-            "cc-switch-router-cycle:utc-3600",
+            "tokenswitch-router-cycle:utc-3600",
             "changed"
         )
         .is_none());
@@ -2361,7 +2361,7 @@ mod tests {
         assert!(local_result_for_router_cycle(
             &usage,
             &provider,
-            "cc-switch-router-cycle:utc-3600",
+            "tokenswitch-router-cycle:utc-3600",
             "fp"
         )
         .is_none());

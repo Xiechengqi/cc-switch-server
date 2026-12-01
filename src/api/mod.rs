@@ -189,7 +189,7 @@ pub async fn serve(state: ServerState) -> anyhow::Result<()> {
         crate::state::restore_tunnels(restoring).await;
     });
     provider_health_scheduler::spawn_share_model_health_scheduler(state.clone());
-    tracing::info!("cc-switch-server listening on {}", state.bind_addr);
+    tracing::info!("tokenswitch-client listening on {}", state.bind_addr);
     let mut shutdown = state.subscribe_shutdown();
     let server = axum::serve(
         listener,
@@ -983,9 +983,9 @@ async fn require_router_share_ingress(
             if known {
                 let headers = request.headers_mut();
                 headers.remove(axum::http::header::AUTHORIZATION);
-                headers.insert("x-cc-switch-share-id", share);
+                headers.insert("x-tokenswitch-share-id", share);
                 if let Ok(email) = grant.tenant_email.parse() {
-                    headers.insert("x-cc-switch-user-email", email);
+                    headers.insert("x-tokenswitch-user-email", email);
                     return next.run(request).await;
                 }
             }
@@ -1024,21 +1024,21 @@ async fn verify_router_ingress(
         INGRESS_CONTEXT_HEADER,
         INGRESS_SIGNATURE_HEADER,
         crate::clients::router::ingress::INGRESS_BODY_LIMIT_HEADER,
-        "x-cc-switch-share-id",
-        "x-cc-switch-share-subdomain",
-        "x-cc-switch-share-host",
-        "x-cc-switch-user-email",
-        "x-cc-switch-user-country",
-        "x-cc-switch-user-country-iso3",
-        "x-cc-switch-request-id",
-        "x-cc-switch-health-check",
-        "x-cc-switch-data-source",
-        "x-cc-switch-source",
-        "x-cc-switch-web-user-email",
-        "x-cc-switch-web-role",
-        "x-cc-switch-installation-id",
-        "x-cc-switch-client-tunnel-subdomain",
-        "x-cc-switch-client-tunnel-host",
+        "x-tokenswitch-share-id",
+        "x-tokenswitch-share-subdomain",
+        "x-tokenswitch-share-host",
+        "x-tokenswitch-user-email",
+        "x-tokenswitch-user-country",
+        "x-tokenswitch-user-country-iso3",
+        "x-tokenswitch-request-id",
+        "x-tokenswitch-health-check",
+        "x-tokenswitch-data-source",
+        "x-tokenswitch-source",
+        "x-tokenswitch-web-user-email",
+        "x-tokenswitch-web-role",
+        "x-tokenswitch-installation-id",
+        "x-tokenswitch-client-tunnel-subdomain",
+        "x-tokenswitch-client-tunnel-host",
     ] {
         request.headers_mut().remove(name);
     }
@@ -1208,43 +1208,52 @@ async fn verify_router_ingress(
     request.extensions_mut().insert(context.clone());
     let headers = request.headers_mut();
     for (name, value) in [
-        ("x-cc-switch-share-id", context.share_id.as_deref()),
+        ("x-tokenswitch-share-id", context.share_id.as_deref()),
         (
-            "x-cc-switch-share-subdomain",
+            "x-tokenswitch-share-subdomain",
             context.public_host.split('.').next(),
         ),
         (
-            "x-cc-switch-share-host",
+            "x-tokenswitch-share-host",
             context
                 .share_id
                 .as_ref()
                 .map(|_| context.public_host.as_str()),
         ),
-        ("x-cc-switch-user-email", context.user_email.as_deref()),
-        ("x-cc-switch-user-country", context.user_country.as_deref()),
-        ("x-cc-switch-request-id", Some(context.request_id.as_str())),
+        ("x-tokenswitch-user-email", context.user_email.as_deref()),
+        (
+            "x-tokenswitch-user-country",
+            context.user_country.as_deref(),
+        ),
+        (
+            "x-tokenswitch-request-id",
+            Some(context.request_id.as_str()),
+        ),
     ] {
         if let Some(value) = value.and_then(|value| value.parse().ok()) {
             headers.insert(name, value);
         }
     }
     if context.is_health_check {
-        headers.insert("x-cc-switch-health-check", HeaderValue::from_static("1"));
+        headers.insert("x-tokenswitch-health-check", HeaderValue::from_static("1"));
     }
     if context.share_id.is_none() {
         for (name, value) in [
-            ("x-cc-switch-web-user-email", context.user_email.as_deref()),
-            ("x-cc-switch-web-role", context.user_role.as_deref()),
             (
-                "x-cc-switch-installation-id",
+                "x-tokenswitch-web-user-email",
+                context.user_email.as_deref(),
+            ),
+            ("x-tokenswitch-web-role", context.user_role.as_deref()),
+            (
+                "x-tokenswitch-installation-id",
                 Some(context.installation_id.as_str()),
             ),
             (
-                "x-cc-switch-client-tunnel-subdomain",
+                "x-tokenswitch-client-tunnel-subdomain",
                 context.public_host.split('.').next(),
             ),
             (
-                "x-cc-switch-client-tunnel-host",
+                "x-tokenswitch-client-tunnel-host",
                 Some(context.public_host.as_str()),
             ),
         ] {
@@ -1500,7 +1509,7 @@ async fn proxy_models(
         query.expected_share_id.as_deref(),
         query.expected_provider_id.as_deref(),
         headers
-            .get("x-cc-switch-share-id")
+            .get("x-tokenswitch-share-id")
             .and_then(|value| value.to_str().ok()),
         &provider_id,
     )
@@ -1532,7 +1541,7 @@ pub(super) async fn validate_router_share_surface(
     app: AppKind,
 ) -> Result<(String, ShareInFlightGuard), proxy::ProxyError> {
     let share_id = headers
-        .get("x-cc-switch-share-id")
+        .get("x-tokenswitch-share-id")
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -1540,7 +1549,7 @@ pub(super) async fn validate_router_share_surface(
             proxy::ProxyError::unauthorized("inference requires signed Router Share ingress")
         })?;
     let user_email = headers
-        .get("x-cc-switch-user-email")
+        .get("x-tokenswitch-user-email")
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .filter(|value| !value.is_empty());
@@ -1578,7 +1587,7 @@ fn inference_surface_for_app(app: AppKind) -> InferenceSurface {
 
 fn inference_request_id(headers: &HeaderMap) -> Option<String> {
     headers
-        .get("x-cc-switch-request-id")
+        .get("x-tokenswitch-request-id")
         .or_else(|| headers.get("x-request-id"))
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
@@ -2140,7 +2149,7 @@ fn qoder_runtime_api_error(error: crate::state::QoderRuntimeError) -> ApiError {
             ApiError::conflict("Qoder Provider or Account identity changed during model discovery")
         }
         crate::state::QoderRuntimeError::MemoryCapacity => ApiError::service_unavailable_code(
-            "cc_switch_request_memory_exhausted",
+            "tokenswitch_request_memory_exhausted",
             "Local process memory capacity is exhausted",
         ),
         crate::state::QoderRuntimeError::CredentialPersistenceDegraded => {
@@ -2710,7 +2719,7 @@ fn responses_input_tokens_response(
     }))
     .into_response();
     response.headers_mut().insert(
-        "x-cc-switch-token-count",
+        "x-tokenswitch-token-count",
         HeaderValue::from_static("estimated"),
     );
     Ok(response)
@@ -3052,7 +3061,7 @@ mod grok_catalog_provider_tests {
                 port: 0,
                 config_dir: Some(
                     std::env::temp_dir()
-                        .join(format!("cc-switch-server-model-catalog-{name}-{nanos}")),
+                        .join(format!("tokenswitch-client-model-catalog-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -3076,7 +3085,7 @@ mod grok_catalog_provider_tests {
                 port: 0,
                 config_dir: Some(
                     std::env::temp_dir()
-                        .join(format!("cc-switch-server-cursor-catalog-{name}-{nanos}")),
+                        .join(format!("tokenswitch-client-cursor-catalog-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),
@@ -3312,10 +3321,10 @@ mod grok_catalog_provider_tests {
         let mut mac = Hmac::<Sha256>::new_from_slice(TEST_CONTROL_SECRET.as_bytes()).unwrap();
         mac.update(match signature_version {
             crate::clients::router::ingress::SIGNATURE_VERSION_V1 => {
-                b"cc-switch-router-ingress-v1\n"
+                b"tokenswitch-router-ingress-v1\n"
             }
             crate::clients::router::ingress::SIGNATURE_VERSION_V2 => {
-                b"cc-switch-router-ingress-v2\n"
+                b"tokenswitch-router-ingress-v2\n"
             }
             _ => panic!("unsupported test signature version"),
         });
@@ -3414,18 +3423,18 @@ mod grok_catalog_provider_tests {
             .await
             .unwrap()
             .is_none());
-        sources.insert("x-cc-switch-web-user-email", owner.parse().unwrap());
+        sources.insert("x-tokenswitch-web-user-email", owner.parse().unwrap());
         assert!(resolve_web_admin_principal(&state, &sources)
             .await
             .unwrap()
             .is_none());
-        sources.insert("x-cc-switch-web-user-email", tenant.parse().unwrap());
+        sources.insert("x-tokenswitch-web-user-email", tenant.parse().unwrap());
         assert!(resolve_web_admin_principal(&state, &sources)
             .await
             .unwrap()
             .is_none());
         sources.insert(
-            "x-cc-switch-client-tunnel-subdomain",
+            "x-tokenswitch-client-tunnel-subdomain",
             alias.parse().unwrap(),
         );
         assert_eq!(

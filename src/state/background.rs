@@ -111,7 +111,7 @@ async fn run_auto_upgrade_tick(state: &ServerState) -> anyhow::Result<()> {
         return Ok(());
     }
     let client = crate::infra::http::direct_client_builder()
-        .user_agent("cc-switch-server/0.1 auto-upgrade")
+        .user_agent("tokenswitch-client/0.1 auto-upgrade")
         .build()
         .context("build auto-upgrade client")?;
     let _command = state.market_workspace.commands.lock().await;
@@ -315,7 +315,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                     {
                         Ok(latest_cursor) => {
                             tracing::warn!(
-                                target: "cc_switch_server::audit_upload",
+                                target: "tokenswitch_client::audit_upload",
                                 error = %cursor_error,
                                 installation_ref = %opaque_ref("installation", &installation_id),
                                 fenced_through_boot_id = latest_cursor.as_ref().map(|cursor| cursor.boot_id.as_str()).unwrap_or("-"),
@@ -376,7 +376,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                 {
                     Ok(latest_cursor) => {
                         tracing::warn!(
-                            target: "cc_switch_server::audit_upload",
+                            target: "tokenswitch_client::audit_upload",
                             installation_ref = %opaque_ref("installation", &installation_id),
                             fenced_through_boot_id = latest_cursor.as_ref().map(|cursor| cursor.boot_id.as_str()).unwrap_or("-"),
                             fenced_through_sequence = latest_cursor.as_ref().map(|cursor| cursor.sequence).unwrap_or(0),
@@ -417,7 +417,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                             .map(|cursor| opaque_ref("installation", &cursor.installation_id))
                             .unwrap_or_else(|| "installation_unknown".to_string());
                         tracing::warn!(
-                            target: "cc_switch_server::audit_upload",
+                            target: "tokenswitch_client::audit_upload",
                             previous_installation_ref,
                             installation_ref = %opaque_ref("installation", &installation_id),
                             fenced_through_boot_id = latest_cursor.as_ref().map(|cursor| cursor.boot_id.as_str()).unwrap_or("-"),
@@ -487,7 +487,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
             if batch.events.is_empty() {
                 if audit_upload_recovered(&audit, &mut last_failure) {
                     tracing::info!(
-                        target: "cc_switch_server::audit_upload",
+                        target: "tokenswitch_client::audit_upload",
                         "router audit upload recovered"
                     );
                 }
@@ -500,7 +500,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                 && cursor_loss_reported.as_ref() != event_cursor.as_ref()
             {
                 tracing::warn!(
-                    target: "cc_switch_server::audit_upload",
+                    target: "tokenswitch_client::audit_upload",
                     boot_id = event_cursor.as_ref().map(|cursor| cursor.boot_id.as_str()).unwrap_or("-"),
                     sequence = event_cursor.as_ref().map(|cursor| cursor.sequence).unwrap_or(0),
                     "audit upload cursor is no longer present in the local spool; resuming from the oldest retained event"
@@ -542,13 +542,13 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                         Ok(Ok(())) => {
                             if audit_upload_recovered(&audit, &mut last_failure) {
                                 tracing::info!(
-                                    target: "cc_switch_server::audit_upload",
+                                    target: "tokenswitch_client::audit_upload",
                                     "router audit upload recovered"
                                 );
                             }
                             if response.gap_detected {
                                 tracing::warn!(
-                                    target: "cc_switch_server::audit_upload",
+                                    target: "tokenswitch_client::audit_upload",
                                     boot_id = %boot_id,
                                     sequence = expected_sequence,
                                     "router detected an audit sequence gap"
@@ -556,7 +556,7 @@ pub fn spawn_audit_log_uploader(state: ServerState) {
                             }
                             if response.restart_detected {
                                 tracing::info!(
-                                    target: "cc_switch_server::audit_upload",
+                                    target: "tokenswitch_client::audit_upload",
                                     boot_id = %boot_id,
                                     "router accepted a new audit boot stream"
                                 );
@@ -639,7 +639,7 @@ fn audit_upload_failure(
 ) {
     if last_failure.as_deref() == Some(kind) {
         tracing::debug!(
-            target: "cc_switch_server::audit_upload",
+            target: "tokenswitch_client::audit_upload",
             failure_kind = kind,
             retry_secs = retry_delay.as_secs(),
             "router audit upload remains unavailable"
@@ -647,7 +647,7 @@ fn audit_upload_failure(
         return;
     }
     tracing::warn!(
-        target: "cc_switch_server::audit_upload",
+        target: "tokenswitch_client::audit_upload",
         failure_kind = kind,
         retry_secs = retry_delay.as_secs(),
         error,
@@ -949,7 +949,7 @@ pub(super) fn rate_limited_warning_due(
 }
 
 fn router_heartbeat_interval_secs() -> u64 {
-    let value = env::var("CC_SWITCH_SERVER_ROUTER_HEARTBEAT_INTERVAL_SECS").ok();
+    let value = env::var("TOKENSWITCH_CLIENT_ROUTER_HEARTBEAT_INTERVAL_SECS").ok();
     normalize_router_heartbeat_interval(value.as_deref())
 }
 

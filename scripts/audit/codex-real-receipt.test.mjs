@@ -32,41 +32,41 @@ test("Codex receipt manifest query tracks the server default client version", ()
 const specs = Object.freeze({
   gpt_6_astra: Object.freeze({
     kind: "model",
-    providerEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_MODEL",
     receiptEnv: "CODEX_GPT_6_ASTRA_REAL_RECEIPT_FILE",
     model: "gpt-6-astra",
   }),
   gpt_image_2_5: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_REAL_RECEIPT_FILE",
     model: "gpt-image-2.5",
   }),
   gpt_image_2_5_flare: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_FLARE_REAL_RECEIPT_FILE",
     model: "gpt-image-2.5-flare",
   }),
   gpt_image_2_5_sunburst: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_SUNBURST_REAL_RECEIPT_FILE",
     model: "gpt-image-2.5-sunburst",
   }),
   ws_prewarm: Object.freeze({
     kind: "websocket",
-    providerEnv: "CC_SWITCH_CODEX_WS_PREWARM_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_WS_PREWARM_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_WS_PREWARM_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_WS_PREWARM_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_WS_PREWARM_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_WS_PREWARM_MODEL",
     receiptEnv: "CODEX_WS_PREWARM_REAL_RECEIPT_FILE",
     model: "gpt-5.4-mini",
   }),
@@ -167,7 +167,7 @@ function measurements(value) {
 }
 
 function scopeDigest(value) {
-  return digest("cc-switch-server:codex-real-scope:v1", {
+  return digest("tokenswitch-client:codex-real-scope:v1", {
     operation: value.operation,
     targetCommit,
     accountId: value.accountId,
@@ -218,7 +218,7 @@ function receipt(value, overrides = {}) {
       tokenRefreshGeneration: value.tokenRefreshGeneration,
       providerRevision: value.providerRevision,
       shareRevision: value.shareRevision,
-      providerBindingDigest: digest("cc-switch-server:codex-provider-binding:v1", {
+      providerBindingDigest: digest("tokenswitch-client:codex-provider-binding:v1", {
         providerId: value.providerId,
         runtimeFingerprint: value.runtimeFingerprint,
         accountId: value.accountId,
@@ -263,13 +263,13 @@ function runScript(operation, overrides = {}) {
         ...process.env,
         ...cleared,
         RUN_REAL: "1",
-        CC_SWITCH_CODEX_HARNESS_MODE: "fixture",
+        TOKENSWITCH_CODEX_HARNESS_MODE: "fixture",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -473,8 +473,8 @@ async function startMockServer(
 function fixtureEnvironment(value, origin, receiptFile, overrides = {}) {
   return {
     SERVER_URL: origin,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: origin,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: origin,
     ROUTER_API_TOKEN: routerSecret,
     CODEX_OAUTH_TEST_ACCOUNT: value.accountId,
     [value.spec.providerEnv]: value.providerId,

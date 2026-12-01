@@ -434,7 +434,7 @@ pub async fn bind_owner_email_at_setup(
     let binding: BindOwnerEmailResponse = handle_json_response(response).await?;
     if !binding.owner_verified {
         return Err(EmailAuthError::conflict(
-            "router accepted owner binding without verifying the email; upgrade cc-switch-router to the latest release that trusts installation-signed owner bind",
+            "router accepted owner binding without verifying the email; upgrade tokenswitch-router to the latest release that trusts installation-signed owner bind",
         ));
     }
     Ok(binding)

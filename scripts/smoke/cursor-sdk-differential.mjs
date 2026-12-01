@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-const shareBase = requiredEnv("CC_SWITCH_SHARE_URL");
+const shareBase = requiredEnv("TOKENSWITCH_SHARE_URL");
 const oracleBase = requiredEnv("CURSOR_SDK_ORACLE_URL");
 const routerToken = requiredEnv("ROUTER_API_TOKEN");
 const routerTokenHeader = process.env.ROUTER_API_TOKEN_HEADER || "Authorization";

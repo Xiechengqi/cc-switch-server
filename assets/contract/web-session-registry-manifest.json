@@ -1,12 +1,12 @@
 {
-  "format": "cc-switch-web-session-registry-manifest",
+  "format": "tokenswitch-web-session-registry-manifest",
   "schemaVersion": 1,
   "capturedAt": "2026-08-30T00:00:00Z",
   "generatedFrom": {
     "registry": "assets/contract/web-session-registry.json",
-    "registrySha256": "1d45c22e1d9aad13666df809fabcab047f32c1845bdbccfc12b403faadf81701",
+    "registrySha256": "ebfa13cc3f460419febaddd03b31549e464b59413ebcb612f89055a7f879ad50",
     "sourceBaseline": "assets/contract/web-session-source-baseline.json",
-    "sourceBaselineSha256": "9528ca30e2df2da1c51c535b8cf9a184c3c28d266a051da58ef39a0c952bd43e",
+    "sourceBaselineSha256": "cf7f8fbb4d261f38e21a40cc88dcc3f2a9d918558ee92e132b61489948796e63",
     "sourceCommits": {
       "omniroute": "b342c1a361f2f72293b6ce853024c4198cd3f0ff",
       "9router": "90b52e06ffd666b7929554211474d01588f6b1f8"

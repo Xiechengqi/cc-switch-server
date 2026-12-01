@@ -21,31 +21,31 @@ const specs = Object.freeze({
   global_oauth: Object.freeze({
     site: "global",
     accountEnv: "QODER_GLOBAL_OAUTH_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_GLOBAL_OAUTH_MODEL",
-    shareEnv: "CC_SWITCH_QODER_GLOBAL_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_GLOBAL_OAUTH_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_GLOBAL_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_GLOBAL_OAUTH_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_GLOBAL_OAUTH_CODEX_PROVIDER_ID",
     }),
   }),
   global_pat: Object.freeze({
     site: "global",
     accountEnv: "QODER_GLOBAL_PAT_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_GLOBAL_PAT_MODEL",
-    shareEnv: "CC_SWITCH_QODER_GLOBAL_PAT_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_GLOBAL_PAT_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_GLOBAL_PAT_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_GLOBAL_PAT_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_GLOBAL_PAT_CODEX_PROVIDER_ID",
     }),
   }),
   cn_oauth: Object.freeze({
     site: "cn",
     accountEnv: "QODER_CN_OAUTH_TEST_ACCOUNT",
-    modelEnv: "CC_SWITCH_QODER_CN_OAUTH_MODEL",
-    shareEnv: "CC_SWITCH_QODER_CN_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_QODER_CN_OAUTH_MODEL",
+    shareEnv: "TOKENSWITCH_QODER_CN_OAUTH_SHARE_ID",
     providerEnvs: Object.freeze({
-      claude: "CC_SWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
-      codex: "CC_SWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
+      claude: "TOKENSWITCH_QODER_CN_OAUTH_CLAUDE_PROVIDER_ID",
+      codex: "TOKENSWITCH_QODER_CN_OAUTH_CODEX_PROVIDER_ID",
     }),
   }),
 });
@@ -65,14 +65,14 @@ function runScript(rail, overrides = {}) {
         ...process.env,
         ...cleared,
         RUN_REAL: "1",
-        CC_SWITCH_QODER_HARNESS_MODE: "fixture",
+        TOKENSWITCH_QODER_HARNESS_MODE: "fixture",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
         QODER_REAL_RECEIPT_FILE: "",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -482,8 +482,8 @@ function fullEnv(rail, url, receiptFile) {
   const providerIds = providerIdsFor(rail);
   return {
     SERVER_URL: url,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: url,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: url,
     ROUTER_API_TOKEN: routerSecret,
     QODER_REAL_RECEIPT_FILE: receiptFile,
     [spec.accountEnv]: accountFor(rail).id,
@@ -1098,7 +1098,7 @@ test("Qoder real harness reports missing inputs as blocked_inputs/live_pending",
   assert.equal(output.liveState, "live_pending");
   assert.ok(output.missingInputs.includes("RUN_REAL=1"));
   assert.ok(output.missingInputs.includes("QODER_REAL_RECEIPT_FILE"));
-  assert.ok(output.missingInputs.includes("CC_SWITCH_QODER_GLOBAL_OAUTH_SHARE_ID"));
+  assert.ok(output.missingInputs.includes("TOKENSWITCH_QODER_GLOBAL_OAUTH_SHARE_ID"));
   assert.doesNotMatch(result.stdout, /live_verified/);
   assert.equal(result.stderr, "");
   const source = fs.readFileSync(script, "utf8");

@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-antigravity-reference-delta",
+  "format": "tokenswitch-antigravity-reference-delta",
   "schemaVersion": 2,
   "legacySchemaVersion": 1,
   "capturedAt": "2026-09-11T00:00:00Z",
@@ -49,7 +49,7 @@
   "sources": [
     {
       "id": "cliproxyapi",
-      "rootEnv": "CC_SWITCH_ANTIGRAVITY_CLIPROXYAPI_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_ANTIGRAVITY_CLIPROXYAPI_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/CLIProxyAPI",
       "deltas": [
         {
@@ -234,7 +234,7 @@
     },
     {
       "id": "antigravity_manager",
-      "rootEnv": "CC_SWITCH_ANTIGRAVITY_MANAGER_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_ANTIGRAVITY_MANAGER_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Antigravity/Antigravity-Manager",
       "deltas": [
         {
@@ -1561,7 +1561,7 @@
           "path": "src/proxy/transforms.rs",
           "anchors": [
             "demoted_system_message",
-            "cc-switch-server-orphan-tool-output-v1",
+            "tokenswitch-client-orphan-tool-output-v1",
             "openai_requests_demote_mid_session_system_messages_without_reordering_them",
             "openai_responses_to_anthropic_demotes_orphan_and_mismatched_results_to_user_text"
           ]
@@ -1800,8 +1800,8 @@
       "id": "AG-LIVE-V2-2026-10-08",
       "receiptSchemaVersion": 2,
       "harnessRevision": 2,
-      "scopeDigestDomain": "cc-switch-server:antigravity-real-scope:v2",
-      "catalogDigestDomainPattern": "cc-switch-server:antigravity-{app}-catalog:v2",
+      "scopeDigestDomain": "tokenswitch-client:antigravity-real-scope:v2",
+      "catalogDigestDomainPattern": "tokenswitch-client:antigravity-{app}-catalog:v2",
       "catalogMaxAgeMs": 7200000,
       "receiptMaxAgeMs": 86400000,
       "clockSkewMs": 300000,

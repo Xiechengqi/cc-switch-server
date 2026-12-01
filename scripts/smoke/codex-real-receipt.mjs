@@ -41,41 +41,41 @@ process.on("unhandledRejection", reportFailure);
 const operationSpecs = Object.freeze({
   gpt_6_astra: Object.freeze({
     kind: "model",
-    providerEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_6_ASTRA_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_6_ASTRA_MODEL",
     receiptEnv: "CODEX_GPT_6_ASTRA_REAL_RECEIPT_FILE",
     exactModel: "gpt-6-astra",
   }),
   gpt_image_2_5: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_REAL_RECEIPT_FILE",
     exactModel: "gpt-image-2.5",
   }),
   gpt_image_2_5_flare: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_FLARE_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_FLARE_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_FLARE_REAL_RECEIPT_FILE",
     exactModel: "gpt-image-2.5-flare",
   }),
   gpt_image_2_5_sunburst: Object.freeze({
     kind: "image",
-    providerEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_GPT_IMAGE_2_5_SUNBURST_MODEL",
     receiptEnv: "CODEX_GPT_IMAGE_2_5_SUNBURST_REAL_RECEIPT_FILE",
     exactModel: "gpt-image-2.5-sunburst",
   }),
   ws_prewarm: Object.freeze({
     kind: "websocket",
-    providerEnv: "CC_SWITCH_CODEX_WS_PREWARM_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CODEX_WS_PREWARM_SHARE_ID",
-    modelEnv: "CC_SWITCH_CODEX_WS_PREWARM_MODEL",
+    providerEnv: "TOKENSWITCH_CODEX_WS_PREWARM_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CODEX_WS_PREWARM_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CODEX_WS_PREWARM_MODEL",
     receiptEnv: "CODEX_WS_PREWARM_REAL_RECEIPT_FILE",
     exactModel: null,
   }),
@@ -139,7 +139,7 @@ function gitCommit() {
   }
 }
 
-const operation = argValue("--operation", env("CC_SWITCH_CODEX_REAL_OPERATION"));
+const operation = argValue("--operation", env("TOKENSWITCH_CODEX_REAL_OPERATION"));
 const spec = operationSpecs[operation];
 if (!spec) {
   console.log(
@@ -154,10 +154,10 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env("CC_SWITCH_CODEX_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_CODEX_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env("CODEX_OAUTH_TEST_ACCOUNT");
@@ -165,7 +165,7 @@ const providerId = env(spec.providerEnv);
 const shareId = env(spec.shareEnv);
 const model = env(spec.modelEnv);
 const receiptFile = env(spec.receiptEnv, env("CODEX_REAL_RECEIPT_FILE"));
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -173,8 +173,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   ["CODEX_OAUTH_TEST_ACCOUNT", accountSelector],
   [spec.providerEnv, providerId],
@@ -221,7 +221,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -598,11 +598,11 @@ async function validateWebsocketModel() {
   }
   return {
     catalogDigest: digest(
-      "cc-switch-server:codex-bound-catalog:v1",
+      "tokenswitch-client:codex-bound-catalog:v1",
       [...catalog.data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     ),
     manifestDigest: digest(
-      "cc-switch-server:codex-bound-manifest:v1",
+      "tokenswitch-client:codex-bound-manifest:v1",
       [...manifest.models].sort((left, right) =>
         left.slug < right.slug ? -1 : left.slug > right.slug ? 1 : 0),
     ),
@@ -776,7 +776,7 @@ function validateReceipt(receipt, scopeDigest, targetCommit, account, binding) {
     tokenRefreshGeneration: account.tokenRefreshGeneration,
     providerRevision: binding.providerRevision,
     shareRevision: binding.shareRevision,
-    providerBindingDigest: digest("cc-switch-server:codex-provider-binding:v1", {
+    providerBindingDigest: digest("tokenswitch-client:codex-provider-binding:v1", {
       providerId,
       runtimeFingerprint: binding.runtimeFingerprint,
       accountId: account.id,
@@ -811,7 +811,7 @@ async function main() {
   const account = await validateAccount();
   const binding = await validateBinding(account);
   const modelSnapshot = await validateWebsocketModel();
-  const scopeDigest = digest("cc-switch-server:codex-real-scope:v1", {
+  const scopeDigest = digest("tokenswitch-client:codex-real-scope:v1", {
     operation,
     targetCommit,
     accountId: account.id,

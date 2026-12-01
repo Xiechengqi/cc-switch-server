@@ -41,7 +41,7 @@ pub struct ServerConfig {
     #[serde(default)]
     pub provider_health_check: ProviderHealthCheckConfig,
     /// Web ops terminal entry. Default on; PTY still lazy-created on first attach.
-    /// Disable via `enableWebTerminal: false` or `CC_SWITCH_ENABLE_WEB_TERMINAL=0|false|off`.
+    /// Disable via `enableWebTerminal: false` or `TOKENSWITCH_ENABLE_WEB_TERMINAL=0|false|off`.
     #[serde(default = "default_true")]
     pub enable_web_terminal: bool,
     /// 本地请求体上限（MB）。生效值是 `min(本地上限, Router 声明上限)`；
@@ -316,7 +316,7 @@ fn default_true() -> bool {
 // ── 请求体上限（本地主权上限） ───────────────────────────────────────────────
 //
 // Router 会在每个 ingress 请求上声明它自己对该请求应用的上限
-// (`x-cc-switch-ingress-body-limit`)。Client 的生效值是
+// (`x-tokenswitch-ingress-body-limit`)。Client 的生效值是
 // `min(本地上限, Router 声明上限)`：Router 只能在本地上限之内放宽，
 // 卖家永远保留一个自己说了算的天花板。
 //
@@ -340,10 +340,10 @@ const DEFAULT_MEDIA_REQUEST_BODY_LIMIT_MB: u64 = MAX_MEDIA_REQUEST_BODY_LIMIT_MB
 const DEFAULT_IMAGE_REQUEST_BODY_LIMIT_MB: u64 = MAX_MEDIA_REQUEST_BODY_LIMIT_MB;
 const DEFAULT_REQUEST_MEMORY_BUDGET_MB: u64 = 256;
 
-const REQUEST_BODY_LIMIT_ENV: &str = "CC_SWITCH_REQUEST_BODY_LIMIT_MB";
-const MEDIA_REQUEST_BODY_LIMIT_ENV: &str = "CC_SWITCH_MEDIA_REQUEST_BODY_LIMIT_MB";
-const IMAGE_REQUEST_BODY_LIMIT_ENV: &str = "CC_SWITCH_IMAGE_REQUEST_BODY_LIMIT_MB";
-const REQUEST_MEMORY_BUDGET_ENV: &str = "CC_SWITCH_REQUEST_MEMORY_BUDGET_MB";
+const REQUEST_BODY_LIMIT_ENV: &str = "TOKENSWITCH_REQUEST_BODY_LIMIT_MB";
+const MEDIA_REQUEST_BODY_LIMIT_ENV: &str = "TOKENSWITCH_MEDIA_REQUEST_BODY_LIMIT_MB";
+const IMAGE_REQUEST_BODY_LIMIT_ENV: &str = "TOKENSWITCH_IMAGE_REQUEST_BODY_LIMIT_MB";
+const REQUEST_MEMORY_BUDGET_ENV: &str = "TOKENSWITCH_REQUEST_MEMORY_BUDGET_MB";
 
 fn default_request_body_limit_mb() -> u64 {
     DEFAULT_REQUEST_BODY_LIMIT_MB
@@ -544,7 +544,7 @@ impl ServerConfig {
 
     /// Effective web terminal switch: env overrides `server.json` when set.
     pub fn is_web_terminal_enabled(&self) -> bool {
-        if let Ok(value) = std::env::var("CC_SWITCH_ENABLE_WEB_TERMINAL") {
+        if let Ok(value) = std::env::var("TOKENSWITCH_ENABLE_WEB_TERMINAL") {
             let normalized = value.trim().to_ascii_lowercase();
             if matches!(normalized.as_str(), "0" | "false" | "no" | "off") {
                 return false;

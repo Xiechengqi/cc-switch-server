@@ -1,5 +1,5 @@
 {
-  "name": "cc-switch-server-web",
+  "name": "tokenswitch-client-web",
   "version": "0.1.0",
   "private": true,
   "type": "module",

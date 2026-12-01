@@ -26,7 +26,7 @@ pub(crate) struct TerminalRuntimeOptions {
 impl TerminalRuntimeOptions {
     pub(crate) fn resolve(config_dir: &Path) -> Self {
         let shell = resolve_shell();
-        let cwd = std::env::var("CC_SWITCH_TERMINAL_CWD")
+        let cwd = std::env::var("TOKENSWITCH_TERMINAL_CWD")
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty())
@@ -36,19 +36,19 @@ impl TerminalRuntimeOptions {
             shell,
             cwd,
             history_bytes: clamp_usize(
-                env_usize("CC_SWITCH_TERMINAL_HISTORY_BYTES", DEFAULT_HISTORY_BYTES),
+                env_usize("TOKENSWITCH_TERMINAL_HISTORY_BYTES", DEFAULT_HISTORY_BYTES),
                 MIN_HISTORY_BYTES,
                 MAX_HISTORY_BYTES,
             ),
             idle_detach: Duration::from_secs(env_u64(
-                "CC_SWITCH_TERMINAL_IDLE_DETACH_SECS",
+                "TOKENSWITCH_TERMINAL_IDLE_DETACH_SECS",
                 DEFAULT_IDLE_DETACH_SECS,
             )),
             max_lifetime: Duration::from_secs(env_u64(
-                "CC_SWITCH_TERMINAL_MAX_LIFETIME_SECS",
+                "TOKENSWITCH_TERMINAL_MAX_LIFETIME_SECS",
                 DEFAULT_MAX_LIFETIME_SECS,
             )),
-            permit_write: env_bool("CC_SWITCH_TERMINAL_PERMIT_WRITE", true),
+            permit_write: env_bool("TOKENSWITCH_TERMINAL_PERMIT_WRITE", true),
             replay_chunk_bytes: REPLAY_CHUNK_BYTES,
             live_queue_cap: LIVE_QUEUE_CAP,
             read_buf_bytes: READ_BUF_BYTES,
@@ -57,7 +57,7 @@ impl TerminalRuntimeOptions {
 }
 
 fn resolve_shell() -> Vec<String> {
-    if let Ok(value) = std::env::var("CC_SWITCH_TERMINAL_SHELL") {
+    if let Ok(value) = std::env::var("TOKENSWITCH_TERMINAL_SHELL") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             return shell_words(trimmed);

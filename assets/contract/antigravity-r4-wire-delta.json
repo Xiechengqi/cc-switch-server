@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-antigravity-r4-wire-delta",
+  "format": "tokenswitch-antigravity-r4-wire-delta",
   "schemaVersion": 1,
   "evidenceState": "local_fixture_expectations",
   "referenceExecution": "not_executed_read_only_committed_source_observations",

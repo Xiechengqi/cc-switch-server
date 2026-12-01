@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use anyhow::Context;
-use cc_switch_server::cli::{Cli, Command};
-use cc_switch_server::logging::{LogCapture, RING_BUFFER_CAPACITY};
-use cc_switch_server::state::ServerStateInner;
+use tokenswitch_client::cli::{Cli, Command};
+use tokenswitch_client::logging::{LogCapture, RING_BUFFER_CAPACITY};
+use tokenswitch_client::state::ServerStateInner;
 
 fn main() -> anyhow::Result<()> {
     let cli = Cli::parse_args();
@@ -32,32 +32,32 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
 
     match cli.effective_command() {
         Command::Serve => serve(cli, log_capture).await,
-        Command::Config { command } => cc_switch_server::admin::run_config_command(&cli, command),
+        Command::Config { command } => tokenswitch_client::admin::run_config_command(&cli, command),
         Command::Doctor {
             check_port,
             startup_contracts_only,
-        } => cc_switch_server::admin::run_doctor(&cli, check_port, startup_contracts_only),
+        } => tokenswitch_client::admin::run_doctor(&cli, check_port, startup_contracts_only),
         Command::Version { json } => print_version(json),
         Command::Password { command } => {
-            cc_switch_server::admin::run_password_command(&cli, command)
+            tokenswitch_client::admin::run_password_command(&cli, command)
         }
-        Command::Init(args) => cc_switch_server::setup::run_cli_init(&cli, args).await,
+        Command::Init(args) => tokenswitch_client::setup::run_cli_init(&cli, args).await,
         Command::SelfUpdateHelper { spec } => {
-            cc_switch_server::self_update::restart::run_update_helper(&spec)
+            tokenswitch_client::self_update::restart::run_update_helper(&spec)
         }
     }
 }
 
 async fn serve(cli: Cli, log_capture: Arc<LogCapture>) -> anyhow::Result<()> {
     let _startup =
-        cc_switch_server::infra::startup::StartupGuard::begin(&cli.resolved_config_dir()?);
-    cc_switch_server::metrics::init()?;
-    cc_switch_server::provider_identity::spawn_antigravity_version_updater();
-    cc_switch_server::state::enable_fresh_install_sqlite_authority();
+        tokenswitch_client::infra::startup::StartupGuard::begin(&cli.resolved_config_dir()?);
+    tokenswitch_client::metrics::init()?;
+    tokenswitch_client::provider_identity::spawn_antigravity_version_updater();
+    tokenswitch_client::state::enable_fresh_install_sqlite_authority();
     let state =
         ServerStateInner::load(cli.clone(), log_capture).context("initialize server state")?;
     if let Some(id) = &state.market_workspace.boot_lease {
-        let _ = cc_switch_server::market_lease::PROCESS_LEASE.set(id.clone());
+        let _ = tokenswitch_client::market_lease::PROCESS_LEASE.set(id.clone());
         let sealing = state.clone();
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(1));
@@ -100,10 +100,10 @@ async fn serve(cli: Cli, log_capture: Arc<LogCapture>) -> anyhow::Result<()> {
         installation_id,
         "server process log started"
     );
-    let claude_identity = cc_switch_server::domain::claude_cli::claude_cli_identity();
+    let claude_identity = tokenswitch_client::domain::claude_cli::claude_cli_identity();
     tracing::info!(
-        wire_profile_id = cc_switch_server::domain::claude_cli::CLAUDE_WIRE_PROFILE.id,
-        profile_cli_version = cc_switch_server::domain::claude_cli::CLAUDE_WIRE_PROFILE.claude_code_version,
+        wire_profile_id = tokenswitch_client::domain::claude_cli::CLAUDE_WIRE_PROFILE.id,
+        profile_cli_version = tokenswitch_client::domain::claude_cli::CLAUDE_WIRE_PROFILE.claude_code_version,
         effective_cli_version = %claude_identity.version,
         identity_source = claude_identity.source,
         stale_override_rejected = claude_identity.stale_override_rejected,
@@ -112,42 +112,42 @@ async fn serve(cli: Cli, log_capture: Arc<LogCapture>) -> anyhow::Result<()> {
     if claude_identity.override_conflict {
         tracing::warn!(
             identity_source = claude_identity.source,
-            "both CC_SWITCH_CLI_UA and CC_SWITCH_CLI_UA_VERSION are set; resolved source is shown above"
+            "both TOKENSWITCH_CLI_UA and TOKENSWITCH_CLI_UA_VERSION are set; resolved source is shown above"
         );
     }
     if claude_identity.stale_override_rejected {
         tracing::warn!(
-            profile_cli_version = cc_switch_server::domain::claude_cli::CLAUDE_WIRE_PROFILE.claude_code_version,
+            profile_cli_version = tokenswitch_client::domain::claude_cli::CLAUDE_WIRE_PROFILE.claude_code_version,
             effective_cli_version = %claude_identity.version,
             "ignored a Claude CLI identity override older than the audited wire profile"
         );
     }
-    cc_switch_server::state::spawn_public_ip_discovery(state.clone());
-    cc_switch_server::state::spawn_installation_heartbeat(state.clone());
+    tokenswitch_client::state::spawn_public_ip_discovery(state.clone());
+    tokenswitch_client::state::spawn_installation_heartbeat(state.clone());
     if state.market_workspace.boot_lease.is_none() {
-        cc_switch_server::state::spawn_audit_log_uploader(state.clone());
+        tokenswitch_client::state::spawn_audit_log_uploader(state.clone());
     }
-    cc_switch_server::state::spawn_router_share_log_sync_worker(state.clone());
-    cc_switch_server::state::spawn_periodic_backups(state.clone());
-    cc_switch_server::state::spawn_periodic_share_sync_retry(state.clone());
-    cc_switch_server::state::spawn_value_quota_sweeper(state.clone());
-    cc_switch_server::state::spawn_auto_upgrade_scheduler(state.clone());
-    cc_switch_server::state::spawn_periodic_installation_status_report(state.clone());
-    cc_switch_server::state::spawn_installation_upgrade_task_reporter(state.clone());
-    cc_switch_server::state::spawn_account_quota_refresh(state.clone());
-    cc_switch_server::state::spawn_account_checkin(state.clone());
-    cc_switch_server::state::spawn_cursor_account_refresh(state.clone());
-    cc_switch_server::state::spawn_codex_cli_version_sync(state.clone());
+    tokenswitch_client::state::spawn_router_share_log_sync_worker(state.clone());
+    tokenswitch_client::state::spawn_periodic_backups(state.clone());
+    tokenswitch_client::state::spawn_periodic_share_sync_retry(state.clone());
+    tokenswitch_client::state::spawn_value_quota_sweeper(state.clone());
+    tokenswitch_client::state::spawn_auto_upgrade_scheduler(state.clone());
+    tokenswitch_client::state::spawn_periodic_installation_status_report(state.clone());
+    tokenswitch_client::state::spawn_installation_upgrade_task_reporter(state.clone());
+    tokenswitch_client::state::spawn_account_quota_refresh(state.clone());
+    tokenswitch_client::state::spawn_account_checkin(state.clone());
+    tokenswitch_client::state::spawn_cursor_account_refresh(state.clone());
+    tokenswitch_client::state::spawn_codex_cli_version_sync(state.clone());
     let status_state = state.clone();
     tokio::spawn(async move {
         if let Err(error) =
-            cc_switch_server::state::report_installation_upgrade_status(&status_state).await
+            tokenswitch_client::state::report_installation_upgrade_status(&status_state).await
         {
             tracing::warn!(error = %error, "initial installation upgrade status report failed");
         }
     });
-    cc_switch_server::state::spawn_share_edit_event_listener(state.clone());
-    cc_switch_server::api::serve(state.clone()).await?;
+    tokenswitch_client::state::spawn_share_edit_event_listener(state.clone());
+    tokenswitch_client::api::serve(state.clone()).await?;
     if state.market_workspace.switch_required() {
         use std::os::unix::process::CommandExt;
         let error = std::process::Command::new(workspace_switch_executable()?)
@@ -178,11 +178,11 @@ fn replaced_executable_path(current: &std::path::Path) -> Option<std::path::Path
 }
 
 fn init_tracing(log_level: &str, capture: Arc<LogCapture>) {
-    cc_switch_server::logging::init_tracing(log_level, capture);
+    tokenswitch_client::logging::init_tracing(log_level, capture);
 }
 
 fn print_version(json: bool) -> anyhow::Result<()> {
-    let info = cc_switch_server::build_info::build_info();
+    let info = tokenswitch_client::build_info::build_info();
     if json {
         println!("{}", serde_json::to_string_pretty(&info)?);
     } else {
@@ -197,13 +197,13 @@ mod tests {
     fn workspace_switch_follows_an_in_place_upgrade() {
         assert_eq!(
             super::replaced_executable_path(std::path::Path::new(
-                "/usr/local/bin/cc-switch-server (deleted)"
+                "/usr/local/bin/tokenswitch-client (deleted)"
             )),
-            Some("/usr/local/bin/cc-switch-server".into())
+            Some("/usr/local/bin/tokenswitch-client".into())
         );
         assert_eq!(
             super::replaced_executable_path(std::path::Path::new(
-                "/usr/local/bin/cc-switch-server"
+                "/usr/local/bin/tokenswitch-client"
             )),
             None
         );

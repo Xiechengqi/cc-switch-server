@@ -144,9 +144,9 @@ const workspaceMessages = new Map([
   ["lease_ended", "lease.endedHelp"],
 ]);
 
-const TOKEN_KEY = "cc_switch_server_token";
+const TOKEN_KEY = "tokenswitch_client_token";
 export const PROVIDER_CONTRACT_VERSION = 2;
-const PROVIDER_CONTRACT_HEADER = "x-cc-switch-provider-contract-version";
+const PROVIDER_CONTRACT_HEADER = "x-tokenswitch-provider-contract-version";
 
 export function readToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);

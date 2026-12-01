@@ -33,7 +33,7 @@ function assert(condition, message) {
 
 function sourceIndex(baseline) {
   assert(
-    baseline.format === "cc-switch-web-session-source-baseline" && baseline.schemaVersion === 1,
+    baseline.format === "tokenswitch-web-session-source-baseline" && baseline.schemaVersion === 1,
     "unsupported Web Session source baseline",
   );
   const sources = new Map();
@@ -190,7 +190,7 @@ function validateImplementationTokens() {
 
 function buildManifest(registry, baseline) {
   assert(
-    registry.format === "cc-switch-web-session-registry" && registry.schemaVersion === 1,
+    registry.format === "tokenswitch-web-session-registry" && registry.schemaVersion === 1,
     "unsupported Web Session registry",
   );
   const rail = registry.rail;
@@ -215,7 +215,7 @@ function buildManifest(registry, baseline) {
   );
   validateImplementationTokens();
   return {
-    format: "cc-switch-web-session-registry-manifest",
+    format: "tokenswitch-web-session-registry-manifest",
     schemaVersion: 1,
     capturedAt: baseline.capturedAt,
     generatedFrom: {

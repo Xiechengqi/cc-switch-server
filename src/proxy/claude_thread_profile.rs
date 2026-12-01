@@ -41,17 +41,17 @@ pub(crate) fn policy() -> String {
     let mut digest = Sha256::new();
     digest.update(crate::domain::claude_cli::CLAUDE_WIRE_PROFILE.id.as_bytes());
     for name in [
-        "CC_SWITCH_CLAUDE_BETA_PROFILE",
-        "CC_SWITCH_CLAUDE_NATIVE_PASSTHROUGH",
-        "CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS",
-        "CC_SWITCH_CLAUDE_CACHE_REWRITE",
-        "CC_SWITCH_CLAUDE_CACHE_TTL",
-        "CC_SWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK",
-        "CC_SWITCH_CLAUDE_DATELINE_NORMALIZATION",
-        "CC_SWITCH_CLAUDE_CCH_POLICY",
-        "CC_SWITCH_CCH_SALT_HEX",
-        "CC_SWITCH_CLI_UA",
-        "CC_SWITCH_CLI_UA_VERSION",
+        "TOKENSWITCH_CLAUDE_BETA_PROFILE",
+        "TOKENSWITCH_CLAUDE_NATIVE_PASSTHROUGH",
+        "TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS",
+        "TOKENSWITCH_CLAUDE_CACHE_REWRITE",
+        "TOKENSWITCH_CLAUDE_CACHE_TTL",
+        "TOKENSWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK",
+        "TOKENSWITCH_CLAUDE_DATELINE_NORMALIZATION",
+        "TOKENSWITCH_CLAUDE_CCH_POLICY",
+        "TOKENSWITCH_CCH_SALT_HEX",
+        "TOKENSWITCH_CLI_UA",
+        "TOKENSWITCH_CLI_UA_VERSION",
     ] {
         digest.update(name.as_bytes());
         digest.update([0]);
@@ -63,7 +63,7 @@ pub(crate) fn policy() -> String {
 
 fn key(scope: &str, message_id: &str) -> String {
     hex::encode(Sha256::digest(format!(
-        "cc-switch:claude-thread-profile:v1\0{scope}\0{message_id}"
+        "tokenswitch:claude-thread-profile:v1\0{scope}\0{message_id}"
     )))
 }
 
@@ -211,8 +211,10 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn thread_profile_bounds_keep_newest_receipt_and_reject_oversized_rows_before_decode() {
-        let path =
-            std::env::temp_dir().join(format!("cc-switch-thread-bounds-{}", rand::random::<u64>()));
+        let path = std::env::temp_dir().join(format!(
+            "tokenswitch-thread-bounds-{}",
+            rand::random::<u64>()
+        ));
         std::fs::create_dir(&path).unwrap();
         let profile = ClaudeThreadProfile {
             betas: "message-threads-2026-08-12".into(),
@@ -272,7 +274,7 @@ mod tests {
     #[tokio::test]
     async fn thread_profile_survives_reopen_and_fails_closed_on_conflict_expiry_or_scope() {
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-thread-profile-{}",
+            "tokenswitch-thread-profile-{}",
             rand::random::<u64>()
         ));
         std::fs::create_dir(&path).unwrap();

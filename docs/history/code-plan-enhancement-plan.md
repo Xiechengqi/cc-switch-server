@@ -14,7 +14,7 @@
 > **外部输入说明**：本文引用的 `/data/projects/proxy/proxy.md`、`proxy.html` 是**仓库外**的一次性评分输入，
 > 不随本仓库版本化，也不保证仍然存在或内容未变。缺失该文件不影响本归档件的历史价值，也不构成待办。
 
-This plan covers every `cc-switch-server` Code Plan score below 9 in
+This plan covers every `tokenswitch-client` Code Plan score below 9 in
 `/data/projects/proxy/proxy.md`. External repositories are protocol evidence,
 not synchronization sources. Every implementation keeps one explicit Account
 bound to one Provider/Share surface. Account pools, rotation, cross-account
@@ -42,7 +42,7 @@ scope.
 | 1 | Gemini / Google Code Assist | 8.6 | TokenRouter 9.2 (`3141e7622`) | CLIProxyAPI 9.0 (`bd34ceca`) |
 | 2 | Grok / xAI | 8.8 | TokenRouter 9.5 (`3141e7622`) | sub2api 9.3 (`1e618dbc`) |
 | 3 | Antigravity / Agy | 8.4 | OmniRoute 9.2 (`e6523da2`) | TokenRouter 9.2 (`3141e7622`) |
-| 4 | GitHub Copilot | 6.5 | OmniRoute 8.8 (`e6523da2`) | cc-switch 8.4 (`b1dee015`) |
+| 4 | GitHub Copilot | 6.5 | OmniRoute 8.8 (`e6523da2`) | tokenswitch 8.4 (`b1dee015`) |
 | 5 | Kiro / Amazon Q | 8.0 | OmniRoute 9.0 (`e6523da2`) | 9router 8.2 (current audited snapshot) |
 | 6 | Cursor | 6.8 | OmniRoute 9.0 (`e6523da2`) | 9router 7.8 (current audited snapshot) |
 | 7 | Kimi Code | 8.0 | OmniRoute 9.0 (`e6523da2`) | CLIProxyAPI 8.5 (`bd34ceca`) |
@@ -271,7 +271,7 @@ relevant.
 
 - The references were re-audited at their current local heads instead of the
   hashes originally recorded in the queue: OmniRoute
-  `918fba5e392ce8b137976349f035597196edc440` and cc-switch
+  `918fba5e392ce8b137976349f035597196edc440` and tokenswitch
   `c0050623194303ecc95c3ce7ca8e362bce21e762`.
 - OmniRoute's `open-sse/services/githubCopilotModels.ts` discovers the
   per-account public catalog from the Copilot API host, distinguishes the GHE
@@ -284,7 +284,7 @@ relevant.
   token through `copilot_internal/v2/token`; the GHE response supplies the
   instance-specific API/proxy endpoints. Its proactive health check treats the
   Copilot sub-token as a separate short-lived credential.
-- cc-switch's `copilot_auth.rs` provides the same github.com/GHES device-flow
+- tokenswitch's `copilot_auth.rs` provides the same github.com/GHES device-flow
   split, per-account refresh single-flight, dynamic endpoint discovery,
   per-account model cache, and premium-interaction quota shape. Its desktop
   default-account selector is explicitly excluded: Server execution remains
@@ -840,7 +840,7 @@ After all nine phases:
   Kimi 30, Qoder 42, and API-key coding plans 28.
 - `scripts/static-checks.sh` passes rustfmt, Clippy, 34 Node audit tests, all
   Provider/UI/product-boundary audits, Web typecheck, and 32 Web test files
-  with 164 tests. `cargo build --bin cc-switch-server` and the local smoke
+  with 164 tests. `cargo build --bin tokenswitch-client` and the local smoke
   suite pass.
 - `RUN_TESTS=0 RUN_REAL=0 scripts/release-readiness.sh` has zero failures and
   the expected `blocked_inputs` result. Real Router/Market/deployment and

@@ -4,7 +4,7 @@ umask 077
 
 PORT="${PORT:-18082}"
 HOST="${HOST:-127.0.0.1}"
-CONFIG_DIR="${CONFIG_DIR:-$(mktemp -d /tmp/cc-switch-server-smoke.XXXXXX)}"
+CONFIG_DIR="${CONFIG_DIR:-$(mktemp -d /tmp/tokenswitch-client-smoke.XXXXXX)}"
 SERVER_URL="http://${HOST}:${PORT}"
 LOG_DIR="${CONFIG_DIR}/log"
 LOG_FILE="${LOG_DIR}/server.log"
@@ -27,7 +27,7 @@ cargo run -- --host "$HOST" --port "$PORT" --config-dir "$CONFIG_DIR" >"$LOG_FIL
 PID=$!
 
 for _ in $(seq 1 30); do
-  if curl -fsS "$SERVER_URL/health" >/tmp/cc-switch-server-smoke-health.json 2>/dev/null; then
+  if curl -fsS "$SERVER_URL/health" >/tmp/tokenswitch-client-smoke-health.json 2>/dev/null; then
     break
   fi
   sleep 1
@@ -86,7 +86,7 @@ echo
 echo "== create provider =="
 PROVIDER_ID="$(curl -fsS -X POST \
   -H "Authorization: Bearer $TOKEN" \
-  -H "X-CC-Switch-Provider-Contract-Version: 1" \
+  -H "X-TokenSwitch-Provider-Contract-Version: 1" \
   -H "Content-Type: application/json" \
   -d '{"app":"codex","profileId":"codex.openai_api_key","clientRequestId":"smoke-provider","credentialPatches":{"/settingsConfig/apiKey":{"action":"replace","value":"smoke-provider-secret"}}}' \
   "$SERVER_URL/api/providers/from-preset" | node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(JSON.parse(s).stored.provider.id))')"

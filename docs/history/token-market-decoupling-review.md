@@ -13,8 +13,8 @@
 
 > Review 日期：2026-08-18
 >
-> 范围：`cc-switch-server`（Client）与同级 `cc-switch-router`（Router）。
-> `/data/projects/cc-switch-market` 未修改，也不再作为两者的运行时依赖。
+> 范围：`tokenswitch-client`（Client）与同级 `tokenswitch-router`（Router）。
+> `/data/projects/tokenswitch-market` 未修改，也不再作为两者的运行时依赖。
 
 ## 结论
 
@@ -77,14 +77,14 @@ Router 进程内字段参与 owner-scope feedback penalty，installation owner �
 | --- | --- | --- |
 | 一次性 Share 数据迁移 | `src/domain/sharing/legacy_token_market_migration.rs` | 启动时清理旧字段、迁移可识别 ShareTo、写非 PII receipt；完成后不再产生旧字段 |
 | 统一输入 denylist | `src/domain/sharing/retired_fields.rs` | 仅用于识别和拒绝旧字段，递归检查 raw `runtimeSnapshot` |
-| Router 迁移 19/20/21 | `cc-switch-router/schema/0019*`、`0020*`、`0021*` 与 schema verifier | 归档校验、策略互斥、最小 usage 迁移和物理删除旧表 |
+| Router 迁移 19/20/21 | `tokenswitch-router/schema/0019*`、`0020*`、`0021*` 与 schema verifier | 归档校验、策略互斥、最小 usage 迁移和物理删除旧表 |
 | 负向 API 测试与 410 路由 | Server/Router tests 与 `src/api.rs` | 证明旧输入不会重新启用；返回明确退役状态 |
 | frozen baseline | Router `schema/0001_baseline.sql`、受控 store/schema 代码 | 已发布 checksum 不改；新写入固定 canonical sentinel，未来另行做整表重建 |
 | 历史说明 | `docs/*`、`server-pre-fix.md` | 均标注 historical/superseded，权威边界以本 review 与解耦计划为准 |
 
 ## 代码与文档残留复核
 
-全仓扫描 `cc-switch-market`、Token Market、旧 endpoint、旧 host/tunnel、旧 Share
+全仓扫描 `tokenswitch-market`、Token Market、旧 endpoint、旧 host/tunnel、旧 Share
 sale/ACL key 和旧表名后，没有发现新的 active writer、调用方或运行时依赖。现存命中
 按以下边界处理：
 

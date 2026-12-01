@@ -1,6 +1,6 @@
 # 文档索引
 
-> 本文件是 cc-switch-server 全部文档的**唯一索引**。新增文档必须在此登记并标注状态，否则 `scripts/static-checks.sh` 的文档检查会失败。
+> 本文件是 tokenswitch-client 全部文档的**唯一索引**。新增文档必须在此登记并标注状态，否则 `scripts/static-checks.sh` 的文档检查会失败。
 >
 > 最后核对：2026-10-26。
 
@@ -127,17 +127,17 @@
 | [../README.md](../README.md) | 权威 | 产品定位、能力矩阵、快速入口 |
 | [../AGENTS.md](../AGENTS.md) | 权威 | 开发约定：产品边界、依赖方向、状态写入、UI 独立性、验证清单 |
 | [../PROTOCOL_EVIDENCE.md](../PROTOCOL_EVIDENCE.md) | 权威 | Provider 合同权威与外部协议证据边界 |
-| [../cc-switch-server-enhance.md](../cc-switch-server-enhance.md) | 计划 / 历史记录 | 反代增强总账；§23 为 R6/R6F 研究快照，§24 为逐类实施及最终离线 review，旧回执仅代表各自快照 |
+| [../tokenswitch-client-enhance.md](../tokenswitch-client-enhance.md) | 计划 / 历史记录 | 反代增强总账；§23 为 R6/R6F 研究快照，§24 为逐类实施及最终离线 review，旧回执仅代表各自快照 |
 | [../THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) | 权威 | 第三方代码、资产许可证与归属 |
 
 ## 外部真值来源
 
 | 主题 | 位置 |
 | --- | --- |
-| Router 内部架构与术语表 | `cc-switch-router/ARCHITECTURE.md`（§0 术语表为词汇标准） |
-| Router ↔ Server 协议线格式 | `cc-switch-router/PROTOCOL.md`（12 节） |
-| Market 资金模型（平台钱包、充值与 Provider 收益自动到账） | `cc-switch-router/docs/market-platform-wallet-implementation.md`、`cc-switch-router/docs/market-earnings-automatic-credit.md` |
-| Router UI 测试计划 | `cc-switch-router/UI_TEST_PLAN.md` |
+| Router 内部架构与术语表 | `tokenswitch-router/ARCHITECTURE.md`（§0 术语表为词汇标准） |
+| Router ↔ Server 协议线格式 | `tokenswitch-router/PROTOCOL.md`（12 节） |
+| Market 资金模型（平台钱包、充值与 Provider 收益自动到账） | `tokenswitch-router/docs/market-platform-wallet-implementation.md`、`tokenswitch-router/docs/market-earnings-automatic-credit.md` |
+| Router UI 测试计划 | `tokenswitch-router/UI_TEST_PLAN.md` |
 | 系统级文档站 | `tokenswitch-docsify` → https://docs.tokenswitch.org |
 | Provider 产品范围与身份 | `assets/contract/server-provider-requirements.json` 与 `assets/contract/provider-registry.json` |
 

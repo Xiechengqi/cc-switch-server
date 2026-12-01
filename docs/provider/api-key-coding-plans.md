@@ -1,6 +1,6 @@
 # API Key Coding Plans 与 Ollama Cloud
 
-本文定义 cc-switch-server 的 Provider-owned Coding Plan API Key 和 Ollama Cloud 边界。静态 Key 属于一个 Provider Bundle 的 credential generation，不创建可被推理选择的 Account；Server 不实现账号池、轮询、权重、quota/cooldown/concurrency 选号或跨 Provider、Account、region、Surface、credential rail fallback。
+本文定义 tokenswitch-client 的 Provider-owned Coding Plan API Key 和 Ollama Cloud 边界。静态 Key 属于一个 Provider Bundle 的 credential generation，不创建可被推理选择的 Account；Server 不实现账号池、轮询、权重、quota/cooldown/concurrency 选号或跨 Provider、Account、region、Surface、credential rail fallback。
 
 ## 机器可读真值与漂移门禁
 

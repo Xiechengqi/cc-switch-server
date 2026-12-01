@@ -30,21 +30,21 @@ const specs = Object.freeze({
   intl: Object.freeze({
     accountEnv: `${productUpper}_INTL_TEST_ACCOUNT`,
     providerEnvs: Object.freeze({
-      claude: `CC_SWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
-      codex: `CC_SWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
+      claude: `TOKENSWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
+      codex: `TOKENSWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
     }),
-    shareEnv: `CC_SWITCH_${productUpper}_INTL_SHARE_ID`,
-    modelEnv: `CC_SWITCH_${productUpper}_INTL_MODEL`,
+    shareEnv: `TOKENSWITCH_${productUpper}_INTL_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_${productUpper}_INTL_MODEL`,
     receiptEnv: `${productUpper}_INTL_REAL_RECEIPT_FILE`,
   }),
   cn: Object.freeze({
     accountEnv: `${productUpper}_CN_TEST_ACCOUNT`,
     providerEnvs: Object.freeze({
-      claude: `CC_SWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
-      codex: `CC_SWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
+      claude: `TOKENSWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
+      codex: `TOKENSWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
     }),
-    shareEnv: `CC_SWITCH_${productUpper}_CN_SHARE_ID`,
-    modelEnv: `CC_SWITCH_${productUpper}_CN_MODEL`,
+    shareEnv: `TOKENSWITCH_${productUpper}_CN_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_${productUpper}_CN_MODEL`,
     receiptEnv: `${productUpper}_CN_REAL_RECEIPT_FILE`,
   }),
 });
@@ -71,7 +71,7 @@ function digest(domain, value) {
 
 function catalogDigest(app, data) {
   return digest(
-    `cc-switch-server:${product}-${app}-catalog:v2`,
+    `tokenswitch-client:${product}-${app}-catalog:v2`,
     [...data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
   );
 }
@@ -132,25 +132,25 @@ function generations(value) {
       {
         providerRevision: provider.providerRevision,
         runtimeFingerprintDigest: digest(
-          `cc-switch-server:${product}-${app}-runtime:v2`,
+          `tokenswitch-client:${product}-${app}-runtime:v2`,
           provider.runtimeFingerprint,
         ),
       },
     ]),
   );
-  const accountIdentityDigest = digest(`cc-switch-server:${product}-account:v2`, {
+  const accountIdentityDigest = digest(`tokenswitch-client:${product}-account:v2`, {
     accountId: value.accountId,
     site: value.site,
     authIdentityGeneration: value.authIdentityGeneration,
     tokenRefreshGeneration: value.tokenRefreshGeneration,
   });
-  const providerBindingDigest = digest(`cc-switch-server:${product}-provider-bindings:v2`, {
+  const providerBindingDigest = digest(`tokenswitch-client:${product}-provider-bindings:v2`, {
     accountIdentityDigest,
     bindings: Object.entries(value.providerIds)
       .map(([app, providerId]) => ({ app, providerId, ...surfaceBindings[app] }))
       .sort((left, right) => left.app.localeCompare(right.app)),
   });
-  const shareBindingDigest = digest(`cc-switch-server:${product}-share-binding:v2`, {
+  const shareBindingDigest = digest(`tokenswitch-client:${product}-share-binding:v2`, {
     shareId: value.shareId,
     shareRevision: value.shareRevision,
     bindings: Object.entries(value.providerIds)
@@ -200,7 +200,7 @@ function bodyHashes(value) {
 function receipt(value, overrides = {}) {
   const hashes = bodyHashes(value);
   const scopedGenerations = generations(value);
-  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v3`, {
+  const scopeDigest = digest(`tokenswitch-client:${product}-real-scope:v3`, {
     site: value.site,
     targetCommit,
     harnessRevision: 4,
@@ -274,9 +274,9 @@ function runScript(value, overrides = {}) {
         ...process.env,
         ...clearedEnv(),
         RUN_REAL: "1",
-        [`CC_SWITCH_${productUpper}_HARNESS_MODE`]: "fixture",
+        [`TOKENSWITCH_${productUpper}_HARNESS_MODE`]: "fixture",
         ROUTER_API_TOKEN_HEADER: "Authorization",
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         [spec.accountEnv]: value.accountId,
         [spec.shareEnv]: value.shareId,
         [spec.modelEnv]: value.model,
@@ -535,8 +535,8 @@ async function withHarness(site, options, callback) {
     const spec = specs[site];
     const result = await runScript(value, {
       SERVER_URL: server.origin,
-      CC_SWITCH_SERVER_TOKEN: serverSecret,
-      CC_SWITCH_SHARE_URL: server.origin,
+      TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+      TOKENSWITCH_SHARE_URL: server.origin,
       ROUTER_API_TOKEN: routerSecret,
       [spec.receiptEnv]: receiptFile,
       ...(options?.env || {}),
@@ -552,8 +552,8 @@ test(`${productLabel} receipt gate reports blocked inputs without network access
   const value = fixture("intl");
   const result = await runScript(value, {
     SERVER_URL: "",
-    CC_SWITCH_SERVER_TOKEN: "",
-    CC_SWITCH_SHARE_URL: "",
+    TOKENSWITCH_CLIENT_TOKEN: "",
+    TOKENSWITCH_SHARE_URL: "",
     ROUTER_API_TOKEN: "",
   });
   assert.equal(result.code, 0, result.stderr);
@@ -634,7 +634,7 @@ test(`${productLabel} sites reject invalid IDs in each full App catalog`, async 
                 : { id: kind === "blank" ? " " : kind === "duplicate" ? `${product}-other` : 42, object: "model", owned_by: `${product}` },
             ];
             value.modelDataByApp = { [app]: modelData };
-            value.catalogs[app].digest = digest(`cc-switch-server:${product}-${app}-catalog:v2`, modelData);
+            value.catalogs[app].digest = digest(`tokenswitch-client:${product}-${app}-catalog:v2`, modelData);
           },
         }, async ({ result }) => {
           assert.equal(result.code, 1, `${result.stdout}\n${result.stderr}`);
@@ -680,8 +680,8 @@ test(`${productLabel} private receipts cannot be hard-linked from inside the rep
       try {
         const result = await runScript(value, {
           SERVER_URL: server.origin,
-          CC_SWITCH_SERVER_TOKEN: serverSecret,
-          CC_SWITCH_SHARE_URL: server.origin,
+          TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+          TOKENSWITCH_SHARE_URL: server.origin,
           ROUTER_API_TOKEN: routerSecret,
           [specs[site].receiptEnv]: outsideReceipt,
         });
@@ -713,8 +713,8 @@ test(`${productLabel} private receipt cannot be replaced during control-plane va
       try {
         const result = await runScript(value, {
           SERVER_URL: server.origin,
-          CC_SWITCH_SERVER_TOKEN: serverSecret,
-          CC_SWITCH_SHARE_URL: server.origin,
+          TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+          TOKENSWITCH_SHARE_URL: server.origin,
           ROUTER_API_TOKEN: routerSecret,
           [specs[site].receiptEnv]: receiptFile,
         });
@@ -787,8 +787,8 @@ test(`${productLabel} private receipt must remain the same file through final ac
         try {
           const result = await runScript(value, {
             SERVER_URL: server.origin,
-            CC_SWITCH_SERVER_TOKEN: serverSecret,
-            CC_SWITCH_SHARE_URL: server.origin,
+            TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+            TOKENSWITCH_SHARE_URL: server.origin,
             ROUTER_API_TOKEN: routerSecret,
             [specs[site].receiptEnv]: receiptFile,
           });
@@ -1103,7 +1103,7 @@ test(`${productLabel} rejects the other product's receipt family and identity di
       assert.equal(result.stderr.trim(), `[FAIL] ${productLabel} acceptance failed (details redacted)`);
     }));
     await t.test(`${site}/scope`, () => withHarness(site, {
-      receipt: { scopeDigest: digest(`cc-switch-server:${otherProduct}-real-scope:v3`, {}) },
+      receipt: { scopeDigest: digest(`tokenswitch-client:${otherProduct}-real-scope:v3`, {}) },
     }, async ({ result }) => {
       assert.equal(result.code, 1);
       assert.equal(result.stderr.trim(), `[FAIL] ${productLabel} acceptance failed (details redacted)`);

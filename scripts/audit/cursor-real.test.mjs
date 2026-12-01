@@ -26,9 +26,9 @@ const app = "codex";
 const specs = Object.freeze({
   oauth: Object.freeze({
     providerType: "cursor_oauth",
-    providerEnv: "CC_SWITCH_CURSOR_OAUTH_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CURSOR_OAUTH_SHARE_ID",
-    modelEnv: "CC_SWITCH_CURSOR_OAUTH_MODEL",
+    providerEnv: "TOKENSWITCH_CURSOR_OAUTH_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CURSOR_OAUTH_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CURSOR_OAUTH_MODEL",
     receiptEnv: "CURSOR_OAUTH_REAL_RECEIPT_FILE",
     accountEnv: "CURSOR_OAUTH_TEST_ACCOUNT",
     authKind: "managed_account",
@@ -37,9 +37,9 @@ const specs = Object.freeze({
   }),
   api_key: Object.freeze({
     providerType: "cursor_apikey",
-    providerEnv: "CC_SWITCH_CURSOR_API_KEY_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CURSOR_API_KEY_SHARE_ID",
-    modelEnv: "CC_SWITCH_CURSOR_API_KEY_MODEL",
+    providerEnv: "TOKENSWITCH_CURSOR_API_KEY_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_CURSOR_API_KEY_SHARE_ID",
+    modelEnv: "TOKENSWITCH_CURSOR_API_KEY_MODEL",
     receiptEnv: "CURSOR_API_KEY_REAL_RECEIPT_FILE",
     accountEnv: null,
     authKind: "static_credential",
@@ -92,7 +92,7 @@ function binding(rail, overrides = {}) {
 
 function scopeDigest(rail, current = binding(rail)) {
   const value = ids(rail);
-  return digest("cc-switch-server:cursor-real-scope:v2", {
+  return digest("tokenswitch-client:cursor-real-scope:v2", {
     rail,
     targetCommit,
     harnessRevision: 2,
@@ -112,7 +112,7 @@ function scopeDigest(rail, current = binding(rail)) {
 
 function providerBindingDigest(rail, current = binding(rail)) {
   const value = ids(rail);
-  return digest("cc-switch-server:cursor-provider-binding:v2", {
+  return digest("tokenswitch-client:cursor-provider-binding:v2", {
     rail,
     app,
     providerId: value.providerId,
@@ -161,7 +161,7 @@ function buildReceipt(rail, current = binding(rail)) {
     bodyHashes: Object.fromEntries(
       railContract.requiredBodyHashes.map((name) => [
         name,
-        digest("cc-switch-server:cursor-fixture-body:v1", { rail, name }),
+        digest("tokenswitch-client:cursor-fixture-body:v1", { rail, name }),
       ]),
     ),
     generations: {
@@ -203,16 +203,16 @@ function writeReceipt(file, rail, mutate = () => {}, current = binding(rail)) {
 
 function runScript(rail, overrides = {}) {
   const cleared = {
-    CC_SWITCH_CURSOR_OAUTH_PROVIDER_ID: "",
-    CC_SWITCH_CURSOR_OAUTH_SHARE_ID: "",
-    CC_SWITCH_CURSOR_OAUTH_MODEL: "",
+    TOKENSWITCH_CURSOR_OAUTH_PROVIDER_ID: "",
+    TOKENSWITCH_CURSOR_OAUTH_SHARE_ID: "",
+    TOKENSWITCH_CURSOR_OAUTH_MODEL: "",
     CURSOR_OAUTH_REAL_RECEIPT_FILE: "",
     CURSOR_OAUTH_PROVIDER_ID: "",
     CURSOR_OAUTH_SHARE_ID: "",
     CURSOR_OAUTH_TEST_ACCOUNT: "",
-    CC_SWITCH_CURSOR_API_KEY_PROVIDER_ID: "",
-    CC_SWITCH_CURSOR_API_KEY_SHARE_ID: "",
-    CC_SWITCH_CURSOR_API_KEY_MODEL: "",
+    TOKENSWITCH_CURSOR_API_KEY_PROVIDER_ID: "",
+    TOKENSWITCH_CURSOR_API_KEY_SHARE_ID: "",
+    TOKENSWITCH_CURSOR_API_KEY_MODEL: "",
     CURSOR_API_KEY_REAL_RECEIPT_FILE: "",
     CURSOR_API_KEY_PROVIDER_ID: "",
     CURSOR_API_KEY_SHARE_ID: "",
@@ -227,14 +227,14 @@ function runScript(rail, overrides = {}) {
         ...process.env,
         ...cleared,
         RUN_REAL: "1",
-        CC_SWITCH_CURSOR_HARNESS_MODE: "fixture",
+        TOKENSWITCH_CURSOR_HARNESS_MODE: "fixture",
         SERVER_URL: "",
-        CC_SWITCH_SERVER_TOKEN: "",
-        CC_SWITCH_SHARE_URL: "",
+        TOKENSWITCH_CLIENT_TOKEN: "",
+        TOKENSWITCH_SHARE_URL: "",
         ROUTER_API_TOKEN: "",
         ROUTER_API_TOKEN_HEADER: "Authorization",
         CURSOR_REAL_PROVIDER_APP: app,
-        CC_SWITCH_REAL_TIMEOUT_MS: "5000",
+        TOKENSWITCH_REAL_TIMEOUT_MS: "5000",
         ...overrides,
       },
       stdio: ["ignore", "pipe", "pipe"],
@@ -449,8 +449,8 @@ function fullEnv(rail, url, receiptFile) {
   const value = ids(rail);
   return {
     SERVER_URL: url,
-    CC_SWITCH_SERVER_TOKEN: serverSecret,
-    CC_SWITCH_SHARE_URL: url,
+    TOKENSWITCH_CLIENT_TOKEN: serverSecret,
+    TOKENSWITCH_SHARE_URL: url,
     ROUTER_API_TOKEN: routerSecret,
     [spec.providerEnv]: value.providerId,
     [spec.shareEnv]: value.shareId,

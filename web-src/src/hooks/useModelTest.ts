@@ -114,7 +114,7 @@ export function useModelTest(appId: AppId) {
             {
               description: t("streamCheck.codexOauthTokenInvalidatedHint", {
                 defaultValue:
-                  "cc-switch retried after refreshing the token, but OpenAI still rejected it. Sign in with OpenAI OAuth again.",
+                  "tokenswitch retried after refreshing the token, but OpenAI still rejected it. Sign in with OpenAI OAuth again.",
               }),
               duration: 10000,
               closeButton: true,

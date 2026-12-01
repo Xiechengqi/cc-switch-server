@@ -21,7 +21,7 @@ use super::store::{providers_path, ProviderStore, ProviderStoreFormat};
 const MIGRATION_DIRECTORY: &str = "provider-migrations/s1-to-s2";
 const SNAPSHOT_FILE: &str = "providers.s1.snapshot.json";
 const MANIFEST_FILE: &str = "manifest.json";
-const MANIFEST_FORMAT: &str = "cc-switch-provider-s1-to-s2-migration";
+const MANIFEST_FORMAT: &str = "tokenswitch-provider-s1-to-s2-migration";
 const MANIFEST_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -497,7 +497,7 @@ mod tests {
 
     fn test_dir(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-provider-storage-migration-{name}-{}",
+            "tokenswitch-provider-storage-migration-{name}-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

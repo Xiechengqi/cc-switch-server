@@ -92,7 +92,7 @@ impl QoderRuntimeScope {
             return Err("Qoder runtime scope contains an empty identity component".to_string());
         }
         Ok(Self(scoped_digest(
-            b"cc-switch-server:qoder-runtime:v2\0",
+            b"tokenswitch-client:qoder-runtime:v2\0",
             [
                 values[0],
                 values[1],
@@ -471,10 +471,10 @@ pub(crate) fn qoder_continuation_input(body: &Value) -> Result<QoderContinuation
         .map_err(|error| format!("encode Qoder tools fingerprint: {error}"))?;
     Ok(QoderContinuationInput {
         system_fingerprint: scoped_fingerprint(
-            b"cc-switch-server:qoder-system:v1\0",
+            b"tokenswitch-client:qoder-system:v1\0",
             system.as_bytes(),
         ),
-        tools_fingerprint: scoped_fingerprint(b"cc-switch-server:qoder-tools:v1\0", &tools_json),
+        tools_fingerprint: scoped_fingerprint(b"tokenswitch-client:qoder-tools:v1\0", &tools_json),
         tool_names,
         explicit_system: !system.is_empty(),
         explicit_tools: request.contains_key("tools"),
@@ -559,7 +559,7 @@ fn response_alias_key(
         return None;
     }
     Some(scoped_digest(
-        b"cc-switch-server:qoder-response-alias:v1\0",
+        b"tokenswitch-client:qoder-response-alias:v1\0",
         [scope.key(), values[0], values[1], values[2], values[3]],
         "qoder-response",
     ))
@@ -741,7 +741,7 @@ pub fn derive_qoder_conversation_session_id(
         return Err("Qoder conversation scope contains an empty component".to_string());
     }
     let digest = scoped_digest(
-        b"cc-switch-server:qoder-conversation:v1\0",
+        b"tokenswitch-client:qoder-conversation:v1\0",
         [scope.key(), values[0], values[1], values[2], values[3]],
         "",
     );

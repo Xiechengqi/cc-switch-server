@@ -60,7 +60,7 @@ if (!domainSource.includes(`id: "${profile.profileId}"`)) {
 if (!domainSource.includes(`claude_code_version: "${version}"`)) {
   fail("Rust Claude Code version differs from the contract asset");
 }
-for (const name of ["CC_SWITCH_CLI_UA_VERSION", "CC_SWITCH_CLI_UA"]) {
+for (const name of ["TOKENSWITCH_CLI_UA_VERSION", "TOKENSWITCH_CLI_UA"]) {
   const lines = envExample.match(new RegExp(`^${name}=.*$`, "gm")) ?? [];
   if (lines.length !== 1 || lines[0] !== `${name}=`) {
     fail(`.env.example must declare one empty ${name} override`);
@@ -187,7 +187,7 @@ if (
 }
 const customToolAlias = profile?.runtimeControls?.customToolAlias;
 if (
-  customToolAlias?.environment !== "CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS" ||
+  customToolAlias?.environment !== "TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS" ||
   customToolAlias?.default !== true ||
   customToolAlias?.rollback !== false ||
   customToolAlias?.scope !== "invalid_custom_names_only" ||

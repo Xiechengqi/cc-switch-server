@@ -4,7 +4,7 @@ if (process.env.RUN_REAL !== "1") {
   throw new Error("set RUN_REAL=1 to run real Cursor acceptance");
 }
 
-const base = required("CC_SWITCH_SHARE_URL").replace(/\/$/, "");
+const base = required("TOKENSWITCH_SHARE_URL").replace(/\/$/, "");
 const token = required("ROUTER_API_TOKEN");
 const tokenHeader = process.env.ROUTER_API_TOKEN_HEADER || "Authorization";
 const rail = required("CURSOR_RAIL");

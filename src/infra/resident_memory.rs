@@ -76,13 +76,13 @@ pub(crate) fn process_resident_memory() -> ResidentMemoryBudget {
     BUDGET
         .get_or_init(|| {
             let budget = ResidentMemoryBudget::new(None);
-            let limit = std::env::var("CC_SWITCH_PROCESS_MEMORY_BUDGET_MB")
+            let limit = std::env::var("TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB")
                 .ok()
                 .and_then(|value| match value.parse::<usize>() {
                     Ok(0) => None,
                     Ok(megabytes) => megabytes.checked_mul(1024 * 1024),
                     Err(_) => {
-                        tracing::warn!("invalid CC_SWITCH_PROCESS_MEMORY_BUDGET_MB; observing logical memory without a hard process limit");
+                        tracing::warn!("invalid TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB; observing logical memory without a hard process limit");
                         None
                     }
                 });

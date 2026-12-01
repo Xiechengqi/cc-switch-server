@@ -420,7 +420,7 @@ if (fs.existsSync(webSrc)) {
   }
 }
 
-const routerDir = process.env.CC_SWITCH_ROUTER_DIR || "../cc-switch-router";
+const routerDir = process.env.TOKENSWITCH_ROUTER_DIR || "../tokenswitch-router";
 const routerProxy = path.join(routerDir, "src/proxy.rs");
 if (fs.existsSync(routerProxy)) {
   const source = fs.readFileSync(routerProxy, "utf8");

@@ -5,17 +5,17 @@ import { fileURLToPath } from "node:url";
 
 import { runProbe } from "./stream-probe.mjs";
 
-const shareUrl = (process.env.CC_SWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
+const shareUrl = (process.env.TOKENSWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
 const routerToken = (process.env.ROUTER_API_TOKEN || "").trim();
 const routerTokenHeader = (process.env.ROUTER_API_TOKEN_HEADER || "Authorization").trim();
-const model = (process.env.CC_SWITCH_GROK_MODEL || "grok-4.6").trim();
-const mediaSmoke = (process.env.CC_SWITCH_GROK_MEDIA_SMOKE || "0").trim() === "1";
+const model = (process.env.TOKENSWITCH_GROK_MODEL || "grok-4.6").trim();
+const mediaSmoke = (process.env.TOKENSWITCH_GROK_MEDIA_SMOKE || "0").trim() === "1";
 const evidenceFile = (process.env.EVIDENCE_FILE || "").trim();
-const configuredTimeoutMs = Number(process.env.CC_SWITCH_REAL_TIMEOUT_MS || 120_000);
+const configuredTimeoutMs = Number(process.env.TOKENSWITCH_REAL_TIMEOUT_MS || 120_000);
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(300_000, Math.trunc(configuredTimeoutMs)))
   : 120_000;
-const sessionId = "cc-switch-grok-oauth-real-v1";
+const sessionId = "tokenswitch-grok-oauth-real-v1";
 const turnIndex = "7";
 const checks = {
   ready: "not-run",
@@ -95,7 +95,7 @@ function writeEvidence(status, notes = "") {
 }
 
 const missingInputs = [
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
 ]
   .filter(([, value]) => !isUsable(value))
@@ -111,7 +111,7 @@ if (missingInputs.length > 0) {
 
 if (!isUsable(model)) {
   console.log("[SKIP] Grok OAuth real-account gate requires a non-placeholder model");
-  writeEvidence("blocked-inputs", "missing CC_SWITCH_GROK_MODEL");
+  writeEvidence("blocked-inputs", "missing TOKENSWITCH_GROK_MODEL");
   process.exit(0);
 }
 
@@ -493,7 +493,7 @@ async function main() {
     checks.media = "pass";
     console.log("[PASS] Grok image generation contract");
   } else {
-    console.log("[SKIP] Grok media smoke is disabled (CC_SWITCH_GROK_MEDIA_SMOKE=0)");
+    console.log("[SKIP] Grok media smoke is disabled (TOKENSWITCH_GROK_MEDIA_SMOKE=0)");
   }
 
   writeEvidence(

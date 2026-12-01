@@ -42,7 +42,7 @@
     },
     {
       "path": "assets/contract/qoder-capability-extension.json",
-      "sha256": "eee23842cdf8e9b419ebfcb794ee6801774634a68f4bc18e46806dea1d99465e"
+      "sha256": "e2e746f2dc1680f1c0838c634c1cdcfd4d16a2f7fb7e983bb5e9828e313e054c"
     },
     {
       "path": "assets/contract/qoder-catalog-scenes.json",
@@ -135,7 +135,7 @@
     "rustInputCount": 505,
     "rustInputDigest": "451724fdee7fbd199b77d7bf05e1f2b4098ea3a8139e9a955fc0366572cb3d9c",
     "rustInputDigestMethod": "sha256 of sorted canonical path/sha256 array with sort_keys and compact separators",
-    "testBinaryPath": "target/debug/deps/cc_switch_server-0fd71eb143350f8d",
+    "testBinaryPath": "target/debug/deps/tokenswitch_client-0fd71eb143350f8d",
     "testBinarySha256": "9ac6044e384a5ab158320ad16bb02e53f95443b05cdd7c3078ade607fb8a52be",
     "sourceState": "uncommitted_r6_class_snapshot",
     "finalIntegration": "separate_current_worktree_freeze_required"

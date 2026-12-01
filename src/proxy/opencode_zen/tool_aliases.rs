@@ -15,7 +15,7 @@ fn reviewed_name(name: &str) -> bool {
 
 fn candidate(name: &str, attempt: u64) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"cc-switch/zen/tool-name/v1\0");
+    hash.update(b"tokenswitch/zen/tool-name/v1\0");
     hash.update(name.as_bytes());
     hash.update(attempt.to_be_bytes());
     format!("zen_fn_{}", hex::encode(&hash.finalize()[..16]))

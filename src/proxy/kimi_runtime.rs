@@ -68,7 +68,7 @@ impl KimiModelCatalogScope {
         token_refresh_generation: u64,
     ) -> Self {
         Self(scoped_digest(
-            b"cc-switch-server:kimi-model-catalog:v1\0",
+            b"tokenswitch-client:kimi-model-catalog:v1\0",
             [
                 app,
                 provider_id,
@@ -121,7 +121,7 @@ impl KimiThinkingReplayScope {
             return None;
         }
         Some(Self(scoped_digest(
-            b"cc-switch-server:kimi-thinking-replay:v2\0",
+            b"tokenswitch-client:kimi-thinking-replay:v2\0",
             [
                 app,
                 provider_id,

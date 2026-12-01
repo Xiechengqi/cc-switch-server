@@ -11,7 +11,7 @@
   "wireProfile": "opencode-1.19.5-bun-1.4.4-v1",
   "runner": {
     "path": "scripts/bench/opencode-zen-resources.py",
-    "sha256": "4fc9246712badba4a849d1133259c1b4da7ce7d808cf938eb3cfd8633ddf7ab9",
+    "sha256": "7c53ee7f48516d8c6a498e50fff603c3db6ab8794696003d3005070f59d89fa9",
     "syntax": "passed",
     "outcomeClassificationControls": 7,
     "actualInvocation": "both normal and pressure runs executed through the checked-in runner"

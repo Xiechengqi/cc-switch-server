@@ -2,7 +2,7 @@
 
 #
 # 2026/07/13
-# install cc-switch-server
+# install tokenswitch-client
 #
 
 source /etc/profile
@@ -71,9 +71,9 @@ countryCode=$(check_if_in_china)
 INFO "Location: ${countryCode}"
 
 # environment
-! uname -m | grep -E 'aarch|arm' &> /dev/null && downloadUrl="https://github.com/Xiechengqi/cc-switch-server/releases/download/latest/cc-switch-server-linux-amd64" || downloadUrl="https://github.com/Xiechengqi/cc-switch-server/releases/download/latest/cc-switch-server-linux-arm64"
+! uname -m | grep -E 'aarch|arm' &> /dev/null && downloadUrl="https://github.com/Xiechengqi/tokenswitch-client/releases/download/latest/tokenswitch-client-linux-amd64" || downloadUrl="https://github.com/Xiechengqi/tokenswitch-client/releases/download/latest/tokenswitch-client-linux-arm64"
 [ "${countryCode}" = "China" ] && downloadUrl="${GITHUB_PROXY}/${downloadUrl}"
-binary="cc-switch-server"
+binary="tokenswitch-client"
 
 # check process
 if ps -ef | grep ${binary} | grep -v grep &> /dev/null
@@ -98,11 +98,11 @@ INFO "Client Web Password: ${PASSWORD}"
 INFO "Client Register To Router: ${ROUTER}"
 YELLOW "Check whether the above parameters are correct and start the installation in 3 seconds ..." && EXEC "sleep 3"
 
-cd $HOME &> /dev/null && ls .cc-switch-server &> /dev/null && INFO "Backup old local data ..." && EXEC "mv -v .cc-switch-server .cc-switch-server.bak.$(date +s)"
+cd $HOME &> /dev/null && ls .tokenswitch-client &> /dev/null && INFO "Backup old local data ..." && EXEC "mv -v .tokenswitch-client .tokenswitch-client.bak.$(date +s)"
 EXEC "/usr/local/bin/${binary} init --router-url ${ROUTER} --owner-email ${OWNER} --password ${PASSWORD}"
 EXEC "nohup /usr/local/bin/${binary} &> /dev/null &"
 EXEC "sleep 3"
-SUBDOMAIN=$(grep tunnelSubdomain $HOME/.cc-switch-server/server.json  | awk -F '"' '{print $(NF-1)}')
+SUBDOMAIN=$(grep tunnelSubdomain $HOME/.tokenswitch-client/server.json  | awk -F '"' '{print $(NF-1)}')
 SUBDOMAIN_URL=$(echo ${ROUTER} | sed "s/:\/\//:\/\/${SUBDOMAIN}\./")
 
 # info

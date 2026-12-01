@@ -22,7 +22,7 @@ use crate::domain::settings::config::router_control_db_path;
 const SCHEMA_VERSION: i64 = 3;
 const LEGACY_ARCHIVE_SCHEMA_VERSION: i64 = 2;
 const LEGACY_TOKEN_MARKET_HOST_ARCHIVE_FORMAT: &str =
-    "cc-switch-server-router-control-legacy-token-market-hosts-v1";
+    "tokenswitch-client-router-control-legacy-token-market-hosts-v1";
 const MAX_OUTBOX_CLAIM: usize = 1_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -1352,7 +1352,7 @@ fn legacy_token_market_host_archive_checksum(connection: &Connection) -> Result<
         ))
     })?;
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:legacy-token-market-public-hosts:v1\0");
+    hasher.update(b"tokenswitch-client:legacy-token-market-public-hosts:v1\0");
     hasher.update(encoded);
     Ok(hex::encode(hasher.finalize()))
 }
@@ -1961,7 +1961,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-router-control-market-migration-{}-{suffix}.sqlite",
+            "tokenswitch-router-control-market-migration-{}-{suffix}.sqlite",
             std::process::id()
         ));
         install_legacy_market_control_fixture(&path);
@@ -2016,7 +2016,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-router-control-market-tamper-{}-{suffix}.sqlite",
+            "tokenswitch-router-control-market-tamper-{}-{suffix}.sqlite",
             std::process::id()
         ));
         install_legacy_market_control_fixture(&path);
@@ -2049,7 +2049,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let path = std::env::temp_dir().join(format!(
-            "cc-switch-router-control-{}-{suffix}.sqlite",
+            "tokenswitch-router-control-{}-{suffix}.sqlite",
             std::process::id()
         ));
         {

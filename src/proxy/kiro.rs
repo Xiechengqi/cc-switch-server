@@ -52,7 +52,7 @@ const EDIT_TOOL_DESCRIPTION_SUFFIX: &str = "- IMPORTANT: If the `new_string` con
 const SYSTEM_CHUNKED_POLICY: &str = "When the Write or Edit tool has content size limits, always comply silently. Never suggest bypassing these limits via alternative tools. Never ask the user whether to switch approaches. Complete all chunked operations without commentary.";
 const ACCOUNT_THROTTLE_COOLDOWN_SECS: i64 = 30 * 60;
 const QUOTA_EXHAUSTED_COOLDOWN_SECS: i64 = 24 * 60 * 60;
-const THINKING_SIGNATURE_FALLBACK: &str = "cc-switch-kiro-thinking-signature";
+const THINKING_SIGNATURE_FALLBACK: &str = "tokenswitch-kiro-thinking-signature";
 
 #[cfg(test)]
 fn crc32(bytes: &[u8]) -> u32 {
@@ -85,7 +85,7 @@ static KIRO_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn kiro_prompt_cache() -> &'static crate::proxy::kiro_prompt_cache::KiroPromptCache {
     KIRO_PROMPT_CACHE.get_or_init(|| {
-        let path = std::env::var_os("CC_SWITCH_KIRO_PROMPT_CACHE_PATH")
+        let path = std::env::var_os("TOKENSWITCH_KIRO_PROMPT_CACHE_PATH")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from);
         crate::proxy::kiro_prompt_cache::KiroPromptCache::new(path)
@@ -547,7 +547,7 @@ pub(crate) fn prompt_cache_request_identity(
 ) -> Result<String, ProxyError> {
     let access_token = account_data.access_token(account)?;
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:kiro-prompt-cache-request-identity:v1\0");
+    digest.update(b"tokenswitch-client:kiro-prompt-cache-request-identity:v1\0");
     let product = match account_data.product {
         CodeWhispererProduct::Kiro => "kiro",
         CodeWhispererProduct::AmazonQ => "amazon_q",
@@ -840,10 +840,10 @@ fn anthropic_to_kiro_request_with_catalog(
         static POLICY: OnceLock<Result<bool, &'static str>> = OnceLock::new();
         tool_name_registry.allow_clean_eof = *POLICY
             .get_or_init(
-                || match std::env::var("CC_SWITCH_KIRO_TERMINAL_POLICY").as_deref() {
+                || match std::env::var("TOKENSWITCH_KIRO_TERMINAL_POLICY").as_deref() {
                     Err(std::env::VarError::NotPresent) | Ok("") | Ok("end-event") => Ok(false),
                     Ok("clean-eof") => Ok(true),
-                    _ => Err("CC_SWITCH_KIRO_TERMINAL_POLICY must be end-event or clean-eof"),
+                    _ => Err("TOKENSWITCH_KIRO_TERMINAL_POLICY must be end-event or clean-eof"),
                 },
             )
             .as_ref()
@@ -4455,7 +4455,7 @@ mod tests {
         use crate::proxy::retry_policy::{unauthorized_recovery_decision, AuthRecoveryDecision};
 
         let fixture: Value = serde_json::from_str(WIRE_PROTOCOL_JSON).unwrap();
-        assert_eq!(fixture["format"], "cc-switch-kiro-wire-protocol");
+        assert_eq!(fixture["format"], "tokenswitch-kiro-wire-protocol");
         assert_eq!(fixture["schemaVersion"], 3);
         assert_eq!(fixture["accountBinding"]["mode"], "single_explicit_account");
         assert_eq!(fixture["accountBinding"]["accountPool"], false);
@@ -4666,7 +4666,7 @@ mod tests {
             .unwrap()
             .cache_namespace;
         let base = std::env::temp_dir().join(format!(
-            "cc-switch-kiro-prompt-identity-{}",
+            "tokenswitch-kiro-prompt-identity-{}",
             request_scoped_session_id()
         ));
         {

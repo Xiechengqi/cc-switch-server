@@ -1576,7 +1576,7 @@ mod tests {
         }
     }
     /// Cross-repo pricing vectors: the identical digests are pinned in
-    /// cc-switch-router `src/share_value_pricing.rs`. A fixture change must land in both repos with both pins.
+    /// tokenswitch-router `src/share_value_pricing.rs`. A fixture change must land in both repos with both pins.
     #[test]
     fn shared_value_fixtures_match_the_cross_repo_pinned_digests() {
         use sha2::{Digest, Sha256};

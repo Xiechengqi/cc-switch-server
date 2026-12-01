@@ -4,7 +4,7 @@ use serde_json::Value;
 use super::ProxyError;
 
 pub(crate) const ROUTING_HINT_HEADER: &str = "x-codex-routing-hint";
-const ROUTING_HINT_ENV: &str = "CC_SWITCH_CODEX_ROUTING_HINT_ENABLED";
+const ROUTING_HINT_ENV: &str = "TOKENSWITCH_CODEX_ROUTING_HINT_ENABLED";
 
 pub(crate) fn finalize_body(body: &Bytes) -> Result<Bytes, ProxyError> {
     let mut value = serde_json::from_slice::<Value>(body)

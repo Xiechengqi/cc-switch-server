@@ -7,8 +7,8 @@ const root = process.cwd();
 const stylesPath = path.join(root, "web-src/src/styles.css");
 const stylesDir = path.join(root, "web-src/src/styles");
 const srcRoot = path.join(root, "web-src/src");
-const maxCoreLines = Number(process.env.CC_SWITCH_STYLES_MAX_LINES || 1200);
-const maxUnusedClasses = Number(process.env.CC_SWITCH_STYLES_MAX_UNUSED || 35);
+const maxCoreLines = Number(process.env.TOKENSWITCH_STYLES_MAX_LINES || 1200);
+const maxUnusedClasses = Number(process.env.TOKENSWITCH_STYLES_MAX_UNUSED || 35);
 
 function collectSourceText(dir, excludedPath) {
   let output = "";

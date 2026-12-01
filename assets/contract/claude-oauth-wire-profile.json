@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-claude-oauth-wire-profile",
+  "format": "tokenswitch-claude-oauth-wire-profile",
   "schemaVersion": 5,
   "profileId": "claude-code-2.1.321-audited-2026-11-13",
   "capturedAt": "2026-11-13T00:00:00Z",
@@ -228,40 +228,40 @@
   },
   "runtimeControls": {
     "cchPolicy": {
-      "environment": "CC_SWITCH_CLAUDE_CCH_POLICY",
+      "environment": "TOKENSWITCH_CLAUDE_CCH_POLICY",
       "default": "profile",
       "rollback": "disabled"
     },
     "nativePassthrough": {
-      "environment": "CC_SWITCH_CLAUDE_NATIVE_PASSTHROUGH",
+      "environment": "TOKENSWITCH_CLAUDE_NATIVE_PASSTHROUGH",
       "default": true
     },
     "betaProfile": {
-      "environment": "CC_SWITCH_CLAUDE_BETA_PROFILE",
+      "environment": "TOKENSWITCH_CLAUDE_BETA_PROFILE",
       "default": "current",
       "rollback": "minimal"
     },
     "cacheRewrite": {
-      "environment": "CC_SWITCH_CLAUDE_CACHE_REWRITE",
+      "environment": "TOKENSWITCH_CLAUDE_CACHE_REWRITE",
       "default": true
     },
     "datelineNormalization": {
-      "environment": "CC_SWITCH_CLAUDE_DATELINE_NORMALIZATION",
+      "environment": "TOKENSWITCH_CLAUDE_DATELINE_NORMALIZATION",
       "default": false
     },
     "customToolAlias": {
-      "environment": "CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS",
+      "environment": "TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS",
       "default": true,
       "rollback": false,
       "scope": "invalid_custom_names_only"
     },
     "extendedResponseDecoding": {
-      "environment": "CC_SWITCH_RESPONSE_EXTENDED_DECODING",
+      "environment": "TOKENSWITCH_RESPONSE_EXTENDED_DECODING",
       "default": true,
       "rollback": false
     },
     "setupToken": {
-      "environment": "CC_SWITCH_CLAUDE_SETUP_TOKEN",
+      "environment": "TOKENSWITCH_CLAUDE_SETUP_TOKEN",
       "default": true,
       "rollback": false
     },
@@ -270,7 +270,7 @@
       "reason": "no reproducible upstream rejection evidence"
     },
     "schemaDescriptionFallback": {
-      "environment": "CC_SWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK",
+      "environment": "TOKENSWITCH_CLAUDE_SCHEMA_DESCRIPTION_FALLBACK",
       "default": false,
       "strictSchemas": "reject_never_weaken"
     },

@@ -10,11 +10,11 @@ use serde_json::Value;
 pub(crate) const DEFAULT_CODEX_ORIGINATOR: &str = "codex_cli_rs";
 pub(crate) const DEFAULT_CODEX_VERSION: &str = "0.169.0";
 
-const CODEX_VERSION_ENV: &str = "CC_SWITCH_CODEX_CLIENT_VERSION";
-const CODEX_USER_AGENT_ENV: &str = "CC_SWITCH_CODEX_USER_AGENT";
-const CODEX_VERSION_SYNC_DISABLED_ENV: &str = "CC_SWITCH_CODEX_CLI_VERSION_SYNC_DISABLED";
+const CODEX_VERSION_ENV: &str = "TOKENSWITCH_CODEX_CLIENT_VERSION";
+const CODEX_USER_AGENT_ENV: &str = "TOKENSWITCH_CODEX_USER_AGENT";
+const CODEX_VERSION_SYNC_DISABLED_ENV: &str = "TOKENSWITCH_CODEX_CLI_VERSION_SYNC_DISABLED";
 const CODEX_VERSION_SYNC_INTERVAL_HOURS_ENV: &str =
-    "CC_SWITCH_CODEX_CLI_VERSION_SYNC_INTERVAL_HOURS";
+    "TOKENSWITCH_CODEX_CLI_VERSION_SYNC_INTERVAL_HOURS";
 const CODEX_RELEASES_LATEST_URL: &str = "https://api.github.com/repos/openai/codex/releases/latest";
 const CODEX_VERSION_CACHE_FILE: &str = "codex-cli-version-cache.json";
 const CODEX_VERSION_CACHE_SCHEMA: u32 = 1;
@@ -132,7 +132,7 @@ async fn sync_latest_version_from_url(
     let mut response = http
         .get(url)
         .header("accept", "application/vnd.github+json")
-        .header("user-agent", "cc-switch-server")
+        .header("user-agent", "tokenswitch-client")
         .timeout(CODEX_VERSION_SYNC_TIMEOUT)
         .send()
         .await
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn version_cache_accepts_only_valid_last_success_records() {
         let directory = std::env::temp_dir().join(format!(
-            "cc-switch-codex-version-cache-{}",
+            "tokenswitch-codex-version-cache-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

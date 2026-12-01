@@ -110,7 +110,7 @@ pub(in crate::api) async fn import_shares(
                 let account_grants: Vec<_> = share.user_grants.values().filter(|grant| grant.active
                     && grant.policy.token_period == crate::domain::sharing::router_contract::ShareTokenPeriod::AccountReset).collect();
                 if !account_grants.is_empty() && current.is_some_and(|current| current.config_revision != share.config_revision) {
-                    return Err(ApiError::conflict_code("cc_switch_share_revision_conflict", "Imported Share changed; export and preview again"));
+                    return Err(ApiError::conflict_code("tokenswitch_share_revision_conflict", "Imported Share changed; export and preview again"));
                 }
                 let cycle = account_grants.first().and_then(|grant| grant.account_quota_cycle.clone());
                 if account_grants.iter().any(|grant| grant.account_quota_cycle != cycle) {
@@ -249,7 +249,7 @@ pub(in crate::api) async fn upsert_share(
     match (previous.as_ref(), expected_config_revision) {
         (Some(previous), Some(expected)) if previous.config_revision != expected => {
             return Err(ApiError::conflict_code(
-                "cc_switch_share_revision_conflict",
+                "tokenswitch_share_revision_conflict",
                 format!(
                     "Share changed since this editor was opened (expected revision {expected}, current revision {})",
                     previous.config_revision
@@ -258,7 +258,7 @@ pub(in crate::api) async fn upsert_share(
         }
         (None, Some(_)) => {
             return Err(ApiError::conflict_code(
-                "cc_switch_share_revision_conflict",
+                "tokenswitch_share_revision_conflict",
                 "cannot apply expectedConfigRevision to a new Share",
             ));
         }
@@ -278,7 +278,7 @@ pub(in crate::api) async fn upsert_share(
             match (current, expected_config_revision) {
                 (Some(current), Some(expected)) if current.config_revision != expected => {
                     return Err(ApiError::conflict_code(
-                        "cc_switch_share_revision_conflict",
+                        "tokenswitch_share_revision_conflict",
                         format!(
                             "Share changed since this editor was opened (expected revision {expected}, current revision {})",
                             current.config_revision
@@ -287,7 +287,7 @@ pub(in crate::api) async fn upsert_share(
                 }
                 (None, Some(_)) => {
                     return Err(ApiError::conflict_code(
-                        "cc_switch_share_revision_conflict",
+                        "tokenswitch_share_revision_conflict",
                         "cannot apply expectedConfigRevision to a new Share",
                     ));
                 }
@@ -488,7 +488,7 @@ pub(in crate::api) async fn add_share_binding(
         .ok_or_else(|| ApiError::not_found("share not found"))?;
     if current.config_revision != input.expected_config_revision {
         return Err(ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             "Share changed since reuse was confirmed",
         ));
     }
@@ -516,7 +516,7 @@ pub(in crate::api) async fn add_share_binding(
                 .ok_or_else(|| ApiError::not_found("share not found"))?;
             if current.config_revision != input.expected_config_revision {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     "Share changed since reuse was confirmed",
                 ));
             }
@@ -560,7 +560,7 @@ pub(in crate::api) async fn remove_share_binding(
         .ok_or_else(|| ApiError::not_found("share not found"))?;
     if current.config_revision != input.expected_config_revision {
         return Err(ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             "Share changed since this Provider page was loaded",
         ));
     }
@@ -585,7 +585,7 @@ pub(in crate::api) async fn remove_share_binding(
                 current_revision,
             }) => {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "Share changed since this Provider page was loaded (expected revision {}, current revision {current_revision})",
                         input.expected_config_revision
@@ -596,7 +596,7 @@ pub(in crate::api) async fn remove_share_binding(
                 return Err(share_in_flight_error());
             }
             Err(crate::state::ConditionalShareDeleteError::MarketSettlementPending) => {
-                return Err(ApiError::conflict_code("cc_switch_share_market_settlement_pending",
+                return Err(ApiError::conflict_code("tokenswitch_share_market_settlement_pending",
                     "End active Market rentals and wait for their final revoke acknowledgments before deleting this Share"));
             }
         };
@@ -624,7 +624,7 @@ pub(in crate::api) async fn remove_share_binding(
                 .ok_or_else(|| ApiError::not_found("share not found"))?;
             if current.config_revision != input.expected_config_revision {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     "Share changed since this Provider page was loaded",
                 ));
             }
@@ -704,7 +704,7 @@ pub(in crate::api) async fn update_share_binding(
                 .ok_or_else(|| ApiError::not_found("share not found"))?;
             if current.config_revision != input.expected_config_revision {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "Share changed since this binding operation was opened (expected revision {}, current revision {})",
                         input.expected_config_revision, current.config_revision
@@ -725,7 +725,7 @@ pub(in crate::api) async fn update_share_binding(
                     }
                     crate::domain::sharing::shares::ShareUpdateError::MustBePaused => {
                         ApiError::conflict_code(
-                            "cc_switch_share_must_be_paused",
+                            "tokenswitch_share_must_be_paused",
                             "share must be paused before updating binding",
                         )
                     }
@@ -734,7 +734,7 @@ pub(in crate::api) async fn update_share_binding(
                     }
                     crate::domain::sharing::shares::ShareUpdateError::ProviderAlreadyShared => {
                         ApiError::conflict_code(
-                            "cc_switch_provider_already_shared",
+                            "tokenswitch_provider_already_shared",
                             "provider already has an active share",
                         )
                     }
@@ -824,7 +824,7 @@ pub(in crate::api) async fn update_share_subdomain(
         .is_some_and(|expected| expected != current.config_revision)
     {
         return Err(ApiError::conflict_code(
-            "cc_switch_share_revision_conflict",
+            "tokenswitch_share_revision_conflict",
             format!(
                 "Share changed since this editor was opened (expected revision {}, current revision {})",
                 input.expected_config_revision.unwrap_or_default(),
@@ -869,7 +869,7 @@ pub(in crate::api) async fn update_share_subdomain(
                 .ok_or_else(|| ApiError::not_found("share not found"))?;
             if current.config_revision != expected_config_revision {
                 return Err(ApiError::conflict_code(
-                    "cc_switch_share_revision_conflict",
+                    "tokenswitch_share_revision_conflict",
                     format!(
                         "Share changed during the subdomain claim (expected revision {}, current revision {})",
                         expected_config_revision, current.config_revision
@@ -940,7 +940,7 @@ pub(in crate::api) async fn delete_share(
         .map_err(|error| match error {
             crate::state::ShareDeleteError::InFlight => share_in_flight_error(),
             crate::state::ShareDeleteError::MarketSettlementPending => ApiError::conflict_code(
-                "cc_switch_share_market_settlement_pending",
+                "tokenswitch_share_market_settlement_pending",
                 "End active Market rentals and wait for their final revoke acknowledgments before deleting this Share"),
         })?;
     if let Some(tombstone) = tombstone.as_ref() {
@@ -960,7 +960,7 @@ pub(in crate::api) async fn delete_share(
 
 pub(in crate::api) fn share_in_flight_error() -> ApiError {
     ApiError::conflict_code(
-        "cc_switch_share_in_flight",
+        "tokenswitch_share_in_flight",
         "Share bindings cannot be changed or deleted while requests are in flight",
     )
 }
@@ -1227,7 +1227,7 @@ fn connect_info_for_share(
         subdomain,
         router_domain,
         snippets,
-        note: "The caller must use their own cc-switch user_api_token as the bearer/API key."
+        note: "The caller must use their own tokenswitch user_api_token as the bearer/API key."
             .to_string(),
     })
 }

@@ -115,11 +115,11 @@ pub(in crate::api) async fn send(
     };
     let mut upstream = HeaderMap::new();
     upstream.insert(
-        "x-cc-switch-user-email",
+        "x-tokenswitch-user-email",
         grant.tenant_email.parse().map_err(ApiError::internal)?,
     );
     upstream.insert(
-        "x-cc-switch-share-id",
+        "x-tokenswitch-share-id",
         input.share_id.parse().map_err(ApiError::bad_request)?,
     );
     upstream.insert("content-type", HeaderValue::from_static("application/json"));

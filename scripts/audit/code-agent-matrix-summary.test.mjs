@@ -34,7 +34,7 @@ function writeJson(directory, name, value) {
 }
 
 test("share matrix cases require the Router Share URL", () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cc-switch-matrix-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tokenswitch-matrix-"));
   const matrixPath = writeJson(directory, "matrix.json", {
     schemaVersion: 2,
     requiredFixtureFields: ["non_stream", "stream"],
@@ -44,7 +44,7 @@ test("share matrix cases require the Router Share URL", () => {
         app: "claude",
         source: "router_share",
         entryPath: "/v1/messages",
-        urlEnv: "CC_SWITCH_SHARE_URL",
+        urlEnv: "TOKENSWITCH_SHARE_URL",
         requiresRouterToken: true,
       },
     ],
@@ -52,18 +52,18 @@ test("share matrix cases require the Router Share URL", () => {
 
   const summary = runSummary(matrixPath, "", {
     ROUTER_API_TOKEN: "router-token",
-    CC_SWITCH_SHARE_URL: undefined,
+    TOKENSWITCH_SHARE_URL: undefined,
   });
 
   assert.equal(summary.runnable, 0);
-  assert.deepEqual(summary.cases[0].missing, ["CC_SWITCH_SHARE_URL"]);
+  assert.deepEqual(summary.cases[0].missing, ["TOKENSWITCH_SHARE_URL"]);
   assert.equal(summary.matrixInputComplete, false);
   assert.equal(summary.cases[0].blockerGroup, "missing-matrix-input");
   assert.equal(summary.cases[0].liveBlockerGroup, "missing-matrix-input");
 });
 
 test("live fixture evidence is complete only when every required field passed", () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "cc-switch-matrix-"));
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "tokenswitch-matrix-"));
   const matrixPath = writeJson(directory, "matrix.json", {
     schemaVersion: 2,
     requiredFixtureFields: ["non_stream", "stream"],
@@ -73,7 +73,7 @@ test("live fixture evidence is complete only when every required field passed", 
         app: "codex",
         source: "direct",
         entryPath: "/v1/responses",
-        urlEnv: "CC_SWITCH_SHARE_URL",
+        urlEnv: "TOKENSWITCH_SHARE_URL",
         requiresRouterToken: true,
       },
     ],
@@ -89,7 +89,7 @@ test("live fixture evidence is complete only when every required field passed", 
   });
   const environment = {
     ROUTER_API_TOKEN: "router-token",
-    CC_SWITCH_SHARE_URL: "https://share.example",
+    TOKENSWITCH_SHARE_URL: "https://share.example",
   };
 
   const incomplete = runSummary(matrixPath, incompleteEvidence, environment);

@@ -28,7 +28,7 @@ struct AntigravityManifest {
 }
 
 pub fn server_user_agent() -> String {
-    format!("cc-switch-server/{}", env!("CARGO_PKG_VERSION"))
+    format!("tokenswitch-client/{}", env!("CARGO_PKG_VERSION"))
 }
 
 pub fn antigravity_version() -> String {
@@ -125,7 +125,7 @@ mod tests {
     fn server_identity_contains_the_package_version() {
         assert_eq!(
             server_user_agent(),
-            format!("cc-switch-server/{}", env!("CARGO_PKG_VERSION"))
+            format!("tokenswitch-client/{}", env!("CARGO_PKG_VERSION"))
         );
     }
 

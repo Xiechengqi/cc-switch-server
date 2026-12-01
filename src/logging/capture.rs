@@ -61,7 +61,7 @@ impl LogCapture {
         let file_error_reported = Arc::new(AtomicBool::new(false));
         let writer_error = file_error_reported.clone();
         let file_writer = std::thread::Builder::new()
-            .name("cc-switch-log-writer".to_string())
+            .name("tokenswitch-log-writer".to_string())
             .spawn(move || {
                 while let Ok((path, line)) = file_receiver.recv() {
                     match append_rotating_line(
@@ -74,7 +74,7 @@ impl LogCapture {
                         Err(error) => {
                             if !writer_error.swap(true, Ordering::Relaxed) {
                                 eprintln!(
-                                    "cc-switch-server persistent log write failed for {}: {error}",
+                                    "tokenswitch-client persistent log write failed for {}: {error}",
                                     path.display()
                                 );
                             }
@@ -131,13 +131,13 @@ impl LogCapture {
                 let dropped = self.dropped_file_lines.fetch_add(1, Ordering::Relaxed) + 1;
                 if dropped == 1 || dropped.is_power_of_two() {
                     eprintln!(
-                        "cc-switch-server persistent log queue is full; dropped {dropped} file lines"
+                        "tokenswitch-client persistent log queue is full; dropped {dropped} file lines"
                     );
                 }
             }
             Err(TrySendError::Disconnected(_)) => {
                 if !self.file_error_reported.swap(true, Ordering::Relaxed) {
-                    eprintln!("cc-switch-server persistent log writer is unavailable");
+                    eprintln!("tokenswitch-client persistent log writer is unavailable");
                 }
             }
         }
@@ -203,7 +203,7 @@ impl Drop for LogCapture {
             .take()
             .is_some_and(|writer| writer.join().is_err())
         {
-            eprintln!("cc-switch-server persistent log writer panicked during shutdown");
+            eprintln!("tokenswitch-client persistent log writer panicked during shutdown");
         }
     }
 }
@@ -356,7 +356,7 @@ mod tests {
             .expect("system clock")
             .as_nanos();
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-log-{name}-{}-{nanos}",
+            "tokenswitch-client-log-{name}-{}-{nanos}",
             std::process::id()
         ));
         std::fs::create_dir_all(&dir).expect("create log test directory");

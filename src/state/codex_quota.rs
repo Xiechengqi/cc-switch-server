@@ -47,7 +47,7 @@ impl Default for CodexQuotaObserver {
     fn default() -> Self {
         Self {
             enabled: !matches!(
-                std::env::var("CC_SWITCH_CODEX_QUOTA_OBSERVER").as_deref(),
+                std::env::var("TOKENSWITCH_CODEX_QUOTA_OBSERVER").as_deref(),
                 Ok("0" | "false" | "off")
             ),
             queue: Mutex::new(Queue::default()),

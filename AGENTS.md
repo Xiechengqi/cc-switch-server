@@ -1,10 +1,10 @@
-# cc-switch-server 开发约定
+# tokenswitch-client 开发约定
 
 ## 产品方向
 
 本仓库是独立 server 产品，聚焦 code agent 订阅反代 / token server 能力。
 
-不要把 upstream desktop cc-switch 整仓复制进来，也不要长期 merge upstream main。
+不要把 upstream desktop tokenswitch 整仓复制进来，也不要长期 merge upstream main。
 
 ## 必须覆盖
 
@@ -40,7 +40,7 @@ shares 写路径已收敛到 `mutate_shares_immediate` / `try_mutate_shares_imme
 
 Server Web UI 以本仓库的产品需求、Server API 和 `assets/contract/web-runtime-contract.json` 为唯一实现依据，人工验收见 `docs/acceptance/manual-ui-checklist.md`。
 
-禁止从 cc-switch 或其他外部项目批量复制、同步或覆盖 React 组件、样式、locale、运行时命令和页面结构。外部项目只能作为 Provider 类型、协议行为或缺陷修复的审计证据；吸收时必须按 Server 边界重新设计、逐项实现并独立 review。
+禁止从 tokenswitch 或其他外部项目批量复制、同步或覆盖 React 组件、样式、locale、运行时命令和页面结构。外部项目只能作为 Provider 类型、协议行为或缺陷修复的审计证据；吸收时必须按 Server 边界重新设计、逐项实现并独立 review。
 
 本地-only 工作索引（已 gitignore，不提交）：`docs/remaining-work-index.md`。
 
@@ -53,7 +53,7 @@ Server Web UI 以本仓库的产品需求、Server API 和 `assets/contract/web-
 - 生成类文档不得手工编辑，改动源在生成脚本或 `assets/contract/`。
 - 移动文件后更新引用它的脚本、`.env.example` 和其他文档；`node scripts/audit/audit-docs-index.mjs`（已并入 `scripts/static-checks.sh`）会校验链接可解析、索引完整和归档横幅存在。
 
-架构叙述的真值来源是 `docs/architecture/overview.md`；协议线格式以 `cc-switch-router/PROTOCOL.md` 为准；系统级文档站在 `tokenswitch-docsify`。
+架构叙述的真值来源是 `docs/architecture/overview.md`；协议线格式以 `tokenswitch-router/PROTOCOL.md` 为准；系统级文档站在 `tokenswitch-docsify`。
 
 ## 管理员密码修改
 
@@ -93,4 +93,4 @@ rustfmt --edition 2021 --config skip_children=true --check "${rust_files[@]}"
 - `server.json`：password hash、owner email、router、client tunnel subdomain、`requestBodyLimits`（本地请求体上限，生效值为 `min(本地, Router 声明)`；`memoryBudgetMb` 是独立的单请求生命周期内存预算）。
 - `providers.json`：Claude/Codex/Gemini provider 配置和分类后的 ProviderType。
 
-不要把这些文件的存在误判为最终 DB 迁移完成；SQLite 兼容和旧 cc-switch DB 读取必须另行设计和验收。
+不要把这些文件的存在误判为最终 DB 迁移完成；SQLite 兼容和旧 tokenswitch DB 读取必须另行设计和验收。

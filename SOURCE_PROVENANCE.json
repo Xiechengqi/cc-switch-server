@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "project": "cc-switch-server",
+  "project": "tokenswitch-client",
   "projectLicense": "MIT",
   "policy": {
     "runtimeAndBuildInputsMustBeRepositoryOwned": true,

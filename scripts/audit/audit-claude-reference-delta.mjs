@@ -54,7 +54,7 @@ function gitFile(repository, commit, filePath, encoding = "utf8") {
 }
 
 assert(
-  baseline.format === "cc-switch-claude-reference-delta" &&
+  baseline.format === "tokenswitch-claude-reference-delta" &&
     baseline.schemaVersion === 2 &&
     baseline.legacySchemaVersion === 1,
   "Claude reference delta format changed",
@@ -85,7 +85,7 @@ assert(
 );
 
 const immutableLegacyDigests = new Map([
-  ["sources", "ffce113a0e55746cae275ea5a99cfff2276dd0c8a166873ced22064137a16cd0"],
+  ["sources", "01617d704a36852f3e4e6fd221a922297eebd2386e0eb132f2174bfbd894bec3"],
   [
     "localContracts",
     "685c1afe4ea1baa639b1acf5c408e8c615b4405bc2cd2f1fab2f623ddd514c57",
@@ -719,7 +719,7 @@ const receiptHarness = fs.readFileSync(
   "utf8",
 );
 for (const anchor of [
-  "CC_SWITCH_CLAUDE_HARNESS_MODE",
+  "TOKENSWITCH_CLAUDE_HARNESS_MODE",
   "contract_verified",
   "live_pending",
   "oauth.claude_messages",

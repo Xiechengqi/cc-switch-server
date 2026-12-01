@@ -70,7 +70,7 @@ pub(crate) async fn ensure(
 
 async fn ensure_inner(config_dir: &Path) -> Result<PathBuf, ProxyError> {
     let artifact = artifact()?;
-    let override_path = std::env::var_os("CC_SWITCH_ZEN_BUN_PATH")
+    let override_path = std::env::var_os("TOKENSWITCH_ZEN_BUN_PATH")
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
     let root = config_dir

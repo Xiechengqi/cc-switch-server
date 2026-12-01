@@ -821,7 +821,7 @@ async fn copilot_catalog_limits_apply_to_each_final_protocol_before_generation()
                 let error = result.unwrap_err();
                 assert_eq!(
                     error.error_code(),
-                    "cc_switch_protocol_incompatible",
+                    "tokenswitch_protocol_incompatible",
                     "{label} {error:?}"
                 );
                 assert!(error
@@ -968,7 +968,7 @@ async fn copilot_vision_checks_input_parts_and_tool_receipts_on_the_selected_end
                 let error = outcome.unwrap_err();
                 assert_eq!(
                     error.error_code(),
-                    "cc_switch_protocol_incompatible",
+                    "tokenswitch_protocol_incompatible",
                     "{label}: {error:?}"
                 );
                 assert!(
@@ -1031,7 +1031,7 @@ async fn copilot_messages_non_streaming_limit_applies_to_final_budget_and_bridge
             );
         } else {
             let error = outcome.unwrap_err();
-            assert_eq!(error.error_code(), "cc_switch_protocol_incompatible");
+            assert_eq!(error.error_code(), "tokenswitch_protocol_incompatible");
             assert!(
                 error.client_message().contains("(non-streaming limit 8)"),
                 "{name}: {error:?}"

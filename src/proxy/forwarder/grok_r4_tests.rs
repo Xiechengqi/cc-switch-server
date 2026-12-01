@@ -80,7 +80,7 @@ async fn grok_r4_5xx_is_returned_once_without_new_transient_or_idempotency_heade
 fn grok_r4_media_memory_capacity_keeps_local_shed_classification() {
     let error = grok_media_task_store_error(crate::state::GrokMediaMemoryCapacity.into());
     assert!(error.is_request_memory_exhausted());
-    assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+    assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
 }
 
 #[tokio::test]
@@ -122,7 +122,7 @@ async fn grok_r4_video_owner_capacity_failure_does_not_penalize_the_account_or_r
     parent.configure_limit(Some(parent.snapshot().used_bytes));
     let mut headers = HeaderMap::new();
     headers.insert(
-        "x-cc-switch-request-id",
+        "x-tokenswitch-request-id",
         HeaderValue::from_static("req_grok_r4_video_owner_capacity"),
     );
     let error = forward_grok_media_provider_test(

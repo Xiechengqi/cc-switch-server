@@ -178,7 +178,7 @@ export function validateServerProviderContracts(
 ) {
   if (
     requirements.schemaVersion !== 1 ||
-    requirements.authority !== "cc-switch-server-product-requirements"
+    requirements.authority !== "tokenswitch-client-product-requirements"
   ) {
     throw new Error("invalid Server Provider requirements contract");
   }

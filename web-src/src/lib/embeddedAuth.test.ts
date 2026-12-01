@@ -51,7 +51,7 @@ it("exchanges launch metadata once and coalesces parallel standalone rotations",
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch).toHaveBeenCalledWith(
     "/web-api/auth/router-renew",
-    expect.objectContaining({ headers: { "x-cc-switch-client-web-session": "client-window-only" } }),
+    expect.objectContaining({ headers: { "x-tokenswitch-client-web-session": "client-window-only" } }),
   );
   expect(auth.embeddedSessionToken()).toBe("rotated");
 });
@@ -97,7 +97,7 @@ it("accepts only the matching parent origin, source and nonce, and keeps credent
     body: JSON.stringify({ ticket: "one-time-ticket", nonce }),
   }));
   expect(embeddedSessionToken()).toBe("client-window-only");
-  expect(await embeddedAuthHeaders()).toEqual({ "x-cc-switch-client-web-session": "client-window-only" });
+  expect(await embeddedAuthHeaders()).toEqual({ "x-tokenswitch-client-web-session": "client-window-only" });
   expect(localStorage.length).toBe(0);
   expect(window.location.href).not.toContain("one-time-ticket");
   expect(window.location.search).toContain("view=terminal");

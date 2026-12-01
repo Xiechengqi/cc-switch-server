@@ -45,7 +45,7 @@ impl CursorApiKeyCredentialScope {
         api_key_hash: &str,
     ) -> Self {
         Self(scoped_digest(
-            b"cc-switch-server:cursor-api-key-credential:v1\0",
+            b"tokenswitch-client:cursor-api-key-credential:v1\0",
             [
                 app,
                 provider_id,
@@ -79,7 +79,7 @@ impl CursorModelCatalogScope {
         api_key_hash: &str,
     ) -> Self {
         Self(scoped_digest(
-            b"cc-switch-server:cursor-model-catalog:v1\0",
+            b"tokenswitch-client:cursor-model-catalog:v1\0",
             [
                 app,
                 provider_id,

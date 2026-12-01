@@ -262,7 +262,7 @@ export function isOpenAiCliOAuthOriginAllowed(
 const DIRECT_SERVER_PORTS = new Set(["15721", "15722"]);
 
 /**
- * Browser is talking to cc-switch-server directly (loopback, /etc/hosts alias, or
+ * Browser is talking to tokenswitch-client directly (loopback, /etc/hosts alias, or
  * the well-known server bind port), not through a router client-tunnel hostname.
  */
 export function isDirectServerWebAccess(): boolean {
@@ -284,7 +284,7 @@ export function isLocalCallbackAuthProvider(
 }
 
 /**
- * 判断当前会话是否处于"远程 web 模式"——即通过 client URL 访问，cc-switch 进程
+ * 判断当前会话是否处于"远程 web 模式"——即通过 client URL 访问，tokenswitch 进程
  * 的本机 localhost 端口不可达。用来决定 OAuth 流程要不要走 web-paste 分支。
  */
 export function isRemoteWebMode(): boolean {

@@ -1218,7 +1218,7 @@ async fn exchange_auth_code(
                 "MachineID": flow.machine_id,
                 "PlatformCode": "IDE_PC",
                 "DeviceType": "PC",
-                "DeviceName": "cc-switch-server",
+                "DeviceName": "tokenswitch-client",
                 "DeviceModel": "",
                 "ClientVersion": endpoints.login_version(),
                 "DeviceBrand": "PC",

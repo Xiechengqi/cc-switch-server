@@ -3384,7 +3384,7 @@ mod tests {
         let mut decoder = QoderSseDecoder::with_request_memory(Some(budget.clone())).unwrap();
         let error = decoder.push(Bytes::from(vec![b'x'; 65])).unwrap_err();
         assert!(error.is_request_memory_exhausted());
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert!(budget.is_exhausted());
     }
 

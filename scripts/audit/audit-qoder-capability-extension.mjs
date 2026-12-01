@@ -38,7 +38,7 @@ export function loadQoderCapabilityExtension(file = extensionPath) {
 }
 
 export function auditQoderCapabilityExtension(document) {
-  assert.equal(document.format, "cc-switch-qoder-capability-extension");
+  assert.equal(document.format, "tokenswitch-qoder-capability-extension");
   assert.equal(document.schemaVersion, 1);
   assert.equal(document.driverContractRevision, 3);
   assert.equal(document.liveState, "live_pending", "capability evidence must remain live_pending");

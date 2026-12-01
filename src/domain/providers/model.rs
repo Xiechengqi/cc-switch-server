@@ -727,7 +727,7 @@ mod tests {
     }
 
     #[test]
-    fn serializes_provider_type_with_cc_switch_ids() {
+    fn serializes_provider_type_with_tokenswitch_ids() {
         assert_eq!(
             serde_json::to_value(ProviderType::GitHubCopilot).unwrap(),
             json!("github_copilot")

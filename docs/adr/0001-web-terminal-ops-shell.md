@@ -18,7 +18,7 @@
 | 历史 | 内存环形 **256KiB**，进页 chunked replay |
 | UI | light、Source Code Pro、自适应字号、xterm 懒加载 |
 | 入口 | Terminal 按钮默认显示在 Settings/认证之间 |
-| 写权限 | 默认可写（`CC_SWITCH_TERMINAL_PERMIT_WRITE`） |
+| 写权限 | 默认可写（`TOKENSWITCH_TERMINAL_PERMIT_WRITE`） |
 | Shell | `/bin/bash` 或 `/bin/sh`，**不加 `-l`** |
 
 ---
@@ -30,7 +30,7 @@
 | 后端模块 | `src/api/terminal/`（history/options/protocol/session/manager/handlers） |
 | 路由 | `GET /web-api/terminal/stream`、`POST /web-api/terminal/input`、`POST /web-api/terminal/resize`、`POST /web-api/terminal/session/end` |
 | 状态 | `ServerState.terminal: OpsTerminalManager` |
-| 开关 | `ServerConfig.enable_web_terminal` + `CC_SWITCH_ENABLE_WEB_TERMINAL` |
+| 开关 | `ServerConfig.enable_web_terminal` + `TOKENSWITCH_ENABLE_WEB_TERMINAL` |
 | 上下文 | `runtime.enableWebTerminal` |
 | 前端入口 | `ServerApp.tsx`（Settings 与认证之间） |
 | 前端页 | `web-src/src/components/terminal/TerminalPage.tsx`（lazy + xterm） |
@@ -41,13 +41,13 @@
 
 | 项 | 默认 |
 |---|---|
-| `enableWebTerminal` / `CC_SWITCH_ENABLE_WEB_TERMINAL` | 默认 **`true`**；`0/false/off` 可关 |
-| `CC_SWITCH_TERMINAL_SHELL` | 自动探测 bash/sh |
-| `CC_SWITCH_TERMINAL_CWD` | config dir |
-| `CC_SWITCH_TERMINAL_HISTORY_BYTES` | `262144`（夹紧 64KiB–1MiB） |
-| `CC_SWITCH_TERMINAL_IDLE_DETACH_SECS` | `900` |
-| `CC_SWITCH_TERMINAL_MAX_LIFETIME_SECS` | `7200` |
-| `CC_SWITCH_TERMINAL_PERMIT_WRITE` | `true` |
+| `enableWebTerminal` / `TOKENSWITCH_ENABLE_WEB_TERMINAL` | 默认 **`true`**；`0/false/off` 可关 |
+| `TOKENSWITCH_TERMINAL_SHELL` | 自动探测 bash/sh |
+| `TOKENSWITCH_TERMINAL_CWD` | config dir |
+| `TOKENSWITCH_TERMINAL_HISTORY_BYTES` | `262144`（夹紧 64KiB–1MiB） |
+| `TOKENSWITCH_TERMINAL_IDLE_DETACH_SECS` | `900` |
+| `TOKENSWITCH_TERMINAL_MAX_LIFETIME_SECS` | `7200` |
+| `TOKENSWITCH_TERMINAL_PERMIT_WRITE` | `true` |
 
 ---
 

@@ -7,6 +7,10 @@ import path from "node:path";
 import process from "node:process";
 import { auditKiroImageBudget, loadKiroImageBudget } from "./audit-kiro-image-budget.mjs";
 
+// Frozen v1 source records name the environment variable used before the
+// TokenSwitch rename; operators set the current name.
+const currentRootEnv = (name) => name.replace(/^CC_SWITCH_/, "TOKENSWITCH_");
+
 const repoRoot = path.resolve(new URL("../..", import.meta.url).pathname);
 const contractPath = path.join(repoRoot, "assets/contract/kiro-reference-delta.json");
 const wirePath = path.join(repoRoot, "assets/contract/kiro-wire-protocol.json");
@@ -175,7 +179,7 @@ for (const source of contract.sources ?? []) {
   assert(source.files?.length === 2, `${source.id} evidence file set changed`);
   const sourceRoot = path.resolve(
     repoRoot,
-    process.env[source.rootEnv] || source.defaultRelativeRoot,
+    process.env[currentRootEnv(source.rootEnv)] || source.defaultRelativeRoot,
   );
   for (const file of source.files) {
     safeRelative(file.path, `${source.id} evidence path`);
@@ -230,7 +234,7 @@ for (const source of contract.sources ?? []) {
 
 assert(
   objectDigest(contract.sourceExtensions) ===
-    "bb127e5540cbb9845572c93f5b3abdc67c3f0d886c2f34dbeb70c0cc588c6ce4",
+    "e436e381a01be45fef5ac1a678424fbe9541a25b43403defb5eac53a434e07dc",
   "Kiro source extension history changed",
 );
 const sourceById = new Map();
@@ -245,7 +249,7 @@ for (const source of [...(contract.sources ?? []), ...(contract.sourceExtensions
   assert(commitPattern.test(source.commit), `${source.id} has an invalid commit`);
   const sourceRoot = path.resolve(
     repoRoot,
-    process.env[source.rootEnv] || source.defaultRelativeRoot,
+    process.env[currentRootEnv(source.rootEnv)] || source.defaultRelativeRoot,
   );
   const fileByPath = new Map();
   for (const file of source.files ?? []) {

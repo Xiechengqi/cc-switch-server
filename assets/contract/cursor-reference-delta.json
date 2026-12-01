@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-cursor-reference-delta",
+  "format": "tokenswitch-cursor-reference-delta",
   "schemaVersion": 2,
   "legacySchemaVersion": 1,
   "capturedAt": "2026-09-18T00:00:00Z",
@@ -43,7 +43,7 @@
   "sources": [
     {
       "id": "omniroute",
-      "rootEnv": "CC_SWITCH_CURSOR_OMNIROUTE_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_CURSOR_OMNIROUTE_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Cursor/OmniRoute",
       "commit": "02c663cdd0e8577bdcf2b01a44046bcd46dc6a7a",
       "previousReviewedCommit": "a3ca33fa6442b59adc42976c795709eaf5351109",

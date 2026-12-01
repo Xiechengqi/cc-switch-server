@@ -69,7 +69,7 @@ pub(crate) fn record_ingress_rejection(
     event.retryable = Some(false);
     state.emit_audit_event_backpressured_best_effort(event);
     tracing::warn!(
-        target: "cc_switch_server::request_audit",
+        target: "tokenswitch_client::request_audit",
         event = "inference.request.rejected",
         transport_request_id = %transport_request_id.0,
         app = info.app,
@@ -137,7 +137,7 @@ pub(crate) async fn audit_inference_request(
                 rejected.status_code = Some(StatusCode::SERVICE_UNAVAILABLE.as_u16());
                 rejected.outcome = Some("rejected".to_string());
                 rejected.stage = Some("audit_admission".to_string());
-                rejected.error_code = Some("cc_switch_audit_unavailable".to_string());
+                rejected.error_code = Some("tokenswitch_audit_unavailable".to_string());
                 rejected.error_class = Some("audit_unavailable".to_string());
                 rejected.component = Some("audit_spool".to_string());
                 rejected.failure_kind = Some("admission".to_string());
@@ -150,17 +150,17 @@ pub(crate) async fn audit_inference_request(
                 rejected.retryable = Some(true);
                 state.emit_audit_event_backpressured_best_effort(rejected);
                 tracing::error!(
-                    target: "cc_switch_server::request_audit",
+                    target: "tokenswitch_client::request_audit",
                     request_id = %context.request_id,
                     error = %error,
-                    error_code = "cc_switch_audit_unavailable",
+                    error_code = "tokenswitch_audit_unavailable",
                     "request audit admission failed"
                 );
                 return InferenceApiError::api(
                     info.inference_surface,
                     Some(context.request_id.clone()),
                     ApiError::service_unavailable_code(
-                        "cc_switch_audit_unavailable",
+                        "tokenswitch_audit_unavailable",
                         "request audit is temporarily unavailable",
                     ),
                 )
@@ -171,7 +171,7 @@ pub(crate) async fn audit_inference_request(
             state.register_audit_request(&context.request_id);
         }
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.request.accepted",
             request_id = %context.request_id,
             transport_request_id = %transport_request_id.0,
@@ -217,7 +217,7 @@ pub(crate) async fn audit_inference_request(
     let status = response.status();
     let error_code = response
         .headers()
-        .get("x-cc-switch-error-code")
+        .get("x-tokenswitch-error-code")
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
     let retryable = response
@@ -449,7 +449,7 @@ impl RequestAuditLifecycle {
             self.audit.emit_best_effort(event);
         }
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = event_name,
             request_id = self.request_id.as_deref().unwrap_or("-"),
             transport_request_id = %self.transport_request_id,
@@ -595,16 +595,16 @@ impl Drop for AuditedResponseBody {
 
 fn fallback_error_code(status: StatusCode) -> Option<&'static str> {
     match status {
-        StatusCode::BAD_REQUEST => Some("cc_switch_invalid_request"),
-        StatusCode::UNAUTHORIZED => Some("cc_switch_auth_error"),
-        StatusCode::FORBIDDEN => Some("cc_switch_forbidden"),
-        StatusCode::NOT_FOUND => Some("cc_switch_not_found"),
-        StatusCode::CONFLICT => Some("cc_switch_conflict"),
-        StatusCode::TOO_MANY_REQUESTS => Some("cc_switch_rate_limited"),
-        StatusCode::BAD_GATEWAY => Some("cc_switch_upstream_error"),
-        StatusCode::SERVICE_UNAVAILABLE => Some("cc_switch_unavailable"),
-        StatusCode::GATEWAY_TIMEOUT => Some("cc_switch_upstream_timeout"),
-        _ if status.is_server_error() => Some("cc_switch_internal_error"),
+        StatusCode::BAD_REQUEST => Some("tokenswitch_invalid_request"),
+        StatusCode::UNAUTHORIZED => Some("tokenswitch_auth_error"),
+        StatusCode::FORBIDDEN => Some("tokenswitch_forbidden"),
+        StatusCode::NOT_FOUND => Some("tokenswitch_not_found"),
+        StatusCode::CONFLICT => Some("tokenswitch_conflict"),
+        StatusCode::TOO_MANY_REQUESTS => Some("tokenswitch_rate_limited"),
+        StatusCode::BAD_GATEWAY => Some("tokenswitch_upstream_error"),
+        StatusCode::SERVICE_UNAVAILABLE => Some("tokenswitch_unavailable"),
+        StatusCode::GATEWAY_TIMEOUT => Some("tokenswitch_upstream_timeout"),
+        _ if status.is_server_error() => Some("tokenswitch_internal_error"),
         _ => None,
     }
 }
@@ -750,7 +750,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!(
-            "cc-switch-server-request-audit-{name}-{}-{nonce}",
+            "tokenswitch-client-request-audit-{name}-{}-{nonce}",
             std::process::id()
         ))
     }

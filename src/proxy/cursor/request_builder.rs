@@ -1,5 +1,5 @@
 //! Pull the structured fields cursor's AgentService needs out of the four
-//! request body shapes cc-switch accepts (Anthropic Messages, OpenAI Chat
+//! request body shapes tokenswitch accepts (Anthropic Messages, OpenAI Chat
 //! Completions, OpenAI Responses, Gemini native).
 //!
 //! Tool-steering directives (`TOOL_COMMIT_DIRECTIVE`, `tool_choice` hints) and
@@ -47,7 +47,7 @@ pub enum InboundProtocol {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolResultBlock {
-    /// Client-facing tool call id — what cc-switch emitted in the previous
+    /// Client-facing tool call id — what tokenswitch emitted in the previous
     /// turn. Used to look up the pending exec_id in the session.
     pub tool_call_id: String,
     /// Result content as a plain string (cursor's McpResult expects text).
@@ -2517,7 +2517,7 @@ pub fn build_output_constraints(body: &Value, protocol: InboundProtocol) -> Stri
 }
 
 pub fn tool_commit_enabled() -> bool {
-    let configured = std::env::var("CC_SWITCH_CURSOR_TOOL_DIRECTIVE")
+    let configured = std::env::var("TOKENSWITCH_CURSOR_TOOL_DIRECTIVE")
         .or_else(|_| std::env::var("CURSOR_TOOL_DIRECTIVE"))
         .ok();
     tool_commit_enabled_from(configured.as_deref())
@@ -2873,7 +2873,7 @@ pub fn extract_working_directory(body: &Value) -> String {
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| {
-            std::env::var("CC_SWITCH_CURSOR_WORKING_DIR")
+            std::env::var("TOKENSWITCH_CURSOR_WORKING_DIR")
                 .ok()
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| DEFAULT_WORKING_DIRECTORY.to_string())
@@ -2907,7 +2907,7 @@ pub fn retry_prompt_after_unmapped_tool(
 ) -> String {
     format!(
         "{user_text}\n\n\
-         [cc-switch retry {attempt}/{max_attempts}] \
+         [tokenswitch retry {attempt}/{max_attempts}] \
          Tool `{tool_name}` is not in the client tool inventory. \
          You MUST call one of the declared tools with valid arguments."
     )
@@ -2929,7 +2929,7 @@ pub fn retry_prompt_after_invalid_tool(
     };
     format!(
         "{user_text}\n\n\
-         [cc-switch retry {attempt}/{max_attempts}] \
+         [tokenswitch retry {attempt}/{max_attempts}] \
          The previous tool call was rejected before reaching the client because its \
          arguments did not match the declared tool schema: {reason}. \
          Allowed client tool targets: {allowed}. \

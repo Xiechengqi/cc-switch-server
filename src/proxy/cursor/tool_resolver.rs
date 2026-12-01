@@ -882,7 +882,7 @@ mod tests {
             name.to_string(),
             String::new(),
             schema,
-            "cc-switch".to_string(),
+            "tokenswitch".to_string(),
             name.to_string(),
         )
     }

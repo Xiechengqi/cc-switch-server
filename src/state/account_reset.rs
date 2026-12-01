@@ -45,7 +45,7 @@ impl From<&ResetCreditOperation> for PreparedResetCredit {
 }
 
 fn redemption_enabled(source: &str) -> bool {
-    match std::env::var("CC_SWITCH_CODEX_RESET_CREDIT_SOURCES") {
+    match std::env::var("TOKENSWITCH_CODEX_RESET_CREDIT_SOURCES") {
         Err(_) => true,
         Ok(mode) => mode == "all" || mode.split(',').any(|item| item.trim() == source),
     }
@@ -1236,7 +1236,7 @@ mod tests {
         }
     }
     fn test_dir() -> TestDir {
-        let path = std::env::temp_dir().join(format!("cc-switch-quota-fence-{}", opaque_id()));
+        let path = std::env::temp_dir().join(format!("tokenswitch-quota-fence-{}", opaque_id()));
         std::fs::create_dir(&path).unwrap();
         TestDir(path)
     }

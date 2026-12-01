@@ -37,22 +37,22 @@ process.on("unhandledRejection", reportFailure);
 const railSpecs = Object.freeze({
   oauth: Object.freeze({
     providerType: "cursor_oauth",
-    providerEnv: "CC_SWITCH_CURSOR_OAUTH_PROVIDER_ID",
+    providerEnv: "TOKENSWITCH_CURSOR_OAUTH_PROVIDER_ID",
     legacyProviderEnv: "CURSOR_OAUTH_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CURSOR_OAUTH_SHARE_ID",
+    shareEnv: "TOKENSWITCH_CURSOR_OAUTH_SHARE_ID",
     legacyShareEnv: "CURSOR_OAUTH_SHARE_ID",
-    modelEnv: "CC_SWITCH_CURSOR_OAUTH_MODEL",
+    modelEnv: "TOKENSWITCH_CURSOR_OAUTH_MODEL",
     receiptEnv: "CURSOR_OAUTH_REAL_RECEIPT_FILE",
     accountEnv: "CURSOR_OAUTH_TEST_ACCOUNT",
     authKind: "managed_account",
   }),
   api_key: Object.freeze({
     providerType: "cursor_apikey",
-    providerEnv: "CC_SWITCH_CURSOR_API_KEY_PROVIDER_ID",
+    providerEnv: "TOKENSWITCH_CURSOR_API_KEY_PROVIDER_ID",
     legacyProviderEnv: "CURSOR_API_KEY_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_CURSOR_API_KEY_SHARE_ID",
+    shareEnv: "TOKENSWITCH_CURSOR_API_KEY_SHARE_ID",
     legacyShareEnv: "CURSOR_API_KEY_SHARE_ID",
-    modelEnv: "CC_SWITCH_CURSOR_API_KEY_MODEL",
+    modelEnv: "TOKENSWITCH_CURSOR_API_KEY_MODEL",
     receiptEnv: "CURSOR_API_KEY_REAL_RECEIPT_FILE",
     accountEnv: null,
     authKind: "static_credential",
@@ -117,7 +117,7 @@ function gitCommit() {
   }
 }
 
-const rail = argValue("--rail", env("CC_SWITCH_CURSOR_REAL_RAIL"));
+const rail = argValue("--rail", env("TOKENSWITCH_CURSOR_REAL_RAIL"));
 const spec = railSpecs[rail];
 if (!spec) {
   console.log(
@@ -130,10 +130,10 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env("CC_SWITCH_CURSOR_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_CURSOR_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const providerId = env(spec.providerEnv, env(spec.legacyProviderEnv));
@@ -142,7 +142,7 @@ const accountSelector = spec.accountEnv ? env(spec.accountEnv) : "";
 const app = env("CURSOR_REAL_PROVIDER_APP", "codex");
 const model = env(spec.modelEnv, env("CURSOR_REAL_FAST_MODEL"));
 const receiptFile = env(spec.receiptEnv, env("CURSOR_REAL_RECEIPT_FILE"));
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -150,8 +150,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.providerEnv, providerId],
   [spec.shareEnv, shareId],
@@ -204,7 +204,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -603,7 +603,7 @@ async function validateCatalog() {
   return rail === "api_key" ? {
     fetchedAtMs: catalog.fetchedAtMs,
     digest: digest(
-      "cc-switch-server:cursor-api-key-catalog:v1",
+      "tokenswitch-client:cursor-api-key-catalog:v1",
       [...catalog.data].sort((left, right) =>
         left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     ),
@@ -704,7 +704,7 @@ function validateReceipt(receipt, scopeDigest, targetCommit, account, binding) {
       fail(`Cursor receipt body hash ${name} is invalid`);
     }
   }
-  const providerBindingDigest = digest("cc-switch-server:cursor-provider-binding:v2", {
+  const providerBindingDigest = digest("tokenswitch-client:cursor-provider-binding:v2", {
     rail,
     app,
     providerId,
@@ -775,7 +775,7 @@ async function main() {
   const account = await validateAccount();
   const binding = await validateBinding(account);
   const catalogSnapshot = await validateCatalog();
-  const scopeDigest = digest("cc-switch-server:cursor-real-scope:v2", {
+  const scopeDigest = digest("tokenswitch-client:cursor-real-scope:v2", {
     rail,
     targetCommit,
     harnessRevision: HARNESS_REVISION,

@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-qoder-r4-history-delta",
+  "format": "tokenswitch-qoder-r4-history-delta",
   "schemaVersion": 1,
   "liveAcceptance": "live_pending",
   "decision": "Preserve declared history independently of tool_choice; keep retired-history filtering until the corresponding Qoder rail accepts complete paired history in a real receipt.",

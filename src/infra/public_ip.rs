@@ -7,7 +7,7 @@ const PUBLIC_IP_ENDPOINTS: &[&str] = &[
     "https://ipv4.icanhazip.com/",
 ];
 const PUBLIC_IP_TIMEOUT: Duration = Duration::from_secs(5);
-const PUBLIC_IP_ENV: &str = "CC_SWITCH_PUBLIC_IP";
+const PUBLIC_IP_ENV: &str = "TOKENSWITCH_PUBLIC_IP";
 
 pub fn normalize_public_ipv4(value: &str) -> Option<String> {
     value
@@ -18,7 +18,7 @@ pub fn normalize_public_ipv4(value: &str) -> Option<String> {
 }
 
 /// Resolve the process public IPv4.
-/// Prefer `CC_SWITCH_PUBLIC_IP` when set; otherwise probe independent HTTPS endpoints in order.
+/// Prefer `TOKENSWITCH_PUBLIC_IP` when set; otherwise probe independent HTTPS endpoints in order.
 pub async fn discover_public_ipv4(http: &reqwest::Client) -> Option<String> {
     if let Ok(value) = std::env::var(PUBLIC_IP_ENV) {
         if let Some(ip) = normalize_public_ipv4(&value) {

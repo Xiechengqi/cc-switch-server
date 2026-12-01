@@ -1,6 +1,6 @@
-# cc-switch-server 部署说明
+# tokenswitch-client 部署说明
 
-`cc-switch-server` 目标是单 binary + config dir 长期运行。
+`tokenswitch-client` 目标是单 binary + config dir 长期运行。
 
 ## GitHub Release 通道
 
@@ -49,25 +49,25 @@ cargo test
 
 ## CLI 运维命令
 
-`cc-switch-server` 无子命令时默认启动 HTTP server；也可以显式使用 `serve`：
+`tokenswitch-client` 无子命令时默认启动 HTTP server；也可以显式使用 `serve`：
 
 ```bash
-cc-switch-server serve --host 0.0.0.0 --port 15721
+tokenswitch-client serve --host 0.0.0.0 --port 15721
 ```
 
 部署前或排障时优先使用只读命令：
 
 ```bash
-cc-switch-server config path
-cc-switch-server config print
-cc-switch-server config validate
-cc-switch-server doctor
+tokenswitch-client config path
+tokenswitch-client config print
+tokenswitch-client config validate
+tokenswitch-client doctor
 ```
 
 `config print` 只输出脱敏摘要。`config validate` 和 `doctor` 不启动 HTTP server、router 注册、SSH tunnel 或后台监听器。需要同时检查端口可绑定时使用：
 
 ```bash
-cc-switch-server doctor --check-port
+tokenswitch-client doctor --check-port
 ```
 
 ## CLI 初始化
@@ -75,7 +75,7 @@ cc-switch-server doctor --check-port
 服务未启动 HTTP 时，可直接写 `server.json`：
 
 ```bash
-cc-switch-server init \
+tokenswitch-client init \
   --owner-email owner@example.com \
   --router-url https://sgptokenswitch.cc \
   --password-stdin
@@ -97,34 +97,34 @@ scripts/bootstrap/server-init-local.sh
 
 ## systemd
 
-参考 `deploy/cc-switch-server.service`。生产环境建议显式设置：
+参考 `deploy/tokenswitch-client.service`。生产环境建议显式设置：
 
 - `--host 0.0.0.0`
 - `--port 15721`
-- `--config-dir /var/lib/cc-switch-server`
-- `--web-dist-dir /opt/cc-switch-server/web-dist`
+- `--config-dir /var/lib/tokenswitch-client`
+- `--web-dist-dir /opt/tokenswitch-client/web-dist`
 
 常用命令：
 
 ```bash
-sudo install -m 0755 target/release/cc-switch-server /usr/local/bin/cc-switch-server
-sudo install -m 0644 deploy/cc-switch-server.service /etc/systemd/system/cc-switch-server.service
+sudo install -m 0755 target/release/tokenswitch-client /usr/local/bin/tokenswitch-client
+sudo install -m 0644 deploy/tokenswitch-client.service /etc/systemd/system/tokenswitch-client.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now cc-switch-server
-sudo journalctl -u cc-switch-server -f
+sudo systemctl enable --now tokenswitch-client
+sudo journalctl -u tokenswitch-client -f
 ```
 
 升级和回滚：
 
-1. 停止服务：`sudo systemctl stop cc-switch-server`
-2. 备份旧 binary：`sudo cp /usr/local/bin/cc-switch-server /usr/local/bin/cc-switch-server.bak`
-3. 安装新 binary 并启动：`sudo install -m 0755 target/release/cc-switch-server /usr/local/bin/cc-switch-server && sudo systemctl start cc-switch-server`
-4. 如需回滚：`sudo cp /usr/local/bin/cc-switch-server.bak /usr/local/bin/cc-switch-server && sudo systemctl restart cc-switch-server`
+1. 停止服务：`sudo systemctl stop tokenswitch-client`
+2. 备份旧 binary：`sudo cp /usr/local/bin/tokenswitch-client /usr/local/bin/tokenswitch-client.bak`
+3. 安装新 binary 并启动：`sudo install -m 0755 target/release/tokenswitch-client /usr/local/bin/tokenswitch-client && sudo systemctl start tokenswitch-client`
+4. 如需回滚：`sudo cp /usr/local/bin/tokenswitch-client.bak /usr/local/bin/tokenswitch-client && sudo systemctl restart tokenswitch-client`
 
 Web 管理端的一键升级使用同文件系统 staging 和持久 rollback：
 
-- staging：`/usr/local/bin/.cc-switch-server.new`
-- rollback：`/usr/local/bin/cc-switch-server.bak`
+- staging：`/usr/local/bin/.tokenswitch-client.new`
+- rollback：`/usr/local/bin/tokenswitch-client.bak`
 - 任务状态：`<config-dir>/upgrade-state.json`
 
 release binary 和 checksum 下载请求使用目标 commit 作为 cache key。下载后必须通过 release `.sha256`、`--help`、staged binary `version --json` commit 校验和 `doctor --startup-contracts-only` 只读启动契约预检，全部成功后才允许停止当前服务，避免 mutable `latest` CDN 返回上一版资产或带有不完整 Provider/Web Session registry 的 binary 进入替换阶段。该 doctor 模式只读取并验证 embedded registry 与既有 config/providers/accounts/shares/usage/tunnels，重建内存 runtime index；不检查目录可写性、不绑定端口、不写回状态。
@@ -144,11 +144,11 @@ Client/share SSH tunnel 通过签名的 `/v1/tunnels/lease/renew` 在原连接�
 示例：
 
 ```bash
-docker build -t cc-switch-server .
-docker run -d --name cc-switch-server \
+docker build -t tokenswitch-client .
+docker run -d --name tokenswitch-client \
   -p 15721:15721 \
-  -v cc-switch-server-data:/data/cc-switch-server \
-  cc-switch-server
+  -v tokenswitch-client-data:/data/tokenswitch-client \
+  tokenswitch-client
 ```
 
 容器健康检查应访问宿主暴露的 `/health`，或在编排系统里配置 HTTP healthcheck：
@@ -166,7 +166,7 @@ healthcheck:
 在 server 已启动并登录拿到 bearer token 后：
 
 ```bash
-CC_SWITCH_SERVER_TOKEN=... \
+TOKENSWITCH_CLIENT_TOKEN=... \
 SERVER_URL=http://127.0.0.1:15721 \
 SHARE_ID=share-id \
 scripts/smoke/router-share-smoke.sh
@@ -180,23 +180,23 @@ scripts/smoke/router-share-smoke.sh
 
 Codex OAuth 的普通 Responses SSE 和 Images 穿过 Nginx/Cloudflare 时，反代必须流式透传源站 Body并关闭响应缓冲。Nginx 至少应对这些路径设置 `proxy_buffering off`、`proxy_cache off`，并让 `proxy_read_timeout` 高于 Server 的上游 idle timeout；不要依赖把超时设得很短来发现断流。Cloudflare Worker 不能调用 `.text()`、`.json()` 或 `.arrayBuffer()`，必须直接返回上游 `ReadableStream`，并确认约 15 秒一次的 SSE comment/JSON 空白能立即 flush。普通文本 keepalive 只在首个业务或终态事件已提交后启动，不会掩盖首包前真实错误，也不会延长 Server 对上游的 first-event/idle deadline。Server 会固定 Responses 下游的 `Content-Type`、`Cache-Control: no-store, no-cache, must-revalidate, no-transform`、`X-Accel-Buffering: no` 与 `X-Content-Type-Options: nosniff`，中间层不得覆盖或重新压缩/聚合这些小帧。
 
-`CC_SWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED=1` 只适合在已确认 OpenAI 出站协商 HTTP/2、且真实长链路存在中间网络静默回收时灰度启用。协议级 PING 默认关闭，不能用来放宽 `STREAM_FIRST_BYTE_TIMEOUT_MS`、`STREAM_IDLE_TIMEOUT_MS` 或终态检查；HTTP/1.1 链路也不会从该开关获益。启用前后都应通过同一 Share 做超过 60 秒的真实流，并观察 transport/protocol error 指标。
+`TOKENSWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED=1` 只适合在已确认 OpenAI 出站协商 HTTP/2、且真实长链路存在中间网络静默回收时灰度启用。协议级 PING 默认关闭，不能用来放宽 `STREAM_FIRST_BYTE_TIMEOUT_MS`、`STREAM_IDLE_TIMEOUT_MS` 或终态检查；HTTP/1.1 链路也不会从该开关获益。启用前后都应通过同一 Share 做超过 60 秒的真实流，并观察 transport/protocol error 指标。
 
-Capability URL 的 host 固定来自 Router 签名 Share context，不从源站 Host 或 forwarded header 推导。Capability 文件默认持久化到 `<config-dir>/image-capabilities`；多副本应把 `CC_SWITCH_IMAGE_STORE_DIR` 指向同一个支持跨进程文件锁、atomic rename 和目录同步的挂载目录，让 `/v1/images/files/<token>` 的 Router 鉴权 GET/HEAD 可落到任一副本。不能共享该目录时才配置生成与下载的粘性回源。Cloudflare/WAF 上传规则需允许 48 MiB Codex Images HTTP envelope。Images 响应和 capability 文件都必须保持 `no-store`；详细约束和 524 验收见 [`../provider/codex-oauth.md`](../provider/codex-oauth.md#cloudflare-proxy)。
+Capability URL 的 host 固定来自 Router 签名 Share context，不从源站 Host 或 forwarded header 推导。Capability 文件默认持久化到 `<config-dir>/image-capabilities`；多副本应把 `TOKENSWITCH_IMAGE_STORE_DIR` 指向同一个支持跨进程文件锁、atomic rename 和目录同步的挂载目录，让 `/v1/images/files/<token>` 的 Router 鉴权 GET/HEAD 可落到任一副本。不能共享该目录时才配置生成与下载的粘性回源。Cloudflare/WAF 上传规则需允许 48 MiB Codex Images HTTP envelope。Images 响应和 capability 文件都必须保持 `no-store`；详细约束和 524 验收见 [`../provider/codex-oauth.md`](../provider/codex-oauth.md#cloudflare-proxy)。
 
 ## OAuth/代理桥接运维
 
 `/api/accounts/capabilities` 的 `loginFlows` 是 OAuth 登录方式的权威能力列表；旧客户端可继续读取由它派生的 `supportsStartLogin` 和 `supportsCallback`。Claude OAuth 支持 browser/CLI manual callback，OpenAI OAuth 还支持 device code。该接口只描述 Server 已实现的控制面能力，不代表真实账号、上游配额或 Router callback 已完成验收。
 
-跨协议 reasoning envelope 使用 accounts 根密钥经 HKDF 派生的独立 HMAC-SHA256 key。轮换 `accounts.key` 或 `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` 会同时改变该验证 key；旧请求历史中的 Server envelope 将按 fail-closed 处理，不能把这一行为改成接受未认证 opaque 内容。tool schema、tool-result media、reasoning、Anthropic 请求合法化、stream lifecycle 和 Responses 失败语义的可执行基线位于 `assets/contract/proxy-bridge-protocol.json` 与 `tests/fixtures/proxy_bridge/`。
+跨协议 reasoning envelope 使用 accounts 根密钥经 HKDF 派生的独立 HMAC-SHA256 key。轮换 `accounts.key` 或 `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` 会同时改变该验证 key；旧请求历史中的 Server envelope 将按 fail-closed 处理，不能把这一行为改成接受未认证 opaque 内容。tool schema、tool-result media、reasoning、Anthropic 请求合法化、stream lifecycle 和 Responses 失败语义的可执行基线位于 `assets/contract/proxy-bridge-protocol.json` 与 `tests/fixtures/proxy_bridge/`。
 
 Responses JSON、SSE、WebSocket 和 WS→HTTP fallback 共享下游提交边界。`response.created` 等 lifecycle 事件不会提交响应、不会记录首 token，也不会延长 `STREAM_FIRST_BYTE_TIMEOUT_MS`；首个业务或终态事件之后才切换到 `STREAM_IDLE_TIMEOUT_MS`。Provider-origin 失败仅可在提交前 failover，client validation 失败原样返回，`response.incomplete` 按有效部分终态处理。
 
-事故回滚只设置 `CC_SWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 并重启服务；默认值为开启。回滚会关闭普通 Responses 的语义分类/提交门禁，但不会关闭 HMAC reasoning envelope 验证。包含 `image_generation` tool 的 Responses 图片传输仍强制执行最小 lifecycle/terminal 检查：它已经用心跳提交 wire `200`，因此必须继续把 `response.failed`、`response.incomplete` 和客户端取消写成真实终态，不能由该事故开关回滚。观察 `/metrics`：
+事故回滚只设置 `TOKENSWITCH_PROXY_SEMANTIC_GUARD_ENABLED=0` 并重启服务；默认值为开启。回滚会关闭普通 Responses 的语义分类/提交门禁，但不会关闭 HMAC reasoning envelope 验证。包含 `image_generation` tool 的 Responses 图片传输仍强制执行最小 lifecycle/terminal 检查：它已经用心跳提交 wire `200`，因此必须继续把 `response.failed`、`response.incomplete` 和客户端取消写成真实终态，不能由该事故开关回滚。观察 `/metrics`：
 
-- `cc_switch_proxy_semantic_guard_total{surface,observation}`：`lifecycle`、`business`、`success_terminal`、`incomplete_terminal`、`client_failure`、`provider_failure`、`protocol_error`。
-- `cc_switch_responses_sse_transport_total{surface,observation}`：canonical event、comment/control/text/event/JSON liveness、`[DONE]` 与 protocol error 的有界分类；labels 不含模型、账号、Share 或 response id。
-- `cc_switch_reasoning_bridge_total{direction,outcome}`：reasoning envelope encode/decode 成功、过大、MAC 或 envelope 校验失败。
+- `tokenswitch_proxy_semantic_guard_total{surface,observation}`：`lifecycle`、`business`、`success_terminal`、`incomplete_terminal`、`client_failure`、`provider_failure`、`protocol_error`。
+- `tokenswitch_responses_sse_transport_total{surface,observation}`：canonical event、comment/control/text/event/JSON liveness、`[DONE]` 与 protocol error 的有界分类；labels 不含模型、账号、Share 或 response id。
+- `tokenswitch_reasoning_bridge_total{direction,outcome}`：reasoning envelope encode/decode 成功、过大、MAC 或 envelope 校验失败。
 
 真实 Claude/OpenAI OAuth、ChatGPT upstream、Router callback、Market 和 Share grant 仍按 `docs/acceptance/real-acceptance-runbook.md` 提供输入后执行；离线 fixture、mock 和 readiness 不能标记这些项目真实通过。
 
@@ -212,33 +212,33 @@ Responses JSON、SSE、WebSocket 和 WS→HTTP fallback 共享下游提交边界
 - `usage/`（manifest、最近 32 天请求明细、按日 journal 和长期 rollup）
 - `tunnels.json`
 
-这些文件使用原子写入方式保存。`accounts.json` 中的账号 token 以及 S2 `providers.json` 中的 Provider credential slot 共用一个根密钥，但通过 HKDF 派生为不同用途的密钥。根密钥默认保存在 `accounts.key`；也可以用 `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` 提供 32 字节 base64 密钥，环境变量优先于文件。备份时直接备份整个 config dir，不能只备份 JSON 而漏掉匹配的 `accounts.key` 或部署环境密钥。
+这些文件使用原子写入方式保存。`accounts.json` 中的账号 token 以及 S2 `providers.json` 中的 Provider credential slot 共用一个根密钥，但通过 HKDF 派生为不同用途的密钥。根密钥默认保存在 `accounts.key`；也可以用 `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` 提供 32 字节 base64 密钥，环境变量优先于文件。备份时直接备份整个 config dir，不能只备份 JSON 而漏掉匹配的 `accounts.key` 或部署环境密钥。
 
 ### Provider S1 → S2
 
 新安装首次提交 Provider 时直接使用 S2。已存在的未迁移 `providers.json` 保持 S1；启动时只建立内存兼容视图，不会静默改盘。先执行只读预检：
 
 ```bash
-sudo -u cc-switch-server cc-switch-server \
-  --config-dir /var/lib/cc-switch-server \
+sudo -u tokenswitch-client tokenswitch-client \
+  --config-dir /var/lib/tokenswitch-client \
   config migrate-provider-store
 ```
 
 确认 JSON 报告中 `sourceFormat=s1`、`canApply=true`、`blockedCount=0`、`runtimePlanParity=true`，然后停止服务执行写操作：
 
 ```bash
-sudo systemctl stop cc-switch-server
-sudo -u cc-switch-server cc-switch-server --config-dir /var/lib/cc-switch-server \
+sudo systemctl stop tokenswitch-client
+sudo -u tokenswitch-client tokenswitch-client --config-dir /var/lib/tokenswitch-client \
   config migrate-provider-store --apply
-sudo systemctl start cc-switch-server
+sudo systemctl start tokenswitch-client
 ```
 
 写操作会获取数据目录进程锁；服务仍运行时必须失败。切换后的 S1 快照位于 `provider-migrations/s1-to-s2/`。回滚和显式清理同样必须停服：
 
 ```bash
-sudo -u cc-switch-server cc-switch-server --config-dir /var/lib/cc-switch-server \
+sudo -u tokenswitch-client tokenswitch-client --config-dir /var/lib/tokenswitch-client \
   config migrate-provider-store --rollback
-sudo -u cc-switch-server cc-switch-server --config-dir /var/lib/cc-switch-server \
+sudo -u tokenswitch-client tokenswitch-client --config-dir /var/lib/tokenswitch-client \
   config migrate-provider-store --cleanup-snapshot
 ```
 
@@ -248,8 +248,8 @@ S2 只降低 `providers.json` 或不含根密钥的单个快照泄露风险。Pr
 
 备份恢复：
 
-1. `sudo systemctl stop cc-switch-server`
-2. `sudo tar czf cc-switch-server-config.tgz -C /var/lib cc-switch-server`
+1. `sudo systemctl stop tokenswitch-client`
+2. `sudo tar czf tokenswitch-client-config.tgz -C /var/lib tokenswitch-client`
 3. 恢复时解压到同一路径并确认权限属于服务用户。
-4. `sudo systemctl start cc-switch-server`
+4. `sudo systemctl start tokenswitch-client`
 5. 登录 Web 或调用 `/api/router/diagnostics` 检查 router/share/tunnel 状态。

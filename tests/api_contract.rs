@@ -33,31 +33,31 @@ use tokio_rustls::rustls::ServerConfig;
 use tokio_rustls::TlsAcceptor;
 use tower::ServiceExt;
 
-use cc_switch_server::api::*;
-use cc_switch_server::api::{
+use tokenswitch_client::api::*;
+use tokenswitch_client::api::{
     control_signature, control_signature_for_method, refresh_share_usage_items,
 };
-use cc_switch_server::cli::Cli;
-use cc_switch_server::clients::oauth::cursor::{
+use tokenswitch_client::cli::Cli;
+use tokenswitch_client::clients::oauth::cursor::{
     CursorApiKeyVerifier, CursorPublicApiError, VerifiedCursorApiKey,
 };
-use cc_switch_server::domain::accounts::store::{
+use tokenswitch_client::domain::accounts::store::{
     AccountQuota, AccountRefreshUpdate, UpsertAccountInput,
 };
-use cc_switch_server::domain::health::{ProviderHealthObservation, ProviderHealthStatus};
-use cc_switch_server::domain::providers::model::{
+use tokenswitch_client::domain::health::{ProviderHealthObservation, ProviderHealthStatus};
+use tokenswitch_client::domain::providers::model::{
     AppKind, AuthBinding, Provider, ProviderMeta, ProviderType,
 };
-use cc_switch_server::domain::providers::registry::ProfileId;
-use cc_switch_server::domain::providers::store::ProviderResourceMetadata;
-use cc_switch_server::domain::sharing::router_contract::{
+use tokenswitch_client::domain::providers::registry::ProfileId;
+use tokenswitch_client::domain::providers::store::ProviderResourceMetadata;
+use tokenswitch_client::domain::sharing::router_contract::{
     ShareGrantManager, ShareManagedGrantAction, ShareManagedGrantOperation, ShareSettingsPatch,
 };
-use cc_switch_server::domain::sharing::shares::{ShareBinding, UpsertShareInput};
-use cc_switch_server::domain::usage::store::{
+use tokenswitch_client::domain::sharing::shares::{ShareBinding, UpsertShareInput};
+use tokenswitch_client::domain::usage::store::{
     TokenUsage, UsageLog, UsageLogContext, UsageModelMetadata, UsageOutcome, UsageRecordKind,
 };
-use cc_switch_server::state::{ServerState, ServerStateInner};
+use tokenswitch_client::state::{ServerState, ServerStateInner};
 
 static TEST_INGRESS_REQUEST_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 static TEST_STATE_SEQUENCE: AtomicU64 = AtomicU64::new(1);
@@ -308,7 +308,7 @@ async fn provider_share_json_request(
 
 async fn providers_snapshot(
     state: &ServerState,
-) -> cc_switch_server::domain::providers::store::ProviderStore {
+) -> tokenswitch_client::domain::providers::store::ProviderStore {
     state.providers_snapshot().await
 }
 
@@ -479,7 +479,7 @@ async fn share_router_health_is_hidden_without_probe_header() {
 async fn share_router_request_logs_are_scoped_to_tunnel_share_header() {
     let state = test_state();
     configure_share_router_identity(&state).await;
-    let base_created_at_ms = cc_switch_server::infra::time::now_ms().saturating_sub(3_000);
+    let base_created_at_ms = tokenswitch_client::infra::time::now_ms().saturating_sub(3_000);
     for share_id in ["share-a", "share-b"] {
         let provider_id = format!("provider-{share_id}");
         state
@@ -677,15 +677,15 @@ async fn share_router_runtime_reports_health_for_requested_share_binding() {
         .await
         .unwrap()
         .health_fingerprint();
-    let checked_at_ms = cc_switch_server::infra::time::now_ms();
+    let checked_at_ms = tokenswitch_client::infra::time::now_ms();
     for (checked_at_ms, source) in [
         (
             checked_at_ms.saturating_sub(
-                cc_switch_server::domain::health::PROVIDER_HEALTH_TRANSIENT_CONFIRM_AFTER_MS,
+                tokenswitch_client::domain::health::PROVIDER_HEALTH_TRANSIENT_CONFIRM_AFTER_MS,
             ),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
         ),
-        (checked_at_ms, "cc-switch-scheduled-confirmation"),
+        (checked_at_ms, "tokenswitch-scheduled-confirmation"),
     ] {
         state
             .record_provider_health_observation(ProviderHealthObservation {
@@ -732,7 +732,7 @@ async fn share_router_runtime_reports_health_for_requested_share_binding() {
         results[0]["checkedAt"],
         i64::try_from(checked_at_ms / 1000).unwrap()
     );
-    assert_eq!(results[0]["source"], "cc-switch-scheduled-confirmation");
+    assert_eq!(results[0]["source"], "tokenswitch-scheduled-confirmation");
     assert_eq!(results[0]["errorMessage"], "upstream connection timed out");
     assert!(body.get("manualModelHealth").is_none());
     assert_eq!(body["modelHealthDegradedThresholdMs"], 6000);
@@ -764,14 +764,14 @@ async fn share_router_runtime_reports_health_for_requested_share_binding() {
     );
     manual.apply_context(UsageLogContext {
         share_id: Some("share-runtime-health".into()),
-        data_source: Some("cc-switch-manual".into()),
+        data_source: Some("tokenswitch-manual".into()),
         is_health_check: true,
         error_message: Some("private@example.test fixture-secret".into()),
         ..Default::default()
     });
     manual.provider_health_fingerprint = Some(plan.health_fingerprint());
     manual.provider_health_result = Some(
-        cc_switch_server::domain::usage::store::UsageProviderHealthResult {
+        tokenswitch_client::domain::usage::store::UsageProviderHealthResult {
             status: "operational".into(),
             http_status: Some(200),
         },
@@ -900,7 +900,7 @@ async fn share_router_model_health_stream_probe_persists_bound_provider_result()
     assert!(log.is_health_check);
     assert!(log.is_streaming);
     assert_eq!(log.provider_id, "provider-health-probe");
-    assert_eq!(log.data_source.as_deref(), Some("cc-switch-router-probe"));
+    assert_eq!(log.data_source.as_deref(), Some("tokenswitch-router-probe"));
     assert!(log.provider_health_fingerprint.is_some());
     assert_eq!(log.stream_status.as_deref(), Some("completed"));
     assert_eq!(log.status_code, 200);
@@ -1156,12 +1156,14 @@ async fn share_router_model_health_stream_probe_persists_bound_provider_result()
 async fn control_apply_share_settings_rejects_replayed_nonce() {
     let state = test_state();
     let mut config = state.config_snapshot().await;
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-ctl".to_string(),
-        public_key: "public-key".to_string(),
-        private_key: "private-key".to_string(),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-ctl".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     config.client.tunnel_subdomain = Some("client-alpha".to_string());
     state.replace_config(config).await.unwrap();
     upsert_test_provider(
@@ -1244,12 +1246,14 @@ async fn control_apply_share_settings_rejects_replayed_nonce() {
 async fn control_client_log_tail_requires_router_signature_and_collection_permission() {
     let state = test_state();
     let mut config = state.config_snapshot().await;
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-ctl".to_string(),
-        public_key: "public-key".to_string(),
-        private_key: "private-key".to_string(),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-ctl".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
     let app = app_router(state.clone());
     let path = format!("{CLIENT_LOG_TAIL_PATH}?lines=10");
@@ -1314,12 +1318,14 @@ async fn control_client_log_tail_requires_router_signature_and_collection_permis
 async fn control_apply_share_settings_accepts_router_share_market_managed_grant() {
     let state = test_state();
     let mut config = state.config_snapshot().await;
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-ctl".to_string(),
-        public_key: "public-key".to_string(),
-        private_key: "private-key".to_string(),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-ctl".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     config.client.tunnel_subdomain = Some("client-alpha".to_string());
     state.replace_config(config).await.unwrap();
     let share = state
@@ -1482,8 +1488,8 @@ async fn control_refresh_share_usage_reports_bound_account_snapshot() {
             name: "Refresh Provider".to_string(),
             settings_config: json!({}),
             category: None,
-            meta: Some(cc_switch_server::domain::providers::model::ProviderMeta {
-                auth_binding: Some(cc_switch_server::domain::providers::model::AuthBinding {
+            meta: Some(tokenswitch_client::domain::providers::model::ProviderMeta {
+                auth_binding: Some(tokenswitch_client::domain::providers::model::AuthBinding {
                     source: Some("managed_account".to_string()),
                     auth_provider: Some("cursor_oauth".to_string()),
                     account_id: Some("acct-cursor".to_string()),
@@ -2234,7 +2240,7 @@ async fn managed_auth_logout_preflights_all_accounts_before_deleting_any() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_account_in_use"
+        "tokenswitch_account_in_use"
     );
 
     let remaining = state.accounts_snapshot().await;
@@ -2323,7 +2329,7 @@ async fn managed_auth_logout_cancels_in_flight_exchange_and_deletes_accounts_tog
         .await;
     assert!(matches!(
         commit,
-        Err(cc_switch_server::domain::accounts::login::OAuthLoginError::Cancelled)
+        Err(tokenswitch_client::domain::accounts::login::OAuthLoginError::Cancelled)
     ));
 }
 
@@ -2502,12 +2508,14 @@ async fn remote_manual_codex_login_uses_fixed_localhost_redirect_and_https_gate(
     let mut config = state.config_snapshot().await;
     config.router.domain = Some("example".to_string());
     config.client.tunnel_subdomain = Some("client".to_string());
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-cli-oauth".to_string(),
-        public_key: "public-key".to_string(),
-        private_key: "private-key".to_string(),
-        control_secret: Some("cli-oauth-control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-cli-oauth".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("cli-oauth-control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
     let mut unsigned_spoof = json_request(
@@ -2620,7 +2628,7 @@ async fn remote_manual_codex_login_uses_fixed_localhost_redirect_and_https_gate(
         .unwrap();
     assert_eq!(
         poll_state,
-        cc_switch_server::domain::accounts::login::OAuthSessionPollState::Pending
+        tokenswitch_client::domain::accounts::login::OAuthSessionPollState::Pending
     );
 
     let mut direct_secure_finish = json_request(
@@ -3984,7 +3992,7 @@ async fn legacy_claude_oauth_missing_credential_fails_before_upstream() {
 
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     let body = json_body(response).await;
-    assert_eq!(body["error"]["code"], "cc_switch_no_available_provider");
+    assert_eq!(body["error"]["code"], "tokenswitch_no_available_provider");
     assert!(body["error"]["message"]
         .as_str()
         .is_some_and(|error| error.contains("explicit account binding")));
@@ -4340,7 +4348,7 @@ async fn anthropic_semantic_guard_rejects_invalid_documents_and_truncated_stream
     assert_eq!(response.status(), StatusCode::OK);
     let body = body_text(response).await;
     assert!(body.contains("msg-truncated"));
-    assert!(body.contains("cc_switch_stream_error"));
+    assert!(body.contains("tokenswitch_stream_error"));
     assert!(body.contains("event: error"));
     assert!(!body.contains("event: message_stop"));
 }
@@ -5609,7 +5617,7 @@ async fn stream_proxy_marks_upstream_chunk_error() {
 
 #[test]
 fn codex_oauth_schema_fixture_preserves_future_native_fields() {
-    let mut store = cc_switch_server::domain::accounts::store::AccountStore::default();
+    let mut store = tokenswitch_client::domain::accounts::store::AccountStore::default();
     let account = store.upsert(UpsertAccountInput {
         id: Some("acct-codex".to_string()),
         provider_type: ProviderType::CodexOAuth,
@@ -5630,7 +5638,7 @@ fn codex_oauth_schema_fixture_preserves_future_native_fields() {
             success: true,
             credential_message: Some("ok".to_string()),
             tiers: vec![
-                cc_switch_server::domain::accounts::store::AccountQuotaTier {
+                tokenswitch_client::domain::accounts::store::AccountQuotaTier {
                     name: "codex".to_string(),
                     label: None,
                     utilization: Some(0.125),
@@ -5680,10 +5688,10 @@ fn mock_codex_refresh_lock_allows_one_refresh_per_account() {
     assert!(locks.try_lock("acct-codex"));
 
     let capability =
-        cc_switch_server::domain::accounts::managers::capability_for(ProviderType::CodexOAuth);
+        tokenswitch_client::domain::accounts::managers::capability_for(ProviderType::CodexOAuth);
     assert_eq!(
         capability.support,
-        cc_switch_server::domain::accounts::managers::AccountManagerSupport::ManualTokenStore
+        tokenswitch_client::domain::accounts::managers::AccountManagerSupport::ManualTokenStore
     );
     assert!(capability.supports_refresh);
 }
@@ -5717,12 +5725,14 @@ async fn router_heartbeat_probes_router_before_marking_online() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-heartbeat".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-heartbeat".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
     let response = app
@@ -5770,12 +5780,14 @@ async fn router_heartbeat_records_probe_failure_without_marking_online() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-heartbeat".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-heartbeat".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
     state
         .mutate_shares_immediate(|shares| {
@@ -5866,12 +5878,14 @@ async fn client_tunnel_status_queries_remote_tunnel_when_registered() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-tunnel".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-tunnel".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
     let response = app
@@ -5933,12 +5947,14 @@ async fn stop_client_tunnel_releases_remote_tunnel_without_blocking_local_stop()
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-tunnel".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-tunnel".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     config.client.tunnel_status = Some("connected".to_string());
     state.replace_config(config).await.unwrap();
 
@@ -5997,12 +6013,14 @@ async fn automatic_router_reconcile_upserts_installation_shares_without_delete_a
     let state = test_state();
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-runtime".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-runtime".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     config.client.tunnel_subdomain = Some("client-runtime".to_string());
     state.replace_config(config).await.unwrap();
     let mut share = test_share_input("share-runtime", "provider-runtime", ProviderType::Codex);
@@ -6014,7 +6032,7 @@ async fn automatic_router_reconcile_upserts_installation_shares_without_delete_a
         .await
         .unwrap();
 
-    let reconciled = cc_switch_server::state::reconcile_all_shares_to_router(state)
+    let reconciled = tokenswitch_client::state::reconcile_all_shares_to_router(state)
         .await
         .unwrap();
     assert_eq!(reconciled, 1);
@@ -6061,12 +6079,14 @@ async fn router_log_retry_syncs_canonical_uuid_request_ids() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-request-logs".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-request-logs".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
     state
         .mutate_shares_immediate(|store| {
@@ -6169,12 +6189,14 @@ async fn provider_share_settings_are_saved_atomically() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-provider-save".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-provider-save".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
     let mut input = test_share_input("share-provider-save", "provider-save", ProviderType::Codex);
@@ -6369,7 +6391,7 @@ async fn provider_share_settings_are_saved_atomically() {
         .try_mutate_shares_immediate(|store| {
             store.apply_settings_patch(
                 "share-provider-save",
-                cc_switch_server::domain::sharing::router_contract::ShareSettingsPatch {
+                tokenswitch_client::domain::sharing::router_contract::ShareSettingsPatch {
                     description: Some(Some("concurrent editor wins".to_string())),
                     ..Default::default()
                 },
@@ -6388,7 +6410,7 @@ async fn provider_share_settings_are_saved_atomically() {
         StatusCode::CONFLICT,
         "response body: {stale_body}"
     );
-    assert_eq!(stale_body["code"], "cc_switch_share_revision_conflict");
+    assert_eq!(stale_body["code"], "tokenswitch_share_revision_conflict");
     let stored = state
         .mutate_shares(|store| store.get("share-provider-save").cloned())
         .await
@@ -6446,12 +6468,14 @@ async fn share_subdomain_update_compensates_a_claim_lost_to_a_concurrent_edit() 
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-subdomain-cas".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-subdomain-cas".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
     let mut input = test_share_input(
@@ -6488,7 +6512,7 @@ async fn share_subdomain_update_compensates_a_claim_lost_to_a_concurrent_edit() 
         .try_mutate_shares_immediate(|store| {
             store.apply_settings_patch(
                 "share-subdomain-cas",
-                cc_switch_server::domain::sharing::router_contract::ShareSettingsPatch {
+                tokenswitch_client::domain::sharing::router_contract::ShareSettingsPatch {
                     description: Some(Some("concurrent edit wins".to_string())),
                     ..Default::default()
                 },
@@ -6503,7 +6527,7 @@ async fn share_subdomain_update_compensates_a_claim_lost_to_a_concurrent_edit() 
     let status = response.status();
     let body = json_body(response).await;
     assert_eq!(status, StatusCode::CONFLICT, "response body: {body}");
-    assert_eq!(body["code"], "cc_switch_share_revision_conflict");
+    assert_eq!(body["code"], "tokenswitch_share_revision_conflict");
     let stored = state
         .mutate_shares(|store| store.get("share-subdomain-cas").cloned())
         .await
@@ -6597,7 +6621,7 @@ async fn web_terminal_routes_can_be_disabled_explicitly() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body = json_body(response).await;
-    assert_eq!(body["code"].as_str(), Some("cc_switch_feature_disabled"));
+    assert_eq!(body["code"].as_str(), Some("tokenswitch_feature_disabled"));
 
     let response = app
         .oneshot(json_request(
@@ -7095,7 +7119,7 @@ async fn web_invoke_registry_returns_stable_errors() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body = json_body(response).await;
-    assert_eq!(body["code"].as_str(), Some("cc_switch_feature_disabled"));
+    assert_eq!(body["code"].as_str(), Some("tokenswitch_feature_disabled"));
     assert_eq!(body["type"].as_str(), Some("feature_disabled"));
 
     for removed_command in ["switch_proxy_provider", "sync_current_providers_live"] {
@@ -7111,7 +7135,10 @@ async fn web_invoke_registry_returns_stable_errors() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
         let body = json_body(response).await;
-        assert_eq!(body["code"].as_str(), Some("cc_switch_web_invoke_unknown"));
+        assert_eq!(
+            body["code"].as_str(),
+            Some("tokenswitch_web_invoke_unknown")
+        );
         assert_eq!(body["type"].as_str(), Some("web_invoke_unknown"));
     }
 
@@ -7126,7 +7153,10 @@ async fn web_invoke_registry_returns_stable_errors() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
     let body = json_body(response).await;
-    assert_eq!(body["code"].as_str(), Some("cc_switch_web_invoke_unknown"));
+    assert_eq!(
+        body["code"].as_str(),
+        Some("tokenswitch_web_invoke_unknown")
+    );
     assert_eq!(body["type"].as_str(), Some("web_invoke_unknown"));
 }
 
@@ -7275,7 +7305,7 @@ async fn provider_settings_web_invoke_use_seconds_validate_and_persist() {
 
 #[tokio::test]
 async fn web_usage_requests_uses_stable_filters_and_cursor_pagination() {
-    let start_ms = cc_switch_server::infra::time::now_ms().saturating_sub(10_000);
+    let start_ms = tokenswitch_client::infra::time::now_ms().saturating_sub(10_000);
     let state = test_state();
     let app = app_router(state.clone());
     let token = setup_and_login(&app).await;
@@ -7493,7 +7523,7 @@ async fn web_usage_rest_contract_requires_session_and_valid_ranges() {
 
 #[tokio::test]
 async fn web_usage_rest_aggregates_bundles_surfaces_models_and_share_users() {
-    let start_ms = (cc_switch_server::infra::time::now_ms() / 60_000)
+    let start_ms = (tokenswitch_client::infra::time::now_ms() / 60_000)
         .saturating_mul(60_000)
         .saturating_sub(120_000);
     let to_ms = start_ms.saturating_add(2_000);
@@ -7770,7 +7800,7 @@ async fn web_invoke_get_providers_returns_legacy_record_shape() {
     assert_eq!(body["codex-web"]["name"].as_str(), Some("Codex Web"));
     assert_eq!(
         body["codex-web"]["settingsConfig"]["env"]["OPENAI_API_KEY"].as_str(),
-        Some("__CC_SWITCH_SECRET_KEEP__")
+        Some("__TOKENSWITCH_SECRET_KEEP__")
     );
     assert!(!serde_json::to_string(&body).unwrap().contains("sk-test"));
 
@@ -7796,7 +7826,7 @@ async fn web_invoke_get_providers_returns_legacy_record_shape() {
     assert_eq!(stored.provider.name, "Codex Web Renamed");
     assert_eq!(
         stored.provider.settings_config["env"]["OPENAI_API_KEY"],
-        json!("__CC_SWITCH_SECRET_KEEP__")
+        json!("__TOKENSWITCH_SECRET_KEEP__")
     );
 }
 
@@ -7820,7 +7850,7 @@ async fn provider_registry_and_resource_views_publish_stable_identity() {
     let registry = json_body(registry).await;
     assert_eq!(
         registry["registry"]["format"],
-        "cc-switch-provider-registry"
+        "tokenswitch-provider-registry"
     );
     assert_eq!(registry["registry"]["schemaVersion"], 10);
     assert_eq!(
@@ -8400,7 +8430,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(mismatch.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(mismatch).await["code"],
-        "cc_switch_provider_idempotency_conflict"
+        "tokenswitch_provider_idempotency_conflict"
     );
 
     let mut update = draft.clone();
@@ -8454,7 +8484,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(stale).await["code"],
-        "cc_switch_provider_revision_conflict"
+        "tokenswitch_provider_revision_conflict"
     );
 
     update["expectedRevision"] = json!(2);
@@ -8505,7 +8535,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(single_surface_update.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(single_surface_update).await["code"],
-        "cc_switch_provider_bundle_surface_managed"
+        "tokenswitch_provider_bundle_surface_managed"
     );
 
     let single_surface_delete = app
@@ -8521,7 +8551,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(single_surface_delete.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(single_surface_delete).await["code"],
-        "cc_switch_provider_bundle_surface_managed"
+        "tokenswitch_provider_bundle_surface_managed"
     );
     assert!(providers_snapshot(&state)
         .await
@@ -8542,7 +8572,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(single_surface_delete_preview.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(single_surface_delete_preview).await["code"],
-        "cc_switch_provider_bundle_surface_managed"
+        "tokenswitch_provider_bundle_surface_managed"
     );
 
     let mut detached_surface = claude_surface["provider"].clone();
@@ -8558,7 +8588,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     for (provider, expected_code) in [
         (
             detached_surface,
-            "cc_switch_provider_management_id_conflict",
+            "tokenswitch_provider_management_id_conflict",
         ),
         (
             json!({
@@ -8567,7 +8597,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
                 "settingsConfig": {},
                 "surfaceEnabled": true
             }),
-            "cc_switch_provider_bundle_surface_managed",
+            "tokenswitch_provider_bundle_surface_managed",
         ),
     ] {
         let blocked_import = app
@@ -8630,7 +8660,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
         assert_eq!(blocked_action.status(), StatusCode::CONFLICT, "{path}");
         assert_eq!(
             json_body(blocked_action).await["code"],
-            "cc_switch_provider_bundle_surface_managed",
+            "tokenswitch_provider_bundle_surface_managed",
             "{path}"
         );
     }
@@ -8768,7 +8798,7 @@ async fn provider_bundle_contract_is_atomic_idempotent_revisioned_and_shareable(
     assert_eq!(blocked_delete.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(blocked_delete).await["code"],
-        "cc_switch_provider_bundle_in_use"
+        "tokenswitch_provider_bundle_in_use"
     );
 
     state
@@ -8825,7 +8855,7 @@ async fn provider_and_bundle_ids_use_one_global_management_namespace() {
     assert_eq!(blocked_bundle.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(blocked_bundle).await["code"],
-        "cc_switch_provider_management_id_conflict"
+        "tokenswitch_provider_management_id_conflict"
     );
 
     let bundle_first = app
@@ -8856,7 +8886,7 @@ async fn provider_and_bundle_ids_use_one_global_management_namespace() {
     assert_eq!(blocked_ordinary.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(blocked_ordinary).await["code"],
-        "cc_switch_provider_management_id_conflict"
+        "tokenswitch_provider_management_id_conflict"
     );
 
     let preview = app
@@ -9074,7 +9104,7 @@ async fn custom_bundle_rebind_is_previewed_atomic_and_persistent() {
         assert_eq!(response.status(), StatusCode::CONFLICT);
         assert_eq!(
             json_body(response).await["code"],
-            "cc_switch_provider_idempotency_conflict"
+            "tokenswitch_provider_idempotency_conflict"
         );
     }
     state
@@ -9113,7 +9143,7 @@ async fn custom_bundle_rebind_is_previewed_atomic_and_persistent() {
     assert_eq!(ordinary.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(ordinary).await["code"],
-        "cc_switch_provider_bundle_custom_binding_conflict"
+        "tokenswitch_provider_bundle_custom_binding_conflict"
     );
     let preview = app
         .clone()
@@ -9183,7 +9213,7 @@ async fn custom_bundle_rebind_is_previewed_atomic_and_persistent() {
         .find(|p| p.app == AppKind::Codex)
         .unwrap();
     assert_eq!(codex.resource.credential_generation, 1);
-    let key = cc_switch_server::domain::providers::registry::ProviderKey::new(
+    let key = tokenswitch_client::domain::providers::registry::ProviderKey::new(
         AppKind::Codex,
         "custom-rebind",
     )
@@ -9267,7 +9297,7 @@ async fn custom_bundle_rebind_is_previewed_atomic_and_persistent() {
         2
     );
     let config_dir = state.config_dir.clone();
-    cc_switch_server::state::stop_client_tunnel(&state).await;
+    tokenswitch_client::state::stop_client_tunnel(&state).await;
     let stopped = Arc::downgrade(&state);
     drop(app);
     drop(state);
@@ -9287,8 +9317,8 @@ async fn custom_bundle_rebind_is_previewed_atomic_and_persistent() {
             log_level: "warn".to_string(),
             command: None,
         },
-        Arc::new(cc_switch_server::logging::LogCapture::new(
-            cc_switch_server::logging::RING_BUFFER_CAPACITY,
+        Arc::new(tokenswitch_client::logging::LogCapture::new(
+            tokenswitch_client::logging::RING_BUFFER_CAPACITY,
         )),
     )
     .unwrap();
@@ -9493,7 +9523,10 @@ async fn custom_bundle_draft_validation_reports_unsaved_share_conflicts_without_
         )
         .await;
         assert_eq!(status, StatusCode::CONFLICT, "{error}");
-        assert_eq!(error["code"], "cc_switch_share_credential_source_mismatch");
+        assert_eq!(
+            error["code"],
+            "tokenswitch_share_credential_source_mismatch"
+        );
         assert_eq!(error["details"]["reason"], reason);
         assert_eq!(error["details"]["firstApp"], "claude");
         assert_eq!(error["details"]["app"], "codex");
@@ -9602,7 +9635,7 @@ async fn custom_bundle_draft_validation_fences_existing_shares_and_rebinds() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{error}");
-    assert_eq!(error["code"], "cc_switch_provider_revision_conflict");
+    assert_eq!(error["code"], "tokenswitch_provider_revision_conflict");
     assert_eq!(before_providers, std::fs::read(&providers_file).unwrap());
     assert_eq!(before_shares, std::fs::read(&shares_file).unwrap());
 }
@@ -9709,8 +9742,8 @@ async fn custom_shared_bundle_routes_each_app_with_the_verified_key() {
         .status()
         .is_success());
     assert_eq!(calls.load(Ordering::SeqCst), 2);
-    cc_switch_server::state::stop_share_tunnel(&state, share_id).await;
-    cc_switch_server::state::stop_client_tunnel(&state).await;
+    tokenswitch_client::state::stop_share_tunnel(&state, share_id).await;
+    tokenswitch_client::state::stop_client_tunnel(&state).await;
     upstream_task.abort();
 }
 
@@ -9887,7 +9920,7 @@ async fn custom_shared_bundle_preflight_save_rotation_rebind_and_restart() {
     assert_eq!(status, StatusCode::CONFLICT, "{rejected}");
     assert_eq!(
         rejected["code"],
-        "cc_switch_provider_account_binding_in_use"
+        "tokenswitch_provider_account_binding_in_use"
     );
     assert_eq!(before_type_change, std::fs::read(&providers_file).unwrap());
     assert_eq!(
@@ -9943,8 +9976,8 @@ async fn custom_shared_bundle_preflight_save_rotation_rebind_and_restart() {
     );
 
     let config_dir = state.config_dir.clone();
-    cc_switch_server::state::stop_share_tunnel(&state, &share_id).await;
-    cc_switch_server::state::stop_client_tunnel(&state).await;
+    tokenswitch_client::state::stop_share_tunnel(&state, &share_id).await;
+    tokenswitch_client::state::stop_client_tunnel(&state).await;
     let stopped = Arc::downgrade(&state);
     drop(app);
     drop(state);
@@ -9964,8 +9997,8 @@ async fn custom_shared_bundle_preflight_save_rotation_rebind_and_restart() {
             log_level: "warn".to_string(),
             command: None,
         },
-        Arc::new(cc_switch_server::logging::LogCapture::new(
-            cc_switch_server::logging::RING_BUFFER_CAPACITY,
+        Arc::new(tokenswitch_client::logging::LogCapture::new(
+            tokenswitch_client::logging::RING_BUFFER_CAPACITY,
         )),
     )
     .unwrap();
@@ -10053,7 +10086,7 @@ async fn custom_shared_bundle_preflight_and_save_reject_mismatches_without_write
             std::fs::read(state.config_dir.join("providers.json")).unwrap()
         );
         assert!(state.mutate_shares(|store| store.shares.is_empty()).await);
-        cc_switch_server::state::stop_client_tunnel(&state).await;
+        tokenswitch_client::state::stop_client_tunnel(&state).await;
     }
 }
 
@@ -10103,7 +10136,7 @@ async fn custom_bundle_rebind_fences_draft_share_and_provider_changes() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_provider_preview_conflict"
+        "tokenswitch_provider_preview_conflict"
     );
     state
         .mutate_shares_immediate(|shares| {
@@ -10130,7 +10163,7 @@ async fn custom_bundle_rebind_fences_draft_share_and_provider_changes() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_provider_preview_conflict"
+        "tokenswitch_provider_preview_conflict"
     );
     assert!(providers_snapshot(&state)
         .await
@@ -10164,7 +10197,7 @@ async fn custom_bundle_rebind_fences_draft_share_and_provider_changes() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_provider_revision_conflict"
+        "tokenswitch_provider_revision_conflict"
     );
 }
 
@@ -10241,7 +10274,7 @@ async fn custom_bundle_rebind_rejects_invalid_or_implicit_actions_without_writes
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_provider_bundle_surface_managed"
+        "tokenswitch_provider_bundle_surface_managed"
     );
 
     for path in [
@@ -10369,8 +10402,8 @@ async fn retired_gemini_sibling_keeps_mixed_share_editable_and_other_apps_routab
     let providers = state.providers_snapshot().await;
     let accounts = state.accounts_snapshot().await;
     state.mutate_shares(|shares| {
-        cc_switch_server::domain::sharing::subscription_identity::validate_share_subscription_binding(SHARE, &providers, &accounts, shares).unwrap();
-        let descriptor = cc_switch_server::domain::sharing::router_contract::descriptor_for_share(shares.get(SHARE).unwrap(), &providers);
+        tokenswitch_client::domain::sharing::subscription_identity::validate_share_subscription_binding(SHARE, &providers, &accounts, shares).unwrap();
+        let descriptor = tokenswitch_client::domain::sharing::router_contract::descriptor_for_share(shares.get(SHARE).unwrap(), &providers);
         assert!(descriptor.support.claude && descriptor.support.codex && !descriptor.support.gemini);
         assert_ne!(descriptor.app_type, "gemini");
     }).await;
@@ -10668,7 +10701,7 @@ async fn provider_bundle_share_save_is_atomic_and_server_derived() {
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(stale).await["code"],
-        "cc_switch_share_revision_conflict"
+        "tokenswitch_share_revision_conflict"
     );
 }
 
@@ -10756,7 +10789,7 @@ async fn provider_credential_reveal_is_authenticated_and_slot_scoped() {
 
 #[tokio::test]
 async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
-    use cc_switch_server::domain::providers::registry::{
+    use tokenswitch_client::domain::providers::registry::{
         provider_registry, CreationPolicy, CredentialPolicy,
     };
 
@@ -10850,7 +10883,7 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
                     "accountId": account_id,
                     "customBinding": matches!(
                         profile.driver_binding,
-                        cc_switch_server::domain::providers::registry::DriverBinding::Custom { .. }
+                        tokenswitch_client::domain::providers::registry::DriverBinding::Custom { .. }
                     ).then_some(custom_binding),
                     "credentialPatches": credential_patches,
                 }),
@@ -11033,7 +11066,7 @@ async fn external_web_provider_writes_require_matching_contract_version() {
     let body = json_body(response).await;
     assert_eq!(
         body["code"].as_str(),
-        Some("cc_switch_provider_contract_mismatch")
+        Some("tokenswitch_provider_contract_mismatch")
     );
 
     let mut request = json_request(
@@ -11043,7 +11076,7 @@ async fn external_web_provider_writes_require_matching_contract_version() {
         Some(&token),
     );
     request.headers_mut().insert(
-        "x-cc-switch-provider-contract-version",
+        "x-tokenswitch-provider-contract-version",
         axum::http::HeaderValue::from_static("2"),
     );
     let response = app.oneshot(request).await.unwrap();
@@ -11115,7 +11148,7 @@ async fn provider_rest_resource_uses_redacted_views_and_shared_write_command() {
     assert_eq!(stored.provider.name, "REST Provider Renamed");
     assert_eq!(
         stored.provider.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"],
-        json!("__CC_SWITCH_SECRET_KEEP__")
+        json!("__TOKENSWITCH_SECRET_KEEP__")
     );
     assert_eq!(stored.resource.credential_generation, 1);
 
@@ -11132,7 +11165,7 @@ async fn provider_rest_resource_uses_redacted_views_and_shared_write_command() {
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(stale).await["code"],
-        "cc_switch_provider_revision_conflict"
+        "tokenswitch_provider_revision_conflict"
     );
 
     let response = app
@@ -11204,7 +11237,7 @@ async fn provider_delete_preview_blocks_referenced_provider_without_cascading_sh
             AppKind::Codex,
             provider,
             Some(
-                cc_switch_server::domain::providers::registry::ProfileId::parse(
+                tokenswitch_client::domain::providers::registry::ProfileId::parse(
                     "codex.openai_api_key",
                 )
                 .unwrap(),
@@ -11262,7 +11295,7 @@ async fn provider_delete_preview_blocks_referenced_provider_without_cascading_sh
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_provider_in_use"
+        "tokenswitch_provider_in_use"
     );
     assert!(providers_snapshot(&state)
         .await
@@ -11281,10 +11314,10 @@ async fn provider_delete_preview_blocks_referenced_provider_without_cascading_sh
 
 #[tokio::test]
 async fn provider_identity_actions_and_account_binding_migration_are_previewed_and_atomic() {
-    use cc_switch_server::domain::providers::registry::{
+    use tokenswitch_client::domain::providers::registry::{
         AuthScheme, CustomBindingInput, ProfileId, UpstreamProtocol,
     };
-    use cc_switch_server::domain::providers::store::ProviderResourceMetadata;
+    use tokenswitch_client::domain::providers::store::ProviderResourceMetadata;
 
     let state = test_state();
     let app = app_router(state.clone());
@@ -11745,7 +11778,7 @@ async fn codex_banked_reset_rejects_inactive_accounts_and_replays_before_oauth_r
     let app = app_router(state.clone());
     // This contract counts account-operation I/O. Setup must not start an
     // unrelated Router tunnel using the same HTTP client after it returns.
-    cc_switch_server::setup::complete_setup(
+    tokenswitch_client::setup::complete_setup(
         &state,
         serde_json::from_value(json!({
             "password":"password123", "ownerEmail":"owner@example.com",
@@ -11753,7 +11786,7 @@ async fn codex_banked_reset_rejects_inactive_accounts_and_replays_before_oauth_r
             "options":{"allowOffline":true}
         }))
         .unwrap(),
-        cc_switch_server::setup::SetupExecution {
+        tokenswitch_client::setup::SetupExecution {
             start_client_tunnel: false,
             ..Default::default()
         },
@@ -11821,7 +11854,7 @@ async fn codex_banked_reset_rejects_inactive_accounts_and_replays_before_oauth_r
     assert_eq!(needs_selection.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(needs_selection).await["code"],
-        "cc_switch_codex_inactive_account"
+        "tokenswitch_codex_inactive_account"
     );
 
     state
@@ -11852,7 +11885,7 @@ async fn codex_banked_reset_rejects_inactive_accounts_and_replays_before_oauth_r
         assert_eq!(response.status(), StatusCode::CONFLICT, "{uri}");
         assert_eq!(
             json_body(response).await["code"],
-            "cc_switch_codex_inactive_account",
+            "tokenswitch_codex_inactive_account",
             "{uri}"
         );
     }
@@ -12033,7 +12066,7 @@ async fn account_delete_preview_blocks_bound_account() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_account_in_use"
+        "tokenswitch_account_in_use"
     );
     assert!(state
         .accounts_snapshot()
@@ -12083,7 +12116,7 @@ async fn share_delete_returns_conflict_until_in_flight_request_finishes() {
     assert_eq!(blocked.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(blocked).await["code"],
-        "cc_switch_share_in_flight"
+        "tokenswitch_share_in_flight"
     );
 
     state
@@ -12186,7 +12219,7 @@ async fn provider_import_requires_preview_and_applies_atomically_without_secret_
     assert_eq!(stored.providers.len(), 1);
     assert_eq!(
         stored.providers[0].provider.settings_config["env"]["ANTHROPIC_AUTH_TOKEN"],
-        json!("__CC_SWITCH_SECRET_KEEP__")
+        json!("__TOKENSWITCH_SECRET_KEEP__")
     );
     assert_eq!(stored.providers[0].resource.credential_generation, 1);
     assert!(stored.storage_status().committed_credentials_encrypted);
@@ -12208,7 +12241,7 @@ async fn provider_import_requires_preview_and_applies_atomically_without_secret_
     assert_eq!(stale.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(stale).await["code"],
-        "cc_switch_provider_import_conflict"
+        "tokenswitch_provider_import_conflict"
     );
 
     let duplicate = app
@@ -12445,11 +12478,11 @@ fn unique_test_state_suffix() -> String {
 fn test_state_with_cursor_api_key_verifier() -> ServerState {
     let suffix = unique_test_state_suffix();
     let config_dir =
-        std::env::temp_dir().join(format!("cc-switch-server-http-cursor-test-{suffix}"));
-    let config = cc_switch_server::domain::settings::config::ServerConfig::empty();
+        std::env::temp_dir().join(format!("tokenswitch-client-http-cursor-test-{suffix}"));
+    let config = tokenswitch_client::domain::settings::config::ServerConfig::empty();
     config.save(&config_dir).unwrap();
-    let log_capture = Arc::new(cc_switch_server::logging::LogCapture::new(
-        cc_switch_server::logging::RING_BUFFER_CAPACITY,
+    let log_capture = Arc::new(tokenswitch_client::logging::LogCapture::new(
+        tokenswitch_client::logging::RING_BUFFER_CAPACITY,
     ));
     ServerStateInner::load_with_cursor_api_key_verifier(
         Cli {
@@ -12476,8 +12509,8 @@ fn committed_test_state() -> ServerState {
 
 fn test_state_with_store_authority(host: IpAddr, committed: bool) -> ServerState {
     let suffix = unique_test_state_suffix();
-    let config_dir = std::env::temp_dir().join(format!("cc-switch-server-http-test-{suffix}"));
-    let config = cc_switch_server::domain::settings::config::ServerConfig::empty();
+    let config_dir = std::env::temp_dir().join(format!("tokenswitch-client-http-test-{suffix}"));
+    let config = tokenswitch_client::domain::settings::config::ServerConfig::empty();
     config.save(&config_dir).unwrap();
     if committed {
         // New Shares use v13 and persist execution evidence, including text-only
@@ -12515,8 +12548,8 @@ fn load_test_state(host: IpAddr, config_dir: std::path::PathBuf) -> ServerState 
             log_level: "warn".to_string(),
             command: None,
         },
-        Arc::new(cc_switch_server::logging::LogCapture::new(
-            cc_switch_server::logging::RING_BUFFER_CAPACITY,
+        Arc::new(tokenswitch_client::logging::LogCapture::new(
+            tokenswitch_client::logging::RING_BUFFER_CAPACITY,
         )),
     )
     .unwrap()
@@ -12524,11 +12557,11 @@ fn load_test_state(host: IpAddr, config_dir: std::path::PathBuf) -> ServerState 
 
 fn test_state_with_external_web_dist() -> ServerState {
     let suffix = unique_test_state_suffix();
-    let root = std::env::temp_dir().join(format!("cc-switch-server-http-external-{suffix}"));
+    let root = std::env::temp_dir().join(format!("tokenswitch-client-http-external-{suffix}"));
     let web_dist = root.join("web-dist");
     std::fs::create_dir_all(&web_dist).unwrap();
-    let log_capture = Arc::new(cc_switch_server::logging::LogCapture::new(
-        cc_switch_server::logging::RING_BUFFER_CAPACITY,
+    let log_capture = Arc::new(tokenswitch_client::logging::LogCapture::new(
+        tokenswitch_client::logging::RING_BUFFER_CAPACITY,
     ));
     ServerStateInner::load(
         Cli {
@@ -13497,7 +13530,7 @@ async fn oauth_share_requires_an_explicit_provider_account_binding() {
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(response).await["code"],
-        "cc_switch_share_binding_integrity_failed"
+        "tokenswitch_share_binding_integrity_failed"
     );
     assert!(
         state
@@ -13846,7 +13879,7 @@ async fn unshared_codex_workspace_selection_repins_every_bound_provider() {
             .await
             .unwrap()
             .auth_ref,
-        cc_switch_server::domain::providers::runtime::RuntimeAuthRef::Missing
+        tokenswitch_client::domain::providers::runtime::RuntimeAuthRef::Missing
     ));
     let before_revisions = before
         .providers
@@ -13907,7 +13940,7 @@ async fn unshared_codex_workspace_selection_repins_every_bound_provider() {
             .unwrap();
         assert!(matches!(
             &plan.auth_ref,
-            cc_switch_server::domain::providers::runtime::RuntimeAuthRef::ManagedAccount {
+            tokenswitch_client::domain::providers::runtime::RuntimeAuthRef::ManagedAccount {
                 account_id,
                 expected_provider_type: ProviderType::CodexOAuth,
                 auth_identity_generation: 2,
@@ -14004,7 +14037,7 @@ async fn paused_share_codex_workspace_rebind_updates_identity_and_history() {
     assert_eq!(ordinary.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(ordinary).await["code"],
-        "cc_switch_codex_workspace_in_use"
+        "tokenswitch_codex_workspace_in_use"
     );
     assert_eq!(
         state
@@ -14278,7 +14311,7 @@ async fn share_reuse_is_explicit_and_shared_configuration_is_app_agnostic() {
     assert!(
         mismatch
             .to_string()
-            .contains("cc_switch_share_credential_source_mismatch"),
+            .contains("tokenswitch_share_credential_source_mismatch"),
         "{mismatch}"
     );
 
@@ -14530,7 +14563,7 @@ async fn oauth_share_write_contracts_allow_independent_urls_and_control_rebindin
     assert_eq!(unverified.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(
         json_body(unverified).await["code"],
-        "cc_switch_subscription_identity_unverified"
+        "tokenswitch_subscription_identity_unverified"
     );
 
     let ordinary_rebind = app
@@ -14554,7 +14587,7 @@ async fn oauth_share_write_contracts_allow_independent_urls_and_control_rebindin
     assert_eq!(ordinary_rebind.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(ordinary_rebind).await["code"],
-        "cc_switch_share_binding_immutable"
+        "tokenswitch_share_binding_immutable"
     );
 
     let rebound = app
@@ -14607,7 +14640,7 @@ async fn oauth_share_write_contracts_allow_independent_urls_and_control_rebindin
     assert_eq!(provider_rebind.status(), StatusCode::CONFLICT);
     assert_eq!(
         json_body(provider_rebind).await["code"],
-        "cc_switch_provider_account_binding_in_use"
+        "tokenswitch_provider_account_binding_in_use"
     );
 }
 
@@ -14870,12 +14903,14 @@ async fn web_invoke_email_auth_owner_change_updates_config_and_shares() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-owner-change".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-owner-change".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
     state
         .mutate_shares_immediate(|store| {
@@ -15012,8 +15047,8 @@ async fn unsigned_router_identity_headers_do_not_authenticate_invoke() {
                 .method(Method::POST)
                 .uri("/web-api/invoke/get_tool_versions")
                 .header("content-type", "application/json")
-                .header("x-cc-switch-web-user-email", "owner@example.com")
-                .header("x-cc-switch-web-role", "owner")
+                .header("x-tokenswitch-web-user-email", "owner@example.com")
+                .header("x-tokenswitch-web-role", "owner")
                 .body(Body::from(r#"{"tools":[]}"#))
                 .unwrap(),
         )
@@ -15094,12 +15129,14 @@ fn signed_control_get_request(
 async fn configure_share_router_identity(state: &ServerState) {
     let mut config = state.config_snapshot().await;
     config.router.domain = Some("router.test".to_string());
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-share-router".to_string(),
-        public_key: "public-key".to_string(),
-        private_key: "private-key".to_string(),
-        control_secret: Some("share-router-control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-share-router".to_string(),
+            public_key: "public-key".to_string(),
+            private_key: "private-key".to_string(),
+            control_secret: Some("share-router-control-secret".to_string()),
+        },
+    );
     config.client.tunnel_subdomain = Some("client-alpha".to_string());
     state.replace_config(config).await.unwrap();
 }
@@ -15118,9 +15155,9 @@ async fn router_ingress_request(
         .unwrap_or_else(|| "/".to_string());
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap();
-    let context = cc_switch_server::clients::router::ingress::IngressContext {
-        signature_version: cc_switch_server::clients::router::ingress::SIGNATURE_VERSION_V2,
-        protocol_epoch: cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.to_string(),
+    let context = tokenswitch_client::clients::router::ingress::IngressContext {
+        signature_version: tokenswitch_client::clients::router::ingress::SIGNATURE_VERSION_V2,
+        protocol_epoch: tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH.to_string(),
         router_id: "router.test".to_string(),
         route_id: share_id
             .map(|share_id| format!("share:{share_id}"))
@@ -15136,23 +15173,23 @@ async fn router_ingress_request(
         is_health_check: false,
         method,
         path_and_query,
-        body_sha256: cc_switch_server::clients::router::ingress::body_sha256_hex(&body),
+        body_sha256: tokenswitch_client::clients::router::ingress::body_sha256_hex(&body),
         issued_at_ms: timestamp_ms,
     };
     let encoded_context = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&context).unwrap());
     let mut mac = Hmac::<Sha256>::new_from_slice(b"share-router-control-secret").unwrap();
-    mac.update(b"cc-switch-router-ingress-v2\n");
-    mac.update(cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
+    mac.update(b"tokenswitch-router-ingress-v2\n");
+    mac.update(tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
     mac.update(b"\n");
     mac.update(encoded_context.as_bytes());
     let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     let mut request = Request::from_parts(parts, Body::from(body));
     request.headers_mut().insert(
-        cc_switch_server::clients::router::ingress::INGRESS_CONTEXT_HEADER,
+        tokenswitch_client::clients::router::ingress::INGRESS_CONTEXT_HEADER,
         encoded_context.parse().unwrap(),
     );
     request.headers_mut().insert(
-        cc_switch_server::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
+        tokenswitch_client::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
         signature.parse().unwrap(),
     );
     request
@@ -15168,9 +15205,9 @@ async fn client_router_ingress_request(request: Request<Body>, request_id: &str)
         .unwrap_or_else(|| "/".to_string());
     let (parts, body) = request.into_parts();
     let body = to_bytes(body, usize::MAX).await.unwrap();
-    let context = cc_switch_server::clients::router::ingress::IngressContext {
-        signature_version: cc_switch_server::clients::router::ingress::SIGNATURE_VERSION_V2,
-        protocol_epoch: cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.to_string(),
+    let context = tokenswitch_client::clients::router::ingress::IngressContext {
+        signature_version: tokenswitch_client::clients::router::ingress::SIGNATURE_VERSION_V2,
+        protocol_epoch: tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH.to_string(),
         router_id: "example".to_string(),
         route_id: "client:inst-cli-oauth".to_string(),
         installation_id: "inst-cli-oauth".to_string(),
@@ -15184,23 +15221,23 @@ async fn client_router_ingress_request(request: Request<Body>, request_id: &str)
         is_health_check: false,
         method,
         path_and_query,
-        body_sha256: cc_switch_server::clients::router::ingress::body_sha256_hex(&body),
+        body_sha256: tokenswitch_client::clients::router::ingress::body_sha256_hex(&body),
         issued_at_ms: timestamp_ms,
     };
     let encoded_context = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&context).unwrap());
     let mut mac = Hmac::<Sha256>::new_from_slice(b"cli-oauth-control-secret").unwrap();
-    mac.update(b"cc-switch-router-ingress-v2\n");
-    mac.update(cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
+    mac.update(b"tokenswitch-router-ingress-v2\n");
+    mac.update(tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
     mac.update(b"\n");
     mac.update(encoded_context.as_bytes());
     let signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
     let mut request = Request::from_parts(parts, Body::from(body));
     request.headers_mut().insert(
-        cc_switch_server::clients::router::ingress::INGRESS_CONTEXT_HEADER,
+        tokenswitch_client::clients::router::ingress::INGRESS_CONTEXT_HEADER,
         encoded_context.parse().unwrap(),
     );
     request.headers_mut().insert(
-        cc_switch_server::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
+        tokenswitch_client::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
         signature.parse().unwrap(),
     );
     request
@@ -15233,12 +15270,13 @@ fn share_router_request(
         .header("x-ctl-nonce", nonce)
         .header("x-ctl-signature", signature);
     for share_id in share_ids {
-        builder = builder.header("x-cc-switch-share-id", *share_id);
+        builder = builder.header("x-tokenswitch-share-id", *share_id);
     }
     if let [share_id] = share_ids {
-        let context = cc_switch_server::clients::router::ingress::IngressContext {
-            signature_version: cc_switch_server::clients::router::ingress::SIGNATURE_VERSION_V2,
-            protocol_epoch: cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.to_string(),
+        let context = tokenswitch_client::clients::router::ingress::IngressContext {
+            signature_version: tokenswitch_client::clients::router::ingress::SIGNATURE_VERSION_V2,
+            protocol_epoch: tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH
+                .to_string(),
             router_id: "router.test".to_string(),
             route_id: format!("share:{share_id}"),
             installation_id: "inst-share-router".to_string(),
@@ -15252,23 +15290,23 @@ fn share_router_request(
             is_health_check: false,
             method: method.as_str().to_string(),
             path_and_query: uri.to_string(),
-            body_sha256: cc_switch_server::clients::router::ingress::body_sha256_hex(&body),
+            body_sha256: tokenswitch_client::clients::router::ingress::body_sha256_hex(&body),
             issued_at_ms: timestamp_ms,
         };
         let encoded_context = URL_SAFE_NO_PAD.encode(serde_json::to_vec(&context).unwrap());
         let mut mac = Hmac::<Sha256>::new_from_slice(b"share-router-control-secret").unwrap();
-        mac.update(b"cc-switch-router-ingress-v2\n");
-        mac.update(cc_switch_server::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
+        mac.update(b"tokenswitch-router-ingress-v2\n");
+        mac.update(tokenswitch_client::clients::router::ingress::PROTOCOL_EPOCH.as_bytes());
         mac.update(b"\n");
         mac.update(encoded_context.as_bytes());
         let ingress_signature = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
         builder = builder
             .header(
-                cc_switch_server::clients::router::ingress::INGRESS_CONTEXT_HEADER,
+                tokenswitch_client::clients::router::ingress::INGRESS_CONTEXT_HEADER,
                 encoded_context,
             )
             .header(
-                cc_switch_server::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
+                tokenswitch_client::clients::router::ingress::INGRESS_SIGNATURE_HEADER,
                 ingress_signature,
             );
     }
@@ -15642,15 +15680,17 @@ async fn share_user_usage_rebase_round_trips_over_the_invoke_wire_inner() {
     let token = setup_and_login(&app).await;
     let mut config = state.config_snapshot().await;
     config.router.url = Some(format!("http://{router_addr}"));
-    config.router.identity = Some(cc_switch_server::domain::settings::config::RouterIdentity {
-        installation_id: "inst-usage-rebase".to_string(),
-        public_key: BASE64_STANDARD.encode([8_u8; 32]),
-        private_key: BASE64_STANDARD.encode([7_u8; 32]),
-        control_secret: Some("control-secret".to_string()),
-    });
+    config.router.identity = Some(
+        tokenswitch_client::domain::settings::config::RouterIdentity {
+            installation_id: "inst-usage-rebase".to_string(),
+            public_key: BASE64_STANDARD.encode([8_u8; 32]),
+            private_key: BASE64_STANDARD.encode([7_u8; 32]),
+            control_secret: Some("control-secret".to_string()),
+        },
+    );
     state.replace_config(config).await.unwrap();
 
-    let now_ms = cc_switch_server::infra::time::now_ms() as i64;
+    let now_ms = tokenswitch_client::infra::time::now_ms() as i64;
     // Three days into the past, minute-aligned: a legitimate anchor for a
     // seven-day period whose current window is still open.
     let anchor_at_ms = ((now_ms - 3 * REBASE_DAY_MS) / REBASE_MINUTE_MS) * REBASE_MINUTE_MS;
@@ -15742,7 +15782,10 @@ async fn share_user_usage_rebase_round_trips_over_the_invoke_wire_inner() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "response body: {body}");
-    assert_eq!(body["code"], "cc_switch_share_usage_target_below_observed");
+    assert_eq!(
+        body["code"],
+        "tokenswitch_share_usage_target_below_observed"
+    );
 
     // 4. A stale grant revision is refused with its own stable code.
     let (status, body) = save(
@@ -15765,7 +15808,10 @@ async fn share_user_usage_rebase_round_trips_over_the_invoke_wire_inner() {
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "response body: {body}");
-    assert_eq!(body["code"], "cc_switch_share_user_grant_revision_conflict");
+    assert_eq!(
+        body["code"],
+        "tokenswitch_share_user_grant_revision_conflict"
+    );
 
     // Neither rejection may leave a partial write behind.
     let untouched = state
@@ -15878,7 +15924,7 @@ async fn share_user_usage_rebase_round_trips_over_the_invoke_wire_inner() {
             "share-usage-rebase",
             Some("friend@example.com"),
             300,
-            cc_switch_server::infra::time::now_ms() as i64,
+            tokenswitch_client::infra::time::now_ms() as i64,
         )
         .await;
     let accumulated = state

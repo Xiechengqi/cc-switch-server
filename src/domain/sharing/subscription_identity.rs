@@ -25,7 +25,7 @@ pub enum SubscriptionIdentityKey {
 impl SubscriptionIdentityKey {
     pub fn fingerprint(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-subscription-identity-v1\0");
+        digest.update(b"tokenswitch-subscription-identity-v1\0");
         match self {
             Self::ClaudeOAuth { account_uuid } => {
                 digest.update(b"claude_oauth\0");
@@ -113,15 +113,15 @@ pub enum SubscriptionBindingError {
 impl SubscriptionBindingError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::IdentityConflict { .. } => "cc_switch_subscription_identity_conflict",
+            Self::IdentityConflict { .. } => "tokenswitch_subscription_identity_conflict",
             Self::SharedProviderIdentityChanged { .. } => {
-                "cc_switch_provider_account_binding_in_use"
+                "tokenswitch_provider_account_binding_in_use"
             }
-            Self::SharedAccountIdentityChanged { .. } => "cc_switch_account_identity_in_use",
-            Self::UnverifiedIdentity { .. } => "cc_switch_subscription_identity_unverified",
-            Self::StaleIdentity { .. } => "cc_switch_provider_account_identity_stale",
-            Self::ManagedAuthRequired { .. } => "cc_switch_share_oauth_managed_auth_required",
-            _ => "cc_switch_share_binding_integrity_failed",
+            Self::SharedAccountIdentityChanged { .. } => "tokenswitch_account_identity_in_use",
+            Self::UnverifiedIdentity { .. } => "tokenswitch_subscription_identity_unverified",
+            Self::StaleIdentity { .. } => "tokenswitch_provider_account_identity_stale",
+            Self::ManagedAuthRequired { .. } => "tokenswitch_share_oauth_managed_auth_required",
+            _ => "tokenswitch_share_binding_integrity_failed",
         }
     }
 }
@@ -155,13 +155,13 @@ pub enum CodexWorkspaceRebindError {
 impl CodexWorkspaceRebindError {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::ShareNotFound(_) => "cc_switch_share_not_found",
-            Self::AccountNotFound(_) => "cc_switch_codex_account_not_found",
-            Self::AccountInUse { .. } => "cc_switch_codex_workspace_in_use",
-            Self::RevisionConflict { .. } => "cc_switch_share_revision_conflict",
-            Self::MustBePaused => "cc_switch_share_must_be_paused",
-            Self::AccountBindingMismatch => "cc_switch_share_binding_integrity_failed",
-            Self::InvalidWorkspace(_) => "cc_switch_codex_workspace_invalid",
+            Self::ShareNotFound(_) => "tokenswitch_share_not_found",
+            Self::AccountNotFound(_) => "tokenswitch_codex_account_not_found",
+            Self::AccountInUse { .. } => "tokenswitch_codex_workspace_in_use",
+            Self::RevisionConflict { .. } => "tokenswitch_share_revision_conflict",
+            Self::MustBePaused => "tokenswitch_share_must_be_paused",
+            Self::AccountBindingMismatch => "tokenswitch_share_binding_integrity_failed",
+            Self::InvalidWorkspace(_) => "tokenswitch_codex_workspace_invalid",
             Self::SubscriptionBinding(error) => error.code(),
         }
     }
@@ -945,7 +945,7 @@ mod tests {
 
         let error =
             validate_subscription_reference_graph(&providers, &accounts, &shares).unwrap_err();
-        assert_eq!(error.code(), "cc_switch_subscription_identity_unverified");
+        assert_eq!(error.code(), "tokenswitch_subscription_identity_unverified");
 
         providers.providers[0]
             .provider
@@ -958,7 +958,7 @@ mod tests {
             .auth_identity_generation = Some(0);
         let error =
             validate_subscription_reference_graph(&providers, &accounts, &shares).unwrap_err();
-        assert_eq!(error.code(), "cc_switch_provider_account_identity_stale");
+        assert_eq!(error.code(), "tokenswitch_provider_account_identity_stale");
     }
 
     #[test]
@@ -972,7 +972,10 @@ mod tests {
 
         let error = resolve_provider_subscription_identity(&incompatible, &accounts).unwrap_err();
 
-        assert_eq!(error.code(), "cc_switch_share_oauth_managed_auth_required");
+        assert_eq!(
+            error.code(),
+            "tokenswitch_share_oauth_managed_auth_required"
+        );
     }
 
     #[test]
@@ -1023,7 +1026,7 @@ mod tests {
 
         let error = validate_share_subscription_binding("share-a", &providers, &accounts, &shares)
             .unwrap_err();
-        assert_eq!(error.code(), "cc_switch_share_binding_integrity_failed");
+        assert_eq!(error.code(), "tokenswitch_share_binding_integrity_failed");
         assert!(matches!(
             error,
             SubscriptionBindingError::InvalidShareBinding { .. }
@@ -1125,7 +1128,7 @@ mod tests {
             &providers, &rebound, &accounts, &shares,
         )
         .unwrap_err();
-        assert_eq!(error.code(), "cc_switch_provider_account_binding_in_use");
+        assert_eq!(error.code(), "tokenswitch_provider_account_binding_in_use");
     }
 
     #[test]
@@ -1151,7 +1154,7 @@ mod tests {
             &providers, &removed, &accounts, &shares,
         )
         .unwrap_err();
-        assert_eq!(error.code(), "cc_switch_provider_account_binding_in_use");
+        assert_eq!(error.code(), "tokenswitch_provider_account_binding_in_use");
     }
 
     #[test]
@@ -1207,7 +1210,7 @@ mod tests {
             &providers, &accounts, &shares, &providers, &accounts, &replaced,
         )
         .unwrap_err();
-        assert_eq!(error.code(), "cc_switch_provider_account_identity_stale");
+        assert_eq!(error.code(), "tokenswitch_provider_account_identity_stale");
     }
 
     #[test]
@@ -1239,7 +1242,7 @@ mod tests {
             &providers, &accounts, &candidate, &shares,
         )
         .unwrap_err();
-        assert_eq!(error.code(), "cc_switch_account_identity_in_use");
+        assert_eq!(error.code(), "tokenswitch_account_identity_in_use");
 
         let mut token_rotation = accounts.clone();
         token_rotation.accounts[0].access_token = Some("rotated-token".to_string());

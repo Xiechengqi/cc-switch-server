@@ -11,7 +11,7 @@ RUN_REAL="${RUN_REAL:-0}"
 RUN_DEPLOYMENT_TESTS="${RUN_DEPLOYMENT_TESTS:-0}"
 EVIDENCE_FILE="${EVIDENCE_FILE:-}"
 SERVER_REPOSITORY_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-ROUTER_AUDIT_ROOT="${CC_SWITCH_ROUTER_AUDIT_ROOT:-$SERVER_REPOSITORY_ROOT/../cc-switch-router}"
+ROUTER_AUDIT_ROOT="${TOKENSWITCH_ROUTER_AUDIT_ROOT:-$SERVER_REPOSITORY_ROOT/../tokenswitch-router}"
 FAILURES=0
 WARNINGS=0
 BLOCKERS=()
@@ -35,7 +35,7 @@ need_var() {
 echo "== local release checks =="
 node scripts/audit/audit-proxy-bridge-contract.mjs --check || FAILURES=$((FAILURES + 1))
 if [[ -d "$ROUTER_AUDIT_ROOT" ]]; then
-  CC_SWITCH_ROUTER_AUDIT_ROOT="$ROUTER_AUDIT_ROOT" \
+  TOKENSWITCH_ROUTER_AUDIT_ROOT="$ROUTER_AUDIT_ROOT" \
     node scripts/audit/audit-token-market-decoupling.mjs --check || FAILURES=$((FAILURES + 1))
 elif [[ "$RUN_TESTS" == "1" ]]; then
   fail "Router audit root is unavailable"
@@ -59,19 +59,19 @@ else
 fi
 
 echo "== AB env gates =="
-need_var CC_SWITCH_SERVER_TOKEN
+need_var TOKENSWITCH_CLIENT_TOKEN
 need_var SHARE_ID
-need_var CC_SWITCH_SHARE_URL
+need_var TOKENSWITCH_SHARE_URL
 need_var ROUTER_BASE_URL
 need_var ROUTER_API_TOKEN
 need_var CLAUDE_PROVIDER_TOKEN
 need_var CODEX_PROVIDER_TOKEN
 need_var GEMINI_PROVIDER_TOKEN
-case "${CC_SWITCH_CODEX_IMAGES_SMOKE:-0}" in
+case "${TOKENSWITCH_CODEX_IMAGES_SMOKE:-0}" in
   0) ;;
   1)
     CODEX_IMAGES_GATE_STATUS=probe-configured-not-run
-    for name in CC_SWITCH_SHARE_URL ROUTER_API_TOKEN; do
+    for name in TOKENSWITCH_SHARE_URL ROUTER_API_TOKEN; do
       if [[ -z "${!name:-}" || "${!name}" == \<* ]]; then
         CODEX_IMAGES_GATE_STATUS=blocked-inputs
       fi
@@ -80,7 +80,7 @@ case "${CC_SWITCH_CODEX_IMAGES_SMOKE:-0}" in
     ;;
   *)
     CODEX_IMAGES_GATE_STATUS=invalid-configuration
-    fail "CC_SWITCH_CODEX_IMAGES_SMOKE must be 0 or 1"
+    fail "TOKENSWITCH_CODEX_IMAGES_SMOKE must be 0 or 1"
     ;;
 esac
 
@@ -88,7 +88,7 @@ if [[ "$RUN_REAL" == "1" && "${#BLOCKERS[@]}" -eq 0 ]]; then
   echo "== real smoke =="
   scripts/smoke/router-share-smoke.sh || FAILURES=$((FAILURES + 1))
   scripts/smoke/code-agent-regression.sh || FAILURES=$((FAILURES + 1))
-  if [[ "${CC_SWITCH_CODEX_IMAGES_SMOKE:-0}" == "1" ]]; then
+  if [[ "${TOKENSWITCH_CODEX_IMAGES_SMOKE:-0}" == "1" ]]; then
     if node scripts/smoke/codex-images-real.mjs; then
       CODEX_IMAGES_GATE_STATUS=probe-only-live-pending
     else

@@ -227,7 +227,7 @@ fn commit_placeholder(scope: &CodexMetadataScope, placeholder: &str) -> String {
 fn scoped_digest(scope: &CodexMetadataScope, domain: &str, value: &str) -> [u8; 32] {
     let mut hasher = Sha256::new();
     for component in [
-        "cc-switch-server:codex-metadata:v1",
+        "tokenswitch-client:codex-metadata:v1",
         domain,
         scope.account_id.as_str(),
         &scope.auth_identity_generation.to_string(),

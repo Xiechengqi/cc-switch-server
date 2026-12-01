@@ -31,7 +31,7 @@
     "credentialRail": "one exact configured Gemini OAuth client and Account generation",
     "identityVersion": "GeminiCLI/0.31.0; google-genai-sdk/1.41.0 gl-node/v22.19.0",
     "metadata": {"ideType": "GEMINI_CLI", "pluginType": "GEMINI"},
-    "oauthClientIdAuthority": "Account raw.clientId or CC_SWITCH_SERVER_GEMINI_CLIENT_ID; no built-in client ID",
+    "oauthClientIdAuthority": "Account raw.clientId or TOKENSWITCH_CLIENT_GEMINI_CLIENT_ID; no built-in client ID",
     "scopes": [
       "https://www.googleapis.com/auth/cloud-platform",
       "https://www.googleapis.com/auth/userinfo.email",

@@ -1,19 +1,19 @@
 # Server Data Directory Migration
 
-cc-switch-server does not provide generic configuration import/export. Move a
+tokenswitch-client does not provide generic configuration import/export. Move a
 server to a new host by copying its complete data directory while both the old
 and new processes are stopped.
 
-The default directory is `$HOME/.cc-switch-server`. A deployment using
-`--config-dir` or `CC_SWITCH_SERVER_CONFIG_DIR` must migrate that resolved path
+The default directory is `$HOME/.tokenswitch-client`. A deployment using
+`--config-dir` or `TOKENSWITCH_CLIENT_CONFIG_DIR` must migrate that resolved path
 instead.
 
 ## Preconditions
 
-1. Record `cc-switch-server version` on the source host. Run the same or a newer
+1. Record `tokenswitch-client version` on the source host. Run the same or a newer
    compatible build on the target host.
 2. Record the service user, data-directory path, startup flags, and environment.
-3. If `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` is set, transfer that secret
+3. If `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` is set, transfer that secret
    through the deployment secret manager. It takes precedence over
    `accounts.key` and must remain byte-for-byte identical. The same root key
    decrypts Account tokens and, through a purpose-separated HKDF key, S2
@@ -24,17 +24,17 @@ instead.
 
 ## Cold Migration
 
-1. Stop cc-switch-server on the source host and verify no process is writing the
+1. Stop tokenswitch-client on the source host and verify no process is writing the
    data directory.
 2. Archive or synchronize the complete directory, including hidden files,
    permissions, `accounts.json`, `accounts.key`, `server.json`, `providers.json`,
    Share/tunnel state, the complete `usage/` directory, logs, and backup snapshots.
 3. Verify the transfer with a checksum or an equivalent integrity check.
-4. Keep cc-switch-server stopped on the target, place the directory at the
+4. Keep tokenswitch-client stopped on the target, place the directory at the
    resolved target path, and restore ownership to the target service user.
    Directories should remain private and secret-bearing files must not become
    group/world readable.
-5. Apply the source `CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY` on the target when
+5. Apply the source `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY` on the target when
    the source used that environment variable.
 6. Start only the target instance. Never run source and target concurrently:
    they share the Router installation identity, Client subdomain, and Share
@@ -43,15 +43,15 @@ instead.
 Example archive flow for the default root-owned installation:
 
 ```bash
-rc-service cc-switch-server stop
-tar -C /root -cpf /tmp/cc-switch-server-data.tar .cc-switch-server
-sha256sum /tmp/cc-switch-server-data.tar
+rc-service tokenswitch-client stop
+tar -C /root -cpf /tmp/tokenswitch-client-data.tar .tokenswitch-client
+sha256sum /tmp/tokenswitch-client-data.tar
 
-# On the target, with cc-switch-server still stopped:
-tar -C /root -xpf /tmp/cc-switch-server-data.tar
-chown -R root:root /root/.cc-switch-server
-chmod 700 /root/.cc-switch-server
-rc-service cc-switch-server start
+# On the target, with tokenswitch-client still stopped:
+tar -C /root -xpf /tmp/tokenswitch-client-data.tar
+chown -R root:root /root/.tokenswitch-client
+chmod 700 /root/.tokenswitch-client
+rc-service tokenswitch-client start
 ```
 
 Adapt the service manager, user, group, and path to the deployment. Do not place
@@ -87,7 +87,7 @@ directories write S2 on the first Provider commit. To convert an existing
 installation, run the read-only preflight first:
 
 ```bash
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-provider-store
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-provider-store
 ```
 
 Stop the Server before every write action. `--apply` creates and validates an
@@ -95,9 +95,9 @@ S1 snapshot before replacing `providers.json`; `--rollback` restores that
 snapshot; `--cleanup-snapshot` is the only supported deletion path:
 
 ```bash
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-provider-store --apply
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-provider-store --rollback
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-provider-store --cleanup-snapshot
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-provider-store --apply
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-provider-store --rollback
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-provider-store --cleanup-snapshot
 ```
 
 The data-directory lock rejects these actions while another Server process is
@@ -133,14 +133,14 @@ non-empty Provider store can enter SQLite. Keep the Server stopped and run the
 read-only preflight first:
 
 ```bash
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store
 ```
 
 The preflight validates legacy stores or an existing shadow but does not create
 a database or marker. Apply the authority transition explicitly:
 
 ```bash
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store --apply
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store --apply
 ```
 
 The command creates or verifies the shadow, then advances the durable
@@ -153,13 +153,13 @@ For a one-release-window downgrade, export the current committed state to a new
 directory while the Server is stopped:
 
 ```bash
-cc-switch-server --config-dir "$CONFIG_DIR" config migrate-server-store \
-  --rollback-export /secure/cc-switch-server-legacy-export
+tokenswitch-client --config-dir "$CONFIG_DIR" config migrate-server-store \
+  --rollback-export /secure/tokenswitch-client-legacy-export
 ```
 
 The destination must not already exist. The export contains current encrypted
 Provider/Account/Share payloads, rebuilt current Usage, and `accounts.key` when
 the key is file-backed. If the installation uses
-`CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY`, supply the same environment key to
+`TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY`, supply the same environment key to
 the older binary. Validate the export in isolation before replacing any live
 directory; the command never performs that replacement itself.

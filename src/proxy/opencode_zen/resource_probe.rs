@@ -86,7 +86,7 @@ async fn opencode_zen_r6_bun_resource_probe() {
         row["binarySha256"].as_str().unwrap()
     );
     assert_eq!(
-        std::env::var("CC_SWITCH_ZEN_MAX_CONCURRENCY").unwrap(),
+        std::env::var("TOKENSWITCH_ZEN_MAX_CONCURRENCY").unwrap(),
         "32"
     );
     let before = zen_r6_cgroup_snapshot();

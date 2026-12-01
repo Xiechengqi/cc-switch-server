@@ -798,7 +798,7 @@ pub(crate) enum CodexActiveAccountSelectionError {
 impl CodexActiveAccountSelectionError {
     pub(crate) fn code(&self) -> &'static str {
         match self {
-            Self::AccountNotFound(_) => "cc_switch_codex_active_account_not_found",
+            Self::AccountNotFound(_) => "tokenswitch_codex_active_account_not_found",
         }
     }
 }
@@ -1351,7 +1351,7 @@ fn qoder_client_runtime_error(
 
 fn qoder_request_identity_fingerprint(account: &Account) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:qoder-request-identity:v1\0");
+    digest.update(b"tokenswitch-client:qoder-request-identity:v1\0");
     let profile = account
         .profile
         .as_ref()
@@ -1405,7 +1405,7 @@ fn codebuddy_client_runtime_error(
 
 fn codebuddy_request_identity_fingerprint(account: &Account) -> String {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:codebuddy-request-identity:v2\0");
+    digest.update(b"tokenswitch-client:codebuddy-request-identity:v2\0");
     if let Ok(profile) = crate::domain::codebuddy::CodeBuddyAccountProfile::parse_for(
         account.provider_type,
         account.profile.as_ref(),
@@ -1561,7 +1561,7 @@ fn record_managed_refresh_terminal_audit(
     state.emit_audit_event_best_effort(event);
     if result.is_ok() {
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "oauth.refresh.completed",
             provider_type = provider_type.as_str(),
             account_ref = %opaque_ref("account", account_id),
@@ -1571,7 +1571,7 @@ fn record_managed_refresh_terminal_audit(
         );
     } else {
         tracing::warn!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "oauth.refresh.failed",
             provider_type = provider_type.as_str(),
             account_ref = %opaque_ref("account", account_id),
@@ -3073,7 +3073,7 @@ fn native_refresh_recovery_dir(config_dir: &Path) -> PathBuf {
 
 fn native_refresh_recovery_path(config_dir: &Path, account: &Account) -> PathBuf {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-native-refresh-recovery-v1\0");
+    digest.update(b"tokenswitch-native-refresh-recovery-v1\0");
     digest.update(account.provider_type.as_str().as_bytes());
     digest.update(b"\0");
     digest.update(account.id.as_bytes());
@@ -3086,7 +3086,7 @@ fn native_refresh_pending_dir(config_dir: &Path) -> PathBuf {
 
 fn native_refresh_pending_path(config_dir: &Path, account: &Account) -> PathBuf {
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-native-refresh-pending-v1\0");
+    digest.update(b"tokenswitch-native-refresh-pending-v1\0");
     digest.update(account.provider_type.as_str().as_bytes());
     digest.update(b"\0");
     digest.update(account.id.as_bytes());
@@ -4476,14 +4476,14 @@ fn validate_provider_bundle_field_scopes(
 
 fn provider_bundle_surface_managed_error() -> ProviderCommandError {
     ProviderCommandError::Conflict {
-        code: "cc_switch_provider_bundle_surface_managed",
+        code: "tokenswitch_provider_bundle_surface_managed",
         message: "Provider Bundle Surfaces must be managed through the Bundle API".to_string(),
     }
 }
 
 fn provider_management_id_conflict(id: &str) -> ProviderCommandError {
     ProviderCommandError::Conflict {
-        code: "cc_switch_provider_management_id_conflict",
+        code: "tokenswitch_provider_management_id_conflict",
         message: format!(
             "Provider id {id} is already reserved by the other Provider management surface"
         ),
@@ -4581,7 +4581,7 @@ fn apply_provider_write_drafts_with_binding_mode(
                 || (!provider.id.trim().is_empty() && provider.id != replay.provider.id)
             {
                 return Err(ProviderCommandError::Conflict {
-                    code: "cc_switch_provider_idempotency_conflict",
+                    code: "tokenswitch_provider_idempotency_conflict",
                     message: "clientRequestId was already used for a different Provider"
                         .to_string(),
                 });
@@ -4606,7 +4606,7 @@ fn apply_provider_write_drafts_with_binding_mode(
                 .unwrap_or_default();
             if expected_revision != actual_revision {
                 return Err(ProviderCommandError::Conflict {
-                    code: "cc_switch_provider_revision_conflict",
+                    code: "tokenswitch_provider_revision_conflict",
                     message: format!(
                         "Provider revision conflict: expected {expected_revision}, current {actual_revision}"
                     ),
@@ -4672,7 +4672,7 @@ fn apply_provider_write_drafts_with_binding_mode(
             .is_some_and(|existing| provider_resource_content_eq(existing, &candidate));
         if is_idempotent_replay && !unchanged {
             return Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_idempotency_conflict",
+                code: "tokenswitch_provider_idempotency_conflict",
                 message: "clientRequestId replay does not match the original Provider".to_string(),
             });
         }
@@ -4874,7 +4874,7 @@ fn validate_managed_provider_binding(
     };
     if expected_generation != account.auth_identity_generation {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_account_identity_stale",
+            code: "tokenswitch_provider_account_identity_stale",
             message: format!(
                 "accountId {account_id} identity changed from generation {expected_generation} to {}; explicitly rebind the Provider account",
                 account.auth_identity_generation
@@ -5062,7 +5062,7 @@ fn resolve_provider_resource_metadata(
     {
         if existing_profile_id != requested_profile_id {
             return Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_identity_conflict",
+                code: "tokenswitch_provider_identity_conflict",
                 message: "Provider profile identity is immutable; use an explicit rebind command"
                     .to_string(),
             });
@@ -5070,7 +5070,7 @@ fn resolve_provider_resource_metadata(
     }
     if existing.is_some() && existing_profile_id.is_none() && requested_profile_id.is_some() {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_identity_conflict",
+            code: "tokenswitch_provider_identity_conflict",
             message: "legacy Provider adoption requires the explicit adopt-profile command"
                 .to_string(),
         });
@@ -5113,7 +5113,7 @@ fn resolve_provider_resource_metadata(
                 ) {
                     if existing != requested && binding_mode == ProviderBindingWriteMode::Ordinary {
                         return Err(ProviderCommandError::Conflict {
-                            code: "cc_switch_provider_custom_binding_conflict",
+                            code: "tokenswitch_provider_custom_binding_conflict",
                             message: "custom Provider protocol/auth binding is immutable in ordinary updates; use the explicit rebind-custom command".to_string(),
                         });
                     }
@@ -5243,7 +5243,7 @@ fn prepare_provider_import(
 
     let mut digest = Hmac::<Sha256>::new_from_slice(preview_key)
         .expect("fixed-size Provider import preview key is valid");
-    digest.update(b"cc-switch-provider-import-preview-v1\0");
+    digest.update(b"tokenswitch-provider-import-preview-v1\0");
     let current_bytes = serde_json::to_vec(current)
         .map_err(|error| ProviderCommandError::Invalid(error.to_string()))?;
     digest.update(&current_bytes);
@@ -5621,7 +5621,7 @@ fn prepare_adopt_provider_profile(
     }
     if source.resource.profile_id.is_some() {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_identity_conflict",
+            code: "tokenswitch_provider_identity_conflict",
             message: "only a legacy Provider without profile identity can be adopted".to_string(),
         });
     }
@@ -5651,7 +5651,7 @@ fn prepare_adopt_provider_profile(
     });
     let preview_token = provider_action_preview_token(
         preview_key,
-        b"cc-switch-provider-adopt-profile-v1",
+        b"tokenswitch-provider-adopt-profile-v1",
         current,
         accounts,
         &input,
@@ -5760,7 +5760,7 @@ fn prepare_rebind_custom_provider(
     });
     let preview_token = provider_action_preview_token(
         preview_key,
-        b"cc-switch-provider-rebind-custom-v1",
+        b"tokenswitch-provider-rebind-custom-v1",
         current,
         accounts,
         &input,
@@ -5903,7 +5903,7 @@ fn prepare_clone_provider_as_custom(
     });
     let preview_token = provider_action_preview_token(
         preview_key,
-        b"cc-switch-provider-clone-as-custom-v1",
+        b"tokenswitch-provider-clone-as-custom-v1",
         current,
         accounts,
         &input,
@@ -5957,7 +5957,7 @@ fn prepare_clone_provider_as_custom(
 
 fn provider_revision_conflict(expected: u64, current: u64) -> ProviderCommandError {
     ProviderCommandError::Conflict {
-        code: "cc_switch_provider_revision_conflict",
+        code: "tokenswitch_provider_revision_conflict",
         message: format!("Provider revision conflict: expected {expected}, current {current}"),
     }
 }
@@ -5968,7 +5968,7 @@ fn validate_provider_action_preview_token(
 ) -> Result<(), ProviderCommandError> {
     if expected.trim().is_empty() || actual != expected {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_preview_conflict",
+            code: "tokenswitch_provider_preview_conflict",
             message: "Provider action preview is stale; preview the same action again".to_string(),
         });
     }
@@ -6143,7 +6143,7 @@ fn prepare_account_binding_migration_preview(
         .collect::<Vec<_>>();
     let preview_token = provider_action_preview_token(
         preview_key,
-        b"cc-switch-provider-account-binding-migration-v1",
+        b"tokenswitch-provider-account-binding-migration-v1",
         current,
         accounts,
         &token_input,
@@ -10430,7 +10430,7 @@ impl ServerStateInner {
                 if let Some(current) = existing.resource.cursor_verified_identity.as_ref() {
                     if current.account_id != identity.account_id {
                         return Err(ProviderCommandError::Conflict {
-                            code: "cc_switch_cursor_identity_conflict",
+                            code: "tokenswitch_cursor_identity_conflict",
                             message: "Cursor API key account identity changed; delete and recreate the Provider to rebind it"
                                 .to_string(),
                         });
@@ -10911,7 +10911,7 @@ impl ServerStateInner {
         }
         if preview.blocked {
             return Ok(Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_bundle_in_use",
+                code: "tokenswitch_provider_bundle_in_use",
                 message: format!(
                     "Provider Bundle is still referenced by {} Share(s)",
                     preview.share_ids.len()
@@ -11014,7 +11014,7 @@ impl ServerStateInner {
         };
         if preview.revision != expected_revision {
             return Ok(Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_revision_conflict",
+                code: "tokenswitch_provider_revision_conflict",
                 message: format!(
                     "Provider revision conflict: expected {expected_revision}, current {}",
                     preview.revision
@@ -11023,7 +11023,7 @@ impl ServerStateInner {
         }
         if preview.blocked {
             return Ok(Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_in_use",
+                code: "tokenswitch_provider_in_use",
                 message: format!(
                     "Provider is still referenced by {} Share(s)",
                     preview.share_ids.len()
@@ -11041,7 +11041,7 @@ impl ServerStateInner {
             ensure_ordinary_provider_not_bundle_managed(&stored.provider)?;
             if stored.resource.revision != expected_revision {
                 return Err(ProviderCommandError::Conflict {
-                    code: "cc_switch_provider_revision_conflict",
+                    code: "tokenswitch_provider_revision_conflict",
                     message: format!(
                         "Provider revision conflict: expected {expected_revision}, current {}",
                         stored.resource.revision
@@ -11124,7 +11124,7 @@ impl ServerStateInner {
             if let Some(existing) = candidate.resource.cursor_verified_identity.as_ref() {
                 if existing.account_id != verified.account_id {
                     return Err(ProviderCommandError::Conflict {
-                        code: "cc_switch_cursor_identity_conflict",
+                        code: "tokenswitch_cursor_identity_conflict",
                         message: "Cursor API key belongs to a different verified account; delete and recreate the Provider to rebind it".to_string(),
                     });
                 }
@@ -11274,7 +11274,7 @@ impl ServerStateInner {
                 || prepared.preview.preview_token != expected_preview_token
             {
                 return Err(ProviderCommandError::Conflict {
-                    code: "cc_switch_provider_import_conflict",
+                    code: "tokenswitch_provider_import_conflict",
                     message: "Provider import preview is stale; preview the same import again"
                         .to_string(),
                 });
@@ -14742,7 +14742,7 @@ impl ServerStateInner {
                 started_event.outcome = Some("started".to_string());
                 state.emit_audit_event_best_effort(started_event);
                 tracing::info!(
-                    target: "cc_switch_server::request_audit",
+                    target: "tokenswitch_client::request_audit",
                     event = "oauth.refresh.started",
                     provider_type = provider_type.as_str(),
                     account_ref = %opaque_ref("account", &account_id),
@@ -21781,9 +21781,9 @@ struct OutboundHttp2KeepaliveConfig {
 }
 
 fn outbound_http2_keepalive_config() -> Option<OutboundHttp2KeepaliveConfig> {
-    let enabled = std::env::var("CC_SWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED").ok();
-    let interval = std::env::var("CC_SWITCH_OUTBOUND_HTTP2_KEEPALIVE_INTERVAL_MS").ok();
-    let timeout = std::env::var("CC_SWITCH_OUTBOUND_HTTP2_KEEPALIVE_TIMEOUT_MS").ok();
+    let enabled = std::env::var("TOKENSWITCH_OUTBOUND_HTTP2_KEEPALIVE_ENABLED").ok();
+    let interval = std::env::var("TOKENSWITCH_OUTBOUND_HTTP2_KEEPALIVE_INTERVAL_MS").ok();
+    let timeout = std::env::var("TOKENSWITCH_OUTBOUND_HTTP2_KEEPALIVE_TIMEOUT_MS").ok();
     parse_outbound_http2_keepalive_config(
         enabled.as_deref(),
         interval.as_deref(),
@@ -25194,7 +25194,7 @@ pub(crate) async fn ensure_router_installation_owner_bound(
         }
         Ok(binding) if binding.ok && !binding.owner_verified => {
             anyhow::bail!(
-                "router installation owner email is not verified; upgrade cc-switch-router to the latest release"
+                "router installation owner email is not verified; upgrade tokenswitch-router to the latest release"
             );
         }
         Ok(_) => {}
@@ -27716,7 +27716,7 @@ mod tests {
             log.apply_context(UsageLogContext {
                 request_id: Some(request_id.to_string()),
                 share_id: Some("share-1".to_string()),
-                data_source: Some("cc-switch-quota".to_string()),
+                data_source: Some("tokenswitch-quota".to_string()),
                 is_health_check: true,
                 ..UsageLogContext::default()
             });
@@ -31535,7 +31535,7 @@ mod tests {
         assert!(matches!(
             credential_mismatch,
             ProviderCommandError::Conflict {
-                code: "cc_switch_provider_idempotency_conflict",
+                code: "tokenswitch_provider_idempotency_conflict",
                 ..
             }
         ));
@@ -31555,7 +31555,7 @@ mod tests {
         assert!(matches!(
             mismatch,
             ProviderCommandError::Conflict {
-                code: "cc_switch_provider_idempotency_conflict",
+                code: "tokenswitch_provider_idempotency_conflict",
                 ..
             }
         ));
@@ -32124,7 +32124,7 @@ mod tests {
         assert!(matches!(
             stale,
             ProviderCommandError::Conflict {
-                code: "cc_switch_provider_revision_conflict",
+                code: "tokenswitch_provider_revision_conflict",
                 ..
             }
         ));
@@ -32144,7 +32144,7 @@ mod tests {
         assert!(matches!(
             identity_change,
             ProviderCommandError::Conflict {
-                code: "cc_switch_provider_identity_conflict",
+                code: "tokenswitch_provider_identity_conflict",
                 ..
             }
         ));
@@ -32182,7 +32182,7 @@ mod tests {
         assert!(matches!(
             stale,
             ProviderCommandError::Conflict {
-                code: "cc_switch_provider_revision_conflict",
+                code: "tokenswitch_provider_revision_conflict",
                 ..
             }
         ));
@@ -34709,7 +34709,7 @@ mod tests {
         let binding = error
             .downcast_ref::<crate::domain::sharing::subscription_identity::SubscriptionBindingError>()
             .unwrap();
-        assert_eq!(binding.code(), "cc_switch_account_identity_in_use");
+        assert_eq!(binding.code(), "tokenswitch_account_identity_in_use");
 
         let live = state
             .find_account_by_id("identity-guard-account")
@@ -35493,7 +35493,7 @@ mod tests {
         let root = std::env::temp_dir();
         loop {
             let nonce = rand::random::<u64>();
-            let dir = root.join(format!("cc-switch-server-{label}-{nonce:016x}"));
+            let dir = root.join(format!("tokenswitch-client-{label}-{nonce:016x}"));
             match fs::create_dir(&dir) {
                 Ok(()) => return dir,
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,

@@ -7,7 +7,7 @@ use fs2::FileExt;
 use rand::RngCore;
 use serde::Serialize;
 
-const DATA_DIRECTORY_LOCK_FILE: &str = ".cc-switch-server.lock";
+const DATA_DIRECTORY_LOCK_FILE: &str = ".tokenswitch-client.lock";
 
 #[derive(Debug)]
 pub struct DataDirectoryLock {
@@ -48,7 +48,7 @@ pub fn acquire_data_directory_lock(config_dir: &Path) -> anyhow::Result<DataDire
     }
     file.try_lock_exclusive().with_context(|| {
         format!(
-            "data directory {} is already in use; stop cc-switch-server before running offline migration commands",
+            "data directory {} is already in use; stop tokenswitch-client before running offline migration commands",
             config_dir.display()
         )
     })?;
@@ -164,7 +164,7 @@ mod tests {
     #[test]
     fn concurrent_json_writes_leave_valid_json() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-storage-test-{}",
+            "tokenswitch-client-storage-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn atomic_write_failure_before_rename_preserves_destination() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-storage-failure-test-{}",
+            "tokenswitch-client-storage-failure-test-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -233,7 +233,7 @@ mod tests {
         ];
         for injected in stages {
             let dir = std::env::temp_dir().join(format!(
-                "cc-switch-server-storage-stage-test-{injected:?}-{}",
+                "tokenswitch-client-storage-stage-test-{injected:?}-{}",
                 SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap()

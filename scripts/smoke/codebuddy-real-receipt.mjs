@@ -50,21 +50,21 @@ const siteSpecs = Object.freeze({
   intl: Object.freeze({
     accountEnv: `${productUpper}_INTL_TEST_ACCOUNT`,
     providerEnvs: Object.freeze({
-      claude: `CC_SWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
-      codex: `CC_SWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
+      claude: `TOKENSWITCH_${productUpper}_INTL_CLAUDE_PROVIDER_ID`,
+      codex: `TOKENSWITCH_${productUpper}_INTL_CODEX_PROVIDER_ID`,
     }),
-    shareEnv: `CC_SWITCH_${productUpper}_INTL_SHARE_ID`,
-    modelEnv: `CC_SWITCH_${productUpper}_INTL_MODEL`,
+    shareEnv: `TOKENSWITCH_${productUpper}_INTL_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_${productUpper}_INTL_MODEL`,
     receiptEnv: `${productUpper}_INTL_REAL_RECEIPT_FILE`,
   }),
   cn: Object.freeze({
     accountEnv: `${productUpper}_CN_TEST_ACCOUNT`,
     providerEnvs: Object.freeze({
-      claude: `CC_SWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
-      codex: `CC_SWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
+      claude: `TOKENSWITCH_${productUpper}_CN_CLAUDE_PROVIDER_ID`,
+      codex: `TOKENSWITCH_${productUpper}_CN_CODEX_PROVIDER_ID`,
     }),
-    shareEnv: `CC_SWITCH_${productUpper}_CN_SHARE_ID`,
-    modelEnv: `CC_SWITCH_${productUpper}_CN_MODEL`,
+    shareEnv: `TOKENSWITCH_${productUpper}_CN_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_${productUpper}_CN_MODEL`,
     receiptEnv: `${productUpper}_CN_REAL_RECEIPT_FILE`,
   }),
 });
@@ -127,7 +127,7 @@ function gitCommit() {
   }
 }
 
-const site = argValue("--site", env(`CC_SWITCH_${productUpper}_REAL_SITE`));
+const site = argValue("--site", env(`TOKENSWITCH_${productUpper}_REAL_SITE`));
 const spec = siteSpecs[site];
 if (!spec) {
   console.log(
@@ -141,10 +141,10 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env(`CC_SWITCH_${productUpper}_HARNESS_MODE`) === "fixture";
+const fixtureMode = env(`TOKENSWITCH_${productUpper}_HARNESS_MODE`) === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env(spec.accountEnv);
@@ -154,7 +154,7 @@ const providerIds = Object.fromEntries(
 const shareId = env(spec.shareEnv);
 const model = env(spec.modelEnv);
 const receiptFile = env(spec.receiptEnv);
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -162,8 +162,8 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.accountEnv, accountSelector],
   ...Object.entries(spec.providerEnvs).map(([app, name]) => [name, providerIds[app]]),
@@ -217,7 +217,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -605,7 +605,7 @@ async function validateCatalog(app, providerId) {
     fetchedAtMs: catalog.fetchedAtMs,
     stale: false,
     digest: digest(
-      `cc-switch-server:${product}-${app}-catalog:v2`,
+      `tokenswitch-client:${product}-${app}-catalog:v2`,
       [...catalog.data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     ),
   };
@@ -618,25 +618,25 @@ function expectedGenerations(account, binding) {
       {
         providerRevision: value.providerRevision,
         runtimeFingerprintDigest: digest(
-          `cc-switch-server:${product}-${app}-runtime:v2`,
+          `tokenswitch-client:${product}-${app}-runtime:v2`,
           value.runtimeFingerprint,
         ),
       },
     ]),
   );
-  const accountIdentityDigest = digest(`cc-switch-server:${product}-account:v2`, {
+  const accountIdentityDigest = digest(`tokenswitch-client:${product}-account:v2`, {
     accountId: account.id,
     site,
     authIdentityGeneration: account.authIdentityGeneration,
     tokenRefreshGeneration: account.tokenRefreshGeneration,
   });
-  const providerBindingDigest = digest(`cc-switch-server:${product}-provider-bindings:v2`, {
+  const providerBindingDigest = digest(`tokenswitch-client:${product}-provider-bindings:v2`, {
     accountIdentityDigest,
     bindings: Object.entries(providerIds)
       .map(([app, providerId]) => ({ app, providerId, ...surfaceBindings[app] }))
       .sort((left, right) => left.app.localeCompare(right.app)),
   });
-  const shareBindingDigest = digest(`cc-switch-server:${product}-share-binding:v2`, {
+  const shareBindingDigest = digest(`tokenswitch-client:${product}-share-binding:v2`, {
     shareId,
     shareRevision: binding.shareRevision,
     bindings: Object.entries(providerIds)
@@ -811,7 +811,7 @@ function validateReceipt(receipt, context) {
   ) {
     fail("CodeBuddy receipt did not prove isolation and secret safety");
   }
-  const scopeDigest = digest(`cc-switch-server:${product}-real-scope:v3`, {
+  const scopeDigest = digest(`tokenswitch-client:${product}-real-scope:v3`, {
     site,
     targetCommit: context.targetCommit,
     harnessRevision: HARNESS_REVISION,

@@ -643,7 +643,7 @@ mod tests {
             .unwrap_err()
             .into_proxy_error();
         assert_eq!(error.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert_eq!(error.retry_after_seconds(), Some(1));
         assert_eq!(
             error.client_message(),

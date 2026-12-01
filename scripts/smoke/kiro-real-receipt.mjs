@@ -101,16 +101,16 @@ function scopeSpec(authKind, region) {
   return Object.freeze({
     scope,
     accountEnv: `KIRO_${scope}_TEST_ACCOUNT`,
-    claudeProviderEnv: `CC_SWITCH_KIRO_${scope}_CLAUDE_PROVIDER_ID`,
-    codexProviderEnv: `CC_SWITCH_KIRO_${scope}_CODEX_PROVIDER_ID`,
-    shareEnv: `CC_SWITCH_KIRO_${scope}_SHARE_ID`,
-    modelEnv: `CC_SWITCH_KIRO_${scope}_MODEL`,
+    claudeProviderEnv: `TOKENSWITCH_KIRO_${scope}_CLAUDE_PROVIDER_ID`,
+    codexProviderEnv: `TOKENSWITCH_KIRO_${scope}_CODEX_PROVIDER_ID`,
+    shareEnv: `TOKENSWITCH_KIRO_${scope}_SHARE_ID`,
+    modelEnv: `TOKENSWITCH_KIRO_${scope}_MODEL`,
     receiptEnv: `KIRO_${scope}_REAL_RECEIPT_FILE`,
   });
 }
 
-const authKind = argValue("--auth-kind", env("CC_SWITCH_KIRO_REAL_AUTH_KIND"));
-const region = argValue("--region", env("CC_SWITCH_KIRO_REAL_REGION"));
+const authKind = argValue("--auth-kind", env("TOKENSWITCH_KIRO_REAL_AUTH_KIND"));
+const region = argValue("--region", env("TOKENSWITCH_KIRO_REAL_REGION"));
 if (!authKinds.has(authKind) || !regions.has(region)) {
   console.log(
     JSON.stringify({
@@ -128,10 +128,10 @@ if (!authKinds.has(authKind) || !regions.has(region)) {
 }
 
 const spec = scopeSpec(authKind, region);
-const fixtureMode = env("CC_SWITCH_KIRO_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_KIRO_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env(spec.accountEnv);
@@ -139,10 +139,10 @@ const claudeProviderId = env(spec.claudeProviderEnv);
 const codexProviderId = env(spec.codexProviderEnv);
 const shareId = env(spec.shareEnv);
 const model = env(spec.modelEnv);
-const signedUser = env("CC_SWITCH_KIRO_SIGNED_USER");
-const sessionId = env("CC_SWITCH_KIRO_SESSION_ID");
+const signedUser = env("TOKENSWITCH_KIRO_SIGNED_USER");
+const sessionId = env("TOKENSWITCH_KIRO_SESSION_ID");
 const receiptFile = env(spec.receiptEnv);
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -150,16 +150,16 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   [spec.accountEnv, accountSelector],
   [spec.claudeProviderEnv, claudeProviderId],
   [spec.codexProviderEnv, codexProviderId],
   [spec.shareEnv, shareId],
   [spec.modelEnv, model],
-  ["CC_SWITCH_KIRO_SIGNED_USER", signedUser],
-  ["CC_SWITCH_KIRO_SESSION_ID", sessionId],
+  ["TOKENSWITCH_KIRO_SIGNED_USER", signedUser],
+  ["TOKENSWITCH_KIRO_SESSION_ID", sessionId],
   [spec.receiptEnv, receiptFile],
 ];
 const missingInputs = requiredInputs
@@ -181,10 +181,10 @@ if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(model)) {
   fail(`${spec.modelEnv} must be one exact bounded model id`);
 }
 if (!/^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,319}$/.test(signedUser)) {
-  fail("CC_SWITCH_KIRO_SIGNED_USER is invalid");
+  fail("TOKENSWITCH_KIRO_SIGNED_USER is invalid");
 }
 if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(sessionId)) {
-  fail("CC_SWITCH_KIRO_SESSION_ID is invalid");
+  fail("TOKENSWITCH_KIRO_SESSION_ID is invalid");
 }
 if (claudeProviderId === codexProviderId) {
   fail("Kiro Claude and Codex Provider IDs must be distinct");
@@ -214,7 +214,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -614,7 +614,7 @@ async function validateModel(app, providerId) {
     fetchedAtMs: catalog.fetchedAtMs,
     stale: false,
     digest: digest(
-      `cc-switch-server:kiro-${app}-catalog:v1`,
+      `tokenswitch-client:kiro-${app}-catalog:v1`,
       [...catalog.data].sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0),
     ),
   };
@@ -659,28 +659,28 @@ function expectedGenerations(account, binding, userNamespaceDigest) {
     claudeProviderRevision: binding.claude.providerRevision,
     codexProviderRevision: binding.codex.providerRevision,
     shareRevision: binding.shareRevision,
-    credentialIdentityDigest: digest("cc-switch-server:kiro-credential:v1", {
+    credentialIdentityDigest: digest("tokenswitch-client:kiro-credential:v1", {
       accountId: account.id,
       authKind,
       region,
       authIdentityGeneration: account.authIdentityGeneration,
       tokenRefreshGeneration: account.tokenRefreshGeneration,
     }),
-    claudeBindingDigest: digest("cc-switch-server:kiro-provider-binding:v1", {
+    claudeBindingDigest: digest("tokenswitch-client:kiro-provider-binding:v1", {
       app: "claude",
       providerId: claudeProviderId,
       runtimeFingerprint: binding.claude.runtimeFingerprint,
       accountId: account.id,
       authIdentityGeneration: account.authIdentityGeneration,
     }),
-    codexBindingDigest: digest("cc-switch-server:kiro-provider-binding:v1", {
+    codexBindingDigest: digest("tokenswitch-client:kiro-provider-binding:v1", {
       app: "codex",
       providerId: codexProviderId,
       runtimeFingerprint: binding.codex.runtimeFingerprint,
       accountId: account.id,
       authIdentityGeneration: account.authIdentityGeneration,
     }),
-    shareBindingDigest: digest("cc-switch-server:kiro-share-binding:v1", {
+    shareBindingDigest: digest("tokenswitch-client:kiro-share-binding:v1", {
       shareId,
       shareRevision: binding.shareRevision,
       claudeProviderId,
@@ -833,12 +833,12 @@ async function main() {
     codex: await validateModel("codex", codexProviderId),
   };
   const userNamespaceDigest = digest(
-    "cc-switch-server:kiro-signed-user:v1",
+    "tokenswitch-client:kiro-signed-user:v1",
     signedUser.toLowerCase(),
   );
-  const sessionDigest = digest("cc-switch-server:kiro-session:v1", sessionId);
+  const sessionDigest = digest("tokenswitch-client:kiro-session:v1", sessionId);
   const generations = expectedGenerations(account, binding, userNamespaceDigest);
-  const scopeDigest = digest("cc-switch-server:kiro-real-scope:v1", {
+  const scopeDigest = digest("tokenswitch-client:kiro-real-scope:v1", {
     authKind,
     region,
     targetCommit,

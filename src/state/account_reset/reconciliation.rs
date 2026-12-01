@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn historical_voucher_reports_exact_338946_token_difference_in_json_and_sqlite() {
-        let dir = std::env::temp_dir().join(format!("cc-switch-reset-review-{}", opaque_id()));
+        let dir = std::env::temp_dir().join(format!("tokenswitch-reset-review-{}", opaque_id()));
         std::fs::create_dir(&dir).unwrap();
         let mut shares = ShareStore::default();
         let ledger = &mut shares.quota_cycle_ledger;

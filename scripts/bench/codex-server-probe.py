@@ -46,18 +46,18 @@ def main():
                    root / "scripts/bench/codex-request-compression.py"]
     probe_sources = {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
                      for path in probe_paths}
-    with tempfile.TemporaryDirectory(prefix="cc-switch-codex-server-probe-inputs-") as directory:
+    with tempfile.TemporaryDirectory(prefix="tokenswitch-codex-server-probe-inputs-") as directory:
         fixtures = {}
         for case in codec_probe.CASES:
             body = codec_probe.payload(case)
             (Path(directory) / f"{case}.json").write_bytes(body)
             fixtures[case] = {"sha256": hashlib.sha256(body).hexdigest(), "bytes": len(body)}
         env = os.environ.copy()
-        env.pop("CC_SWITCH_OUTBOUND_PROXY", None)
-        env["CC_SWITCH_PROCESS_MEMORY_BUDGET_MB"] = "0"
-        env.update(CC_SWITCH_CODEX_PROBE_INPUT_DIR=directory,
-                   CC_SWITCH_CODEX_PROBE_OUTPUT=str(output),
-                   CC_SWITCH_CODEX_PROBE_SAMPLES=str(args.samples))
+        env.pop("TOKENSWITCH_OUTBOUND_PROXY", None)
+        env["TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB"] = "0"
+        env.update(TOKENSWITCH_CODEX_PROBE_INPUT_DIR=directory,
+                   TOKENSWITCH_CODEX_PROBE_OUTPUT=str(output),
+                   TOKENSWITCH_CODEX_PROBE_SAMPLES=str(args.samples))
         env.setdefault("RUST_MIN_STACK", "67108864")
         subprocess.run(["cargo", "test", "--lib",
                         "test_support::codex_server_probe::codex_server_loopback_measurement",
@@ -89,8 +89,8 @@ def main():
                              "cpuCount": os.cpu_count(), "backgroundLoad": args.background_load,
                              "rustMinStackBytes": int(env["RUST_MIN_STACK"]),
                              "cargoBuildJobs": env.get("CARGO_BUILD_JOBS"),
-                             "processMemoryBudgetMb": env.get("CC_SWITCH_PROCESS_MEMORY_BUDGET_MB"),
-                             "explicitOutboundProxyDisabled": "CC_SWITCH_OUTBOUND_PROXY" not in env,
+                             "processMemoryBudgetMb": env.get("TOKENSWITCH_PROCESS_MEMORY_BUDGET_MB"),
+                             "explicitOutboundProxyDisabled": "TOKENSWITCH_OUTBOUND_PROXY" not in env,
                              "rustc": subprocess.check_output(["rustc", "--version"], text=True).strip()}
     report["inputDirectoryRemoved"] = not Path(directory).exists()
     report["sourceSha256"] = probe_sources

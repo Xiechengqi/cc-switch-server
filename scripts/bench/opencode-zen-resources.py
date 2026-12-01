@@ -81,7 +81,7 @@ def wait_empty(group):
 
 
 def measure(args, mode, high, env):
-    group = args.cgroup_parent / ("cc-switch-zen-probe-" + uuid.uuid4().hex)
+    group = args.cgroup_parent / ("tokenswitch-zen-probe-" + uuid.uuid4().hex)
     group.mkdir()
     stop = threading.Event()
     trace, events, thread_errors = [], [], []
@@ -214,7 +214,7 @@ def main():
         args.cgroup_parent = (Path("/sys/fs/cgroup") / relative.lstrip("/")).parent
     if "memory" not in (args.cgroup_parent / "cgroup.subtree_control").read_text().split():
         parser.error("memory controller must already be delegated at the selected parent")
-    args.output_dir = (args.output_dir or Path(tempfile.mkdtemp(prefix="cc-switch-zen-resources-"))).resolve()
+    args.output_dir = (args.output_dir or Path(tempfile.mkdtemp(prefix="tokenswitch-zen-resources-"))).resolve()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     if any((args.output_dir / name).exists() for name in ("results.json", "normal.log", "pressure.log", "normal-samples.json", "pressure-samples.json")):
         parser.error("output directory already contains experiment files")
@@ -222,8 +222,8 @@ def main():
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
                  "http_proxy", "https_proxy", "all_proxy", "no_proxy"):
         env.pop(name, None)
-    env.update({"RUST_MIN_STACK": "67108864", "CC_SWITCH_ZEN_TEST_BUN": str(args.bun),
-                "CC_SWITCH_ZEN_MAX_CONCURRENCY": "32"})
+    env.update({"RUST_MIN_STACK": "67108864", "TOKENSWITCH_ZEN_TEST_BUN": str(args.bun),
+                "TOKENSWITCH_ZEN_MAX_CONCURRENCY": "32"})
     result = {"schemaVersion": 1, "kind": "offline_zen_resource_experiment",
               "testBinarySha256": sha256(args.binary), "runtimeVersion": manifest["version"],
               "runtimeBinarySha256": row["binarySha256"], "sampleIntervalMs": 10,

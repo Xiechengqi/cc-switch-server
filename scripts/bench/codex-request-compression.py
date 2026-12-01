@@ -2,7 +2,7 @@
 """Offline codec measurements; never starts a server or sends a request.
 
 Uses the host libzstd, not an external proxy checkout or the Rust server's
-encoder. RSS belongs to each fresh Python worker, not to cc-switch-server.
+encoder. RSS belongs to each fresh Python worker, not to tokenswitch-client.
 """
 import argparse
 import base64
@@ -128,7 +128,7 @@ def main():
         sys.executable, str(Path(__file__).resolve()), "--worker", case,
         "--samples", str(args.samples)], text=True)) for case in CASES]
     print(json.dumps({
-        "format": "cc-switch-codex-compression-codec-probe", "schemaVersion": 1,
+        "format": "tokenswitch-codex-compression-codec-probe", "schemaVersion": 1,
         "capturedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "evidenceState": "offline_synthetic_codec_measurement",
         "scriptSha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),

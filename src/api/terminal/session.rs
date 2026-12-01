@@ -74,7 +74,7 @@ impl TerminalSession {
             cmd.arg(arg);
         }
         cmd.cwd(&options.cwd);
-        cmd.env("CC_SWITCH_WEB_TERMINAL", "1");
+        cmd.env("TOKENSWITCH_WEB_TERMINAL", "1");
         cmd.env("TERM", "xterm-256color");
 
         let mut child = pair.slave.spawn_command(cmd)?;

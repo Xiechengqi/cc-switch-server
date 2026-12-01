@@ -73,12 +73,12 @@ pub fn manual_observations_for_share(
             is_health_check: Some(true),
             from_ms: Some(now.saturating_sub(65 * 60 * 1000)),
             to_ms: Some(now.saturating_add(1)),
-            data_source: Some("cc-switch-manual".into()),
+            data_source: Some("tokenswitch-manual".into()),
             ..Default::default()
         },
         |log| {
             if log.is_health_check
-                && log.data_source.as_deref() == Some("cc-switch-manual")
+                && log.data_source.as_deref() == Some("tokenswitch-manual")
                 && log.share_id.as_deref() == Some(share.id.as_str())
                 && log.app == provider.app
                 && log.provider_id == provider.provider.id
@@ -325,7 +325,7 @@ fn provider_snapshot_result(
         checked_at: health.checked_at_ms.map(ms_to_seconds).unwrap_or_default(),
         source: health
             .source
-            .unwrap_or_else(|| "cc-switch-health-check".to_string()),
+            .unwrap_or_else(|| "tokenswitch-health-check".to_string()),
         provider_id: Some(provider.provider.id.clone()),
         provider_name: Some(provider.provider.name.clone()),
     })
@@ -366,7 +366,7 @@ fn latest_quota_health_log(
             provider_id: Some(provider.provider.id.clone()),
             share_id: Some(share.id.clone()),
             is_health_check: Some(true),
-            data_source: Some("cc-switch-quota".into()),
+            data_source: Some("tokenswitch-quota".into()),
             limit: Some(1),
             ..Default::default()
         })
@@ -410,7 +410,7 @@ fn quota_blocked_result(
             .unwrap_or_else(|| ms_to_seconds(now_ms())),
         source: log
             .and_then(|log| log.data_source.clone())
-            .unwrap_or_else(|| "cc-switch-quota".to_string()),
+            .unwrap_or_else(|| "tokenswitch-quota".to_string()),
         provider_id: Some(provider.provider.id.clone()),
         provider_name: Some(provider.provider.name.clone()),
     }
@@ -627,7 +627,7 @@ mod tests {
             status: "operational".into(),
             http_status: Some(200),
         });
-        log.data_source = Some("cc-switch-manual".into());
+        log.data_source = Some("tokenswitch-manual".into());
         log.created_at_ms = now_ms().saturating_sub(1000);
         (
             share,
@@ -700,7 +700,7 @@ mod tests {
                 4 => log.provider_id = "another-provider".into(),
                 5 => log.requested_model = Some("another-model".into()),
                 6 => log.is_health_check = false,
-                7 => log.data_source = Some("cc-switch-scheduled".into()),
+                7 => log.data_source = Some("tokenswitch-scheduled".into()),
                 _ => log.provider_health_result = None,
             }
             assert!(
@@ -800,7 +800,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Healthy,
             now_ms(),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             false,
             Some(200),
             None,
@@ -849,7 +849,7 @@ mod tests {
             &claude,
             ProviderHealthStatus::Healthy,
             now_ms(),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             false,
             Some(200),
             None,
@@ -859,7 +859,7 @@ mod tests {
             &codex,
             ProviderHealthStatus::Healthy,
             now_ms(),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             false,
             Some(200),
             None,
@@ -897,7 +897,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Healthy,
             checked_at,
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             false,
             Some(200),
             None,
@@ -938,7 +938,7 @@ mod tests {
             runtime_fingerprint: "runtime-test".to_string(),
             status: ProviderHealthStatus::Healthy,
             checked_at_ms: now_ms(),
-            source: "cc-switch-scheduled".to_string(),
+            source: "tokenswitch-scheduled".to_string(),
             status_code: Some(200),
             latency_ms: Some(123),
             model: None,
@@ -975,7 +975,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Unhealthy,
             checked_at,
-            "cc-switch-router-cycle:utc-test",
+            "tokenswitch-router-cycle:utc-test",
             true,
             Some(429),
             Some("rate limited"),
@@ -1021,7 +1021,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Degraded,
             now_ms(),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             false,
             Some(200),
             None,
@@ -1060,7 +1060,7 @@ mod tests {
         let result = summary.codex.first().unwrap();
 
         assert_eq!(result.status, "quota_blocked");
-        assert_eq!(result.source, "cc-switch-quota");
+        assert_eq!(result.source, "tokenswitch-quota");
         assert_eq!(result.recent_results, vec!["quota_blocked"]);
         assert!(result
             .error_message
@@ -1081,7 +1081,7 @@ mod tests {
         let provider = test_provider(AppKind::Codex, "p-codex", ProviderType::CodexOAuth);
         let mut log = health_log(&share, &provider, 429, false, None, Some("gpt-5.5"), None);
         log.created_at_ms = 2_000;
-        log.data_source = Some("cc-switch-quota".to_string());
+        log.data_source = Some("tokenswitch-quota".to_string());
         log.error_message = Some("quota blocked until reset".to_string());
         let usage = UsageStore {
             logs: vec![log],
@@ -1101,7 +1101,7 @@ mod tests {
         assert_eq!(first.status, "quota_blocked");
         assert_eq!(first.checked_at, 2);
         assert_eq!(second.checked_at, first.checked_at);
-        assert_eq!(first.source, "cc-switch-quota");
+        assert_eq!(first.source, "tokenswitch-quota");
         assert!(first
             .error_message
             .as_deref()
@@ -1152,7 +1152,7 @@ mod tests {
         );
         let checked_at = now_ms();
         log.created_at_ms = checked_at;
-        log.data_source = Some("cc-switch-scheduled".to_string());
+        log.data_source = Some("tokenswitch-scheduled".to_string());
         log.error_message = Some("upstream connection timed out".to_string());
         let mut usage = UsageStore {
             logs: vec![log],
@@ -1164,7 +1164,7 @@ mod tests {
             ProviderHealthStatus::Unhealthy,
             checked_at
                 .saturating_sub(crate::domain::health::PROVIDER_HEALTH_TRANSIENT_CONFIRM_AFTER_MS),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             true,
             Some(599),
             Some("upstream connection timed out"),
@@ -1174,7 +1174,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Unhealthy,
             checked_at,
-            "cc-switch-scheduled-confirmation",
+            "tokenswitch-scheduled-confirmation",
             true,
             Some(599),
             Some("upstream connection timed out"),
@@ -1189,7 +1189,7 @@ mod tests {
 
         assert_eq!(result.status, "failed");
         assert_eq!(result.checked_at, ms_to_seconds(checked_at));
-        assert_eq!(result.source, "cc-switch-scheduled-confirmation");
+        assert_eq!(result.source, "tokenswitch-scheduled-confirmation");
         assert_eq!(
             result.error_message.as_deref(),
             Some("upstream connection timed out")
@@ -1226,7 +1226,7 @@ mod tests {
             ProviderHealthStatus::Unhealthy,
             checked_at
                 .saturating_sub(crate::domain::health::PROVIDER_HEALTH_TRANSIENT_CONFIRM_AFTER_MS),
-            "cc-switch-scheduled",
+            "tokenswitch-scheduled",
             true,
             Some(200),
             Some("stream interrupted"),
@@ -1236,7 +1236,7 @@ mod tests {
             &provider,
             ProviderHealthStatus::Unhealthy,
             checked_at,
-            "cc-switch-scheduled-confirmation",
+            "tokenswitch-scheduled-confirmation",
             true,
             Some(200),
             Some("stream interrupted"),

@@ -58,7 +58,7 @@ impl TraeRuntimeScope {
             return Err("Trae runtime scope contains an empty identity component".to_string());
         }
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-server:trae-runtime:v2\0");
+        digest.update(b"tokenswitch-client:trae-runtime:v2\0");
         for value in [
             required[0],
             required[1],

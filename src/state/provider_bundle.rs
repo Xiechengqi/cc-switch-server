@@ -284,7 +284,7 @@ fn apply_bundle_candidate(
         }
         (false, None) if !is_create_replay => {
             return Err(ProviderCommandError::Conflict {
-                code: "cc_switch_provider_revision_conflict",
+                code: "tokenswitch_provider_revision_conflict",
                 message: "expectedRevision is required when updating a Provider Bundle".to_string(),
             });
         }
@@ -303,7 +303,7 @@ fn apply_bundle_candidate(
                 != Some(family_id.as_str())
     }) {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_bundle_family_conflict",
+            code: "tokenswitch_provider_bundle_family_conflict",
             message: "Provider Bundle family is immutable".to_string(),
         });
     }
@@ -317,7 +317,7 @@ fn apply_bundle_candidate(
         .collect::<BTreeSet<_>>();
     if !existing.is_empty() && existing_apps != requested_apps {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_bundle_surface_conflict",
+            code: "tokenswitch_provider_bundle_surface_conflict",
             message: "Provider Bundle Surface set is immutable".to_string(),
         });
     }
@@ -346,7 +346,7 @@ fn apply_bundle_candidate(
         }
     } else if let Some(change) = changes.first() {
         return Err(ProviderCommandError::Conflict {
-            code: "cc_switch_provider_bundle_custom_binding_conflict",
+            code: "tokenswitch_provider_bundle_custom_binding_conflict",
             message: format!("{} Custom Bundle binding changes from {:?} to {:?}; preview and apply the Bundle rebind-custom action", change.app.as_str(), change.before, change.after),
         });
     }
@@ -471,7 +471,7 @@ fn rebind_preview(
         .collect::<Vec<_>>();
     let preview_token = provider_action_preview_token(
         preview_key,
-        b"cc-switch-provider-bundle-rebind-custom-v1",
+        b"tokenswitch-provider-bundle-rebind-custom-v1",
         current,
         accounts,
         &serde_json::json!({"bundle": draft, "references": references,

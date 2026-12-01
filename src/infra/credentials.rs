@@ -12,9 +12,9 @@ use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub const ROOT_KEY_FILE_NAME: &str = "accounts.key";
-pub const ROOT_KEY_ENV: &str = "CC_SWITCH_SERVER_ACCOUNTS_ENCRYPTION_KEY";
-const PROVIDER_KEY_INFO: &[u8] = b"cc-switch-server/provider-credentials/v1";
-const ACCOUNT_KEY_INFO: &[u8] = b"cc-switch-server/account-credentials/v2";
+pub const ROOT_KEY_ENV: &str = "TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY";
+const PROVIDER_KEY_INFO: &[u8] = b"tokenswitch-client/provider-credentials/v1";
+const ACCOUNT_KEY_INFO: &[u8] = b"tokenswitch-client/account-credentials/v2";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,7 +139,7 @@ pub fn decode_root_key(value: &str) -> anyhow::Result<[u8; 32]> {
 }
 
 pub fn derive_provider_key(root_key: &[u8; 32]) -> anyhow::Result<[u8; 32]> {
-    let hkdf = Hkdf::<Sha256>::new(Some(b"cc-switch-server/provider-key-salt/v1"), root_key);
+    let hkdf = Hkdf::<Sha256>::new(Some(b"tokenswitch-client/provider-key-salt/v1"), root_key);
     let mut key = [0u8; 32];
     hkdf.expand(PROVIDER_KEY_INFO, &mut key)
         .map_err(|_| anyhow::anyhow!("derive Provider credential key"))?;
@@ -147,7 +147,7 @@ pub fn derive_provider_key(root_key: &[u8; 32]) -> anyhow::Result<[u8; 32]> {
 }
 
 pub fn derive_account_key(root_key: &[u8; 32]) -> anyhow::Result<[u8; 32]> {
-    let hkdf = Hkdf::<Sha256>::new(Some(b"cc-switch-server/account-key-salt/v2"), root_key);
+    let hkdf = Hkdf::<Sha256>::new(Some(b"tokenswitch-client/account-key-salt/v2"), root_key);
     let mut key = [0u8; 32];
     hkdf.expand(ACCOUNT_KEY_INFO, &mut key)
         .map_err(|_| anyhow::anyhow!("derive account credential key"))?;

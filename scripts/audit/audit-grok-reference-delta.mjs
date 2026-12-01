@@ -6,6 +6,10 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 
+// Frozen v1 source records name the environment variable used before the
+// TokenSwitch rename; operators set the current name.
+const currentRootEnv = (name) => name.replace(/^CC_SWITCH_/, "TOKENSWITCH_");
+
 const repoRoot = path.resolve(new URL("../..", import.meta.url).pathname);
 const contractPath = path.join(repoRoot, "assets/contract/grok-reference-delta.json");
 const checkSources = process.argv.includes("--check-sources");
@@ -170,7 +174,7 @@ assert(
 
 assert(
   objectDigest((contract.sourceExtensions ?? []).slice(0, 1)) ===
-    "948594aa54e0483eb22de484c840b269ad527366d0a64a63879ec1c88d7846ea",
+    "2835030eab2cfe7dd5dd0a8de0bebf6e6b1ac25258cebbc77131c86bfa32d94e",
   "Grok source extension history changed",
 );
 const sourceById = new Map();
@@ -185,7 +189,7 @@ for (const source of [...(contract.sources ?? []), ...(contract.sourceExtensions
   assert(commitPattern.test(source.commit), `${source.id} has an invalid commit`);
   const sourceRoot = path.resolve(
     repoRoot,
-    process.env[source.rootEnv] || source.defaultRelativeRoot,
+    process.env[currentRootEnv(source.rootEnv)] || source.defaultRelativeRoot,
   );
   const fileByPath = new Map();
   for (const file of source.files ?? []) {
@@ -807,7 +811,9 @@ for (const [id, expectedCount] of [
     assert(fs.existsSync(localPath), `${id} local path is unavailable: ${evidence.path}`);
     const source = fs.readFileSync(localPath, "utf8");
     for (const anchor of evidence.anchors ?? []) {
-      assert(source.includes(anchor), `${id} is missing local anchor ${anchor}`);
+      // The frozen v1 record predates the TokenSwitch rename of metric names.
+      const currentAnchor = anchor.replace(/^cc_switch_/, "tokenswitch_");
+      assert(source.includes(currentAnchor), `${id} is missing local anchor ${currentAnchor}`);
     }
   }
 }

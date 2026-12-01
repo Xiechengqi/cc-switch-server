@@ -68,7 +68,7 @@ impl AntigravityReplayScope {
             return None;
         }
         let mut hasher = Sha256::new();
-        hasher.update(b"cc-switch-server:antigravity-reasoning-replay:v1\0");
+        hasher.update(b"tokenswitch-client:antigravity-reasoning-replay:v1\0");
         for value in [
             app,
             provider_id,
@@ -605,7 +605,7 @@ fn history_hash(contents: &[Value]) -> String {
     let canonical = Value::Array(contents.iter().map(canonical_history_content).collect());
     let bytes = serde_json::to_vec(&canonical).unwrap_or_default();
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:antigravity-history:v1\0");
+    hasher.update(b"tokenswitch-client:antigravity-history:v1\0");
     hasher.update(bytes);
     hex::encode(hasher.finalize())
 }
@@ -679,7 +679,7 @@ fn part_target(part: &Value) -> Option<(String, String)> {
         "text"
     };
     let mut hasher = Sha256::new();
-    hasher.update(b"cc-switch-server:antigravity-part:v1\0");
+    hasher.update(b"tokenswitch-client:antigravity-part:v1\0");
     hasher.update(kind.as_bytes());
     hasher.update([0]);
     hasher.update(text.as_bytes());

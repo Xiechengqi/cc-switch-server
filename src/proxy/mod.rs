@@ -161,9 +161,9 @@ impl ProxyConcurrencyScope {
 
     fn error_code(self) -> &'static str {
         match self {
-            Self::User => "cc_switch_user_concurrency_limit_exceeded",
-            Self::Share => "cc_switch_share_concurrency_limit_exceeded",
-            Self::ProviderAccount => "cc_switch_provider_account_concurrency_limit_exceeded",
+            Self::User => "tokenswitch_user_concurrency_limit_exceeded",
+            Self::Share => "tokenswitch_share_concurrency_limit_exceeded",
+            Self::ProviderAccount => "tokenswitch_provider_account_concurrency_limit_exceeded",
         }
     }
 }
@@ -576,16 +576,16 @@ impl ProxyError {
             return metadata.scope.error_code();
         }
         if message.starts_with(Self::USER_IDENTITY_REQUIRED_PREFIX) {
-            return "cc_switch_user_identity_required";
+            return "tokenswitch_user_identity_required";
         }
         if message.starts_with(Self::CAPACITY_SHED_PREFIX) {
-            return "cc_switch_upstream_capacity_shed";
+            return "tokenswitch_upstream_capacity_shed";
         }
         if message.starts_with(Self::REQUEST_MEMORY_EXHAUSTED_PREFIX) {
-            return "cc_switch_request_memory_exhausted";
+            return "tokenswitch_request_memory_exhausted";
         }
         if message.starts_with(Self::PROTOCOL_INCOMPATIBLE_PREFIX) {
-            return "cc_switch_protocol_incompatible";
+            return "tokenswitch_protocol_incompatible";
         }
         if message.starts_with(Self::RESPONSE_CONTEXT_UNAVAILABLE_PREFIX) {
             return "response_context_unavailable";
@@ -630,20 +630,20 @@ impl ProxyError {
             return "cursor_continuation_claim_capacity_exhausted";
         }
         match self.status {
-            axum::http::StatusCode::BAD_REQUEST => "cc_switch_invalid_request",
-            axum::http::StatusCode::UNAUTHORIZED => "cc_switch_auth_error",
-            axum::http::StatusCode::FORBIDDEN => "cc_switch_forbidden",
-            axum::http::StatusCode::NOT_FOUND => "cc_switch_not_found",
-            axum::http::StatusCode::CONFLICT => "cc_switch_conflict",
-            axum::http::StatusCode::TOO_MANY_REQUESTS => "cc_switch_rate_limited",
-            axum::http::StatusCode::UNPROCESSABLE_ENTITY => "cc_switch_transform_error",
-            axum::http::StatusCode::GATEWAY_TIMEOUT => "cc_switch_timeout",
-            axum::http::StatusCode::BAD_GATEWAY => "cc_switch_forward_failed",
-            axum::http::StatusCode::SERVICE_UNAVAILABLE => "cc_switch_no_available_provider",
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR => "cc_switch_internal_error",
-            status if status.is_server_error() => "cc_switch_proxy_error",
-            status if status.is_client_error() => "cc_switch_invalid_request",
-            _ => "cc_switch_proxy_error",
+            axum::http::StatusCode::BAD_REQUEST => "tokenswitch_invalid_request",
+            axum::http::StatusCode::UNAUTHORIZED => "tokenswitch_auth_error",
+            axum::http::StatusCode::FORBIDDEN => "tokenswitch_forbidden",
+            axum::http::StatusCode::NOT_FOUND => "tokenswitch_not_found",
+            axum::http::StatusCode::CONFLICT => "tokenswitch_conflict",
+            axum::http::StatusCode::TOO_MANY_REQUESTS => "tokenswitch_rate_limited",
+            axum::http::StatusCode::UNPROCESSABLE_ENTITY => "tokenswitch_transform_error",
+            axum::http::StatusCode::GATEWAY_TIMEOUT => "tokenswitch_timeout",
+            axum::http::StatusCode::BAD_GATEWAY => "tokenswitch_forward_failed",
+            axum::http::StatusCode::SERVICE_UNAVAILABLE => "tokenswitch_no_available_provider",
+            axum::http::StatusCode::INTERNAL_SERVER_ERROR => "tokenswitch_internal_error",
+            status if status.is_server_error() => "tokenswitch_proxy_error",
+            status if status.is_client_error() => "tokenswitch_invalid_request",
+            _ => "tokenswitch_proxy_error",
         }
     }
 

@@ -37,21 +37,21 @@ const MAX_CONTROL_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 const operationSpecs = Object.freeze({
   inference: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_INFERENCE_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_INFERENCE_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_INFERENCE_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_INFERENCE_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_INFERENCE_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_INFERENCE_MODEL",
     receiptEnv: "GROK_INFERENCE_REAL_RECEIPT_FILE",
   }),
   media: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_MEDIA_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_MEDIA_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_MEDIA_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_MEDIA_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_MEDIA_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_MEDIA_MODEL",
     receiptEnv: "GROK_MEDIA_REAL_RECEIPT_FILE",
   }),
   remote_compaction: Object.freeze({
-    providerEnv: "CC_SWITCH_GROK_COMPACTION_PROVIDER_ID",
-    shareEnv: "CC_SWITCH_GROK_COMPACTION_SHARE_ID",
-    modelEnv: "CC_SWITCH_GROK_COMPACTION_MODEL",
+    providerEnv: "TOKENSWITCH_GROK_COMPACTION_PROVIDER_ID",
+    shareEnv: "TOKENSWITCH_GROK_COMPACTION_SHARE_ID",
+    modelEnv: "TOKENSWITCH_GROK_COMPACTION_MODEL",
     receiptEnv: "GROK_REMOTE_COMPACTION_REAL_RECEIPT_FILE",
   }),
 });
@@ -118,7 +118,7 @@ function gitCommit() {
   }
 }
 
-const operation = argValue("--operation", env("CC_SWITCH_GROK_REAL_OPERATION"));
+const operation = argValue("--operation", env("TOKENSWITCH_GROK_REAL_OPERATION"));
 const spec = operationSpecs[operation];
 if (!spec) {
   console.log(
@@ -131,21 +131,21 @@ if (!spec) {
   process.exit(0);
 }
 
-const fixtureMode = env("CC_SWITCH_GROK_HARNESS_MODE") === "fixture";
+const fixtureMode = env("TOKENSWITCH_GROK_HARNESS_MODE") === "fixture";
 const serverUrl = env("SERVER_URL").replace(/\/+$/, "");
-const shareUrl = env("CC_SWITCH_SHARE_URL").replace(/\/+$/, "");
-const serverToken = env("CC_SWITCH_SERVER_TOKEN");
+const shareUrl = env("TOKENSWITCH_SHARE_URL").replace(/\/+$/, "");
+const serverToken = env("TOKENSWITCH_CLIENT_TOKEN");
 const routerToken = env("ROUTER_API_TOKEN");
 const routerTokenHeader = env("ROUTER_API_TOKEN_HEADER", "Authorization");
 const accountSelector = env("GROK_OAUTH_TEST_ACCOUNT");
 const providerId = env(spec.providerEnv);
 const shareId = env(spec.shareEnv);
 const model = env(spec.modelEnv);
-const signedUser = env("CC_SWITCH_GROK_SIGNED_USER");
-const sessionId = env("CC_SWITCH_GROK_SESSION_ID");
-const turnIndex = env("CC_SWITCH_GROK_TURN_INDEX");
+const signedUser = env("TOKENSWITCH_GROK_SIGNED_USER");
+const sessionId = env("TOKENSWITCH_GROK_SESSION_ID");
+const turnIndex = env("TOKENSWITCH_GROK_TURN_INDEX");
 const receiptFile = env(spec.receiptEnv, env("GROK_REAL_RECEIPT_FILE"));
-const configuredTimeoutMs = Number(env("CC_SWITCH_REAL_TIMEOUT_MS", "30000"));
+const configuredTimeoutMs = Number(env("TOKENSWITCH_REAL_TIMEOUT_MS", "30000"));
 const timeoutMs = Number.isFinite(configuredTimeoutMs)
   ? Math.max(1_000, Math.min(120_000, Math.trunc(configuredTimeoutMs)))
   : 30_000;
@@ -153,16 +153,16 @@ const timeoutMs = Number.isFinite(configuredTimeoutMs)
 const requiredInputs = [
   ["RUN_REAL=1", process.env.RUN_REAL === "1" ? "1" : ""],
   ["SERVER_URL", serverUrl],
-  ["CC_SWITCH_SERVER_TOKEN", serverToken],
-  ["CC_SWITCH_SHARE_URL", shareUrl],
+  ["TOKENSWITCH_CLIENT_TOKEN", serverToken],
+  ["TOKENSWITCH_SHARE_URL", shareUrl],
   ["ROUTER_API_TOKEN", routerToken],
   ["GROK_OAUTH_TEST_ACCOUNT", accountSelector],
   [spec.providerEnv, providerId],
   [spec.shareEnv, shareId],
   [spec.modelEnv, model],
-  ["CC_SWITCH_GROK_SIGNED_USER", signedUser],
-  ["CC_SWITCH_GROK_SESSION_ID", sessionId],
-  ["CC_SWITCH_GROK_TURN_INDEX", turnIndex],
+  ["TOKENSWITCH_GROK_SIGNED_USER", signedUser],
+  ["TOKENSWITCH_GROK_SESSION_ID", sessionId],
+  ["TOKENSWITCH_GROK_TURN_INDEX", turnIndex],
   [spec.receiptEnv, receiptFile],
 ];
 const missingInputs = requiredInputs
@@ -183,10 +183,10 @@ if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/.test(model)) {
   fail(`${spec.modelEnv} must be one exact bounded model id`);
 }
 if (!/^(0|[1-9][0-9]{0,19})$/.test(turnIndex)) {
-  fail("CC_SWITCH_GROK_TURN_INDEX must be one canonical unsigned decimal");
+  fail("TOKENSWITCH_GROK_TURN_INDEX must be one canonical unsigned decimal");
 }
 if (BigInt(turnIndex) > 18_446_744_073_709_551_615n) {
-  fail("CC_SWITCH_GROK_TURN_INDEX exceeds u64");
+  fail("TOKENSWITCH_GROK_TURN_INDEX exceeds u64");
 }
 
 function safeOrigin(value, label, { share = false } = {}) {
@@ -213,7 +213,7 @@ function safeOrigin(value, label, { share = false } = {}) {
 }
 
 safeOrigin(serverUrl, "SERVER_URL");
-safeOrigin(shareUrl, "CC_SWITCH_SHARE_URL", { share: true });
+safeOrigin(shareUrl, "TOKENSWITCH_SHARE_URL", { share: true });
 if (!/^(authorization|x-api-key|x-goog-api-key)$/i.test(routerTokenHeader)) {
   fail("ROUTER_API_TOKEN_HEADER is unsupported");
 }
@@ -581,7 +581,7 @@ async function validateModel() {
     fetchedAtMs: catalog.fetchedAtMs,
     stale: false,
     digest: digest(
-      "cc-switch-server:grok-catalog:v1",
+      "tokenswitch-client:grok-catalog:v1",
       [...catalog.data].sort((left, right) => compareExactIds(left.id, right.id)),
     ),
   };
@@ -662,10 +662,10 @@ function validateReceipt(receipt, scopeDigest, targetCommit, account, binding, c
     (candidate) => candidate.operation === operation,
   );
   const userNamespaceDigest = digest(
-    "cc-switch-server:grok-signed-user:v1",
+    "tokenswitch-client:grok-signed-user:v1",
     signedUser.toLowerCase(),
   );
-  const sessionDigest = digest("cc-switch-server:grok-session:v1", sessionId);
+  const sessionDigest = digest("tokenswitch-client:grok-session:v1", sessionId);
   if (
     !operationContract ||
     receipt.schemaVersion !== contract.realAcceptance.receiptSchemaVersion ||
@@ -736,18 +736,18 @@ function validateReceipt(receipt, scopeDigest, targetCommit, account, binding, c
     tokenRefreshGeneration: account.tokenRefreshGeneration,
     providerRevision: binding.providerRevision,
     shareRevision: binding.shareRevision,
-    credentialIdentityDigest: digest("cc-switch-server:grok-credential:v1", {
+    credentialIdentityDigest: digest("tokenswitch-client:grok-credential:v1", {
       accountId: account.id,
       authIdentityGeneration: account.authIdentityGeneration,
       tokenRefreshGeneration: account.tokenRefreshGeneration,
     }),
-    providerBindingDigest: digest("cc-switch-server:grok-provider-binding:v1", {
+    providerBindingDigest: digest("tokenswitch-client:grok-provider-binding:v1", {
       providerId,
       runtimeFingerprint: binding.runtimeFingerprint,
       accountId: account.id,
       authIdentityGeneration: account.authIdentityGeneration,
     }),
-    shareBindingDigest: digest("cc-switch-server:grok-share-binding:v1", {
+    shareBindingDigest: digest("tokenswitch-client:grok-share-binding:v1", {
       shareId,
       shareRevision: binding.shareRevision,
       providerId,
@@ -787,11 +787,11 @@ async function main() {
   const binding = await validateBinding(account);
   const catalog = await validateModel();
   const userNamespaceDigest = digest(
-    "cc-switch-server:grok-signed-user:v1",
+    "tokenswitch-client:grok-signed-user:v1",
     signedUser.toLowerCase(),
   );
-  const sessionDigest = digest("cc-switch-server:grok-session:v1", sessionId);
-  const scopeDigest = digest("cc-switch-server:grok-real-scope:v1", {
+  const sessionDigest = digest("tokenswitch-client:grok-session:v1", sessionId);
+  const scopeDigest = digest("tokenswitch-client:grok-real-scope:v1", {
     operation,
     targetCommit,
     accountId: account.id,

@@ -45,7 +45,7 @@ impl DeepSeekRuntimeScope {
             return Err("DeepSeek runtime scope contains an empty identity component".to_string());
         }
         let mut hasher = Sha256::new();
-        hasher.update(b"cc-switch-server:deepseek-web-session:v1\0");
+        hasher.update(b"tokenswitch-client:deepseek-web-session:v1\0");
         for value in [
             required[0],
             required[1],

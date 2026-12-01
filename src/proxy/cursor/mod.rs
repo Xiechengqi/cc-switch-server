@@ -129,10 +129,10 @@ pub fn agentservice_driver_requested(stored: &StoredProvider) -> bool {
     let (runtime_enable_name, rail_setting_names, rail_enabled_pointers) =
         match stored.provider_type {
             ProviderType::CursorOAuth => (
-                "CC_SWITCH_CURSOR_OAUTH_AGENT_ENABLED",
+                "TOKENSWITCH_CURSOR_OAUTH_AGENT_ENABLED",
                 [
                     "CURSOR_OAUTH_AGENT_SERVICE",
-                    "CC_SWITCH_CURSOR_OAUTH_AGENT_SERVICE",
+                    "TOKENSWITCH_CURSOR_OAUTH_AGENT_SERVICE",
                 ],
                 [
                     "/cursorAgentService/oauthEnabled",
@@ -140,10 +140,10 @@ pub fn agentservice_driver_requested(stored: &StoredProvider) -> bool {
                 ],
             ),
             ProviderType::CursorApiKey => (
-                "CC_SWITCH_CURSOR_APIKEY_AGENT_ENABLED",
+                "TOKENSWITCH_CURSOR_APIKEY_AGENT_ENABLED",
                 [
                     "CURSOR_APIKEY_AGENT_SERVICE",
-                    "CC_SWITCH_CURSOR_APIKEY_AGENT_SERVICE",
+                    "TOKENSWITCH_CURSOR_APIKEY_AGENT_SERVICE",
                 ],
                 [
                     "/cursorAgentService/apiKeyEnabled",
@@ -176,7 +176,7 @@ pub fn agentservice_driver_requested(stored: &StoredProvider) -> bool {
         &[
             "CURSOR_AGENT_SERVICE",
             "CURSOR_AGENTSERVICE",
-            "CC_SWITCH_CURSOR_AGENT_SERVICE",
+            "TOKENSWITCH_CURSOR_AGENT_SERVICE",
         ],
     ) {
         return truthy(&value);

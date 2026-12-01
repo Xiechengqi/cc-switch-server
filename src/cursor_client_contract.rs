@@ -16,7 +16,7 @@ pub(crate) const DEFAULT_API_KEY_EXCHANGE_URL: &str =
 pub(crate) const DEFAULT_DASHBOARD_PROFILE_URL: &str = "https://cursor.com/api/auth/me";
 pub(crate) const DASHBOARD_ORIGIN: &str = "https://cursor.com";
 pub(crate) const DASHBOARD_REFERER: &str = "https://cursor.com/dashboard";
-pub(crate) const DASHBOARD_USER_AGENT: &str = "Cursor/1.1.6 (cc-switch browser login)";
+pub(crate) const DASHBOARD_USER_AGENT: &str = "Cursor/1.1.6 (tokenswitch browser login)";
 
 pub(crate) fn cursor_membership_label(value: &str) -> Option<String> {
     let value = value.trim();
@@ -36,7 +36,7 @@ pub(crate) fn cursor_membership_label(value: &str) -> Option<String> {
 }
 
 pub(crate) fn sdk_client_version() -> String {
-    std::env::var("CC_SWITCH_CURSOR_SDK_CLIENT_VERSION")
+    std::env::var("TOKENSWITCH_CURSOR_SDK_CLIENT_VERSION")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| value.starts_with("sdk-") && value.len() > 4)

@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-claude-reference-delta",
+  "format": "tokenswitch-claude-reference-delta",
   "schemaVersion": 2,
   "legacySchemaVersion": 1,
   "capturedAt": "2026-09-18T00:00:00Z",
@@ -71,7 +71,7 @@
   "sources": [
     {
       "id": "omniroute",
-      "rootEnv": "CC_SWITCH_CLAUDE_OMNIROUTE_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_CLAUDE_OMNIROUTE_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/OmniRoute",
       "deltas": [
         {
@@ -92,7 +92,7 @@
     },
     {
       "id": "cliproxyapi",
-      "rootEnv": "CC_SWITCH_CLAUDE_CLIPROXYAPI_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_CLAUDE_CLIPROXYAPI_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Claude/CLIProxyAPI",
       "deltas": [
         {
@@ -1179,7 +1179,7 @@
         },
         {
           "path": "assets/contract/claude-oauth-wire-profile.json",
-          "anchors": ["invalid_custom_names_only", "CC_SWITCH_CLAUDE_CUSTOM_TOOL_ALIAS"]
+          "anchors": ["invalid_custom_names_only", "TOKENSWITCH_CLAUDE_CUSTOM_TOOL_ALIAS"]
         }
       ]
     }

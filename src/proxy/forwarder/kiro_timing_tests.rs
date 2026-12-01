@@ -405,7 +405,7 @@ async fn kiro_core03_auth_refresh_starts_one_new_attempt_and_records_only_existi
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
     assert_eq!(
         samples.count(
-            "cc_switch_forward_duration_seconds",
+            "tokenswitch_forward_duration_seconds",
             &[
                 ("provider_type", "kiro_oauth"),
                 ("scope", "attempt"),
@@ -416,7 +416,7 @@ async fn kiro_core03_auth_refresh_starts_one_new_attempt_and_records_only_existi
     );
     assert_eq!(
         samples.count(
-            "cc_switch_forward_duration_seconds",
+            "tokenswitch_forward_duration_seconds",
             &[
                 ("provider_type", "kiro_oauth"),
                 ("scope", "request"),

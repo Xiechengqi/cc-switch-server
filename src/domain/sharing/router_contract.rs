@@ -3649,7 +3649,7 @@ mod tests {
         assert_eq!(result.requested_model, "gpt-5.5");
         assert_eq!(result.actual_model, "glm-5.2");
         assert_eq!(result.status, "success");
-        assert_eq!(result.source, "cc-switch-health-check");
+        assert_eq!(result.source, "tokenswitch-health-check");
     }
 
     #[test]
@@ -4001,7 +4001,7 @@ mod tests {
             runtime_fingerprint: "runtime-test".to_string(),
             status,
             checked_at_ms,
-            source: "cc-switch-health-check".to_string(),
+            source: "tokenswitch-health-check".to_string(),
             status_code,
             latency_ms: Some(250),
             model: Some("gpt-5.5".to_string()),

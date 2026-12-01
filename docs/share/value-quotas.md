@@ -129,7 +129,7 @@ Server Web 管理 invoke：`preview_share_value_quota`、`get_share_value_quota_
 | --- | --- | --- | --- |
 | 已结算用量达到额度 | 403 | `value_quota_exhausted`，消息含 `resets at <RFC3339>`（lifetime 无重置），错误 details 带 `resetsAt` | 否 |
 | 并发上限或在途预占占满 | 429 | `value_quota_busy`，`Retry-After: 2` | 是 |
-| 私有 Share 授权已撤销 | 403 | `cc_switch_forbidden` | 否 |
+| 私有 Share 授权已撤销 | 403 | `tokenswitch_forbidden` | 否 |
 | 缺价策略／市场席位确定的模型、tier、资源缺价 | 400 | `price_unavailable` | 否 |
 | 资源策略不覆盖请求类型 | 400 | `resource_policy_required` | 否 |
 | 无已确认价目／价目未生效等暂时状态 | 503 | `price_unavailable` | 否 |

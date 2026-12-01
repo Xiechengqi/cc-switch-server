@@ -144,7 +144,7 @@ export function canTestModelProvider(
 
 /// HTTP reachability probe ("测试链接"). Official providers intentionally leave
 /// base_url empty and route through the client's default/OAuth endpoint, so
-/// cc-switch has no reliable reachability target for them.
+/// tokenswitch has no reliable reachability target for them.
 export function canTestLinkProvider(
   provider: Pick<Provider, "category" | "meta">,
   _appId: AppId,

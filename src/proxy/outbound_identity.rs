@@ -110,7 +110,7 @@ fn scrub_antigravity_headers(headers: &mut Vec<(String, String)>) {
     headers.retain(|(name, _)| {
         let name = name.to_ascii_lowercase();
         !name.starts_with("x-stainless-")
-            && !name.starts_with("x-cc-switch-")
+            && !name.starts_with("x-tokenswitch-")
             && !ANTIGRAVITY_SCRUBBED_HEADERS.contains(&name.as_str())
     });
 }
@@ -391,7 +391,7 @@ mod tests {
             ("X-Stainless-Lang".to_string(), "js".to_string()),
             ("Sec-Fetch-Site".to_string(), "cross-site".to_string()),
             ("X-Goog-Api-Client".to_string(), "spoofed".to_string()),
-            ("X-CC-Switch-Trace".to_string(), "internal".to_string()),
+            ("X-TokenSwitch-Trace".to_string(), "internal".to_string()),
             ("Accept-Encoding".to_string(), "zstd".to_string()),
         ];
         finalize_headers(
@@ -423,7 +423,7 @@ mod tests {
             "x-stainless-lang",
             "sec-fetch-site",
             "x-goog-api-client",
-            "x-cc-switch-trace",
+            "x-tokenswitch-trace",
             "accept-encoding",
         ] {
             assert_eq!(header(&headers, scrubbed), None, "{scrubbed} survived");

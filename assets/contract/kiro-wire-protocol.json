@@ -1,5 +1,5 @@
 {
-  "format": "cc-switch-kiro-wire-protocol",
+  "format": "tokenswitch-kiro-wire-protocol",
   "schemaVersion": 3,
   "capturedAt": "2026-08-27T00:00:00Z",
   "provenance": {
@@ -266,14 +266,14 @@
     },
     "sessionPrecedence": {
       "claude": [
-        "x-cc-switch-session-id",
+        "x-tokenswitch-session-id",
         "x-claude-code-session-id",
         "metadata.user_id.json.session_id",
         "metadata.user_id.legacy_session",
         "metadata.session_id"
       ],
       "codex": [
-        "x-cc-switch-session-id",
+        "x-tokenswitch-session-id",
         "prompt_cache_key",
         "x-session-affinity",
         "x-client-request-id",

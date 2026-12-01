@@ -90,7 +90,7 @@ pub(in crate::api) async fn test_provider_inference(
             let image = base64::engine::general_purpose::STANDARD
                 .decode(TEST_PNG_BASE64)
                 .map_err(ApiError::internal)?;
-            let boundary = "cc-switch-grok-media-test";
+            let boundary = "tokenswitch-grok-media-test";
             let mut multipart = Vec::new();
             multipart.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ngrok-imagine\r\n").as_bytes());
             multipart.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\nMake the dot green\r\n").as_bytes());
@@ -124,13 +124,13 @@ pub(in crate::api) async fn test_provider_inference(
         header::CONTENT_TYPE,
         HeaderValue::from_str(&content_type).map_err(ApiError::internal)?,
     );
-    request_headers.insert("x-cc-switch-health-check", HeaderValue::from_static("1"));
+    request_headers.insert("x-tokenswitch-health-check", HeaderValue::from_static("1"));
     request_headers.insert(
-        "x-cc-switch-share-id",
+        "x-tokenswitch-share-id",
         HeaderValue::from_str(&format!("test-share:{id}")).map_err(ApiError::internal)?,
     );
     request_headers.insert(
-        "x-cc-switch-request-id",
+        "x-tokenswitch-request-id",
         HeaderValue::from_str(&new_transport_request_id().0).map_err(ApiError::internal)?,
     );
     let started = std::time::Instant::now();
@@ -935,7 +935,7 @@ pub(in crate::api) async fn test_provider(
             &response,
             config,
             &expected_health_fingerprint,
-            "cc-switch-manual",
+            "tokenswitch-manual",
         )
         .await
         {
@@ -1139,7 +1139,7 @@ pub(in crate::api) async fn test_providers(
                     &response,
                     config,
                     &expected_health_fingerprint,
-                    "cc-switch-manual",
+                    "tokenswitch-manual",
                 )
                 .await
             {
@@ -1761,7 +1761,7 @@ async fn test_zen_provider_inner(
         .unwrap_or_else(|| execution.request_timeout());
     let started = std::time::Instant::now();
     let mut headers = HeaderMap::new();
-    headers.insert("x-cc-switch-health-check", HeaderValue::from_static("1"));
+    headers.insert("x-tokenswitch-health-check", HeaderValue::from_static("1"));
     // Separate polling tasks keep the HTTP control-plane, inference and stream
     // drain frames from accumulating on the same worker stack. One timeout
     // still covers both phases, and drop aborts every outstanding task.
@@ -4317,7 +4317,7 @@ pub(in crate::api) fn codebuddy_runtime_api_error(
             } else {
                 "CodeBuddy local model discovery capacity is exhausted"
             };
-            ApiError::service_unavailable_code("cc_switch_request_memory_exhausted", message)
+            ApiError::service_unavailable_code("tokenswitch_request_memory_exhausted", message)
         }
         crate::state::CodeBuddyRuntimeError::InvalidAccount(message) => {
             ApiError::bad_request(message)
@@ -5842,11 +5842,11 @@ pub(in crate::api) fn map_managed_account_refresh_error(
             ),
         ),
         ManagedAccountRefreshError::InactiveCodexAccount => ApiError::conflict_code(
-            "cc_switch_codex_inactive_account",
+            "tokenswitch_codex_inactive_account",
             "Codex OAuth account is no longer active",
         ),
         ManagedAccountRefreshError::IdentityChanged { provider_type } => ApiError::conflict_code(
-            "cc_switch_provider_account_identity_stale",
+            "tokenswitch_provider_account_identity_stale",
             format!(
                 "bound {} account identity changed; rebind the Provider",
                 provider_type.as_str()
@@ -5895,7 +5895,7 @@ mod tests {
                 port: 0,
                 config_dir: Some(
                     std::env::temp_dir()
-                        .join(format!("cc-switch-server-provider-api-{name}-{nanos}")),
+                        .join(format!("tokenswitch-client-provider-api-{name}-{nanos}")),
                 ),
                 web_dist_dir: None,
                 log_level: "warn".to_string(),

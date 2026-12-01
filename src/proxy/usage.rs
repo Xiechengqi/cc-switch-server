@@ -86,7 +86,7 @@ pub(super) async fn log_usage(
         audit_details.apply_to(&mut route_selected);
         state.emit_audit_event_best_effort(route_selected);
         tracing::info!(
-            target: "cc_switch_server::request_audit",
+            target: "tokenswitch_client::request_audit",
             event = "inference.route.selected",
             request_id = %request_id,
             app = stored.app.as_str(),
@@ -887,7 +887,7 @@ mod tests {
             .unwrap()
             .as_nanos();
         let config_dir =
-            std::env::temp_dir().join(format!("cc-switch-server-stream-usage-test-{nanos}"));
+            std::env::temp_dir().join(format!("tokenswitch-client-stream-usage-test-{nanos}"));
         ServerStateInner::load(
             Cli {
                 host: IpAddr::V4(Ipv4Addr::LOCALHOST),

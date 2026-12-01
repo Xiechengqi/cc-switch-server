@@ -266,11 +266,11 @@ async fn r7_web_session_share_and_pinned_compressed_input_are_budgeted_before_de
                 "{driver}/{app:?} pinned: {error:?}"
             );
             headers.insert(
-                "x-cc-switch-share-id",
+                "x-tokenswitch-share-id",
                 HeaderValue::from_static("web-r7-share"),
             );
             headers.insert(
-                "x-cc-switch-user-email",
+                "x-tokenswitch-user-email",
                 HeaderValue::from_static("owner@example.com"),
             );
             let error = Box::pin(forward(state.clone(), route, None, headers, body))

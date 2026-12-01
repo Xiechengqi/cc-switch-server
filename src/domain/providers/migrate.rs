@@ -162,7 +162,7 @@ mod tests {
     #[test]
     fn migrate_is_idempotent() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-universal-migrate-{}",
+            "tokenswitch-universal-migrate-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()
@@ -195,7 +195,7 @@ mod tests {
     #[test]
     fn inspection_never_modifies_provider_files() {
         let config_dir = std::env::temp_dir().join(format!(
-            "cc-switch-universal-inspect-{}",
+            "tokenswitch-universal-inspect-{}",
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap()

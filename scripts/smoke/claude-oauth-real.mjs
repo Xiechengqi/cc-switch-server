@@ -1,16 +1,16 @@
 #!/usr/bin/env node
 
-const shareUrl = (process.env.CC_SWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
+const shareUrl = (process.env.TOKENSWITCH_SHARE_URL || "").trim().replace(/\/+$/, "");
 const routerToken = (process.env.ROUTER_API_TOKEN || "").trim();
 const routerTokenHeader = (process.env.ROUTER_API_TOKEN_HEADER || "Authorization").trim();
 const serverUrl = (process.env.SERVER_URL || "").trim().replace(/\/+$/, "");
-const serverToken = (process.env.CC_SWITCH_SERVER_TOKEN || "").trim();
+const serverToken = (process.env.TOKENSWITCH_CLIENT_TOKEN || "").trim();
 const max5xAccount = (process.env.CLAUDE_OAUTH_MAX_5X_TEST_ACCOUNT || "").trim();
 const max20xAccount = (process.env.CLAUDE_OAUTH_MAX_20X_TEST_ACCOUNT || "").trim();
-const model = (process.env.CC_SWITCH_CLAUDE_MODEL || "claude-sonnet-4-6").trim();
+const model = (process.env.TOKENSWITCH_CLAUDE_MODEL || "claude-sonnet-4-6").trim();
 const timeoutMs = Math.max(
   1_000,
-  Math.min(300_000, Number(process.env.CC_SWITCH_REAL_TIMEOUT_MS || 120_000)),
+  Math.min(300_000, Number(process.env.TOKENSWITCH_REAL_TIMEOUT_MS || 120_000)),
 );
 
 function fail(message) {
@@ -184,7 +184,7 @@ async function validateStream() {
 async function validateShareInference() {
   if (!shareUrl || !routerToken) {
     console.log(
-      "[SKIP] Claude OAuth Share inference gate requires CC_SWITCH_SHARE_URL and ROUTER_API_TOKEN",
+      "[SKIP] Claude OAuth Share inference gate requires TOKENSWITCH_SHARE_URL and ROUTER_API_TOKEN",
     );
     return false;
   }
@@ -342,7 +342,7 @@ async function validateMaxPlan({ selector, selectorEnv, expectedPlanType, expect
   }
   if (!serverUrl || !serverToken) {
     console.log(
-      `[SKIP] ${expectedLabel} plan gate requires SERVER_URL and CC_SWITCH_SERVER_TOKEN`,
+      `[SKIP] ${expectedLabel} plan gate requires SERVER_URL and TOKENSWITCH_CLIENT_TOKEN`,
     );
     return false;
   }

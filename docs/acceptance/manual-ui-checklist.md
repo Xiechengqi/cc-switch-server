@@ -1,6 +1,6 @@
 # Manual UI Checklist
 
-This checklist is the manual UI acceptance gate for cc-switch-server.
+This checklist is the manual UI acceptance gate for tokenswitch-client.
 Do not replace it with Playwright, Cypress, Puppeteer, Selenium, browser screenshot
 scripts, or automated click flows.
 

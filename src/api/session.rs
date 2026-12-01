@@ -27,7 +27,7 @@ pub(crate) async fn resolve_web_admin_principal(
     if let Some(user_email) = router_web_user_email(headers) {
         let (owner, grant, live) = state.market_workspace.access();
         let label = headers
-            .get("x-cc-switch-client-tunnel-subdomain")
+            .get("x-tokenswitch-client-tunnel-subdomain")
             .and_then(|value| value.to_str().ok());
         let source = if let Some(grant) = grant.as_ref().filter(|g| label == Some(g.alias.as_str()))
         {
@@ -79,7 +79,7 @@ pub(crate) async fn resolve_web_admin_principal(
                 .owner
                 .email
                 .clone()
-                .unwrap_or_else(|| "local-admin@cc-switch.local".to_string()),
+                .unwrap_or_else(|| "local-admin@tokenswitch.local".to_string()),
             role: "admin".to_string(),
         }));
     }
@@ -92,7 +92,7 @@ pub(crate) async fn resolve_web_admin_principal(
                 .owner
                 .email
                 .clone()
-                .unwrap_or_else(|| "local-admin@cc-switch.local".to_string()),
+                .unwrap_or_else(|| "local-admin@tokenswitch.local".to_string()),
             role: "admin".to_string(),
         }));
     }
@@ -118,7 +118,7 @@ pub(crate) async fn require_local_server_owner_session(
 
 pub(crate) fn router_web_user_email(headers: &HeaderMap) -> Option<String> {
     headers
-        .get("x-cc-switch-web-user-email")
+        .get("x-tokenswitch-web-user-email")
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -127,7 +127,7 @@ pub(crate) fn router_web_user_email(headers: &HeaderMap) -> Option<String> {
 
 pub(crate) fn router_web_role(headers: &HeaderMap) -> String {
     headers
-        .get("x-cc-switch-web-role")
+        .get("x-tokenswitch-web-role")
         .and_then(|value| value.to_str().ok())
         .map(str::trim)
         .filter(|value| !value.is_empty())

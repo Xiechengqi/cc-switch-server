@@ -559,7 +559,7 @@ impl AccountManager for AccountProviderDriver {
             if let Some(object) = raw.as_object_mut() {
                 object.insert(
                     "tokenAuthority".to_string(),
-                    Value::String("cc-switch-server".to_string()),
+                    Value::String("tokenswitch-client".to_string()),
                 );
                 object.insert(
                     "refreshOwnership".to_string(),
@@ -1355,7 +1355,7 @@ fn account_import_template_for(provider_type: ProviderType) -> AccountImportTemp
                 "non-secret provider profile response",
                 "billing or quota snapshot without credentials",
             ],
-            notes: "import-only bearer-only rail; refresh tokens, ID tokens, API keys, scopes, extra headers, passwords, cookies, session credentials, and duplicate secrets in profile/raw are rejected; cc-switch-server does not store DeepSeek account passwords",
+            notes: "import-only bearer-only rail; refresh tokens, ID tokens, API keys, scopes, extra headers, passwords, cookies, session credentials, and duplicate secrets in profile/raw are rejected; tokenswitch-client does not store DeepSeek account passwords",
         },
         ProviderType::GitHubCopilot => AccountImportTemplate {
             provider_type,
@@ -2161,7 +2161,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             first.raw.as_ref().unwrap()["tokenAuthority"],
-            "cc-switch-server"
+            "tokenswitch-client"
         );
         assert_eq!(first.raw.as_ref().unwrap()["refreshOwnership"], "exclusive");
 

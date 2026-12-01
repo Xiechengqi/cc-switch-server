@@ -1953,7 +1953,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        std::env::temp_dir().join(format!("cc-switch-server-{name}-{nanos}"))
+        std::env::temp_dir().join(format!("tokenswitch-client-{name}-{nanos}"))
     }
 
     fn test_lease(expires_at: String) -> NamespaceLeaseResponse {

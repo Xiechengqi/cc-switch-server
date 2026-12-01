@@ -3225,7 +3225,7 @@ mod tests {
 
     #[test]
     fn single_persisted_push_appends_jsonl_without_rewriting_snapshot() {
-        let dir = std::env::temp_dir().join(format!("cc-switch-server-usage-test-{}", now_ms()));
+        let dir = std::env::temp_dir().join(format!("tokenswitch-client-usage-test-{}", now_ms()));
         fs::create_dir_all(&dir).unwrap();
         let mut store = UsageStore::default();
         store.save(&dir).unwrap();
@@ -3250,7 +3250,7 @@ mod tests {
     #[test]
     fn versioned_journal_replays_new_and_updated_logs_after_restart() {
         let dir =
-            std::env::temp_dir().join(format!("cc-switch-server-usage-replay-test-{}", now_ms()));
+            std::env::temp_dir().join(format!("tokenswitch-client-usage-replay-test-{}", now_ms()));
         fs::create_dir_all(&dir).unwrap();
         let mut store = UsageStore::default();
         store.save(&dir).unwrap();
@@ -3314,7 +3314,7 @@ mod tests {
     #[test]
     fn reported_model_observation_round_trips_and_old_logs_default_to_unknown() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-reported-model-usage-test-{}",
+            "tokenswitch-client-reported-model-usage-test-{}",
             now_ms()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -3366,7 +3366,7 @@ mod tests {
     #[test]
     fn five_hundredth_journal_write_compacts_snapshot_and_rollups() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-usage-compaction-test-{}",
+            "tokenswitch-client-usage-compaction-test-{}",
             now_ms()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -3400,7 +3400,7 @@ mod tests {
     #[test]
     fn compacted_store_recovers_after_journal_truncation_and_accepts_new_writes() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-usage-compacted-restart-test-{}",
+            "tokenswitch-client-usage-compacted-restart-test-{}",
             now_ms()
         ));
         fs::create_dir_all(&dir).unwrap();
@@ -3441,7 +3441,7 @@ mod tests {
     #[test]
     fn failed_compaction_keeps_live_state_and_journal_authoritative() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-usage-compaction-failure-test-{}",
+            "tokenswitch-client-usage-compaction-failure-test-{}",
             now_ms()
         ));
         fs::create_dir_all(&dir).unwrap();

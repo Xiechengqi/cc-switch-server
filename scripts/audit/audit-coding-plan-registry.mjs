@@ -372,7 +372,7 @@ function validateOllamaContract(registry, baseline, sources) {
 
 function buildManifest(registry, baseline) {
   assert(
-    baseline.format === "cc-switch-server-coding-plan-source-baseline" &&
+    baseline.format === "tokenswitch-client-coding-plan-source-baseline" &&
       baseline.schemaVersion === 1,
     "unsupported coding-plan source baseline",
   );
@@ -436,7 +436,7 @@ function buildManifest(registry, baseline) {
   });
 
   return {
-    format: "cc-switch-server-coding-plan-registry-manifest",
+    format: "tokenswitch-client-coding-plan-registry-manifest",
     schemaVersion: 1,
     capturedAt: baseline.capturedAt,
     generatedFrom: {

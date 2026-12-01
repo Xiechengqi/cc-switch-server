@@ -253,7 +253,7 @@ fn provider_account_concurrency_limit(
     let limit = provider_concurrency_override(provider)
         .or_else(|| account_profile_concurrency_limit(account))
         .or_else(|| {
-            std::env::var("CC_SWITCH_ACCOUNT_MAX_CONCURRENT")
+            std::env::var("TOKENSWITCH_ACCOUNT_MAX_CONCURRENT")
                 .ok()
                 .and_then(|value| value.trim().parse::<u32>().ok())
         })
@@ -968,7 +968,7 @@ mod tests {
         assert_eq!(error.status, axum::http::StatusCode::CONFLICT);
         assert_eq!(
             error.error_code(),
-            "cc_switch_provider_account_concurrency_limit_exceeded"
+            "tokenswitch_provider_account_concurrency_limit_exceeded"
         );
         assert_eq!(error.error_scope(), Some("provider_account"));
         assert_eq!(
@@ -1009,7 +1009,7 @@ mod tests {
         assert_eq!(error.status, axum::http::StatusCode::CONFLICT);
         assert_eq!(
             error.error_code(),
-            "cc_switch_provider_account_concurrency_limit_exceeded"
+            "tokenswitch_provider_account_concurrency_limit_exceeded"
         );
         assert!(error.retry_after_seconds().is_none());
         assert!(error.client_message().contains("grok-current"));
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(error.status, axum::http::StatusCode::CONFLICT);
         assert_eq!(
             error.error_code(),
-            "cc_switch_provider_account_concurrency_limit_exceeded"
+            "tokenswitch_provider_account_concurrency_limit_exceeded"
         );
         assert!(error.retry_after_seconds().is_none());
     }

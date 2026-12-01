@@ -51,6 +51,6 @@
 
 - Router 不可达：setup 仍可完成，健康状态会提示隧道未注册；检查 `GET /api/router/status` 与 `GET /api/router/diagnostics`。
 - 子域名冲突：初始化阶段直接报错，改用留空让 server 自动生成。
-- ingress 验签失败：Server 返回空正文 `401`，并通过 `x-cc-switch-internal-ingress-*` 头向 Router 提供原因码与时间诊断。**这些内部响应头必须由 Router 剥离，不得传给公网调用方**；普通业务 `401` 不附该诊断头。
+- ingress 验签失败：Server 返回空正文 `401`，并通过 `x-tokenswitch-internal-ingress-*` 头向 Router 提供原因码与时间诊断。**这些内部响应头必须由 Router 剥离，不得传给公网调用方**；普通业务 `401` 不附该诊断头。
 - 时钟偏移：ingress 新鲜度窗口非对称——最多接受 30 秒前签发、最多接受未来 5 秒签发。
 - 远程环境调试见 [`remote-debugging.md`](remote-debugging.md)。

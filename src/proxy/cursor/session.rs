@@ -58,7 +58,7 @@ impl CursorSessionScope {
         let share_id = normalized_scope_value(input.share_id, "<direct-share>", false);
         let user_email = normalized_scope_value(input.user_email, "<direct-user>", true);
         let mut hasher = Sha256::new();
-        hasher.update(b"cc-switch-server:cursor-session-scope:v1\0");
+        hasher.update(b"tokenswitch-client:cursor-session-scope:v1\0");
         update_scope_component(&mut hasher, "app", input.app);
         update_scope_component(&mut hasher, "provider", input.provider_id);
         update_scope_component(
@@ -325,7 +325,7 @@ impl CursorSession {
     }
 }
 
-/// Shared, process-wide cursor session registry. One per cc-switch instance.
+/// Shared, process-wide cursor session registry. One per tokenswitch instance.
 #[derive(Clone)]
 pub struct CursorSessionManager {
     inner: Arc<Inner>,
@@ -1220,7 +1220,7 @@ mod tests {
                     "exec".to_string(),
                     "run tool".to_string(),
                     schema.clone(),
-                    "cc-switch".to_string(),
+                    "tokenswitch".to_string(),
                     "exec".to_string(),
                 )],
                 Vec::new(),

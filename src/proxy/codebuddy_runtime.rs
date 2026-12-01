@@ -95,7 +95,7 @@ impl CodeBuddyRuntimeScope {
             .canonical_token_domain(domain)
             .ok_or_else(|| "Buddy account catalog domain is outside its site".to_string())?;
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-server:buddy-account-catalog:v1\0");
+        digest.update(b"tokenswitch-client:buddy-account-catalog:v1\0");
         for component in [
             provider_type.as_str(),
             account_id,
@@ -146,7 +146,7 @@ impl CodeBuddyRuntimeScope {
             )
         })?;
         let mut digest = Sha256::new();
-        digest.update(b"cc-switch-server:codebuddy-runtime:v3\0");
+        digest.update(b"tokenswitch-client:codebuddy-runtime:v3\0");
         for value in [
             required[0],
             required[1],

@@ -206,7 +206,7 @@ fn qoder_history_reasoning_preserves_text_signature_and_opaque_item_and_can_disa
         p["messages"][0]["reasoning_content_signature"],
         "fixture-sig"
     );
-    assert!(claude_to_chat(&json!({"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"a","signature":"ccswitch-server-reasoning-v1:tampered"}]}]})).is_err());
+    assert!(claude_to_chat(&json!({"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"a","signature":"tokenswitch-client-reasoning-v1:tampered"}]}]})).is_err());
 }
 
 #[test]

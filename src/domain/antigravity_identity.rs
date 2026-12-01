@@ -4,7 +4,7 @@ use crate::domain::providers::model::ProviderType;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 
-const VERSION_ENV: &str = "CC_SWITCH_ANTIGRAVITY_CLIENT_VERSION";
+const VERSION_ENV: &str = "TOKENSWITCH_ANTIGRAVITY_CLIENT_VERSION";
 const FALLBACK_VERSION: &str = "2.2.1";
 const HUB_PLATFORM: &str = "darwin/arm64";
 
@@ -123,7 +123,7 @@ pub fn antigravity_client_identity_for(provider_type: ProviderType) -> Antigravi
         return antigravity_client_identity();
     }
     static AGY_STATE: OnceLock<Mutex<IdentityState>> = OnceLock::new();
-    let configured = std::env::var("CC_SWITCH_AGY_CLIENT_VERSION")
+    let configured = std::env::var("TOKENSWITCH_AGY_CLIENT_VERSION")
         .ok()
         .map(|version| version.trim().to_string())
         .filter(|version| valid_antigravity_version(version));
@@ -138,7 +138,7 @@ pub fn antigravity_client_identity_for(provider_type: ProviderType) -> Antigravi
     }
     identity.product = Some("agy_cli".to_string());
     identity.user_agent = format!(
-        "cc-switch-server/{} (antigravity/cli/{})",
+        "tokenswitch-client/{} (antigravity/cli/{})",
         env!("CARGO_PKG_VERSION"),
         identity.version
     );
@@ -216,7 +216,7 @@ mod tests {
         assert_ne!(hub.generation, agy.generation);
         assert!(hub.user_agent.starts_with("antigravity/hub/"));
         assert!(agy.user_agent.starts_with(concat!(
-            "cc-switch-server/",
+            "tokenswitch-client/",
             env!("CARGO_PKG_VERSION"),
             " (antigravity/cli/"
         )));

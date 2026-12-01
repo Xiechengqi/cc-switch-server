@@ -2,11 +2,11 @@
 set -euo pipefail
 
 SERVER_URL="${SERVER_URL:-http://127.0.0.1:15721}"
-SERVER_TOKEN="${SERVER_TOKEN:-${CC_SWITCH_SERVER_TOKEN:-}}"
+SERVER_TOKEN="${SERVER_TOKEN:-${TOKENSWITCH_CLIENT_TOKEN:-}}"
 RESTORE="${RESTORE:-0}"
 
 if [[ -z "$SERVER_TOKEN" ]]; then
-  echo "SERVER_TOKEN or CC_SWITCH_SERVER_TOKEN is required" >&2
+  echo "SERVER_TOKEN or TOKENSWITCH_CLIENT_TOKEN is required" >&2
   exit 2
 fi
 

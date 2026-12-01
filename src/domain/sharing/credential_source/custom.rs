@@ -87,7 +87,7 @@ pub(super) fn resolve(
     // Named and length-framed fields prevent alias-slot and swapped-value
     // collisions. Provider ids, app names and models are deliberately absent.
     let material = Zeroizing::new(serde_json::to_vec(&(
-        "cc-switch-custom-credential-source-v1",
+        "tokenswitch-custom-credential-source-v1",
         endpoint,
         carrier,
         secret.as_str(),

@@ -14,7 +14,7 @@ fn buddy_site_bundle_draft(product: ProviderType, id: &str) -> Value {
 
 #[tokio::test]
 async fn buddy_login_site_round_trip_preserves_account_identity_runtime_and_legacy_writes() {
-    use cc_switch_server::domain::codebuddy::{buddy_product_policy, CodeBuddySite};
+    use tokenswitch_client::domain::codebuddy::{buddy_product_policy, CodeBuddySite};
     for product in [ProviderType::WorkBuddyOAuth, ProviderType::CodeBuddyOAuth] {
         for account_site in [CodeBuddySite::Cn, CodeBuddySite::Intl] {
             let state = test_state();
@@ -163,7 +163,7 @@ async fn buddy_login_site_round_trip_preserves_account_identity_runtime_and_lega
             );
             // Load the persisted Provider store independently of the live view.
             let persisted =
-                cc_switch_server::domain::providers::store::ProviderStore::load_or_default(
+                tokenswitch_client::domain::providers::store::ProviderStore::load_or_default(
                     &state.config_dir,
                 )
                 .unwrap();
@@ -175,14 +175,14 @@ async fn buddy_login_site_round_trip_preserves_account_identity_runtime_and_lega
             let mut inconsistent = persisted
                 .providers
                 .iter()
-                .map(cc_switch_server::domain::providers::credentials::ProviderView::from_stored)
+                .map(tokenswitch_client::domain::providers::credentials::ProviderView::from_stored)
                 .collect::<Vec<_>>();
             inconsistent[0]
                 .provider
                 .extra
                 .insert("buddyLoginSite".to_string(), json!("cn"));
             assert!(
-                cc_switch_server::domain::providers::bundle::ProviderBundleView::from_surface_views(
+                tokenswitch_client::domain::providers::bundle::ProviderBundleView::from_surface_views(
                     inconsistent
                 )
                 .unwrap_err()
@@ -335,8 +335,8 @@ async fn buddy_login_site_survives_server_restart() {
             log_level: "warn".to_string(),
             command: None,
         },
-        Arc::new(cc_switch_server::logging::LogCapture::new(
-            cc_switch_server::logging::RING_BUFFER_CAPACITY,
+        Arc::new(tokenswitch_client::logging::LogCapture::new(
+            tokenswitch_client::logging::RING_BUFFER_CAPACITY,
         )),
     )
     .unwrap();

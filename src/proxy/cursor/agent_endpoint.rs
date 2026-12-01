@@ -45,7 +45,7 @@ impl CursorAgentEndpointScope {
     ) -> Self {
         let token_digest = Sha256::digest(access_token.as_bytes());
         let mut hasher = Sha256::new();
-        hasher.update(b"cc-switch-server:cursor-agent-endpoint:v1\0");
+        hasher.update(b"tokenswitch-client:cursor-agent-endpoint:v1\0");
         for value in [
             app,
             provider_id,

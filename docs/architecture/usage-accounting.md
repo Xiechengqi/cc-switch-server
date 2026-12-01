@@ -1,6 +1,6 @@
 # Usage Token 口径
 
-`cc-switch-server` 将 usage 统一成互不重叠的 fresh input、cache read、cache creation、output 四桶，再保留兼容字段供 router/market 使用。
+`tokenswitch-client` 将 usage 统一成互不重叠的 fresh input、cache read、cache creation、output 四桶，再保留兼容字段供 router/market 使用。
 
 - `rawInputTokens`：总输入量，即 fresh + cache read + cache creation；OpenAI/Gemini 的 inclusive input 原样进入这里，Anthropic 的 exclusive input 会补回 cache 两桶。
 - `inputTokens`：归一后的 fresh input；router/market 字段名不变。
@@ -30,7 +30,7 @@ Codex OAuth Images 在同一 usage log 额外记录独立的输出元数据，�
 - `imageWidth` / `imageHeight`：可识别时的实际像素尺寸。
 - `imageSize`：实际 `WIDTHxHEIGHT`，无法识别时回落到上游 size；多种尺寸时为 `mixed`。
 
-图片元数据只在语义 completed 后写入。partial image、失败、超时或客户端取消不会被统计为成功输出；Prometheus 对应暴露 `cc_switch_codex_images_requests_total`、`cc_switch_codex_images_output_total` 和 `cc_switch_codex_images_output_bytes_total`。
+图片元数据只在语义 completed 后写入。partial image、失败、超时或客户端取消不会被统计为成功输出；Prometheus 对应暴露 `tokenswitch_codex_images_requests_total`、`tokenswitch_codex_images_output_total` 和 `tokenswitch_codex_images_output_bytes_total`。
 
 解析来源：
 
@@ -41,7 +41,7 @@ Codex OAuth Images 在同一 usage log 额外记录独立的输出元数据，�
 会话关联：
 
 - `sessionId` 会写入本地 usage log，并在 Router Share request log sync 时传给 router。
-- 外层 `x-cc-switch-session-id` 优先于各 surface 自身候选；候选值最长 256 字节，且只接受字母、数字、`-`、`_`、`.`、`:`。
+- 外层 `x-tokenswitch-session-id` 优先于各 surface 自身候选；候选值最长 256 字节，且只接受字母、数字、`-`、`_`、`.`、`:`。
 - Claude 从 session header、JSON 字符串形式的 `metadata.user_id.session_id`、legacy `_session_` 后缀和 `metadata.session_id/sessionId` 提取。
 - Codex 优先从 body `prompt_cache_key` 提取，再读取 `x-session-affinity`、`x-client-request-id`、`session_id`、`x-session-id`、`x-codex-session-id`、`x-codex-window-id` 和 metadata/session 字段。
 - Kiro 找不到有效 session 时生成 request-scoped anonymous ID；同一请求的 conversation、prompt-cache namespace 和 usage correlation 复用该 ID，不同请求不会共享固定 `anonymous` scope。

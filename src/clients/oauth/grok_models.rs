@@ -151,7 +151,7 @@ pub(crate) fn request_identity_fingerprint(account: &Account) -> Option<[u8; 32]
         return None;
     }
     let mut digest = Sha256::new();
-    digest.update(b"cc-switch-server:grok-model-request-identity:v1\0");
+    digest.update(b"tokenswitch-client:grok-model-request-identity:v1\0");
     digest.update((bearer.len() as u64).to_be_bytes());
     digest.update(bearer.as_bytes());
     digest.update([u8::from(account.needs_relogin)]);
@@ -670,7 +670,7 @@ fn normalize_model_id(value: &str) -> Option<String> {
 }
 
 fn cache_ttl() -> Duration {
-    std::env::var("CC_SWITCH_GROK_MODELS_TTL_SECONDS")
+    std::env::var("TOKENSWITCH_GROK_MODELS_TTL_SECONDS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(|seconds| Duration::from_secs(seconds.clamp(1, MAX_CACHE_TTL_SECONDS)))

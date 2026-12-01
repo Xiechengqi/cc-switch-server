@@ -16,7 +16,7 @@ const XAI_DEVICE_CODE_URL: &str = "https://auth.x.ai/oauth2/device/code";
 const XAI_DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const XAI_CLI_SCOPE: &str =
     "openid profile email offline_access grok-cli:access api:access conversations:read conversations:write workspaces:read workspaces:write";
-const XAI_USER_AGENT: &str = "cc-switch-server-grok-oauth";
+const XAI_USER_AGENT: &str = "tokenswitch-client-grok-oauth";
 const DEFAULT_INTERVAL_SECS: u64 = 5;
 const MAX_INTERVAL_SECS: u64 = 5 * 60;
 const MAX_EXPIRES_IN_SECS: u64 = 30 * 60;
@@ -448,7 +448,7 @@ fn merge_device_raw(mut raw: Value, now_ms: i64) -> Value {
 }
 
 fn xai_client_id() -> String {
-    std::env::var("CC_SWITCH_SERVER_XAI_CLIENT_ID")
+    std::env::var("TOKENSWITCH_CLIENT_XAI_CLIENT_ID")
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
@@ -729,7 +729,7 @@ mod tests {
             requests
         });
         let _token_url = EnvGuard::set(
-            "CC_SWITCH_SERVER_XAI_TOKEN_URL",
+            "TOKENSWITCH_CLIENT_XAI_TOKEN_URL",
             &format!("http://{address}/token"),
         );
         let flow = PendingGrokDeviceFlow {

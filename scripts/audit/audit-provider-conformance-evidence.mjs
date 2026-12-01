@@ -23,7 +23,7 @@ const liveStates = new Set(["not_applicable", "live_pending", "live_verified"]);
 
 assert(evidence.schemaVersion === 1, "provider conformance evidence schema changed");
 assert(
-  evidence.authority === "cc-switch-server-provider-conformance-evidence",
+  evidence.authority === "tokenswitch-client-provider-conformance-evidence",
   "provider conformance evidence authority changed",
 );
 assert(

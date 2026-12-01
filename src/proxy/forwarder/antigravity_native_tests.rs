@@ -113,12 +113,12 @@ async fn antigravity_native_tos_is_scoped_redacted_and_blocks_without_auth_inval
                                     &text,
                                     403,
                                     "PERMISSION_DENIED",
-                                    "CC_SWITCH_STREAM_ERROR",
+                                    "TOKENSWITCH_STREAM_ERROR",
                                 );
                             } else {
                                 assert!(
                                     status == StatusCode::FORBIDDEN
-                                        || text.contains("cc_switch_stream_error"),
+                                        || text.contains("tokenswitch_stream_error"),
                                     "{fixture}: {text}"
                                 );
                             }

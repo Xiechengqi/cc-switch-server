@@ -1,0 +1,16 @@
+[Unit]
+Description=tokenswitch-client
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+Environment=TOKENSWITCH_CLIENT_CONFIG_DIR=/var/lib/tokenswitch-client
+Environment=TOKENSWITCH_CLIENT_LOG=info
+ExecStart=/usr/local/bin/tokenswitch-client --host 0.0.0.0 --port 15721
+Restart=always
+RestartSec=3
+StateDirectory=tokenswitch-client
+
+[Install]
+WantedBy=multi-user.target

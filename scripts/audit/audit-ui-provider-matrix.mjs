@@ -234,8 +234,8 @@ function audit() {
     }
   }
 
-  if (providerRegistry.format !== "cc-switch-provider-registry") {
-    errors.push("provider Registry format is not cc-switch-provider-registry");
+  if (providerRegistry.format !== "tokenswitch-provider-registry") {
+    errors.push("provider Registry format is not tokenswitch-provider-registry");
   }
   const profiles = providerRegistry.profiles ?? [];
   const families = providerRegistry.families ?? [];

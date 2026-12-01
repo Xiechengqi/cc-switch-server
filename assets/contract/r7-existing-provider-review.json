@@ -18,7 +18,7 @@
       "sourceFiles": [
         {
           "path": "src/proxy/claude_oauth.rs",
-          "sha256": "7dde292f6f7220e5ca48f53f73e46db8b6349c57de2ab1b138a874c353cb3813"
+          "sha256": "28541d260e7c66aa0f64df661f4c366c2b41ec01a0db1a8261acd083da121711"
         },
         {
           "path": "src/proxy/claude_thread_alias.rs",
@@ -54,7 +54,7 @@
         },
         {
           "path": "src/proxy/codex_http.rs",
-          "sha256": "0a06b90958aa7fe50ffedabe396e51e1e4646206738bc979cf42f9990b8aaaf6"
+          "sha256": "5d4cf2ae2b4e779b8faecce47fd02ff5fc0ae9e3cf7c310f73b057b639fce8b7"
         },
         {
           "path": "src/proxy/forwarder.rs",
@@ -113,7 +113,7 @@
         },
         {
           "path": "src/proxy/cursor/session.rs",
-          "sha256": "1990d380841ce154449e4d2283efc48f117407e6d5520f7a629158dd35686165"
+          "sha256": "7814c8c5e66ea97b37773bb7e90dcbc7f3c8f069249a1e42b4bcd98d405c1f52"
         },
         {
           "path": "src/proxy/cursor/h2_client.rs",
@@ -169,7 +169,7 @@
       "sourceFiles": [
         {
           "path": "src/proxy/qoder_runtime.rs",
-          "sha256": "a2636bcba11b751f91ac89ee6449493d911c4925805859029da469c229bdddb2"
+          "sha256": "c4b8ecd3205d09c062e0badd9e7cdfba08e9e58a5e618b49918bcb43bfa6093c"
         },
         {
           "path": "src/proxy/qoder_runtime/parameters.rs",
@@ -179,7 +179,7 @@
       "priorEvidence": [
         {
           "path": "assets/contract/r6-qoder.json",
-          "sha256": "9999eb28199217b5f2d55dccb27169f0dd9dd3e142466e4b9077d4f5258c9615"
+          "sha256": "b62dcf115c1a07da361e0fb557a2c9fec1705433b8b1c17d9e67094f7a965265"
         }
       ],
       "validation": {
@@ -197,11 +197,11 @@
       "sourceFiles": [
         {
           "path": "src/domain/codebuddy.rs",
-          "sha256": "cb45ba7fb1416f8352475ae811466a4fa2517752548c60e03fe05178ac27eda8"
+          "sha256": "277f334e2d30467a0142dc965b7255f8c8f81e8d5c5ac4acf7fd00a539995b5c"
         },
         {
           "path": "src/proxy/codebuddy_runtime.rs",
-          "sha256": "061479de5cbe4b55544562cb25a641d5fe2cd99089ade5f8ab1fe01956808559"
+          "sha256": "64f9139b49e4ddd8049f35cd07aa64ec5f820a986e02fcc2fa4d2a8d377d7caf"
         },
         {
           "path": "src/proxy/codebuddy_runtime/resident.rs",
@@ -253,7 +253,7 @@
       "sourceFiles": [
         {
           "path": "src/proxy/opencode_zen/transport.rs",
-          "sha256": "b40e4bcb3772128ddd3004289989bf5a85d8b17ab88d8e4f6e3db7c74cbe430a"
+          "sha256": "a00c16129488c13e2fe86ca82756622a7561944ad581f6993babdb5752e9f599"
         },
         {
           "path": "src/proxy/opencode_zen/stream.rs",
@@ -271,7 +271,7 @@
         },
         {
           "path": "assets/contract/r6-zen-resources.json",
-          "sha256": "67968ef3d3415e50990782d9053c7d5ca291cabd04fbcf99f5a87d938333ec48"
+          "sha256": "583c6631406b420462deadafb39cbccc182e1ec9f94c850539729d1aae80ea15"
         }
       ],
       "validation": {
@@ -303,7 +303,7 @@
       "priorEvidence": [
         {
           "path": "assets/contract/r5-static-profiles.json",
-          "sha256": "f1ca332007609ab7484f1324c976bc91fcfdeae48bb7570e6ddc5a27a5ee5564"
+          "sha256": "deffcad88242303ec50b135317c2e63502939d890738b31667b39e9fec5e00af"
         }
       ],
       "validation": {
@@ -331,7 +331,7 @@
       "priorEvidence": [
         {
           "path": "assets/contract/r5-static-profiles.json",
-          "sha256": "f1ca332007609ab7484f1324c976bc91fcfdeae48bb7570e6ddc5a27a5ee5564"
+          "sha256": "deffcad88242303ec50b135317c2e63502939d890738b31667b39e9fec5e00af"
         }
       ],
       "validation": {
@@ -402,7 +402,7 @@
       "priorEvidence": [
         {
           "path": "assets/contract/r5-static-profiles.json",
-          "sha256": "f1ca332007609ab7484f1324c976bc91fcfdeae48bb7570e6ddc5a27a5ee5564"
+          "sha256": "deffcad88242303ec50b135317c2e63502939d890738b31667b39e9fec5e00af"
         }
       ],
       "validation": {
@@ -420,7 +420,7 @@
       "sourceFiles": [
         {
           "path": "src/domain/accounts/managers.rs",
-          "sha256": "101736996b7d30a3733feb66fc6860c35f44aece326a6d85f817f9af39694c9f"
+          "sha256": "7613944025fcd5a60cb80050c6bad78a4ca5c77943fb06056df0bbf2d35e977b"
         },
         {
           "path": "src/domain/providers/registry.rs",

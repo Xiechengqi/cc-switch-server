@@ -217,7 +217,7 @@
       "status": "reviewed_gated_no_wire_delta",
       "source": {
         "path": "assets/contract/r7-web-claude.json",
-        "sha256": "119068aec094a67452e3f01bf0ede009158c707dbc795a275317171327cd2849"
+        "sha256": "7b9a4bd0adfe81efc62917051de1fceb06f4f8c61611ad545459dca737e36743"
       },
       "research": {
         "reference": "OmniRoute",

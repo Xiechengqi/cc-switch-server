@@ -97,7 +97,7 @@
   "sourceExtensions": [
     {
       "id": "kiro-rs-head",
-      "rootEnv": "CC_SWITCH_KIRO_RS_AUDIT_ROOT",
+      "rootEnv": "TOKENSWITCH_KIRO_RS_AUDIT_ROOT",
       "defaultRelativeRoot": "../proxy/Kiro/kiro.rs",
       "commit": "be0c04219d9d1b93b7fe5c3d7b9e7c9cf0d05863",
       "previousReviewedCommit": "22d2c2d0695ba350890072c19990f54782827ae5",

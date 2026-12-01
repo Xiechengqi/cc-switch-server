@@ -227,7 +227,7 @@ pub fn client() -> anyhow::Result<reqwest::Client> {
     Ok(crate::infra::http::direct_client_builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECONDS))
-        .user_agent("cc-switch-server/accountResetV1")
+        .user_agent("tokenswitch-client/accountResetV1")
         .build()?)
 }
 

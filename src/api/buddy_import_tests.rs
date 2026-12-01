@@ -16,7 +16,7 @@ async fn buddy_import_request(
         .uri("/api/accounts/buddy/import")
         .header("content-type", "application/json");
     if authenticated {
-        request = request.header("x-cc-switch-web-user-email", "owner@example.com");
+        request = request.header("x-tokenswitch-web-user-email", "owner@example.com");
     }
     let response = router
         .oneshot(
@@ -61,7 +61,7 @@ async fn codebuddy_workbuddy_import_preview_atomicity_and_independent_identity()
     assert_eq!(result["accounts"][0]["id"], preview["accounts"][0]["id"]);
     let mut headers = HeaderMap::new();
     headers.insert(
-        "x-cc-switch-web-user-email",
+        "x-tokenswitch-web-user-email",
         HeaderValue::from_static("owner@example.com"),
     );
     let Json(invoked) = crate::api::invoke::dispatch::web_invoke_compat(

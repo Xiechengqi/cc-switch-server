@@ -25,7 +25,7 @@ SQLite schema v4 增加 `market_settlement_requests`、`market_settlement_receip
 
 最终 applied ACK 在发出前写入独立 outbox，并绑定原 Router URL、installation、operation 和不可变回执。周期同步先有界重放最多 25 项，按最近尝试时间公平轮转，不依赖 Router 是否仍返回 pending edit；更换 Router 或 installation 不发送旧目标的 ACK。确认 Router 接收后先持久化 Share 标记清理，最后删除 outbox。网络丢失响应或任一步骤后崩溃都可重试，不会造成永久删除门禁，也不重复结算。
 
-活跃市场授权或成功回执尚未被 Router 确认时，普通与带 revision 的 Share 删除均返回 `cc_switch_share_market_settlement_pending`，避免删除操作使最终回执永久不可达。物理数据丢失不是撤权／零消费证明，不自动放行资金。
+活跃市场授权或成功回执尚未被 Router 确认时，普通与带 revision 的 Share 删除均返回 `tokenswitch_share_market_settlement_pending`，避免删除操作使最终回执永久不可达。物理数据丢失不是撤权／零消费证明，不自动放行资金。
 
 ## 故障和边界
 

@@ -2,7 +2,7 @@
 //!
 //! The cursor side emits `InteractionDelta` (text/thinking/usage/turn) and
 //! `ExecServerEvent` (built-in tool args, MCP tool args). This module turns
-//! that stream into the three SSE shapes cc-switch hands back to clients:
+//! that stream into the three SSE shapes tokenswitch hands back to clients:
 //!   * Anthropic Messages — content_block_start/delta/stop, message_*  events
 //!   * OpenAI Chat        — delta + finish_reason
 //!   * OpenAI Responses   — response.output_item.added / .done family
@@ -10,7 +10,7 @@
 //! It also runs a `ComposerMarkerFilter` over text deltas to capture the
 //! `<|tool_calls_begin|>…<|tool_call_begin|>name<|tool_sep|>args<|tool_call_end|>…`
 //! escape sequence cursor's composer model occasionally uses instead of the
-//! protobuf `mcp_args` channel — so cc-switch lifts those into real tool_use /
+//! protobuf `mcp_args` channel — so tokenswitch lifts those into real tool_use /
 //! tool_calls events instead of leaking the markers as text.
 
 use super::protocol::CursorResponseFormat;
@@ -898,7 +898,7 @@ impl AgentSseWriter {
                         "error": {
                             "message": message,
                             "type": "upstream_error",
-                            "code": "cc_switch_stream_error"
+                            "code": "tokenswitch_stream_error"
                         }
                     })
                 ),
@@ -1116,7 +1116,7 @@ impl AgentSseWriter {
             }
             CursorResponseFormat::OpenAiChatCompletions => {
                 // OpenAI Chat doesn't have native reasoning channels; surface
-                // as a custom delta field so cc-switch's downstream can pass
+                // as a custom delta field so tokenswitch's downstream can pass
                 // it through if interested.
                 out.push(chat_chunk(
                     &self.msg_id,
@@ -2069,12 +2069,12 @@ mod tests {
             let mut writer = AgentSseWriter::new("fixture-model".to_string(), format, 0);
             let mut events = writer.error_events_with_code(
                 "Request resident-memory capacity exhausted; retry later",
-                "cc_switch_request_memory_exhausted",
+                "tokenswitch_request_memory_exhausted",
             );
             events.extend(writer.done_events());
             let joined = events.join("");
             assert!(
-                joined.contains("cc_switch_request_memory_exhausted"),
+                joined.contains("tokenswitch_request_memory_exhausted"),
                 "format={format:?}: {joined}"
             );
             assert!(joined.contains("Request resident-memory capacity exhausted"));

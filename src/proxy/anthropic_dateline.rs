@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use regex::{Captures, Regex};
 use serde_json::Value;
 
-const DATELINE_GATE_ENV: &str = "CC_SWITCH_CLAUDE_DATELINE_NORMALIZATION";
+const DATELINE_GATE_ENV: &str = "TOKENSWITCH_CLAUDE_DATELINE_NORMALIZATION";
 
 pub(super) fn dateline_normalization_enabled() -> bool {
     std::env::var(DATELINE_GATE_ENV)

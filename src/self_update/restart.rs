@@ -461,7 +461,7 @@ fn spawn_detached_helper(
                 .chars()
                 .take(12)
                 .collect::<String>();
-            let transient_unit = format!("cc-switch-server-update-{suffix}");
+            let transient_unit = format!("tokenswitch-client-update-{suffix}");
             let mut command = Command::new("systemd-run");
             command
                 .args(["--quiet", "--collect", "--property=Type=exec"])
@@ -1510,8 +1510,8 @@ mod tests {
     #[test]
     fn service_unit_is_read_from_current_process_cgroup() {
         assert_eq!(
-            service_unit_from_cgroup("0::/system.slice/cc-switch-server.service\n"),
-            Some("cc-switch-server.service".into())
+            service_unit_from_cgroup("0::/system.slice/tokenswitch-client.service\n"),
+            Some("tokenswitch-client.service".into())
         );
         assert_eq!(
             service_unit_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n"),
@@ -1532,7 +1532,7 @@ mod tests {
             ActivationRequestStatus,
         };
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-server-migration-health-{}",
+            "tokenswitch-client-migration-health-{}",
             rand::random::<u64>()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1616,9 +1616,9 @@ mod tests {
 
     #[test]
     fn process_state_treats_zombies_as_stopped() {
-        assert!(process_stat_is_active("123 (cc-switch-server) S 1 2 3"));
-        assert!(!process_stat_is_active("123 (cc-switch-server) Z 1 2 3"));
-        assert!(!process_stat_is_active("123 (cc-switch-server) X 1 2 3"));
+        assert!(process_stat_is_active("123 (tokenswitch-client) S 1 2 3"));
+        assert!(!process_stat_is_active("123 (tokenswitch-client) Z 1 2 3"));
+        assert!(!process_stat_is_active("123 (tokenswitch-client) X 1 2 3"));
     }
 
     #[test]
@@ -1678,7 +1678,7 @@ mod tests {
     #[test]
     fn pending_upgrade_requires_success_and_restart_pending() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-pending-upgrade-test-{}-{}",
+            "tokenswitch-pending-upgrade-test-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1686,7 +1686,7 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let staging = dir.join("cc-switch-server.new");
+        let staging = dir.join("tokenswitch-client.new");
         std::fs::write(&staging, b"staged").unwrap();
         let mut snapshot = crate::self_update::upgrade::UpgradeStatusSnapshot {
             task_id: "pending-task".into(),
@@ -1718,7 +1718,7 @@ mod tests {
 
     #[test]
     fn manual_restart_reexecutes_the_running_binary_path() {
-        let running = PathBuf::from("/root/cc-switch-server");
+        let running = PathBuf::from("/root/tokenswitch-client");
         assert_eq!(restart_install_path(false, running.clone()), running);
         assert_eq!(
             restart_install_path(true, PathBuf::from("/tmp/dev-binary")),
@@ -1731,7 +1731,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-install-test-{}-{}",
+            "tokenswitch-install-test-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1740,8 +1740,8 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let install = dir.join("cc-switch-server");
-        let staging = dir.join(".cc-switch-server.new");
+        let install = dir.join("tokenswitch-client");
+        let staging = dir.join(".tokenswitch-client.new");
         std::fs::write(&install, b"old").unwrap();
         std::fs::write(&staging, b"new").unwrap();
 
@@ -1866,7 +1866,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-helper-rollback-test-{}-{}",
+            "tokenswitch-helper-rollback-test-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -1874,9 +1874,9 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir_all(&dir).unwrap();
-        let install_path = dir.join("cc-switch-server");
-        let staging_path = dir.join(".cc-switch-server.new");
-        let rollback_path = dir.join("cc-switch-server.bak");
+        let install_path = dir.join("tokenswitch-client");
+        let staging_path = dir.join(".tokenswitch-client.new");
+        let rollback_path = dir.join("tokenswitch-client.bak");
         let spec_path = dir.join(HELPER_SPEC_FILENAME);
         let replacement_executable = b"#!/bin/sh\nexit 0\n";
         let rollback_executable = b"#!/bin/sh\nsleep 2\n";
@@ -2019,7 +2019,7 @@ mod tests {
     #[test]
     fn startup_progress_rejects_stale_and_reused_process_identities() {
         let dir = std::env::temp_dir().join(format!(
-            "cc-switch-startup-progress-{:016x}",
+            "tokenswitch-startup-progress-{:016x}",
             rand::random::<u64>()
         ));
         std::fs::create_dir_all(&dir).unwrap();

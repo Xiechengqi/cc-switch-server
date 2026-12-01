@@ -150,7 +150,7 @@ tests/                     # R3 后可选：HTTP 契约级集成测试
    pub mod web_assets;
    pub mod web_runtime;
    ```
-2. `src/main.rs` 删除全部 `mod` 声明，改为 `use cc_switch_server::{admin, build_info, cli, http, state};`（crate 名 `cc-switch-server` → lib 路径 `cc_switch_server`）。`main.rs` 只保留 `main()`、`serve()`、`init_tracing()`、`print_version()` 四个函数（当前共 58 行，结构不变）。
+2. `src/main.rs` 删除全部 `mod` 声明，改为 `use tokenswitch_client::{admin, build_info, cli, http, state};`（crate 名 `tokenswitch-client` → lib 路径 `tokenswitch_client`）。`main.rs` 只保留 `main()`、`serve()`、`init_tracing()`、`print_version()` 四个函数（当前共 58 行，结构不变）。
 3. 编译错误处理：原 `pub(crate)` 项对 bin 不可见时，将 main.rs 用到的少量项（`ServerStateInner::load`、`state::restore_tunnels` 等 5 个）提升为 `pub`；不要全局放宽可见性。
 4. `Cargo.toml` 无需显式 `[lib]`/`[[bin]]`（默认约定即可）；如 `cargo test` 出现测试目标歧义再补显式声明。
 5. 在 `scripts/static-checks.sh` 末尾追加依赖方向门禁（R2/R3 完成前对尚不存在的目录自动跳过）：
@@ -163,7 +163,7 @@ tests/                     # R3 后可选：HTTP 契约级集成测试
    fi
    ```
 
-验收：`cargo check --all-targets` 与 `cargo test`（基线 503 passed）退出码 0；`scripts/static-checks.sh` 通过；`target/debug/cc-switch-server --help` 正常输出。
+验收：`cargo check --all-targets` 与 `cargo test`（基线 503 passed）退出码 0；`scripts/static-checks.sh` 通过；`target/debug/tokenswitch-client --help` 正常输出。
 
 ### R2 `core/` 拆为 `domain/` + `clients/` + `infra/`
 
@@ -255,7 +255,7 @@ tests/                     # R3 后可选：HTTP 契约级集成测试
 | --- | --- | --- |
 | R3.1 | 建 `src/api/mod.rs`，将 `http.rs` 整体 `git mv` 为 `api/mod.rs`；`lib.rs` 的 `pub mod http` 改为 `pub mod api`；全仓 `crate::http` → `crate::api`（含 `main.rs` 的 `http::serve`）；`web_runtime.rs`/`web_assets.rs`/`coverage.rs` 同步 `git mv` 到 `api/web/{runtime.rs,assets.rs,coverage.rs}` 并更新引用与 `include_str!` 相对路径（`../docs/...` → `../../../docs/...`，R5 会再次调整，此处先保证编译） | 纯改名提交，行为零变化 |
 | R3.2 | 从 `api/mod.rs` 抽出 `api/error.rs`（`ApiError` 类型 + 全部 impl + `web_invoke_unknown`/`web_invoke_not_wired` 等构造函数，原 9639/9652 行附近）与 `api/session.rs`（`require_session` 及会话辅助函数） | 两文件内所有项 `pub(crate)`；`api/mod.rs` 加 `pub(crate) use error::ApiError;` 减少后续 diff |
-| R3.3 | 抽出 `api/control/`（`/_share-router/health\|request-logs\|share-runtime\|model-health` 与 `/_ctl/apply_share_settings\|refresh_share_usage` 的 handler、HMAC/nonce 校验辅助）与 `api/events.rs`（`/api/events` SSE） | router 对外契约物理隔离，文件头注释注明"变更需同步核对 cc-switch-router 调用方" |
+| R3.3 | 抽出 `api/control/`（`/_share-router/health\|request-logs\|share-runtime\|model-health` 与 `/_ctl/apply_share_settings\|refresh_share_usage` 的 handler、HMAC/nonce 校验辅助）与 `api/events.rs`（`/api/events` SSE） | router 对外契约物理隔离，文件头注释注明"变更需同步核对 tokenswitch-router 调用方" |
 | R3.4 | 抽出 `api/invoke/`：`dispatch.rs`（`web_invoke_compat` + `web_invoke_dispatch` 的 match，原 4372/4504 行起）、`handlers.rs`（全部 44 个 `web_*` handler 及其 `web_payload`/`web_arg_*` 参数辅助函数） | dispatcher match 分支只改路径前缀，禁止增删分支（`scripts/audit/audit-web-runtime-contract.mjs` 会双向校验 227 命令一致性） |
 | R3.5 | 按域抽出 REST handler：`api/providers.rs`（provider handler + test/fetch-models）、`api/accounts.rs`（accounts/device flow/login）、`api/shares.rs`（share CRUD/binding/ACL/market/connect-info/tunnel）、`api/usage.rs`（Token usage/quota/Share limits）、`api/router.rs`（register/heartbeat/status/batch-sync/client-tunnel/diagnostics/share-edits）、`api/settings.rs`（config/setup/auth）、`api/backup.rs` | 用 `rg -n 'async fn ' src/api/mod.rs` 生成清单，按路由表分组归属；跨域共享的小工具函数（如 `now_ms`、序列化辅助）集中到 `api/mod.rs` 或 `api/util.rs`，禁止复制多份 |
 | R3.6 | 拆 `mod tests`（原 9932 行起 25 个测试）：测私有 fn 的测试跟随被测函数迁至对应子模块的 `#[cfg(test)] mod tests`；纯 HTTP 契约级测试（起 server 打请求断言响应的）迁至 `tests/api_contract.rs`（R1 的 lib 化已解锁该目录） | 测试总数不得减少（基线 503） |

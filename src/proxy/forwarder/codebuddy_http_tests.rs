@@ -779,7 +779,7 @@ fn codebuddy_test_state(name: &str) -> ServerState {
             host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
             port: 0,
             config_dir: Some(
-                std::env::temp_dir().join(format!("cc-switch-server-codebuddy-{name}-{nanos}")),
+                std::env::temp_dir().join(format!("tokenswitch-client-codebuddy-{name}-{nanos}")),
             ),
             web_dist_dir: None,
             log_level: "warn".to_string(),
@@ -998,15 +998,15 @@ fn codebuddy_headers(share_id: &str, user: &str, session: &str) -> HeaderMap {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
     headers.insert(
-        "x-cc-switch-share-id",
+        "x-tokenswitch-share-id",
         HeaderValue::from_str(share_id).unwrap(),
     );
     headers.insert(
-        "x-cc-switch-user-email",
+        "x-tokenswitch-user-email",
         HeaderValue::from_str(user).unwrap(),
     );
     headers.insert(
-        "x-cc-switch-session-id",
+        "x-tokenswitch-session-id",
         HeaderValue::from_str(session).unwrap(),
     );
     headers
@@ -1777,7 +1777,7 @@ fn codebuddy_request_memory_rejects_all_surfaces_before_any_upstream_request() {
                 .await
                 .unwrap_err();
             assert!(error.is_request_memory_exhausted(), "{app:?}: {error:?}");
-            assert_eq!(error.error_code(), "cc_switch_request_memory_exhausted");
+            assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
             assert_eq!(fixture.count(&fixture.config_requests), 0, "{app:?}");
             assert_eq!(fixture.count(&fixture.generation_requests), 0, "{app:?}");
             server.abort();
@@ -1874,7 +1874,7 @@ fn codebuddy_stream_bridge_memory_exhaustion_emits_one_redacted_terminal() {
             let body = String::from_utf8(collect(response).await).unwrap();
             if app != AppKind::Gemini {
                 assert_eq!(
-                    body.matches("cc_switch_request_memory_exhausted").count(),
+                    body.matches("tokenswitch_request_memory_exhausted").count(),
                     1,
                     "{app:?}: {body}"
                 );
@@ -1888,7 +1888,7 @@ fn codebuddy_stream_bridge_memory_exhaustion_emits_one_redacted_terminal() {
                     &body,
                     503,
                     "UNAVAILABLE",
-                    "CC_SWITCH_REQUEST_MEMORY_EXHAUSTED",
+                    "TOKENSWITCH_REQUEST_MEMORY_EXHAUSTED",
                 ),
             }
             assert!(
@@ -3366,7 +3366,7 @@ fn codebuddy_core03_both_sites_original_401_recovery_has_independent_attempts() 
                     assert_eq!(
                         samples
                             .iter()
-                            .filter(|key| key.name() == "cc_switch_forward_duration_seconds"
+                            .filter(|key| key.name() == "tokenswitch_forward_duration_seconds"
                                 && [
                                     ("provider_type", "codebuddy_oauth"),
                                     ("scope", scope),

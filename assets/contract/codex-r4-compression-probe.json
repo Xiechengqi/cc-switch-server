@@ -1,9 +1,9 @@
 {
-  "format": "cc-switch-codex-compression-codec-probe",
+  "format": "tokenswitch-codex-compression-codec-probe",
   "schemaVersion": 1,
   "capturedAt": "2026-10-27T10:09:37.421750+00:00",
   "evidenceState": "offline_synthetic_codec_measurement",
-  "scriptSha256": "a274de853f304677baa524b38b44e965a92adf1588995b5f9f5182d1a71893ff",
+  "scriptSha256": "9547d01460f22d9a2d2eda9c5953b2033b8c96cf84b0134fb5c9eae235110f68",
   "environment": {
     "python": "3.10.12",
     "system": "Linux",

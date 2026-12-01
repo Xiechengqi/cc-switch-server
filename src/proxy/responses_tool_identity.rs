@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const TOOL_SEARCH_PROXY_NAME: &str = "tool_search";
-pub(super) const APPLY_PATCH_PROXY_NAME: &str = "cc_switch_apply_patch";
-pub(super) const LOCAL_SHELL_PROXY_NAME: &str = "cc_switch_local_shell";
+pub(super) const APPLY_PATCH_PROXY_NAME: &str = "tokenswitch_apply_patch";
+pub(super) const LOCAL_SHELL_PROXY_NAME: &str = "tokenswitch_local_shell";
 pub(super) const CHAT_TOOL_NAME_MAX_LEN: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]

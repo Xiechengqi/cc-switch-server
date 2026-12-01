@@ -26,7 +26,7 @@ use super::store::{
     StoredProvider,
 };
 
-pub(crate) const PROVIDER_STORE_FORMAT: &str = "cc-switch-provider-store";
+pub(crate) const PROVIDER_STORE_FORMAT: &str = "tokenswitch-provider-store";
 pub(crate) const PROVIDER_STORE_SCHEMA_VERSION: u32 = 4;
 pub(crate) const PROVIDER_STORE_GUARD: &str = "s2-encrypted-typed-records";
 const CREDENTIAL_ENVELOPE_VERSION: u32 = 1;
@@ -669,7 +669,7 @@ fn validate_envelope_shape(
 
 fn credential_aad(stored: &StoredProvider, slot: &str, generation: u64) -> anyhow::Result<Vec<u8>> {
     serde_json::to_vec(&(
-        "cc-switch-provider-credential",
+        "tokenswitch-provider-credential",
         CREDENTIAL_ENVELOPE_VERSION,
         stored.app,
         stored.provider.id.as_str(),

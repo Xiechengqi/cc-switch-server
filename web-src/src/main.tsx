@@ -25,7 +25,7 @@ try {
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ThemeProvider defaultTheme="light" storageKey="cc-switch-theme">
+      <ThemeProvider defaultTheme="light" storageKey="tokenswitch-theme">
         <App />
         <Toaster />
       </ThemeProvider>
