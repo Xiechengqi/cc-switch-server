@@ -49,7 +49,7 @@
     },
     {
       "path": "src/state.rs",
-      "sha256": "e122afa831b6b720abe6b2b1bcf86fc49de76182a7eef9b456b15d7d16786eda"
+      "sha256": "d3b08da2902fa0c9aaed05caf7631422561959a9871495d378f7c2f3fea221f8"
     },
     {
       "path": "src/state/provider_bundle.rs",
