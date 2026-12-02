@@ -78,7 +78,6 @@ pub struct Workspace {
     pub boot_lease: Option<String>,
     journal: RwLock<Journal>,
     pub(crate) commands: tokio::sync::Mutex<()>,
-    pub(crate) chat: tokio::sync::Mutex<()>,
 }
 
 pub static PROCESS_LEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -104,6 +103,7 @@ pub(crate) fn portable_name(name: &str) -> bool {
             | "server-store.sqlite3"
             | "server-store-migration.json"
             | "grok-media-tasks.json"
+            // Retired workspace chat history; older backups may still carry it.
             | "workspace-chat.json"
     ) || name.starts_with("usage/") && (name.ends_with(".json") || name.ends_with(".jsonl"))
 }
@@ -175,6 +175,8 @@ fn park_owner_stores(root: &Path, leased: bool) -> anyhow::Result<()> {
         "server-store-migration.json",
         "server-store-activation-request.json",
         "grok-media-tasks.json",
+        // Retired workspace chat history: still parked with the workspace so
+        // a tenant's old file never stays behind for the owner.
         "workspace-chat.json",
         "backups",
         "tunnels.json",
@@ -245,7 +247,6 @@ impl Workspace {
             boot_lease: journal.grant.as_ref().map(|g| g.lease_id.clone()),
             journal: RwLock::new(journal),
             commands: Default::default(),
-            chat: Default::default(),
         })
     }
     pub fn data_dir(&self) -> anyhow::Result<PathBuf> {

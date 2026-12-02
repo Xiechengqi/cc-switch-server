@@ -205,7 +205,7 @@ DeepSeek session 与 Trae catalog 使用共享不可变 payload，索引、paylo
 | `/_ctl/market/{check,command,status}` | 仅带 installation 控制密钥 HMAC、有效时间和一次性 nonce 的 Router。命令必须满足持久化序号和租约状态。 |
 | `/_ctl/market/{upgrade,upgrade-status}` | 带 installation HMAC。租期内按有效 grant、租约 ID 和买家身份授权，只能查询同一租约的任务。空闲时仍按 owner 委托校验。 |
 | `/_ctl/` 中的 Share 管理回执 | 已签名控制通道，固定的 Share 设置、配额、核验与撤权处理程序；租期结束后可完成对账。 |
-| `/web-api/market/{workspace,chat,token,backups}`、备份恢复 | 当前租户可操作当前工作区。通过租户域名和 Router 买家账号验证身份。备份按文件白名单导出和校验恢复，排除 installation 身份和日志。 |
+| `/web-api/market/{workspace,token,backups}`、备份恢复 | 当前租户可操作当前工作区。通过租户域名和 Router 买家账号验证身份。备份按文件白名单导出和校验恢复，排除 installation 身份和日志。 |
 | 账号与 Provider、Share、用量、Web invoke | `api/market_workspace.rs` 的 `tenant_path` 与 `workspace_command` 列出允许的路由模板和命令。需要租户域名和与授权一致的已验证身份。 |
 | 推理和 Share 内部观测 | 仅当前租约域名下已签名的 Share 路由。回环推理另外检查真实连接对端、租户 Bearer 令牌和 `X-Workspace-Share`。 |
 | 安装身份、Router 绑定、Web Terminal | 租期内关闭物理控制台与本机管理。开租结束已有 PTY，租户也无法使用 Web Terminal。 |

@@ -293,7 +293,6 @@ pub fn app_router(state: ServerState) -> Router {
         .route("/_ctl/market/restart", post(market_workspace::control))
         .route("/_ctl/market/restart-status", post(market_workspace::control))
         .route(PROCESS_SHUTDOWN_PATH, post(self_update::control_process_shutdown))
-        .route("/web-api/market/chat",get(market_workspace::chat::history).post(market_workspace::chat::send))
         .route("/web-api/market/workspace", get(market_workspace::view))
         .route("/web-api/market/upgrade-policy", post(market_workspace::upgrade_policy))
         .route("/web-api/market/token", post(market_workspace::token))

@@ -1,7 +1,6 @@
 //! This layer runs after Router ingress verification. Unknown routes, including
 //! future management APIs, have no access to a leased workspace by default.
 use super::*;
-pub(super) mod chat;
 use crate::clients::router::ingress::IngressContext;
 use crate::market_lease::{Command, Operation, ACCESS_EVENT_BATCH};
 use axum::extract::OriginalUri;
@@ -378,8 +377,7 @@ fn tenant_path(route: &str, path: &str) -> bool {
     }
     matches!(
         route,
-        "/web-api/market/chat"
-            | "/web-api/market/workspace"
+        "/web-api/market/workspace"
             | "/web-api/market/upgrade-policy"
             | "/web-api/market/token"
             | "/web-api/market/backups"
@@ -824,7 +822,6 @@ pub(super) async fn restore(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     tenant(&state, &headers).await?;
-    let _chat = state.market_workspace.chat.lock().await;
     state
         .restore_backup_command(id)
         .await

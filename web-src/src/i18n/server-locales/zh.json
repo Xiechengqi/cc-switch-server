@@ -20,7 +20,6 @@
     "snapshot": "工作区快照",
     "restoreConfirm": "用所选快照替换当前工作区？",
     "restore": "恢复",
-    "chat": "工作区聊天",
     "ownerLocked": "此 Client 已出租。交还完成后，可用原密码重新登录。",
     "rotate": "轮换租约 API Token",
     "rotateConfirm": "替换当前租约的 API Token？",

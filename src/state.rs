@@ -3049,6 +3049,7 @@ pub fn backup_targets(config_dir: &Path) -> Vec<PathBuf> {
         crate::domain::sharing::legacy_token_market_migration::retirement_audit_path(config_dir),
         crate::clients::router::tunnel::tunnels_path(config_dir),
         grok_media_tasks_path(config_dir),
+        // Retired workspace chat history, kept so existing files stay covered.
         config_dir.join("workspace-chat.json"),
         crate::repository::server_sqlite::database_path(config_dir),
         crate::repository::server_sqlite::marker_path(config_dir),

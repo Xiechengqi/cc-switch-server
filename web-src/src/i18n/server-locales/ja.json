@@ -20,7 +20,6 @@
     "snapshot": "スナップショット",
     "restoreConfirm": "このスナップショットで上書きしますか？",
     "restore": "復元",
-    "chat": "チャット",
     "ownerLocked": "この Client はレンタル中です。返却後に元のパスワードでログインできます。",
     "rotate": "リース API トークンを更新",
     "rotateConfirm": "現在のリース API トークンを置き換えますか？",

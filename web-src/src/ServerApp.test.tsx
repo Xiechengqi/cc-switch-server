@@ -19,7 +19,6 @@ vi.mock("@/server/providers/bundles/ProviderBundlesPage", () => ({
 vi.mock("@/components/share/SharePage", () => ({ SharePage: () => <div data-page="shares" /> }));
 vi.mock("@/components/settings/SettingsPage", () => ({ SettingsPage: () => <div data-page="settings" /> }));
 vi.mock("@/components/terminal/TerminalPage", () => ({ default: () => <div data-page="terminal" /> }));
-vi.mock("@/components/WorkspaceChat", () => ({ WorkspaceChat: () => <div data-chat /> }));
 
 const TENANT_SCOPE: WorkspaceScopeValue = {
   role: "tenant",
@@ -61,18 +60,16 @@ afterEach(async () => {
 });
 
 describe("ServerApp console shell", () => {
-  it("gives a tenant the owner's toolbar with chat instead of Terminal", async () => {
+  it("gives a tenant the owner's toolbar without Terminal", async () => {
     await mount(TENANT_SCOPE, false);
     expect(toolbarButton(i18n.t("terminal.nav"))).toBeUndefined();
-    expect(toolbarButton(i18n.t("lease.chat"))).toBeTruthy();
     expect(toolbarButton(i18n.t("common.settings"))).toBeTruthy();
     expect(toolbarButton(i18n.t("share.title"))).toBeTruthy();
   });
 
-  it("gives the owner Terminal and no chat", async () => {
+  it("gives the owner Terminal", async () => {
     await mount(OWNER_SCOPE, true);
     expect(toolbarButton(i18n.t("terminal.nav"))).toBeTruthy();
-    expect(toolbarButton(i18n.t("lease.chat"))).toBeUndefined();
   });
 
   it("uses the same page shell for both roles", async () => {

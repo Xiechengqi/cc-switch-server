@@ -42,8 +42,6 @@ import {
   type ServerSettingsSection,
   type ServerView,
 } from "@/lib/serverView";
-import { WorkspaceChatButton } from "@/components/WorkspaceChatButton";
-import { useIsTenant } from "@/lib/workspaceScope";
 import { cn } from "@/lib/utils";
 import { ProviderBundlesPage } from "@/server/providers/bundles/ProviderBundlesPage";
 
@@ -61,7 +59,6 @@ export default function ServerApp({
   enableWebTerminal = true,
 }: ServerAppProps = {}) {
   const { t } = useTranslation();
-  const tenant = useIsTenant();
   useOauthQuotaRefreshBridge();
   useProviderHealthRefreshBridge();
   const [currentView, setCurrentView] = useState<View>(() =>
@@ -206,7 +203,6 @@ export default function ServerApp({
                   <Terminal className="h-4 w-4" />
                 </Button>
               ) : null}
-              {tenant ? <WorkspaceChatButton /> : null}
               <Button
                 variant="ghost"
                 size="icon"

@@ -20,7 +20,6 @@
     "snapshot": "Workspace snapshot",
     "restoreConfirm": "Replace the current workspace with this snapshot?",
     "restore": "Restore",
-    "chat": "Workspace chat",
     "ownerLocked": "The renter controls this Client. Sign in again after it has been returned.",
     "rotate": "Rotate lease API token",
     "rotateConfirm": "Replace the current lease API token?",
