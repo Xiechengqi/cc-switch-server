@@ -358,6 +358,8 @@ Review 收紧显式 null/数字 item type 的处理：不能当作缺失 type �
 
 本类实际 forwarder 回归核对 native leading/mid-conversation effort、空白 thinking、Messages eviction/diagnostics beta、两轮 scoped alias 的业务数据不透明性与四入口 JSON/SSE refusal。复用既有 CountTokens 独立 beta、结构化限流、message_delta/message_stop、取消 owner 与 durable refresh 合同。参考 drain 的 64 KiB 仅限制字节；无父 deadline 时 detached context 可脱离取消，没有通用时间/取消上限，因此不迁入。本仓保留 native message_stop 后立即结束并释放真实上游 owner，不复制 TLS 指纹、调整 CLI 身份或扩展重试。最终实际验证记录于增强文档 §22.10，真实接受性仍 live_pending。
 
+2026-12-02 核对同一快照中的 CLIProxyAPI `fb30a9e8b`。Claude OAuth Messages 在模型映射前读取 `requestedReasoningEffort`，在每次请求改写完成后读取 `effectiveReasoningEffort`。两处均接受显式 `output_config.effort` 的 low、medium、high、xhigh、max。具备 `per_turn_effort` 能力的模型优先采用最后一条包含有效等级的 system 消息。显式 `thinking.type=disabled` 或 `between_tools` 时只读顶层等级。单独的思考开关、token 预算和模型名不能确定具名等级，Share 导出省略相应字段。本地回环用例覆盖 JSON、SSE、模型映射，以及签名错误触发的重试。
+
 ## 2026-11-10 R5 Antigravity / Agy 双 rail 差分（AG-01）
 
 只读冻结 CLIProxyAPI `681ce41b6e44c45b15b79378b003909d6ba29e68` 的 request/stream/execute/credits 与 terminal-disconnect 测试，以及 Manager `b601f5e7375343343922ccab5e50653bc3450c3b` 的 policy/inbound/auto_heal。tree/逐文件摘要、产品/站点/身份和本仓期望保存在 `assets/contract/r5-antigravity.json`；外部仓库不成为默认审计、构建、测试或运行输入。

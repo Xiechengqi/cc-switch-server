@@ -19,7 +19,9 @@ use crate::domain::claude_cli::{
     claude_stainless_arch, claude_stainless_os, claude_stainless_package_version,
     claude_stainless_runtime, claude_stainless_runtime_version, CLAUDE_CODE_IDENTITY_TEXT,
 };
-use crate::domain::claude_models::{claude_model_capability, ClaudeModelCapability};
+use crate::domain::claude_models::{
+    canonical_effort_name, claude_model_capability, ClaudeModelCapability,
+};
 
 use super::anthropic_cache_control::{
     has_extended_cache_ttl, normalize_anthropic_cache_control, reconcile_forced_tool_choice,
@@ -97,6 +99,7 @@ const CLAUDE_CODE_TOOL_NAMES: &[&str] = &[
 pub(crate) struct ClaudeForwardContract {
     pub headers: Vec<(&'static str, String)>,
     pub session_id: Option<String>,
+    pub effective_reasoning_effort: Option<&'static str>,
     pub tool_name_map: BTreeMap<String, String>,
     pub thread_mode: Option<super::claude_thread_alias::ClaudeThreadMode>,
     pub thread_declared_betas: Vec<String>,
@@ -368,6 +371,10 @@ fn apply_forward_contract_inner(
     Ok(ClaudeForwardContract {
         headers,
         session_id,
+        effective_reasoning_effort: body_shape
+            .as_ref()
+            .filter(|_| !is_count_tokens)
+            .and_then(reasoning_effort_for_diagnostics),
         tool_name_map,
         thread_declared_betas: if thread_mode.is_some() {
             requested_anthropic_betas(client_headers, &internal_betas)
@@ -2375,6 +2382,38 @@ fn body_has_effort(body: &Value) -> bool {
         .is_some_and(|value| !value.trim().is_empty())
 }
 
+/// The named effort on this Messages payload. Token budgets and thinking modes
+/// alone carry no named level.
+pub(super) fn reasoning_effort_for_diagnostics(body: &Value) -> Option<&'static str> {
+    fn named_effort(value: &Value) -> Option<&'static str> {
+        value
+            .get("output_config")?
+            .get("effort")?
+            .as_str()
+            .and_then(canonical_effort_name)
+    }
+
+    let top_level = named_effort(body);
+    if !body_model_supports_per_turn_effort(body)
+        || matches!(
+            body.pointer("/thinking/type").and_then(Value::as_str),
+            Some("disabled" | "between_tools")
+        )
+    {
+        return top_level;
+    }
+    body.get("messages")
+        .and_then(Value::as_array)
+        .and_then(|messages| {
+            messages
+                .iter()
+                .rev()
+                .filter(|message| message.get("role").and_then(Value::as_str) == Some("system"))
+                .find_map(named_effort)
+        })
+        .or(top_level)
+}
+
 fn body_has_streaming_tools(body: &Value) -> bool {
     body.get("stream").and_then(Value::as_bool).unwrap_or(false)
         && body
@@ -2969,6 +3008,46 @@ mod tests {
 
     const WIRE_PROFILE_JSON: &str =
         include_str!("../../assets/contract/claude-oauth-wire-profile.json");
+
+    #[test]
+    fn claude_effort_diagnostics_select_only_explicit_named_controls() {
+        let mut body = json!({
+            "model":"claude-fable-5-2[1m]",
+            "output_config":{"effort":"medium"},
+            "messages":[
+                {"role":"system","output_config":{"effort":"low"}},
+                {"role":"system","output_config":{"effort":" XHIGH "}},
+                {"role":"system","output_config":{"effort":"unknown"}},
+                {"role":"system","output_config":{"effort":42}},
+                {"role":"system","output_config":{"effort":" "}},
+                {"role":"system","content":[{"output_config":{"effort":"max"}}]},
+                {"role":"assistant","output_config":{"effort":"max"}},
+                {"role":"user","output_config":{"effort":"high"}}
+            ]
+        });
+        assert_eq!(reasoning_effort_for_diagnostics(&body), Some("xhigh"));
+        for mode in ["disabled", "between_tools"] {
+            body["thinking"] = json!({"type":mode});
+            assert_eq!(reasoning_effort_for_diagnostics(&body), Some("medium"));
+        }
+        body["thinking"] = json!({"type":"adaptive"});
+        for model in ["claude-sonnet-5", "unknown-model-high"] {
+            body["model"] = json!(model);
+            assert_eq!(reasoning_effort_for_diagnostics(&body), Some("medium"));
+        }
+        body["output_config"]["effort"] = json!(" MAX ");
+        assert_eq!(reasoning_effort_for_diagnostics(&body), Some("max"));
+        for invalid in [
+            json!(null),
+            json!(2048),
+            json!(""),
+            json!("auto"),
+            json!("unknown"),
+        ] {
+            body["output_config"]["effort"] = invalid;
+            assert_eq!(reasoning_effort_for_diagnostics(&body), None);
+        }
+    }
 
     #[test]
     fn thread_requirements_include_per_turn_effort_and_tool_changes_not_just_header_declarations() {
@@ -5884,7 +5963,14 @@ mod tests {
         );
         let mut url = "https://api.anthropic.com/v1/messages/count_tokens".to_string();
         let mut body = Bytes::from_static(
-            br#"{"model":"claude-sonnet-4-6","max_tokens":4096,"temperature":0.2,"top_p":0.9,"top_k":40,"stream":true,"stop_sequences":["x"],"anthropic_beta":["effort-2025-11-24"],"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}"#,
+            br#"{
+                "model":"claude-fable-5-2","max_tokens":4096,"temperature":0.2,"top_p":0.9,"top_k":40,
+                "stream":true,"stop_sequences":["x"],"anthropic_beta":["effort-2025-11-24"],
+                "output_config":{"effort":"high"},"messages":[
+                    {"role":"user","content":"hi"},
+                    {"role":"system","content":[],"output_config":{"effort":"low"}}
+                ]
+            }"#,
         );
 
         let contract = apply_count_tokens_forward_contract(
@@ -5912,6 +5998,7 @@ mod tests {
         ] {
             assert!(value.get(field).is_none(), "unexpected field: {field}");
         }
+        assert_eq!(contract.effective_reasoning_effort, None);
         let beta = contract
             .headers
             .iter()

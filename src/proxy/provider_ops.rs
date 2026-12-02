@@ -46,6 +46,7 @@ pub(crate) struct PreparedProviderRequest {
     pub endpoint: String,
     pub headers: Vec<(String, String)>,
     pub session_id: Option<String>,
+    pub effective_reasoning_effort: Option<&'static str>,
     pub thread_mode: Option<super::claude_thread_alias::ClaudeThreadMode>,
     pub thread_declared_betas: Vec<String>,
 }
@@ -443,6 +444,7 @@ impl ProviderExecution {
             endpoint,
             headers,
             session_id: contract.session_id,
+            effective_reasoning_effort: contract.effective_reasoning_effort,
             thread_mode: contract.thread_mode,
             thread_declared_betas: contract.thread_declared_betas,
         })

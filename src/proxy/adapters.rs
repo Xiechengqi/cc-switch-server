@@ -186,7 +186,7 @@ impl ProviderAdapter for GenericForwardingAdapter {
         body: Bytes,
         stored: &StoredProvider,
     ) -> Result<AdapterRequest, ProxyError> {
-        self.transform_request_inner(body, stored, None, None, None)
+        self.transform_request_inner(body, stored, None, None, None, |_| {})
     }
 
     fn transform_response(
@@ -261,15 +261,30 @@ impl GenericForwardingAdapter {
         route: Option<ProxyRoute>,
         copilot_metadata: Option<&CopilotRequestMetadata>,
         prepared_copilot: Option<CopilotPreparedRequest>,
+        observe_downstream: impl FnOnce(&Value),
     ) -> Result<AdapterRequest, ProxyError> {
         stored
             .provider_type
             .ensure_active()
             .map_err(|error| ProxyError::bad_request(error.to_string()))?;
-        let responses_tool_context = transforms::responses_tool_context_from_bytes(&body);
+        let (responses_tool_context, downstream_stream_requested, downstream_include_usage) =
+            serde_json::from_slice::<Value>(&body)
+                .map(|input| {
+                    observe_downstream(&input);
+                    (
+                        transforms::responses_tool_context(&input),
+                        input
+                            .get("stream")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                        input
+                            .pointer("/stream_options/include_usage")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false),
+                    )
+                })
+                .unwrap_or_default();
         let custom_tool_names = responses_tool_context.custom_tool_names();
-        let downstream_stream_requested = is_stream_requested(&body);
-        let downstream_include_usage = stream_include_usage_requested(&body);
         let cache_config = cache_injection_config(stored);
         let thinking_config = thinking_pipeline_config(stored);
         let governance_config = request_governance_config(stored);
@@ -325,11 +340,7 @@ impl GenericForwardingAdapter {
         route: ProxyRoute,
         gemini_path: Option<&str>,
     ) -> Result<AdapterRequest, ProxyError> {
-        let body =
-            maybe_inject_gemini_cross_protocol_route_model(body, stored, route, gemini_path)?;
-        let mut request = self.transform_request_inner(body, stored, Some(route), None, None)?;
-        self.finish_route_request(&mut request, stored, route, gemini_path)?;
-        Ok(request)
+        self.transform_request_for_route_observing(body, stored, route, gemini_path, None, |_| {})
     }
 
     pub(super) fn transform_request_for_route_with_metadata(
@@ -340,10 +351,35 @@ impl GenericForwardingAdapter {
         gemini_path: Option<&str>,
         copilot_metadata: &CopilotRequestMetadata,
     ) -> Result<AdapterRequest, ProxyError> {
+        self.transform_request_for_route_observing(
+            body,
+            stored,
+            route,
+            gemini_path,
+            Some(copilot_metadata),
+            |_| {},
+        )
+    }
+
+    pub(super) fn transform_request_for_route_observing(
+        &self,
+        body: Bytes,
+        stored: &StoredProvider,
+        route: ProxyRoute,
+        gemini_path: Option<&str>,
+        copilot_metadata: Option<&CopilotRequestMetadata>,
+        observe_downstream: impl FnOnce(&Value),
+    ) -> Result<AdapterRequest, ProxyError> {
         let body =
             maybe_inject_gemini_cross_protocol_route_model(body, stored, route, gemini_path)?;
-        let mut request =
-            self.transform_request_inner(body, stored, Some(route), Some(copilot_metadata), None)?;
+        let mut request = self.transform_request_inner(
+            body,
+            stored,
+            Some(route),
+            copilot_metadata,
+            None,
+            observe_downstream,
+        )?;
         self.finish_route_request(&mut request, stored, route, gemini_path)?;
         Ok(request)
     }
@@ -380,6 +416,7 @@ impl GenericForwardingAdapter {
             Some(route),
             None,
             Some(prepared),
+            |_| {},
         )?;
         self.finish_route_request(&mut request, stored, route, gemini_path)?;
         Ok(request)

@@ -3091,12 +3091,21 @@ async fn forward_with_attempt_inner(
             copilot_inference_plan = Some(plan);
             request
         } else {
-            adapter.transform_request_for_route_with_metadata(
+            adapter.transform_request_for_route_observing(
                 body,
                 &stored,
                 route,
                 gemini_path_for_request.as_deref(),
-                &copilot_metadata,
+                Some(&copilot_metadata),
+                |input| {
+                    if route == ProxyRoute::ClaudeMessages
+                        && execution.driver_is("oauth.claude_messages")
+                    {
+                        request_context.requested_reasoning_effort =
+                            super::claude_oauth::reasoning_effort_for_diagnostics(input)
+                                .map(str::to_owned);
+                    }
+                },
             )?
         };
         let mut adapter_request = adapter_request;
@@ -3329,6 +3338,10 @@ async fn forward_with_attempt_inner(
             )?;
             if request_context.session_id.is_none() {
                 request_context.session_id = prepared.session_id.clone();
+            }
+            if route == ProxyRoute::ClaudeMessages {
+                request_context.effective_reasoning_effort =
+                    prepared.effective_reasoning_effort.map(str::to_owned);
             }
             claude_thread_mode = prepared.thread_mode;
             claude_thread_declared_betas = prepared.thread_declared_betas;
@@ -34285,6 +34298,7 @@ mod tests {
     include!("forwarder/claude_timing_tests.rs");
     include!("forwarder/r5_timing_tests.rs");
     include!("forwarder/claude_r5_tests.rs");
+    include!("forwarder/claude_effort_tests.rs");
     include!("forwarder/claude_thinking_history_tests.rs");
     include!("forwarder/antigravity_timing_tests.rs");
     include!("forwarder/antigravity_r5_tests.rs");

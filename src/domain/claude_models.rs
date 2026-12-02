@@ -29,6 +29,14 @@ const NO_EFFORT: &[&str] = &[];
 const STANDARD_EFFORT: &[&str] = &["low", "medium", "high", "max"];
 const FULL_EFFORT: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
+pub(crate) fn canonical_effort_name(value: &str) -> Option<&'static str> {
+    let value = value.trim();
+    FULL_EFFORT
+        .iter()
+        .copied()
+        .find(|level| level.eq_ignore_ascii_case(value))
+}
+
 /// Sanitized subset of the model catalog embedded in official Claude Code
 /// 2.1.280, extended by the reviewed 2.1.321 Fable 5.2 capture. This is the
 /// single runtime truth for model-gated OAuth behavior and static discovery;
