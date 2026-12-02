@@ -436,3 +436,84 @@ async fn kiro_enhancement_model_and_mcp_share_one_forced_refresh() {
     );
     server.abort();
 }
+
+#[tokio::test]
+async fn kiro_forwards_ordered_tool_references_and_amazon_q_refuses_before_generation() {
+    for product in [ProviderType::KiroOAuth, ProviderType::AmazonQOAuth] {
+        let observed = Arc::new(StdMutex::new(Vec::<Value>::new()));
+        let sent = observed.clone();
+        let catalog_reads = Arc::new(AtomicUsize::new(0));
+        let reads = catalog_reads.clone();
+        let app = axum::Router::new().fallback(axum::routing::post(
+            move |headers: HeaderMap, body: Bytes| {
+                let sent = sent.clone();
+                let reads = reads.clone();
+                async move {
+                    if let Some(catalog) = kiro_core03_catalog(&headers) {
+                        reads.fetch_add(1, Ordering::SeqCst);
+                        return catalog;
+                    }
+                    sent.lock()
+                        .unwrap()
+                        .push(serde_json::from_slice(&body).unwrap());
+                    (
+                        [(CONTENT_TYPE, "application/vnd.amazon.eventstream")],
+                        kiro_text_eventstream("ok"),
+                    )
+                        .into_response()
+                }
+            },
+        ));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = forwarder_test_state("kiro-refs-wire");
+        let route = ProxyRoute::ClaudeMessages;
+        let id = kiro_core03_provider(&state, product, route, &origin, &origin).await;
+        for declare in [false, true] {
+            let mut body = json!({
+                "model": kiro_core03_model(product),
+                "max_tokens": 16,
+                "messages": [
+                    {"role":"assistant","content":[{"type":"tool_use","id":"search","name":"ToolSearch","input":{}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"search","content":[
+                        {"type":"text","text":"before"},
+                        {"type":"tool_reference","tool_name":"lookup"},
+                        {"type":"text","text":"after"}
+                    ]}]}
+                ]
+            });
+            if declare {
+                body["tools"] = json!([{"name":"lookup","input_schema":{"type":"object"}}]);
+            }
+            let result = Box::pin(forward_for_test_surface(
+                state.clone(),
+                route,
+                id.clone(),
+                None,
+                HeaderMap::new(),
+                Bytes::from(body.to_string()),
+            ))
+            .await;
+            if product == ProviderType::KiroOAuth && declare {
+                collect_response_body(result.unwrap()).await;
+                let requests = observed.lock().unwrap();
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0].pointer("/conversationState/currentMessage/userInputMessage/userInputMessageContext/toolResults/0/content"), Some(&json!([{"text":"before"},{"type":"tool_reference","tool_name":"lookup"},{"text":"after"}])));
+            } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.status, StatusCode::BAD_REQUEST, "{}", error.message);
+                assert!(
+                    error.message.contains("tool_reference"),
+                    "{}",
+                    error.message
+                );
+                assert!(observed.lock().unwrap().is_empty());
+            }
+        }
+        if product == ProviderType::AmazonQOAuth {
+            assert_eq!(catalog_reads.load(Ordering::SeqCst), 1);
+        }
+        server.abort();
+    }
+}

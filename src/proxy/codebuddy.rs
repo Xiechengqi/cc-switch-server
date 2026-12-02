@@ -432,6 +432,9 @@ impl CodeBuddySseDecoder {
                 ProxyError::bad_gateway("CodeBuddy SSE ended without exactly one [DONE]").into(),
             );
         }
+        if !self.saw_finish_reason {
+            return Err(missing_buddy_finish_reason().into());
+        }
         let _tool_parse_memory = self
             .request_memory
             .as_ref()
@@ -613,12 +616,10 @@ impl CodeBuddySseDecoder {
                 )
                 .into());
             }
-            self.saw_finish_reason |= choices.iter().any(|choice| {
-                choice
-                    .get("finish_reason")
-                    .and_then(Value::as_str)
-                    .is_some_and(|reason| !reason.trim().is_empty())
-            });
+            if let Some(choice) = choices.first() {
+                self.saw_finish_reason |=
+                    buddy_finish_reason(choice.get("finish_reason"))?.is_some();
+            }
         }
         if let Some(timing) = self
             .request_memory
@@ -861,6 +862,28 @@ fn sanitize_codebuddy_stream_chunk(
     Ok(meaningful)
 }
 
+fn missing_buddy_finish_reason() -> ProxyError {
+    ProxyError::bad_gateway("CodeBuddy Chat SSE ended without a choice finish_reason")
+}
+
+fn buddy_finish_reason(value: Option<&Value>) -> Result<Option<&str>, ProxyError> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    let reason = value.as_str().ok_or_else(|| {
+        ProxyError::bad_gateway("CodeBuddy Chat SSE finish_reason must be a string or null")
+    })?;
+    if reason.trim().is_empty() {
+        return Ok(None);
+    }
+    match reason {
+        "stop" | "tool_calls" | "length" | "content_filter" => Ok(Some(reason)),
+        _ => Err(ProxyError::bad_gateway(
+            "CodeBuddy Chat SSE reported an unsuccessful or unsupported finish_reason",
+        )),
+    }
+}
+
 fn validate_codebuddy_choice_index(choice: &Value) -> Result<(), ProxyError> {
     let choice = choice
         .as_object()
@@ -1049,6 +1072,10 @@ impl CodeBuddyChatSseAggregator {
                 .resize(self.retained_bytes().saturating_mul(3))
                 .map_err(|error| error.into_proxy_error())?;
         }
+        let finish_reason = self
+            .finish_reason
+            .take()
+            .ok_or_else(missing_buddy_finish_reason)?;
         let mut message = serde_json::Map::new();
         message.insert("role".to_string(), Value::String("assistant".to_string()));
         message.insert(
@@ -1097,7 +1124,7 @@ impl CodeBuddyChatSseAggregator {
             "choices": [{
                 "index": 0,
                 "message": Value::Object(message),
-                "finish_reason": self.finish_reason.unwrap_or_else(|| Value::String("stop".to_string()))
+                "finish_reason": finish_reason
             }]
         });
         if let Some(usage) = self.usage {
@@ -1210,7 +1237,7 @@ impl CodeBuddyChatSseAggregator {
             }
             let mut usage = usage.clone();
             canonicalize_codebuddy_cache_usage(&mut usage);
-            self.usage = Some(usage);
+            super::stream_transforms::merge_chat_usage(&mut self.usage, Some(&usage));
         }
         let choices = match object.get("choices") {
             Some(Value::Array(choices)) => choices,
@@ -1236,16 +1263,8 @@ impl CodeBuddyChatSseAggregator {
             let choice = choice.as_object().ok_or_else(|| {
                 ProxyError::bad_gateway("CodeBuddy Chat SSE choice must be an object")
             })?;
-            if let Some(reason) = choice.get("finish_reason").filter(|value| !value.is_null()) {
-                let reason = reason
-                    .as_str()
-                    .filter(|reason| !reason.trim().is_empty())
-                    .ok_or_else(|| {
-                        ProxyError::bad_gateway(
-                            "CodeBuddy Chat SSE finish_reason must be a non-empty string or null",
-                        )
-                    })?;
-                self.finish_reason = Some(Value::String(reason.to_string()));
+            if let Some(reason) = buddy_finish_reason(choice.get("finish_reason"))? {
+                self.finish_reason = Some(Value::String(reason.to_owned()));
             }
             let Some(delta) = choice.get("delta") else {
                 continue;
@@ -1645,11 +1664,8 @@ mod tests {
             .unwrap();
         assert!(output.is_empty(), "[DONE] must not commit before EOF");
         assert!(!decoder.is_terminal());
-        assert_eq!(
-            decoder.finish_classified().unwrap(),
-            Bytes::from_static(b"data: [DONE]\n\n")
-        );
-        assert!(decoder.is_terminal());
+        assert!(decoder.finish_classified().is_err());
+        assert!(!decoder.is_terminal());
         assert!(decoder.finish_classified().is_err());
         assert!(decoder
             .push_classified(Bytes::from_static(b"data: [DONE]\n\n"))
@@ -1708,9 +1724,9 @@ mod tests {
             output.is_empty(),
             "semantic-empty liveness chunks are suppressed"
         );
-        assert_eq!(
-            decoder.finish_classified().unwrap(),
-            Bytes::from_static(b"data: [DONE]\n\n")
+        assert!(
+            decoder.finish_classified().is_err(),
+            "liveness alone cannot finish a choice"
         );
     }
 
@@ -1938,6 +1954,10 @@ mod tests {
             );
             aggregator.push(canonical).unwrap();
         }
+        let finish = chunk(json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}));
+        aggregator
+            .push(decoder.push_classified(finish).unwrap())
+            .unwrap();
         aggregator
             .push(
                 decoder
@@ -2102,7 +2122,7 @@ mod tests {
             assert!(decoder
                 .push_classified(Bytes::from_static(b"data: [DONE]\n\n"))
                 .is_ok());
-            assert!(decoder.finish_classified().is_ok());
+            assert!(decoder.finish_classified().is_err());
         }
     }
 

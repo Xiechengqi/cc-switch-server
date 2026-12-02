@@ -610,10 +610,11 @@ impl ReplayStreamWrite {
                     .map_err(|error| error.into_proxy_error())
             })
             .transpose()?;
+        let accumulator = AntigravityReplayStreamAccumulator::for_request(&request_body);
         Ok(Self {
             context,
             request_body,
-            accumulator: AntigravityReplayStreamAccumulator::default(),
+            accumulator,
             accumulator_memory,
         })
     }

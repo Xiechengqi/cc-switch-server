@@ -824,12 +824,37 @@ fn anthropic_to_kiro_request_with_catalog(
         &mut tool_name_registry,
         tool_mode,
     )?;
-    let (mut content, images, tool_results) =
-        parse_user_content(messages[last_user_idx].get("content"));
-    let mut history = build_history(body, messages, model_id, &mut tool_name_map, tool_mode);
+    let mut names = KiroRequestToolNames {
+        product: account.product,
+        mode: tool_mode,
+        mapped: &mut tool_name_map,
+    };
+    let (mut content, images, tool_results) = parse_user_content(
+        messages[last_user_idx].get("content"),
+        &mut names,
+        Some(&tool_name_registry.original_names),
+    )?;
+    let mut history = build_history(body, messages, model_id, &mut names)?;
     preserve_resent_tool_results(&history, &tool_results, &mut content);
     let (mut validated_tool_results, orphaned_tool_use_ids) =
         validate_tool_pairing(&history, &tool_results);
+    if tool_results.iter().any(|result| {
+        result["content"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|b| b["type"] == "tool_reference"))
+            && !validated_tool_results.contains(result)
+            && !history
+                .iter()
+                .filter_map(|m| {
+                    m.pointer("/userInputMessage/userInputMessageContext/toolResults")?
+                        .as_array()
+                })
+                .any(|results| results.contains(result))
+    }) {
+        return Err(ProxyError::bad_request(
+            "tool_reference result must match its tool use",
+        ));
+    }
     validated_tool_results.extend(pair_orphaned_tool_uses(
         &mut history,
         &orphaned_tool_use_ids,
@@ -1385,9 +1410,8 @@ fn build_history(
     body: &Value,
     messages: &[Value],
     model_id: &str,
-    tool_name_map: &mut HashMap<String, String>,
-    tool_mode: ToolCompatibilityMode,
-) -> Vec<Value> {
+    names: &mut KiroRequestToolNames,
+) -> Result<Vec<Value>, ProxyError> {
     let mut history = Vec::new();
     let prefix = if model::additional_request_fields(
         body,
@@ -1403,7 +1427,7 @@ fn build_history(
     };
 
     if let Some(system) = system_text(body).filter(|s| !s.is_empty()) {
-        let system = if tool_mode == ToolCompatibilityMode::ClaudeCode
+        let system = if names.mode == ToolCompatibilityMode::ClaudeCode
             && body
                 .get("tools")
                 .and_then(Value::as_array)
@@ -1456,8 +1480,8 @@ fn build_history(
                 if !assistant_buffer.is_empty() {
                     history.push(merge_assistant_messages(
                         &assistant_buffer,
-                        tool_name_map,
-                        tool_mode,
+                        names.mapped,
+                        names.mode,
                     ));
                     assistant_buffer.clear();
                 }
@@ -1465,7 +1489,7 @@ fn build_history(
             }
             Some("assistant") => {
                 if !user_buffer.is_empty() {
-                    history.push(merge_user_messages(&user_buffer, model_id));
+                    history.push(merge_user_messages(&user_buffer, model_id, names)?);
                     user_buffer.clear();
                 }
                 assistant_buffer.push(msg);
@@ -1477,16 +1501,16 @@ fn build_history(
     if !assistant_buffer.is_empty() {
         history.push(merge_assistant_messages(
             &assistant_buffer,
-            tool_name_map,
-            tool_mode,
+            names.mapped,
+            names.mode,
         ));
     }
     if !user_buffer.is_empty() {
-        history.push(merge_user_messages(&user_buffer, model_id));
+        history.push(merge_user_messages(&user_buffer, model_id, names)?);
     }
 
     history::retain_model_reasoning(&mut history, messages, model_id);
-    history
+    Ok(history)
 }
 
 fn system_text(body: &Value) -> Option<String> {
@@ -1551,19 +1575,29 @@ fn has_thinking_tags(content: &str) -> bool {
     content.contains("<thinking_mode>") || content.contains("<max_thinking_length>")
 }
 
-fn merge_user_messages(messages: &[&Value], model_id: &str) -> Value {
+fn merge_user_messages(
+    messages: &[&Value],
+    model_id: &str,
+    names: &mut KiroRequestToolNames,
+) -> Result<Value, ProxyError> {
     let mut content_parts = Vec::new();
     let mut images = Vec::new();
     let mut tool_results = Vec::new();
     for msg in messages {
-        let (content, msg_images, msg_tool_results) = parse_user_content(msg.get("content"));
+        let (content, msg_images, msg_tool_results) =
+            parse_user_content(msg.get("content"), names, None)?;
         if !content.is_empty() {
             content_parts.push(content);
         }
         images.extend(msg_images);
         tool_results.extend(msg_tool_results);
     }
-    history_user_message(content_parts.join("\n"), model_id, images, tool_results)
+    Ok(history_user_message(
+        content_parts.join("\n"),
+        model_id,
+        images,
+        tool_results,
+    ))
 }
 
 fn merge_assistant_messages(
@@ -1715,7 +1749,74 @@ fn add_missing_history_tools(tools: &mut Vec<Value>, history: &[Value]) {
     tools.extend(missing);
 }
 
-fn parse_user_content(content: Option<&Value>) -> (String, Vec<Value>, Vec<Value>) {
+struct KiroRequestToolNames<'a> {
+    product: CodeWhispererProduct,
+    mode: ToolCompatibilityMode,
+    mapped: &'a mut HashMap<String, String>,
+}
+
+impl KiroRequestToolNames<'_> {
+    fn result_content(
+        &mut self,
+        content: Option<&Value>,
+        declared: Option<&HashSet<String>>,
+        images: &mut Vec<Value>,
+    ) -> Result<Vec<Value>, ProxyError> {
+        let Some(blocks) = content.and_then(Value::as_array) else {
+            if content.is_some_and(|v| v["type"] == "tool_reference") {
+                return Err(ProxyError::bad_request(
+                    "tool_result tool_reference must be in a content array",
+                ));
+            }
+            return Ok(vec![json!({"text": flatten_content_to_text(content)})]);
+        };
+        let mut result = Vec::new();
+        let mut text = Vec::new();
+        for block in blocks {
+            match block.get("type").and_then(Value::as_str) {
+                Some("tool_reference") => {
+                    if self.product != CodeWhispererProduct::Kiro {
+                        return Err(ProxyError::bad_request(
+                            "Amazon Q does not support tool_result tool_reference",
+                        ));
+                    }
+                    let name = block
+                        .get("tool_name")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .ok_or_else(|| {
+                            ProxyError::bad_request("tool_reference requires a non-empty tool_name")
+                        })?;
+                    if declared.is_some_and(|names| !names.contains(name)) {
+                        return Err(ProxyError::bad_request(
+                            "tool_reference requires a tool declared in the current request",
+                        ));
+                    }
+                    if !text.is_empty() {
+                        result.push(json!({"text": text.join("\n")}));
+                        text.clear();
+                    }
+                    let mut reference = block.clone();
+                    reference["tool_name"] = json!(map_tool_name(name, self.mapped, self.mode));
+                    result.push(reference);
+                }
+                Some("image") => append_kiro_image(block, images),
+                Some("text") => text.extend(block.get("text").and_then(Value::as_str)),
+                _ => text.extend(block.as_str()),
+            }
+        }
+        if !text.is_empty() || result.is_empty() {
+            result.push(json!({"text":text.join("\n")}));
+        }
+        Ok(result)
+    }
+}
+
+fn parse_user_content(
+    content: Option<&Value>,
+    names: &mut KiroRequestToolNames,
+    declared: Option<&HashSet<String>>,
+) -> Result<(String, Vec<Value>, Vec<Value>), ProxyError> {
     let mut text = String::new();
     let mut images = Vec::new();
     let mut tool_results = Vec::new();
@@ -1742,17 +1843,11 @@ fn parse_user_content(content: Option<&Value>) -> (String, Vec<Value>, Vec<Value
                             .get("is_error")
                             .and_then(|v| v.as_bool())
                             .unwrap_or(false);
-                        let result_text = flatten_content_to_text(item.get("content"));
-                        if let Some(blocks) = item.get("content").and_then(Value::as_array) {
-                            for block in blocks {
-                                if block.get("type").and_then(Value::as_str) == Some("image") {
-                                    append_kiro_image(block, &mut images);
-                                }
-                            }
-                        }
+                        let content =
+                            names.result_content(item.get("content"), declared, &mut images)?;
                         tool_results.push(json!({
                             "toolUseId": id,
-                            "content": [{"text": result_text}],
+                            "content": content,
                             "status": if is_error { "error" } else { "success" },
                             "isError": is_error
                         }));
@@ -1763,7 +1858,7 @@ fn parse_user_content(content: Option<&Value>) -> (String, Vec<Value>, Vec<Value
         }
         _ => {}
     }
-    (text, images, tool_results)
+    Ok((text, images, tool_results))
 }
 
 fn append_kiro_image(block: &Value, images: &mut Vec<Value>) {
@@ -4861,6 +4956,63 @@ mod tests {
             Some(&json!("claude-sonnet-4.8"))
         );
         assert!(request.tool_name_map.is_empty());
+    }
+
+    #[test]
+    fn tool_search_references_keep_their_names_and_positions_on_current_and_historical_turns() {
+        let long = "mcp__tools__".to_owned() + &"long".repeat(30);
+        let mapped = shorten_tool_name(&long);
+        for historical in [false, true] {
+            for mixed in [false, true] {
+                let mut blocks = vec![json!({"type":"tool_reference","tool_name":long})];
+                let mut expected = vec![json!({"type":"tool_reference","tool_name":mapped})];
+                if mixed {
+                    blocks.insert(0, json!({"type":"text","text":"before"}));
+                    blocks.push(json!({"type":"text","text":"after"}));
+                    expected.insert(0, json!({"text":"before"}));
+                    expected.push(json!({"text":"after"}));
+                }
+                let mut body = json!({"model":"claude-sonnet-4-8","tools":[{"name":long,"input_schema":{"type":"object"}}],"messages":[
+                    {"role":"assistant","content":[{"type":"tool_use","id":"search","name":"ToolSearch","input":{}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"search","content":blocks}]}
+                ]});
+                if historical {
+                    body.as_object_mut().unwrap().remove("tools");
+                    body["messages"].as_array_mut().unwrap().extend([
+                        json!({"role":"assistant","content":"ok"}),
+                        json!({"role":"user","content":"continue"}),
+                    ]);
+                }
+                let request = prepare_kiro_request(&server_account(), &body).unwrap();
+                let state = &request.body["conversationState"];
+                let path = "/userInputMessage/userInputMessageContext/toolResults/0/content";
+                let content = if historical {
+                    state["history"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find_map(|m| m.pointer(path))
+                } else {
+                    state["currentMessage"].pointer(path)
+                };
+                assert_eq!(content, Some(&json!(expected)));
+                if !historical {
+                    body.as_object_mut().unwrap().remove("tools");
+                    assert_eq!(
+                        prepare_kiro_request(&server_account(), &body)
+                            .unwrap_err()
+                            .status,
+                        axum::http::StatusCode::BAD_REQUEST
+                    );
+                }
+                let mut q = test_account();
+                q.product = CodeWhispererProduct::AmazonQ;
+                let error = anthropic_to_kiro_request(&body, &q, ToolCompatibilityMode::Raw)
+                    .err()
+                    .expect("Amazon Q rejects references");
+                assert!(error.message.contains("Amazon Q"), "{}", error.message);
+            }
+        }
     }
 
     #[test]

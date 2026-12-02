@@ -1449,8 +1449,6 @@ pub(super) fn parse_cooldown_until_ms(
         grok_retry_after_until_ms(headers, now_ms)
             .or_else(|| rate_limit_reset_until_ms(headers, now_ms))
             .unwrap_or_else(|| now_ms.saturating_add(60_000))
-    } else if status.is_server_error() {
-        now_ms.saturating_add(2 * 60_000)
     } else {
         return None;
     };

@@ -3,9 +3,7 @@ use std::collections::BTreeMap;
 use axum::http::StatusCode;
 use serde_json::Value;
 
-use crate::domain::usage::store::{
-    reported_usage_from_json, InputTokenSemantics, ResponseModelEvidence, TokenUsage,
-};
+use crate::domain::usage::store::{InputTokenSemantics, ResponseModelEvidence, TokenUsage};
 
 use super::responses_transport::{ResponsesTransportDecoder, ResponsesTransportItem};
 use super::ProxyError;
@@ -54,6 +52,7 @@ pub struct StreamUsageAccumulator {
     decoder: JsonStreamEventDecoder,
     usage: TokenUsage,
     input_semantics: InputTokenSemantics,
+    gemini_output_counts: super::gemini_semantics::GeminiOutputCounts,
     parse_error: bool,
     usage_estimated: bool,
     response_model: ResponseModelEvidence,
@@ -190,10 +189,10 @@ impl GeminiPreludeInspector {
         self.terminal.usage()
     }
 
-    pub(super) fn new() -> Self {
+    pub(super) fn new(route: super::ProxyRoute) -> Self {
         Self {
             decoder: JsonStreamEventDecoder::new(1024 * 1024),
-            terminal: Default::default(),
+            terminal: super::gemini_semantics::GeminiTerminal::for_v1internal_route(route),
             tos_violation: false,
         }
     }
@@ -556,6 +555,7 @@ impl StreamUsageAccumulator {
             parse_error: false,
             usage_estimated: false,
             response_model: ResponseModelEvidence::default(),
+            gemini_output_counts: Default::default(),
             streamed_text_bytes: 0,
             resources: Default::default(),
         }
@@ -648,7 +648,8 @@ impl StreamUsageAccumulator {
         self.response_model.observe(value);
         merge_usage(
             &mut self.usage,
-            reported_usage_from_json(value, self.input_semantics),
+            self.gemini_output_counts
+                .reported_usage(value, self.input_semantics),
             self.input_semantics,
         );
     }
@@ -910,14 +911,14 @@ impl GeminiV1InternalSseAggregator {
     pub(super) fn tos_violation(&self) -> bool {
         self.tos_violation
     }
-    pub fn new() -> Self {
+    pub(super) fn new(route: super::ProxyRoute) -> Self {
         Self {
             decoder: JsonStreamEventDecoder::new(DEFAULT_MAX_STREAM_EVENT_BYTES),
             last_response: None,
             candidates: BTreeMap::new(),
             retained_bytes: 0,
             timing: None,
-            terminal: Default::default(),
+            terminal: super::gemini_semantics::GeminiTerminal::for_v1internal_route(route),
             tos_violation: false,
         }
     }
@@ -1037,18 +1038,36 @@ impl GeminiV1InternalSseAggregator {
                             "Gemini v1internal candidate must be a JSON object",
                         ));
                     }
-                    let index = candidate
-                        .get("index")
-                        .and_then(Value::as_i64)
-                        .unwrap_or(position as i64);
+                    let index = super::gemini_semantics::candidate_index(candidate, position)?;
                     let entry =
                         self.candidates
                             .entry(index)
                             .or_insert_with(|| GeminiV1InternalCandidate {
-                                latest: candidate.clone(),
+                                latest: Value::Object(serde_json::Map::new()),
                                 parts: Vec::new(),
                             });
-                    entry.latest = candidate.clone();
+                    let metadata = entry
+                        .latest
+                        .as_object_mut()
+                        .expect("candidate is an object");
+                    for (key, value) in candidate.as_object().expect("validated candidate") {
+                        if matches!(key.as_str(), "finishReason" | "finish_reason") {
+                            continue;
+                        }
+                        if matches!(key.as_str(), "continuationToken" | "continuation_token")
+                            && value.as_str().is_none_or(|token| token.trim().is_empty())
+                        {
+                            continue;
+                        }
+                        if key != "content" {
+                            metadata.insert(key.clone(), value.clone());
+                        } else if let Some(role) = value.get("role") {
+                            metadata.insert(key.clone(), serde_json::json!({"role":role}));
+                        }
+                    }
+                    if let Some(reason) = super::gemini_semantics::finish_reason(candidate) {
+                        metadata.insert("finishReason".into(), Value::String(reason.into()));
+                    }
                     if let Some(parts) = candidate
                         .pointer("/content/parts")
                         .and_then(Value::as_array)
@@ -1064,7 +1083,17 @@ impl GeminiV1InternalSseAggregator {
                 ProxyError::bad_gateway("Gemini v1internal response must be a JSON object")
             })?;
             for (key, value) in response_object {
-                if key != "candidates" {
+                if matches!(key.as_str(), "usageMetadata" | "usage_metadata") {
+                    if let Some(fields) = value.as_object() {
+                        let usage = merged_object
+                            .entry("usageMetadata")
+                            .or_insert_with(|| serde_json::json!({}));
+                        super::gemini_semantics::merge_usage_metadata(
+                            usage.as_object_mut().expect("usage initialized as object"),
+                            fields,
+                        );
+                    }
+                } else if key != "candidates" {
                     merged_object.insert(key.clone(), value.clone());
                 }
             }
@@ -1760,7 +1789,7 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_
             "data: {\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello \"}]}}]}}\r\n\r\n",
             "data: {\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"world\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":2,\"totalTokenCount\":5}}}\r\n\r\n"
         );
-        let mut aggregator = GeminiV1InternalSseAggregator::new();
+        let mut aggregator = GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
         for chunk in stream.as_bytes().chunks(13) {
             aggregator.push(chunk).unwrap();
         }
@@ -1790,12 +1819,40 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_
     }
 
     #[test]
+    fn gemini_v1internal_usage_merges_detail_aliases_explicit_zeros_and_separate_thoughts() {
+        let first = serde_json::json!({"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":12,"candidatesTokenCount":5,"thoughtsTokenCount":2,"detail":{"one":1}}});
+        let next = serde_json::json!({"candidates":[{"finishReason":null,"citationMetadata":{}}],"usage_metadata":{"prompt_token_count":11,"thoughts_token_count":0,"cached_content_token_count":3,"detail":{"one":null,"two":2}}});
+        let mut aggregate = GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
+        let mut stream = StreamUsageAccumulator::new(InputTokenSemantics::Inclusive);
+        for frame in [&first, &next, &next] {
+            let bytes = format!("data: {}\n\n", serde_json::json!({"response":frame}));
+            aggregate.push(bytes.as_bytes()).unwrap();
+            stream.push(bytes.as_bytes());
+        }
+        let document = aggregate.finish().unwrap();
+        assert_eq!(document["candidates"][0]["finishReason"], "STOP");
+        assert_eq!(
+            document["usageMetadata"],
+            serde_json::json!({"promptTokenCount":11,"candidatesTokenCount":5,"thoughtsTokenCount":0,"cachedContentTokenCount":3,"detail":{"one":1,"two":2}})
+        );
+        let usage = stream.finish();
+        assert_eq!(
+            (
+                usage.raw_input_tokens,
+                usage.cache_read_tokens,
+                usage.output_tokens
+            ),
+            (Some(11), Some(3), Some(5))
+        );
+    }
+
+    #[test]
     fn gemini_v1internal_aggregator_rejects_top_level_and_wrapped_errors() {
         for event in [
             "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"busy\"}}\n\n",
             "data: {\"response\":{\"error\":{\"code\":403,\"status\":\"PERMISSION_DENIED\",\"message\":\"denied\"}}}\n\n",
         ] {
-            let mut aggregator = GeminiV1InternalSseAggregator::new();
+            let mut aggregator = GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
             let error = aggregator.push(event.as_bytes()).unwrap_err();
             assert_eq!(error.status, StatusCode::BAD_GATEWAY);
             assert!(error.message.contains("embedded error"));
@@ -1804,7 +1861,7 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_
 
     #[test]
     fn gemini_v1internal_aggregator_requires_candidate_finish_reason() {
-        let mut aggregator = GeminiV1InternalSseAggregator::new();
+        let mut aggregator = GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
         aggregator
             .push(
                 b"data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}}\n\n",
@@ -1818,7 +1875,7 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_
 
     #[test]
     fn gemini_v1internal_aggregator_accepts_explicit_prompt_block() {
-        let mut aggregator = GeminiV1InternalSseAggregator::new();
+        let mut aggregator = GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
         aggregator
             .push(
                 b"data: {\"response\":{\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":3}}}\n\n",
@@ -1839,7 +1896,8 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":11,"cache_read_
             "data: {\"usageMetadata\":{\"totalTokenCount\":1}}\n\n",
             "data: 7\n\n",
         ] {
-            let mut aggregator = GeminiV1InternalSseAggregator::new();
+            let mut aggregator =
+                GeminiV1InternalSseAggregator::new(crate::proxy::ProxyRoute::Gemini);
             let result = aggregator
                 .push(event.as_bytes())
                 .and_then(|_| aggregator.finish());

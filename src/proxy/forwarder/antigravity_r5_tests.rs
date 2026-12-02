@@ -378,3 +378,209 @@ async fn antigravity_r5_textual_model_or_signature_error_does_not_rewrite_or_rep
         }
     }
 }
+
+#[tokio::test]
+async fn antigravity_followup_uses_only_its_candidate_signature_on_both_rails() {
+    let signature = "fixture-candidate-signature";
+    for rail in [ProviderType::AgyOAuth, ProviderType::AntigravityOAuth] {
+        for signature_index in [0, 1] {
+            let mut frames = vec![
+                json!({"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call-a","name":"lookup","args":{}}}]}}),
+                json!({"index":signature_index,"content":{"role":"model","parts":[{"thoughtSignature":signature}]},"finishReason":"STOP"}),
+            ];
+            if signature_index != 0 {
+                frames.push(json!({"index":0,"finishReason":"STOP"}));
+            }
+            let wire = frames
+                .into_iter()
+                .map(|candidate| {
+                    format!(
+                        "data: {}\n\n",
+                        json!({"response":{"candidates":[candidate]}})
+                    )
+                })
+                .collect::<String>();
+            let (endpoint, requests, server) =
+                antigravity_r5_probe(wire.into(), StatusCode::OK).await;
+            let fixture = format!("ag-candidate-{rail:?}-{signature_index}");
+            let state = forwarder_test_state(&fixture);
+            let (id, _) =
+                install_antigravity_r5_provider(&state, &fixture, AppKind::Gemini, rail, endpoint)
+                    .await;
+            let share = format!("{fixture}-share");
+            install_antigravity_test_share(&state, &share, AppKind::Gemini, rail, &id).await;
+            for input in [
+                antigravity_replay_seed_request(true),
+                antigravity_replay_continuation_request(true),
+            ] {
+                let response = forward_for_test_surface(
+                    state.clone(),
+                    ProxyRoute::Gemini,
+                    id.clone(),
+                    Some("models/gemini-3.5-flash-medium:streamGenerateContent".into()),
+                    antigravity_replay_headers(&share, "candidate-turn"),
+                    input,
+                )
+                .await
+                .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                collect_response_body(response).await;
+            }
+            let rows = requests.lock().unwrap();
+            assert_eq!(rows.len(), 2);
+            let sent = rows[1]
+                .1
+                .pointer("/request/contents/1/parts/0/thoughtSignature")
+                .and_then(Value::as_str);
+            assert_eq!(
+                sent == Some(signature),
+                signature_index == 0,
+                "{fixture}: {sent:?}"
+            );
+            server.abort();
+        }
+    }
+}
+
+#[tokio::test]
+async fn antigravity_segment_handoff_preserves_native_checkpoints_and_never_completes_a_claude_turn(
+) {
+    for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+        for surface in [AppKind::Claude, AppKind::Gemini] {
+            for streaming in [false, true] {
+                for with_token in [false, true] {
+                    let mut candidate = json!({"index":0,"content":{"role":"model","parts":[{"text":"segment-one"}]},"finishReason":"CONTINUATION"});
+                    if with_token {
+                        candidate["continuationToken"] = json!("checkpoint-only");
+                    }
+                    let wire = format!(
+                        "data: {}\n\n",
+                        json!({"response":{"candidates":[candidate],"usageMetadata":{"promptTokenCount":11}}})
+                    );
+                    let (origin, calls, server) =
+                        antigravity_r5_probe(Bytes::from(wire), StatusCode::OK).await;
+                    let state = forwarder_test_state("antigravity-checkpoint");
+                    let (id, _) = install_antigravity_r5_provider(
+                        &state,
+                        "checkpoint",
+                        surface,
+                        rail,
+                        origin,
+                    )
+                    .await;
+                    let (route, path, body) = antigravity_timing_input(surface, streaming);
+                    let result = forward_for_test_surface(
+                        state.clone(),
+                        route,
+                        id,
+                        path,
+                        HeaderMap::new(),
+                        body,
+                    )
+                    .await;
+                    if surface == AppKind::Gemini && with_token {
+                        let response = result.unwrap();
+                        assert_eq!(response.status(), StatusCode::OK);
+                        let body =
+                            String::from_utf8(collect_response_body(response).await.to_vec())
+                                .unwrap();
+                        assert!(
+                            body.contains("segment-one")
+                                && body.contains("checkpoint-only")
+                                && body.contains("CONTINUATION"),
+                            "{body}"
+                        );
+                        assert_eq!(
+                            state
+                                .usage_snapshot()
+                                .await
+                                .logs
+                                .last()
+                                .unwrap()
+                                .stream_status
+                                .as_deref(),
+                            Some("incomplete")
+                        );
+                    } else {
+                        let error = result.unwrap_err();
+                        assert_eq!(error.status, StatusCode::BAD_GATEWAY);
+                        assert!(error.message.to_lowercase().contains("continuation"));
+                        assert!(!error.message.contains("checkpoint-only"));
+                    }
+                    assert_eq!(calls.lock().unwrap().len(), 1);
+                    server.abort();
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn antigravity_sparse_usage_matches_streaming_and_nonstream_on_each_rail() {
+    let frames = [
+        json!({"response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"hi"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":3}}}),
+        json!({"response":{"usageMetadata":{"candidatesTokenCount":7}}}),
+        json!({"response":{"candidates":[{"index":0,"citationMetadata":{"citationSources":[{"uri":"https://example.test/citation"}]}}]}}),
+    ];
+    let wire: String = frames
+        .iter()
+        .map(|frame| format!("data: {frame}\n\n"))
+        .collect();
+    for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+        for surface in [AppKind::Claude, AppKind::Gemini] {
+            for streaming in [false, true] {
+                let (origin, calls, server) =
+                    antigravity_r5_probe(Bytes::from(wire.clone()), StatusCode::OK).await;
+                let state = forwarder_test_state("antigravity-sparse-usage");
+                let (id, _) =
+                    install_antigravity_r5_provider(&state, "sparse", surface, rail, origin).await;
+                let (route, path, body) = antigravity_timing_input(surface, streaming);
+                let response = forward_for_test_surface(
+                    state.clone(),
+                    route,
+                    id,
+                    path,
+                    HeaderMap::new(),
+                    body,
+                )
+                .await
+                .unwrap();
+                let bytes = collect_response_body(response).await;
+                if !streaming {
+                    let doc: Value = serde_json::from_slice(&bytes).unwrap();
+                    if surface == AppKind::Gemini {
+                        assert_eq!(
+                            doc["usageMetadata"],
+                            json!({"promptTokenCount":11,"cachedContentTokenCount":3,"candidatesTokenCount":7})
+                        );
+                        assert_eq!(
+                            doc["candidates"][0]["citationMetadata"]["citationSources"][0]["uri"],
+                            "https://example.test/citation"
+                        );
+                    } else {
+                        assert_eq!(
+                            (
+                                doc["usage"]["input_tokens"].as_u64(),
+                                doc["usage"]["cache_read_input_tokens"].as_u64(),
+                                doc["usage"]["output_tokens"].as_u64()
+                            ),
+                            (Some(8), Some(3), Some(7))
+                        );
+                    }
+                }
+                let usage = state.usage_snapshot().await;
+                let log = usage.logs.last().unwrap();
+                assert_eq!(
+                    (
+                        log.raw_input_tokens,
+                        log.cache_read_tokens,
+                        log.output_tokens
+                    ),
+                    (Some(11), Some(3), Some(7))
+                );
+                assert_eq!(calls.lock().unwrap().len(), 1);
+                server.abort();
+            }
+        }
+    }
+}

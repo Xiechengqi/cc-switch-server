@@ -1776,6 +1776,50 @@ mod tests {
         body: Vec<u8>,
     }
 
+    #[tokio::test]
+    async fn all_qoder_quota_rails_persist_only_spendable_credit_and_apply_share_admission() {
+        use crate::clients::oauth::quota::{refresh_account_quota, QuotaRefreshResult};
+        use crate::domain::accounts::store::{active_account_usage_block_for_share, AccountStore};
+        let now = 1_700_000_000_000;
+        for (site, rail) in [
+            (QoderSite::Global, QoderCredentialRail::GlobalOauth),
+            (QoderSite::Global, QoderCredentialRail::PatJobToken),
+            (QoderSite::Cn, QoderCredentialRail::CnOauth),
+        ] {
+            let (base_url, calls, server) = serve_qoder_quota(false).await;
+            let mut account = qoder_quota_account(site, rail, &base_url);
+            account.rate_limited_until = Some(1_800_000_000_000);
+            let result =
+                refresh_account_quota(&reqwest::Client::new(), &account, now, true, 300_000, 2000)
+                    .await
+                    .unwrap();
+            let QuotaRefreshResult::Updated { update, .. } = result else {
+                panic!("expected quota update")
+            };
+            let mut accounts = AccountStore::default();
+            accounts.accounts.push(account.clone());
+            accounts.mark_refresh_success(&account.id, update).unwrap();
+            let reloaded: AccountStore =
+                serde_json::from_slice(&serde_json::to_vec(&accounts).unwrap()).unwrap();
+            let saved = &reloaded.accounts[0];
+            let info = &saved.quota.as_ref().unwrap().extra_usage.as_ref().unwrap()["qoderQuota"];
+            assert_eq!(info["totalRemaining"].as_f64(), Some(80.0));
+            assert_eq!(info["totalCapacity"].as_f64(), Some(100.0));
+            assert_eq!(info["buckets"]["qoder_organization"]["available"], false);
+            assert!(active_account_usage_block_for_share(saved, now, false).is_none());
+            assert_eq!(
+                calls
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|call| call.path == QODER_QUOTA_PATH)
+                    .count(),
+                1
+            );
+            server.abort();
+        }
+    }
+
     async fn serve_qoder_quota(
         pat_reauth: bool,
     ) -> (
@@ -1844,6 +1888,7 @@ mod tests {
                             .body(axum::body::Body::from(
                                 json!({
                                     "userType": "teams",
+                                    "orgResourcePackage": {"total": 50, "remaining": 40, "available": false},
                                     "expiresAt": 1_800_000_000_000_i64,
                                     "userQuota": {
                                         "total": 100,

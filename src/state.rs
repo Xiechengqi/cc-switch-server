@@ -6812,6 +6812,19 @@ impl ServerStateInner {
         let timeout_ms = self.oauth_quota_refresh_timeout_ms().await;
         let success_cooldown_ms = self.oauth_quota_refresh_interval_ms().await;
         let mut active_account = account_before_refresh.clone();
+        // Older Copilot usage snapshots have no credential scope. Recheck once under the same
+        // account lock, even if an earlier successful quota read set a future refresh time.
+        let force = force
+            || (provider_type == ProviderType::GitHubCopilot
+                && active_account.last_refresh_error.is_none()
+                && copilot_account_domain(&active_account).is_ok_and(|domain| {
+                    crate::domain::accounts::copilot::current_usage_snapshot(
+                        &active_account,
+                        &domain,
+                        now,
+                    )
+                    .is_none()
+                }));
         let mut result = refresh_account_quota(
             &http,
             &active_account,
@@ -17350,15 +17363,31 @@ impl ServerStateInner {
         #[cfg(test)] models_url_override: Option<&str>,
     ) -> Result<crate::clients::oauth::copilot_models::CopilotModelCatalog, CopilotModelCatalogError>
     {
-        self.copilot_model_catalog_with_auth_budget(
-            account_id,
-            expected_auth_identity_generation,
-            timeout,
-            true,
-            #[cfg(test)]
-            models_url_override,
-        )
-        .await
+        let (catalog, key) = self
+            .copilot_model_catalog_with_auth_budget(
+                account_id,
+                expected_auth_identity_generation,
+                timeout,
+                true,
+                #[cfg(test)]
+                models_url_override,
+            )
+            .await?;
+        if catalog
+            .descriptors
+            .iter()
+            .any(|model| !model.restricted_to.is_empty())
+        {
+            let tier = self.copilot_catalog_tier(&key).await?;
+            return self
+                .copilot_model_catalogs
+                .for_account_tier(catalog, tier)
+                .ok_or_else(|| CopilotModelCatalogError::Discovery {
+                    status_code: 503,
+                    message: "Copilot model catalog capacity is exhausted".into(),
+                });
+        }
+        Ok(catalog)
     }
 
     async fn copilot_model_catalog_with_auth_budget(
@@ -17368,8 +17397,13 @@ impl ServerStateInner {
         timeout: Duration,
         allow_auth_refresh: bool,
         #[cfg(test)] models_url_override: Option<&str>,
-    ) -> Result<crate::clients::oauth::copilot_models::CopilotModelCatalog, CopilotModelCatalogError>
-    {
+    ) -> Result<
+        (
+            crate::clients::oauth::copilot_models::CopilotModelCatalog,
+            crate::clients::oauth::copilot_models::CopilotModelCatalogKey,
+        ),
+        CopilotModelCatalogError,
+    > {
         use crate::clients::oauth::copilot_models::CopilotModelCatalogKey;
 
         let account = self
@@ -17402,7 +17436,7 @@ impl ServerStateInner {
         let now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
         if let Some(catalog) = self.copilot_model_catalogs.fresh(&key, now_ms).await {
             self.ensure_copilot_model_catalog_key_current(&key).await?;
-            return Ok(catalog);
+            return Ok((catalog, key));
         }
         let mut _catalog_guard = self
             .copilot_model_catalogs
@@ -17415,7 +17449,7 @@ impl ServerStateInner {
         let now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
         if let Some(catalog) = self.copilot_model_catalogs.fresh(&key, now_ms).await {
             self.ensure_copilot_model_catalog_key_current(&key).await?;
-            return Ok(catalog);
+            return Ok((catalog, key));
         }
 
         #[cfg(test)]
@@ -17471,7 +17505,7 @@ impl ServerStateInner {
                 .await
             {
                 self.ensure_copilot_model_catalog_key_current(&key).await?;
-                return Ok(catalog);
+                return Ok((catalog, key));
             }
             #[cfg(test)]
             if models_url_override.is_none() {
@@ -17499,7 +17533,7 @@ impl ServerStateInner {
                 let has_entitlement = !descriptors.is_empty();
                 let catalog = self
                     .copilot_model_catalogs
-                    .insert_fetched(key, descriptors, fetched_at_ms)
+                    .insert_fetched(key.clone(), descriptors, fetched_at_ms)
                     .await
                     .ok_or_else(|| CopilotModelCatalogError::Discovery {
                         status_code: 503,
@@ -17535,7 +17569,7 @@ impl ServerStateInner {
                 {
                     tracing::warn!(account_id, error = %error, "failed to persist Copilot entitlement capability evidence");
                 }
-                Ok(catalog)
+                Ok((catalog, key))
             }
             Err(error) => {
                 tracing::warn!(account_id, error = %error, "GitHub Copilot model discovery failed");
@@ -17545,7 +17579,7 @@ impl ServerStateInner {
                 }
                 if error.is_transient() {
                     if let Some(catalog) = self.copilot_model_catalogs.stale(&key, now_ms).await {
-                        return Ok(catalog);
+                        return Ok((catalog, key));
                     }
                 }
                 Err(copilot_model_fetch_error(error))
@@ -17565,50 +17599,31 @@ impl ServerStateInner {
         allow_auth_refresh: bool,
         #[cfg(test)] models_url_override: Option<&str>,
     ) -> Result<CopilotInferencePlan, CopilotModelCatalogError> {
-        use crate::clients::oauth::copilot_models::{CopilotModelCatalogKey, MODEL_CACHE_TTL_MS};
+        use crate::clients::oauth::copilot_models::MODEL_CACHE_TTL_MS;
         let initial_auth = self
             .prepare_copilot_upstream_auth(account_id, expected_generation)
             .await?;
-        self.copilot_model_catalog_with_auth_budget(
-            account_id,
-            expected_generation,
-            timeout,
-            allow_auth_refresh,
-            #[cfg(test)]
-            models_url_override,
-        )
-        .await?;
+        let (catalog, key) = self
+            .copilot_model_catalog_with_auth_budget(
+                account_id,
+                expected_generation,
+                timeout,
+                allow_auth_refresh,
+                #[cfg(test)]
+                models_url_override,
+            )
+            .await?;
         let auth = self
             .prepare_copilot_upstream_auth(account_id, expected_generation)
             .await?;
-        let account = self
-            .accounts_snapshot_if_credentials_persisted()
-            .await
-            .ok_or(CopilotUpstreamAuthError::CredentialPersistenceDegraded)?
-            .find_for_provider(ProviderType::GitHubCopilot, Some(account_id))
-            .cloned()
-            .ok_or(CopilotUpstreamAuthError::NotFound)?;
-        ensure_copilot_identity_generation(&account, expected_generation)?;
-        let domain = copilot_account_domain(&account)?;
-        let key = CopilotModelCatalogKey {
-            account_id: account_id.to_string(),
-            auth_identity_generation: expected_generation,
-            account_token_refresh_generation: auth.account_token_refresh_generation,
-            copilot_token_generation: auth.token_generation,
-            github_domain: domain,
-            api_origin: auth.api_endpoint.clone(),
-        };
-        let now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        let catalog = self
-            .copilot_model_catalogs
-            .fresh(&key, now_ms)
-            .await
-            .ok_or_else(|| CopilotModelCatalogError::Discovery {
+        if catalog.stale {
+            return Err(CopilotModelCatalogError::Discovery {
                 status_code: 409,
                 message:
                     "Copilot inference requires a fresh catalog for the current token and origin"
                         .into(),
-            })?;
+            });
+        }
         let descriptor_index = catalog
             .descriptors
             .iter()
@@ -17645,9 +17660,18 @@ impl ServerStateInner {
     }
 
     pub(crate) async fn ensure_copilot_inference_plan_current(
-        &self,
+        self: &Arc<Self>,
         plan: &CopilotInferencePlan,
     ) -> Result<(), CopilotModelCatalogError> {
+        if !plan.descriptor().restricted_to.is_empty() {
+            let tier = self.copilot_catalog_tier(&plan.key).await?;
+            if !plan.descriptor().allows_tier(tier) {
+                return Err(CopilotModelCatalogError::Discovery {
+                    status_code: 403,
+                    message: "Copilot model is unavailable on the bound account's plan".into(),
+                });
+            }
+        }
         let now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
         if now_ms >= plan.catalog_valid_until_ms {
             return Err(CopilotModelCatalogError::Discovery {
@@ -17683,10 +17707,48 @@ impl ServerStateInner {
         Ok(())
     }
 
+    async fn copilot_catalog_tier(
+        self: &Arc<Self>,
+        key: &crate::clients::oauth::copilot_models::CopilotModelCatalogKey,
+    ) -> Result<Option<&'static str>, CopilotModelCatalogError> {
+        use crate::domain::accounts::copilot::account_tier;
+        let account = self.ensure_copilot_model_catalog_key_current(key).await?;
+        let now = crate::infra::time::now_ms() as i64;
+        if crate::domain::accounts::copilot::current_usage_snapshot(
+            &account,
+            &key.github_domain,
+            now,
+        )
+        .is_some()
+            || (account.last_refresh_error.is_some()
+                && account
+                    .quota_next_refresh_at
+                    .is_some_and(|deadline| deadline > now))
+        {
+            return Ok(account_tier(&account, &key.github_domain, now));
+        }
+        // The quota reader serializes concurrent observations per account and rechecks its deadline under the lock.
+        // Unknown rights can still be decided by the authenticated generation endpoint.
+        let _ = self
+            .refresh_bound_account_quota_for_generation(
+                ProviderType::GitHubCopilot,
+                &key.account_id,
+                key.auth_identity_generation,
+                false,
+            )
+            .await;
+        let account = self.ensure_copilot_model_catalog_key_current(key).await?;
+        Ok(account_tier(
+            &account,
+            &key.github_domain,
+            crate::infra::time::now_ms() as i64,
+        ))
+    }
+
     async fn ensure_copilot_model_catalog_key_current(
         &self,
         key: &crate::clients::oauth::copilot_models::CopilotModelCatalogKey,
-    ) -> Result<(), CopilotModelCatalogError> {
+    ) -> Result<Account, CopilotModelCatalogError> {
         let account = self
             .accounts_snapshot_if_credentials_persisted()
             .await
@@ -17733,7 +17795,7 @@ impl ServerStateInner {
                         .to_string(),
             });
         }
-        Ok(())
+        Ok(account)
     }
 
     pub async fn record_copilot_capability_observation_if_current(

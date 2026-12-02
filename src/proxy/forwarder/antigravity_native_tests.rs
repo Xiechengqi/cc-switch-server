@@ -412,6 +412,7 @@ async fn antigravity_candidate_errors_after_client_reads_the_prefix() {
         for app in [AppKind::Claude, AppKind::Gemini] {
             for reason in [
                 "STOP",
+                "CONTINUATION",
                 "MALFORMED_FUNCTION_CALL",
                 "TOO_MANY_TOOL_CALLS",
                 "MISSING_THOUGHT_SIGNATURE",
@@ -431,7 +432,8 @@ async fn antigravity_candidate_errors_after_client_reads_the_prefix() {
                             let prefix=json!({"response":{"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"prefix-r9-gated"}]}}],"usageMetadata":{"promptTokenCount":7}}});
                             yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {prefix}\n\n")));
                             gate.notified().await;
-                            let end=json!({"response":{"candidates":[{"index":0,"finishReason":reason}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}});
+                            let mut end=json!({"response":{"candidates":[{"index":0,"finishReason":reason}],"usageMetadata":{"promptTokenCount":7,"candidatesTokenCount":3,"totalTokenCount":10}}});
+                            if reason == "CONTINUATION" { end["response"]["candidates"][0]["continuationToken"]=json!("segment-checkpoint"); }
                             yield Ok(Bytes::from(format!("data: {end}\n\ndata: [DONE]\n\n")));
                         });
                         Response::builder().header(CONTENT_TYPE,"text/event-stream").body(body).unwrap()
@@ -486,6 +488,9 @@ async fn antigravity_candidate_errors_after_client_reads_the_prefix() {
                 let tail = String::from_utf8_lossy(&after);
                 if reason == "STOP" {
                     assert_eq!(log.stream_status.as_deref(), Some("completed"));
+                } else if reason == "CONTINUATION" && app == AppKind::Gemini {
+                    assert!(tail.contains("segment-checkpoint"));
+                    assert_eq!(log.stream_status.as_deref(), Some("incomplete"));
                 } else {
                     assert_eq!(log.status_code, 502, "{label}");
                     assert_eq!(log.stream_status.as_deref(), Some("transform_error"));

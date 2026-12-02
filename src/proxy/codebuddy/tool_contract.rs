@@ -395,6 +395,11 @@ mod tool_contract_tests {
         decoder.set_tool_contract(&json!({"tools":[{"type":"function","function":{"name":"Bash","parameters":{"type":"object"}}}]}), "fixture").unwrap();
         decoder.push_classified(frame(call(json!("{}")))).unwrap();
         decoder
+            .push_classified(frame(
+                json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+            ))
+            .unwrap();
+        decoder
             .push_classified(Bytes::from_static(b"data: [DONE]\n\n"))
             .unwrap();
         let output = decoder.finish_classified().unwrap();

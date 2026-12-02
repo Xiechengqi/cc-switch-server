@@ -16,38 +16,52 @@ fn key_bytes(key: &CopilotModelCatalogKey) -> usize {
 }
 
 pub(super) fn descriptors_bytes(descriptors: &Vec<CopilotModelDescriptor>) -> usize {
-    descriptors.iter().fold(
-        descriptors
-            .capacity()
-            .saturating_mul(std::mem::size_of::<CopilotModelDescriptor>()),
-        |bytes, descriptor| {
-            bytes
-                .saturating_add(descriptor.model_id.capacity())
-                .saturating_add(descriptor.reasoning_efforts.as_ref().map_or(0, |levels| {
-                    levels
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<String>())
-                        .saturating_add(levels.iter().map(String::capacity).sum::<usize>())
-                }))
-                .saturating_add(descriptor.display_name.as_ref().map_or(0, String::capacity))
-                .saturating_add(descriptor.vendor.as_ref().map_or(0, String::capacity))
-                .saturating_add(descriptor.policy_state.as_ref().map_or(0, String::capacity))
-                .saturating_add(descriptor.model_type.as_ref().map_or(0, String::capacity))
-                .saturating_add(
-                    descriptor
-                        .supported_endpoints
-                        .capacity()
-                        .saturating_mul(std::mem::size_of::<String>()),
-                )
-                .saturating_add(
-                    descriptor
-                        .supported_endpoints
-                        .iter()
-                        .map(String::capacity)
-                        .sum::<usize>(),
-                )
-        },
-    )
+    descriptors
+        .capacity()
+        .saturating_mul(std::mem::size_of::<CopilotModelDescriptor>())
+        .saturating_add(descriptors.iter().map(descriptor_heap_bytes).sum::<usize>())
+}
+
+fn descriptor_heap_bytes(descriptor: &CopilotModelDescriptor) -> usize {
+    descriptor
+        .model_id
+        .capacity()
+        .saturating_add(
+            descriptor
+                .restricted_to
+                .capacity()
+                .saturating_mul(std::mem::size_of::<String>()),
+        )
+        .saturating_add(
+            descriptor
+                .restricted_to
+                .iter()
+                .map(String::capacity)
+                .sum::<usize>(),
+        )
+        .saturating_add(descriptor.reasoning_efforts.as_ref().map_or(0, |levels| {
+            levels
+                .capacity()
+                .saturating_mul(std::mem::size_of::<String>())
+                .saturating_add(levels.iter().map(String::capacity).sum::<usize>())
+        }))
+        .saturating_add(descriptor.display_name.as_ref().map_or(0, String::capacity))
+        .saturating_add(descriptor.vendor.as_ref().map_or(0, String::capacity))
+        .saturating_add(descriptor.policy_state.as_ref().map_or(0, String::capacity))
+        .saturating_add(descriptor.model_type.as_ref().map_or(0, String::capacity))
+        .saturating_add(
+            descriptor
+                .supported_endpoints
+                .capacity()
+                .saturating_mul(std::mem::size_of::<String>()),
+        )
+        .saturating_add(
+            descriptor
+                .supported_endpoints
+                .iter()
+                .map(String::capacity)
+                .sum::<usize>(),
+        )
 }
 
 impl CopilotModelCatalogCache {
@@ -57,6 +71,59 @@ impl CopilotModelCatalogCache {
             flights: ResidentFlights::new(parent.clone(), MAX_MODEL_CACHE_ENTRIES),
             parent,
         }
+    }
+
+    /// Preserve the unfiltered credential-scoped cache for a later plan upgrade.
+    /// Consumers of both public catalog fields must see the same eligible model IDs.
+    pub(crate) fn for_account_tier(
+        &self,
+        mut catalog: CopilotModelCatalog,
+        tier: Option<&'static str>,
+    ) -> Option<CopilotModelCatalog> {
+        catalog.account_tier = tier;
+        let permitted = || {
+            catalog
+                .descriptors
+                .iter()
+                .filter(|descriptor| descriptor.allows_tier(tier))
+        };
+        let count = permitted().count();
+        if count == catalog.descriptors.len() {
+            return Some(catalog);
+        }
+        let bytes = permitted().fold(
+            std::mem::size_of::<CopilotModelCatalogData>()
+                + 2 * std::mem::size_of::<usize>()
+                + catalog.api_origin.as_ref().map_or(0, String::len)
+                + catalog.github_domain.as_ref().map_or(0, String::len),
+            |n, d| {
+                n.saturating_add(
+                    std::mem::size_of::<CopilotModelDescriptor>()
+                        + descriptor_heap_bytes(d)
+                        + std::mem::size_of::<String>()
+                        + d.model_id.len(),
+                )
+            },
+        );
+        let Some(memory) = self.parent.reserve(bytes) else {
+            crate::metrics::record_resident_retention_refused("copilot_catalog");
+            return None;
+        };
+        let mut descriptors = Vec::with_capacity(count);
+        let mut models = Vec::with_capacity(count);
+        for descriptor in permitted() {
+            descriptors.push(descriptor.clone());
+            models.push(descriptor.model_id.clone());
+        }
+        catalog.data = Arc::new(CopilotModelCatalogData {
+            descriptors,
+            models,
+            api_origin: catalog.api_origin.clone(),
+            github_domain: catalog.github_domain.clone(),
+            _memory: Some(memory),
+            _payload_memory: None,
+        });
+        Some(catalog)
     }
 
     pub async fn fresh(
@@ -169,6 +236,7 @@ impl CopilotModelCatalogCache {
             .map(|descriptor| descriptor.model_id.clone())
             .collect();
         let catalog = CopilotModelCatalog {
+            account_tier: None,
             data: Arc::new(CopilotModelCatalogData {
                 models,
                 descriptors,

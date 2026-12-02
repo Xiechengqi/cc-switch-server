@@ -142,6 +142,8 @@ impl fmt::Debug for AntigravityReplayChain {
 #[derive(Clone, Serialize, Deserialize)]
 struct ReplayTurn {
     base_history_hash: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    candidate_content_hash: Option<String>,
     items: Vec<ReplayItem>,
 }
 
@@ -464,6 +466,11 @@ impl AntigravityReplayChain {
                     bytes
                         .saturating_add(turn.base_history_hash.capacity())
                         .saturating_add(
+                            turn.candidate_content_hash
+                                .as_ref()
+                                .map_or(0, String::capacity),
+                        )
+                        .saturating_add(
                             turn.items
                                 .capacity()
                                 .saturating_mul(std::mem::size_of::<ReplayItem>()),
@@ -520,48 +527,72 @@ pub(crate) fn apply_replay(
     };
     let mut applied = false;
     let mut context_mismatch = false;
-    for turn in &chain.turns {
-        let mut matched_context = false;
-        let mut turn_applied = false;
-        for index in 0..contents.len() {
-            if history_hash(&contents[..index]) != turn.base_history_hash {
-                continue;
-            }
-            matched_context = true;
-            if contents[index].get("role").and_then(Value::as_str) == Some("model") {
-                if let Some(patched) = patch_model_content(&contents[index], &turn.items) {
-                    if patched != contents[index] {
-                        contents[index] = patched;
-                        turn_applied = true;
-                    }
-                    break;
-                }
-            }
-            if let Some(patches) = match_tool_results(
-                &contents[index..],
-                &turn.items,
-                route == super::ProxyRoute::ClaudeMessages,
-            ) {
-                let model = minimal_model_content(&turn.items);
-                if model
-                    .get("parts")
-                    .and_then(Value::as_array)
-                    .is_some_and(|parts| !parts.is_empty())
-                {
-                    for patch in patches {
-                        contents[index + patch.message]["parts"][patch.part][patch.envelope]
-                            [patch.field] = json!(patch.value);
-                    }
-                    contents.insert(index, model);
-                    turn_applied = true;
-                }
-                break;
-            }
-        }
-        if !matched_context {
+    // Consecutive alternatives belong to the same model turn. Select against
+    // the unmodified history, so an earlier match cannot hide an ambiguous one.
+    for alternatives in chain
+        .turns
+        .chunk_by(|left, right| left.base_history_hash == right.base_history_hash)
+    {
+        let Some(index) = (0..contents.len())
+            .find(|&i| history_hash(&contents[..i]) == alternatives[0].base_history_hash)
+        else {
             context_mismatch = true;
+            continue;
+        };
+        let current = &contents[index..];
+        let model_turn = current[0].get("role").and_then(Value::as_str) == Some("model");
+        let content_hash =
+            (model_turn && alternatives.len() > 1).then(|| history_hash(&current[..1]));
+        let exact = content_hash.as_ref().filter(|hash| {
+            alternatives
+                .iter()
+                .any(|turn| turn.candidate_content_hash.as_ref() == Some(*hash))
+        });
+        let mut matches = alternatives.iter().filter_map(|turn| {
+            if let Some(hash) = exact {
+                if turn.candidate_content_hash.as_ref() != Some(hash) {
+                    return None;
+                }
+            }
+            let patch = if model_turn {
+                if alternatives.len() > 1
+                    && exact.is_none()
+                    && function_call_items(&turn.items).is_empty()
+                {
+                    return None;
+                }
+                CandidatePatch::Model(patch_model_content(&current[0], &turn.items)?)
+            } else {
+                CandidatePatch::Results(match_tool_results(
+                    current,
+                    &turn.items,
+                    route == super::ProxyRoute::ClaudeMessages,
+                )?)
+            };
+            Some((turn, patch))
+        });
+        let Some((turn, patch)) = matches.next() else {
+            continue;
+        };
+        if matches.next().is_some() || !turn.items.iter().any(|item| item.signature().is_some()) {
+            continue;
         }
-        applied |= turn_applied;
+        match patch {
+            CandidatePatch::Model(model) => {
+                if contents[index] != model {
+                    contents[index] = model;
+                    applied = true;
+                }
+            }
+            CandidatePatch::Results(patches) => {
+                for patch in patches {
+                    contents[index + patch.message]["parts"][patch.part][patch.envelope]
+                        [patch.field] = json!(patch.value);
+                }
+                contents.insert(index, minimal_model_content(&turn.items));
+                applied = true;
+            }
+        }
     }
     if !applied {
         return unchanged(body, context_mismatch);
@@ -686,21 +717,24 @@ fn part_target(part: &Value) -> Option<(String, String)> {
     Some((kind.to_string(), hex::encode(hasher.finalize())))
 }
 
-fn capture_turn(request_body: &[u8], content: &Value) -> Option<ReplayTurn> {
+fn capture_turn(
+    base: &str,
+    content: &Value,
+    alternatives: bool,
+    publishable: bool,
+) -> Option<ReplayTurn> {
     if content.get("role").and_then(Value::as_str) != Some("model") {
         return None;
     }
-    let request = serde_json::from_slice::<Value>(request_body).ok()?;
-    let contents = request_contents(&request)?;
     let parts = content.get("parts")?.as_array()?;
     let mut items = Vec::new();
     let mut function_occurrences = HashMap::<String, usize>::new();
     let mut target_occurrences = HashMap::<(String, String), usize>::new();
     let mut seen_ids = HashSet::<String>::new();
-    let mut saw_signature = false;
     for part in parts {
-        let signature = native_signature(part).map(str::to_string);
-        saw_signature |= signature.is_some();
+        let signature = native_signature(part)
+            .filter(|_| publishable)
+            .map(str::to_string);
         if let Some(call) = part.get("functionCall").and_then(Value::as_object) {
             let name = call.get("name")?.as_str()?.trim();
             if name.is_empty() || name.len() > 256 {
@@ -768,11 +802,9 @@ fn capture_turn(request_body: &[u8], content: &Value) -> Option<ReplayTurn> {
             occurrence,
         });
     }
-    if !saw_signature || items.is_empty() {
-        return None;
-    }
     Some(ReplayTurn {
-        base_history_hash: history_hash(contents),
+        base_history_hash: base.to_owned(),
+        candidate_content_hash: alternatives.then(|| history_hash(std::slice::from_ref(content))),
         items,
     })
 }
@@ -784,33 +816,26 @@ pub(crate) fn capture_response(
 ) -> Option<AntigravityReplayChain> {
     let response = serde_json::from_slice::<Value>(response_body).ok()?;
     let response = response.get("response").unwrap_or(&response);
-    let candidate = response.get("candidates")?.as_array()?.first()?;
-    if candidate
-        .get("finishReason")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .is_none_or(str::is_empty)
-    {
-        return None;
-    }
-    append_turn(request_body, candidate.get("content")?, previous)
+    let mut candidates = ReplayCandidates::default();
+    candidates.observe(response, false).ok()?;
+    candidates.capture(request_body, previous)
 }
 
 pub(crate) fn response_has_terminal(response_body: &[u8]) -> bool {
     let Ok(response) = serde_json::from_slice::<Value>(response_body) else {
         return false;
     };
-    let response = response.get("response").unwrap_or(&response);
     response
+        .get("response")
+        .unwrap_or(&response)
         .get("candidates")
         .and_then(Value::as_array)
-        .is_some_and(|candidates| {
-            candidates.iter().any(|candidate| {
-                candidate
-                    .get("finishReason")
-                    .and_then(Value::as_str)
-                    .is_some_and(|reason| !reason.trim().is_empty())
-            })
+        .is_some_and(|rows| {
+            !rows.is_empty()
+                && rows.iter().all(|row| {
+                    super::gemini_semantics::finish_reason(row)
+                        .is_some_and(|reason| reason != "CONTINUATION")
+                })
         })
 }
 
@@ -825,21 +850,6 @@ pub(crate) fn is_signature_rejection(status: u16, body: &[u8]) -> bool {
         && ["invalid", "missing", "required", "rejected", "signature"]
             .iter()
             .any(|marker| text.contains(marker))
-}
-
-fn append_turn(
-    request_body: &[u8],
-    content: &Value,
-    previous: Option<&AntigravityReplayChain>,
-) -> Option<AntigravityReplayChain> {
-    let turn = capture_turn(request_body, content)?;
-    let mut turns = previous
-        .map(|chain| chain.turns.clone())
-        .unwrap_or_default();
-    turns.retain(|existing| existing.base_history_hash != turn.base_history_hash);
-    turns.push(turn);
-    let chain = AntigravityReplayChain { turns };
-    valid_chain_bytes(&chain).map(|_| chain)
 }
 
 fn function_call_items(items: &[ReplayItem]) -> Vec<&ReplayItem> {
@@ -973,6 +983,11 @@ fn patch_model_content(content: &Value, items: &[ReplayItem]) -> Option<Value> {
     }
     let required_functions = function_call_items(items).len();
     (required_functions == 0 || matched_functions == required_functions).then_some(patched)
+}
+
+enum CandidatePatch<'a> {
+    Model(Value),
+    Results(Vec<ToolResultPatch<'a>>),
 }
 
 struct ToolResultPatch<'a> {
@@ -1217,10 +1232,127 @@ pub(crate) fn is_session_accumulation_error(status: u16, body: &[u8]) -> bool {
 }
 
 #[derive(Default)]
+struct ReplayCandidate {
+    content: Value,
+    // Only a normal STOP authorizes a signed continuation.
+    publishable: Option<bool>,
+}
+
+#[derive(Default)]
+struct ReplayCandidates {
+    rows: BTreeMap<i64, ReplayCandidate>,
+    implicit_index: bool,
+}
+
+impl ReplayCandidates {
+    fn observe(&mut self, response: &Value, streaming: bool) -> Result<(), ()> {
+        let Some(candidates) = response.get("candidates").and_then(Value::as_array) else {
+            return Ok(());
+        };
+        let mut seen = HashSet::new();
+        for (position, candidate) in candidates.iter().enumerate() {
+            let index =
+                super::gemini_semantics::candidate_index(candidate, position).map_err(|_| ())?;
+            self.implicit_index |= candidate.get("index").is_none();
+            if !seen.insert(index)
+                || (!self.rows.contains_key(&index)
+                    && self.rows.len() >= super::gemini_semantics::MAX_CANDIDATES)
+            {
+                return Err(());
+            }
+            let row = self.rows.entry(index).or_default();
+            if row.publishable.is_some() {
+                continue;
+            }
+            if let Some(content) = candidate.get("content") {
+                if streaming {
+                    merge_stream_content(&mut row.content, content);
+                } else {
+                    row.content = content.clone();
+                }
+            }
+            let reason = super::gemini_semantics::finish_reason(candidate);
+            if reason == Some("CONTINUATION") {
+                // A checkpoint hands off an unfinished generation. It cannot replace the
+                // previous turn's signed tool history.
+                return Err(());
+            }
+            row.publishable = reason.map(|reason| reason == "STOP");
+        }
+        if self.rows.len() > 1 && self.implicit_index {
+            return Err(());
+        }
+        Ok(())
+    }
+
+    fn complete(&self, expected: u64) -> bool {
+        !self.rows.is_empty()
+            && self.rows.len() as u64 >= expected
+            && self.rows.values().all(|row| row.publishable.is_some())
+    }
+
+    fn capture(
+        &self,
+        request: &[u8],
+        previous: Option<&AntigravityReplayChain>,
+    ) -> Option<AntigravityReplayChain> {
+        let request: Value = serde_json::from_slice(request).ok()?;
+        if !self.complete(requested_candidate_count(&request)) {
+            return None;
+        }
+        let base = history_hash(request_contents(&request)?);
+        let mut candidates = Vec::new();
+        for row in self.rows.values().filter(|row| !row.content.is_null()) {
+            candidates.push(capture_turn(
+                &base,
+                &row.content,
+                self.rows.len() > 1,
+                row.publishable == Some(true),
+            )?);
+        }
+        if !candidates
+            .iter()
+            .flat_map(|turn| &turn.items)
+            .any(|item| item.signature().is_some())
+        {
+            return None;
+        }
+        let mut turns = previous
+            .map(|chain| chain.turns.clone())
+            .unwrap_or_default();
+        turns.retain(|turn| turn.base_history_hash != base);
+        turns.extend(candidates);
+        let chain = AntigravityReplayChain { turns };
+        valid_chain_bytes(&chain).map(|_| chain)
+    }
+
+    fn retained_bytes(&self) -> usize {
+        self.rows
+            .values()
+            .map(|row| 96 + retained_json_bytes(&row.content))
+            .sum()
+    }
+}
+
+fn requested_candidate_count(document: &Value) -> u64 {
+    let body = document.get("request").unwrap_or(document);
+    body.get("generationConfig")
+        .or_else(|| body.get("generation_config"))
+        .and_then(|config| {
+            config
+                .get("candidateCount")
+                .or_else(|| config.get("candidate_count"))
+        })
+        .and_then(Value::as_u64)
+        .unwrap_or(1)
+        .max(1)
+}
+
+#[derive(Default)]
 pub(crate) struct AntigravityReplayStreamAccumulator {
     buffer: Vec<u8>,
-    content: Value,
-    terminal: bool,
+    candidates: ReplayCandidates,
+    expected: u64,
     overflow: bool,
 }
 
@@ -1229,28 +1361,37 @@ impl fmt::Debug for AntigravityReplayStreamAccumulator {
         formatter
             .debug_struct("AntigravityReplayStreamAccumulator")
             .field("buffered_bytes", &self.buffer.len())
-            .field("terminal", &self.terminal)
+            .field("terminal", &self.is_complete())
             .field("overflow", &self.overflow)
             .finish()
     }
 }
 
 impl AntigravityReplayStreamAccumulator {
+    pub(crate) fn for_request(body: &[u8]) -> Self {
+        let expected = serde_json::from_slice(body)
+            .ok()
+            .as_ref()
+            .map(requested_candidate_count)
+            .unwrap_or(1);
+        Self {
+            expected,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn retained_bytes(&self) -> usize {
-        let content_bytes = if self.content.is_null() {
-            0
-        } else {
-            retained_json_bytes(&self.content)
-        };
-        self.buffer.capacity().saturating_add(content_bytes)
+        self.buffer
+            .capacity()
+            .saturating_add(self.candidates.retained_bytes())
     }
 
     pub(crate) fn push(&mut self, chunk: &[u8]) {
-        if self.terminal || self.overflow || chunk.is_empty() {
+        if self.overflow || chunk.is_empty() {
             return;
         }
         let mut remaining = chunk;
-        while !remaining.is_empty() && !self.terminal && !self.overflow {
+        while !remaining.is_empty() && !self.overflow {
             let room = MAX_STREAM_BUFFER_BYTES.saturating_sub(self.buffer.len());
             if room == 0 {
                 self.fail_overflow();
@@ -1272,8 +1413,7 @@ impl AntigravityReplayStreamAccumulator {
             let event = self.buffer[consumed..consumed + end].to_vec();
             consumed += end + delimiter;
             self.observe_event(&event);
-            if self.terminal {
-                self.buffer = Vec::new();
+            if self.overflow {
                 return;
             }
         }
@@ -1289,12 +1429,11 @@ impl AntigravityReplayStreamAccumulator {
     fn fail_overflow(&mut self) {
         self.overflow = true;
         self.buffer = Vec::new();
-        self.content = Value::Null;
-        self.terminal = false;
+        self.candidates = ReplayCandidates::default();
     }
 
     pub(crate) fn is_complete(&self) -> bool {
-        self.terminal && !self.overflow
+        !self.overflow && self.candidates.complete(self.expected.max(1))
     }
 
     pub(crate) fn finish(
@@ -1306,16 +1445,13 @@ impl AntigravityReplayStreamAccumulator {
             let remaining = std::mem::take(&mut self.buffer);
             self.observe_event(&remaining);
         }
-        if !self.terminal || self.overflow {
+        if !self.is_complete() {
             return None;
         }
-        append_turn(request_body, &self.content, previous)
+        self.candidates.capture(request_body, previous)
     }
 
     fn observe_event(&mut self, event: &[u8]) {
-        if self.terminal {
-            return;
-        }
         let mut data = Vec::new();
         for line in event.split(|byte| matches!(byte, b'\r' | b'\n')) {
             if let Some(payload) = line.strip_prefix(b"data:") {
@@ -1334,24 +1470,11 @@ impl AntigravityReplayStreamAccumulator {
             return;
         };
         let response = document.get("response").unwrap_or(&document);
-        let Some(candidate) = response
-            .get("candidates")
-            .and_then(Value::as_array)
-            .and_then(|candidates| candidates.first())
-        else {
-            return;
-        };
-        if candidate
-            .get("finishReason")
-            .and_then(Value::as_str)
-            .is_some_and(|reason| !reason.trim().is_empty())
+        if self.candidates.observe(response, true).is_err()
+            || self.candidates.retained_bytes() > MAX_BYTES_PER_ENTRY
         {
-            self.terminal = true;
+            self.fail_overflow();
         }
-        let Some(content) = candidate.get("content") else {
-            return;
-        };
-        merge_stream_content(&mut self.content, content);
     }
 }
 
@@ -2426,6 +2549,76 @@ mod tests {
             accumulator.push(&wire.as_bytes()[split..]);
             assert!(accumulator.is_complete(), "split={split}");
             assert!(accumulator.finish(&base, None).is_some(), "split={split}");
+        }
+    }
+
+    #[test]
+    fn multi_candidate_replay_requires_a_unique_complete_call_in_stream_and_json() {
+        let history = json!([{"role":"user","parts":[{"text":"run"}]}]);
+        let base = request(history.clone());
+        for (other_id, other_finish, expected) in [
+            ("other", "STOP", Some(SIG_A)),
+            ("target", "STOP", None),
+            ("target", "SAFETY", None),
+            ("other", "SAFETY", Some(SIG_A)),
+        ] {
+            for reverse in [false, true] {
+                let mut candidates = vec![
+                    json!({"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"target","name":"find","args":{}},"thoughtSignature":SIG_A}]},"finishReason":"STOP"}),
+                    json!({"index":1,"content":{"role":"model","parts":[{"functionCall":{"id":other_id,"name":"find","args":{}},"thoughtSignature":SIG_B}]},"finishReason":other_finish}),
+                ];
+                if reverse {
+                    candidates.reverse();
+                }
+                let mut accumulator = AntigravityReplayStreamAccumulator {
+                    expected: 2,
+                    ..Default::default()
+                };
+                for (i, candidate) in candidates.iter().enumerate() {
+                    accumulator.push(
+                        format!("data: {}\n\n", json!({"candidates":[candidate]})).as_bytes(),
+                    );
+                    assert_eq!(accumulator.is_complete(), i == 1);
+                }
+                let document = json!({"candidates":candidates}).to_string();
+                for chain in [
+                    accumulator.finish(&base, None),
+                    capture_response(&base, document.as_bytes(), None),
+                ] {
+                    let mut continuation = history.clone();
+                    continuation.as_array_mut().unwrap().push(json!({"role":"user","parts":[{"functionResponse":{"id":"target","name":"find","response":{}}}]}));
+                    let result = apply_replay(&request(continuation), &chain.unwrap());
+                    let body: Value = serde_json::from_slice(&result.body).unwrap();
+                    assert_eq!(result.applied, expected.is_some());
+                    assert_eq!(
+                        body.pointer("/request/contents/1/parts/0/thoughtSignature")
+                            .and_then(Value::as_str),
+                        expected
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incomplete_or_ambiguous_candidate_indexes_do_not_publish_replay() {
+        let base = request(json!([{"role":"user","parts":[{"text":"run"}]}]));
+        let signed = json!({"content":{"role":"model","parts":[{"functionCall":{"id":"one","name":"find","args":{}},"thoughtSignature":SIG_A}]},"finishReason":"STOP"});
+        for rows in [
+            json!([signed, signed]),
+            json!([signed, {"index":1,"finishReason":"STOP"}]),
+            json!([{"index":0,"content":signed["content"]}, {"index":1,"finishReason":"STOP"}]),
+            json!([{"index":-1,"content":signed["content"],"finishReason":"STOP"}]),
+            json!([{"index":0,"content":signed["content"],"finishReason":"SAFETY"}]),
+        ] {
+            let response = json!({"candidates":rows});
+            assert!(
+                capture_response(&base, response.to_string().as_bytes(), None).is_none(),
+                "{response}"
+            );
+            let mut stream = AntigravityReplayStreamAccumulator::default();
+            stream.push(format!("data: {response}\n\n").as_bytes());
+            assert!(stream.finish(&base, None).is_none(), "{response}");
         }
     }
 

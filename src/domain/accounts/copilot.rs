@@ -83,6 +83,56 @@ impl CopilotEndpoint {
     }
 }
 
+/// Interpret only the official usage snapshot that belongs to these credentials.
+pub(crate) fn current_usage_snapshot<'a>(
+    account: &'a super::store::Account,
+    domain: &str,
+    now_ms: i64,
+) -> Option<&'a serde_json::Value> {
+    let raw = account.raw.as_ref()?;
+    let scope = raw.get("copilotUsageScope")?;
+    if scope["authIdentityGeneration"].as_u64() != Some(account.auth_identity_generation)
+        || scope["tokenRefreshGeneration"].as_u64() != Some(account.token_refresh_generation)
+        || scope["githubDomain"].as_str() != Some(domain)
+        || scope["validUntilMs"].as_i64()? <= now_ms
+    {
+        return None;
+    }
+    raw.get("copilotUsage")
+}
+
+pub(crate) fn account_tier(
+    account: &super::store::Account,
+    domain: &str,
+    now_ms: i64,
+) -> Option<&'static str> {
+    let usage = current_usage_snapshot(account, domain, now_ms)?;
+    match usage
+        .get("access_type_sku")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("free_educational_quota") => return Some("edu"),
+        Some("free_limited_copilot") => return Some("free"),
+        _ => {}
+    }
+    match usage
+        .get("copilot_plan")?
+        .as_str()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "free" => Some("free"),
+        "individual" | "pro" => Some("pro"),
+        "individual_pro" | "pro_plus" => Some("pro_plus"),
+        "individual_max" | "max" => Some("max"),
+        "individual_edu" | "edu" => Some("edu"),
+        "business" => Some("business"),
+        "enterprise" => Some("enterprise"),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1548,8 +1548,10 @@ impl AccountStore {
         if let Some(value) = update.entitlement_status {
             account.entitlement_status = Some(value);
         }
-        if let Some(value) = update.quota_percent {
-            account.quota_percent = Some(value);
+        let qoder_quota_snapshot =
+            account.provider_type == ProviderType::QoderCosy && update.quota.is_some();
+        if qoder_quota_snapshot || update.quota_percent.is_some() {
+            account.quota_percent = update.quota_percent;
         }
         if let Some(value) = update.quota {
             account.quota = Some(value);
@@ -1570,7 +1572,11 @@ impl AccountStore {
             account.rate_limited_until = None;
         }
         if let Some(value) = update.rate_limited_until {
-            account.rate_limited_until = Some(value);
+            account.rate_limited_until = Some(if qoder_quota_snapshot {
+                account.rate_limited_until.unwrap_or(value).max(value)
+            } else {
+                value
+            });
         }
         account.last_refresh_error = update.last_refresh_error;
         advance_account_generations(&previous, account, &mut self.codex_quota_owner_ids);

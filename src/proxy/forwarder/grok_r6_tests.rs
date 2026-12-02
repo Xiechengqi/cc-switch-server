@@ -674,3 +674,81 @@ async fn grok_direct_429_preserves_a_later_deadline_and_ignores_an_obsolete_acco
         .rate_limited_until
         .is_none());
 }
+
+#[tokio::test]
+async fn grok_two_shares_retry_service_errors_but_observe_the_same_real_account_limit() {
+    for first in [
+        StatusCode::BAD_GATEWAY,
+        StatusCode::SERVICE_UNAVAILABLE,
+        StatusCode::BAD_REQUEST,
+        StatusCode::TOO_MANY_REQUESTS,
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let app = axum::Router::new().fallback(axum::routing::post(move || {
+            let initial = observed.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                if initial {
+                    (first, axum::Json(json!({"error":{"message":"grok upstream failure"}}))).into_response()
+                } else {
+                    axum::Json(json!({"id":"resp_recovered","object":"response","status":"completed","model":"grok-4.6","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"recovered"}]}]})).into_response()
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let state = forwarder_test_state("grok-independent-recovery");
+        let execution = install_grok_test_execution(
+            &state,
+            "scope",
+            format!("http://{address}/v1"),
+            None,
+            "synthetic",
+            None,
+            &[],
+        )
+        .await;
+        let id = &execution.stored.provider.id;
+        let limited = first == StatusCode::TOO_MANY_REQUESTS;
+        for (share, expected) in [
+            ("first", first),
+            ("second", if limited { first } else { StatusCode::OK }),
+        ] {
+            install_antigravity_test_share(
+                &state,
+                share,
+                AppKind::Codex,
+                ProviderType::GrokOAuth,
+                id,
+            )
+            .await;
+            let (_, body) = r5_timing_input(ProxyRoute::CodexResponses, "grok-4.6", false);
+            let result = Box::pin(forward_for_test_surface(
+                state.clone(),
+                ProxyRoute::CodexResponses,
+                id.clone(),
+                None,
+                antigravity_share_headers(share),
+                body,
+            ))
+            .await;
+            let status = match result {
+                Ok(response) => {
+                    let status = response.status();
+                    collect_response_body(response).await;
+                    status
+                }
+                Err(error) => error.status,
+            };
+            assert_eq!(status, expected, "{first} {share}");
+            let account = state
+                .find_account_by_id(execution.managed_account_id().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(account.rate_limited_until.is_some(), limited);
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), if limited { 1 } else { 2 });
+        server.abort();
+    }
+}

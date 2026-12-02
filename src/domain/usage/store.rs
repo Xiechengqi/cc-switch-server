@@ -1736,8 +1736,10 @@ pub(crate) fn reported_usage_from_json(
         .or_else(|| value.pointer("/message/usage"))
         .or_else(|| value.pointer("/response/usage"))
         .or_else(|| value.pointer("/response/usageMetadata"))
+        .or_else(|| value.pointer("/response/usage_metadata"))
         .or_else(|| value.pointer("/delta/usage"))
         .or_else(|| value.get("usageMetadata"))
+        .or_else(|| value.get("usage_metadata"))
         .unwrap_or(value);
     let input_tokens = first_u64(
         usage,
@@ -1747,6 +1749,7 @@ pub(crate) fn reported_usage_from_json(
             "prompt_tokens",
             "promptTokens",
             "promptTokenCount",
+            "prompt_token_count",
             "inputTokenCount",
         ],
     );
@@ -1761,7 +1764,7 @@ pub(crate) fn reported_usage_from_json(
         ],
     )
     .or_else(|| {
-        let candidates = first_u64(usage, &["candidatesTokenCount"]);
+        let candidates = first_u64(usage, &["candidatesTokenCount", "candidates_token_count"]);
         let thoughts = first_u64(usage, &["thoughtsTokenCount", "thoughts_token_count"]);
         match (candidates, thoughts) {
             (Some(candidates), Some(thoughts)) => Some(candidates.saturating_add(thoughts)),
@@ -1860,7 +1863,15 @@ pub(crate) fn reported_usage_from_json(
             (input_tokens, raw)
         }
     };
-    let total_tokens = first_u64(usage, &["total_tokens", "totalTokens", "totalTokenCount"]);
+    let total_tokens = first_u64(
+        usage,
+        &[
+            "total_tokens",
+            "totalTokens",
+            "totalTokenCount",
+            "total_token_count",
+        ],
+    );
     let credit_usage = usage
         .get("credit_usage")
         .or_else(|| usage.get("creditUsage"))
@@ -1902,6 +1913,7 @@ fn infer_input_token_semantics(usage: &serde_json::Value) -> InputTokenSemantics
     let has_inclusive_shape = usage.get("prompt_tokens").is_some()
         || usage.get("promptTokens").is_some()
         || usage.get("promptTokenCount").is_some()
+        || usage.get("prompt_token_count").is_some()
         || usage.get("inputTokenCount").is_some()
         || usage.get("input_tokens_details").is_some()
         || usage.get("prompt_tokens_details").is_some()

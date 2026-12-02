@@ -12,6 +12,7 @@ fn claude_r5_sse(message: &Value) -> String {
     let mut start = message.clone();
     start["content"] = json!([]);
     start["stop_reason"] = Value::Null;
+    start.as_object_mut().unwrap().remove("safeguard_results");
     let mut events = vec![json!({"type":"message_start","message":start})];
     for (index, block) in message["content"].as_array().unwrap().iter().enumerate() {
         let mut initial = block.clone();
@@ -33,7 +34,11 @@ fn claude_r5_sse(message: &Value) -> String {
         events.push(json!({"type":"content_block_delta","index":index,"delta":delta}));
         events.push(json!({"type":"content_block_stop","index":index}));
     }
-    events.push(json!({"type":"message_delta","delta":{"stop_reason":message["stop_reason"],"stop_sequence":null},"usage":message["usage"]}));
+    let mut delta = json!({"stop_reason":message["stop_reason"],"stop_sequence":null});
+    if let Some(results) = message.get("safeguard_results") {
+        delta["safeguard_results"] = results.clone();
+    }
+    events.push(json!({"type":"message_delta","delta":delta,"usage":message["usage"]}));
     events.push(json!({"type":"message_stop"}));
     events
         .iter()
@@ -400,4 +405,49 @@ async fn claude_r5_refusal_keeps_terminal_semantics_on_all_compatibility_routes(
         assert_eq!(body["model"], "claude-sonnet-4-6");
     }
     server.abort();
+}
+
+#[tokio::test]
+async fn claude_native_messages_preserve_safeguard_results_in_json_and_terminal_delta() {
+    let results = json!([{"type":"dangerous_tool_use","status":{"type":"available","tool_uses":{"toolu_lookup":{"type":"evaluated","outcome":"not_flagged"}}}}]);
+    let safeguards = json!([{"type":"dangerous_tool_use","classifier_context":{"v":1,"permission_mode":"auto"}}]);
+    let reply = json!({"id":"msg_safe","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[{"type":"tool_use","id":"toolu_lookup","name":"lookup","input":{}}],"stop_reason":"tool_use","safeguard_results":results,"usage":{"input_tokens":2,"output_tokens":1}});
+    for stream in [false, true] {
+        let (url, observed, server) = claude_r5_probe(reply.clone(), false).await;
+        let state = forwarder_test_state("claude-safeguard-results");
+        let id = install_claude_oauth_forwarder_test_provider(&state, "safeguard", url).await;
+        let input = json!({"model":"claude-sonnet-4-6","max_tokens":64,"messages":[{"role":"user","content":"look"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"safeguards":safeguards,"stream":stream});
+        let response = forward_for_test_surface(
+            state,
+            ProxyRoute::ClaudeMessages,
+            id,
+            None,
+            claude_r5_native_headers(),
+            Bytes::from(input.to_string()),
+        )
+        .await
+        .unwrap();
+        let bytes = collect_response_body(response).await;
+        if stream {
+            let events = claude_r5_events(&bytes);
+            let deltas: Vec<_> = events
+                .iter()
+                .filter_map(|e| e.pointer("/delta/safeguard_results"))
+                .collect();
+            assert_eq!(deltas, [&results]);
+            assert_eq!(events.last().unwrap()["type"], "message_stop");
+        } else {
+            let body: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["safeguard_results"], results);
+        }
+        let sent = observed.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1["safeguards"], safeguards);
+        assert!(sent[0].0["anthropic-beta"]
+            .to_str()
+            .unwrap()
+            .split(',')
+            .any(|beta| beta.trim() == "dangerous-tool-use-2026-09-03"));
+        server.abort();
+    }
 }

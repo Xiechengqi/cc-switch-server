@@ -139,7 +139,7 @@ fn compatible_extension_tracks_legacy_v10_payload_writes() {
         connection
             .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
             .unwrap(),
-        10
+        super::super::SCHEMA_VERSION
     );
     let stats = reader(Arc::new(Mutex::new(connection)))
         .provider_statistics(AppKind::Codex, "provider")

@@ -1606,38 +1606,43 @@ fn parse_qoder_quota_update(
         ));
     }
 
-    let positive_remaining = buckets
+    let spendable: Vec<_> = buckets
+        .iter()
+        .filter(|bucket| bucket.available != Some(false))
+        .collect();
+    let positive_remaining = spendable
         .iter()
         .filter_map(|bucket| bucket.remaining)
         .any(|remaining| remaining > 0.0);
-    let all_remaining_known = buckets.iter().all(|bucket| bucket.remaining.is_some());
-    let total_remaining = all_remaining_known.then(|| {
-        buckets
-            .iter()
-            .filter_map(|bucket| bucket.remaining)
-            .sum::<f64>()
-    });
-    let total_capacity = buckets
-        .iter()
-        .filter_map(QoderQuotaBucket::capacity)
-        .sum::<f64>();
+    let total_remaining = (!spendable.is_empty())
+        .then(|| {
+            spendable
+                .iter()
+                .map(|bucket| bucket.remaining)
+                .sum::<Option<f64>>()
+        })
+        .flatten();
+    let total_capacity = (!spendable.is_empty())
+        .then(|| {
+            spendable
+                .iter()
+                .map(|bucket| bucket.capacity())
+                .sum::<Option<f64>>()
+        })
+        .flatten();
     let personal_zero_unknown = user_type
         .as_deref()
         .is_some_and(|value| value.eq_ignore_ascii_case("personal_standard"))
-        && buckets
-            .iter()
-            .find(|bucket| bucket.name == "qoder_user")
-            .is_some_and(|bucket| {
-                bucket.total == Some(0.0)
-                    && bucket.remaining == Some(0.0)
-                    && total_capacity <= 0.0
-                    && !positive_remaining
-            });
-    let exhausted = if positive_remaining || personal_zero_unknown || !all_remaining_known {
-        false
-    } else {
-        total_remaining == Some(0.0) && (exceeded == Some(true) || total_capacity > 0.0)
-    };
+        && spendable.iter().any(|bucket| {
+            bucket.name == "qoder_user"
+                && bucket.total == Some(0.0)
+                && bucket.remaining == Some(0.0)
+        })
+        && total_capacity.unwrap_or(0.0) <= 0.0
+        && !positive_remaining;
+    let exhausted = !personal_zero_unknown
+        && total_remaining == Some(0.0)
+        && (exceeded == Some(true) || total_capacity.is_some_and(|v| v > 0.0));
     let availability = if exhausted {
         "exhausted"
     } else if positive_remaining {
@@ -1649,10 +1654,12 @@ fn parse_qoder_quota_update(
         .iter()
         .map(|bucket| bucket.tier(expires_at))
         .collect::<Vec<_>>();
-    let aggregate_utilization = if total_capacity > 0.0 && all_remaining_known {
-        total_remaining.map(|remaining| (1.0 - remaining / total_capacity).clamp(0.0, 1.0))
-    } else {
-        total_usage_percentage
+    let aggregate_utilization = match (total_capacity, total_remaining) {
+        (Some(capacity), Some(remaining)) if capacity > 0.0 => {
+            Some((1.0 - remaining / capacity).clamp(0.0, 1.0))
+        }
+        _ if spendable.len() == buckets.len() && !personal_zero_unknown => total_usage_percentage,
+        _ => None,
     };
     let plan = user_type
         .as_deref()
@@ -1679,7 +1686,7 @@ fn parse_qoder_quota_update(
                 "availability": availability,
                 "exhausted": exhausted,
                 "personalZeroUnknown": personal_zero_unknown,
-                "totalCapacity": (total_capacity > 0.0).then_some(total_capacity),
+                "totalCapacity": total_capacity.filter(|value| *value > 0.0),
                 "totalRemaining": total_remaining,
                 "buckets": bucket_projection,
             }
@@ -1690,7 +1697,7 @@ fn parse_qoder_quota_update(
     if let Some(reset_at) = expires_at.filter(|reset_at| *reset_at > now_ms) {
         if exhausted {
             update.rate_limited_until = Some(reset_at);
-        } else {
+        } else if positive_remaining {
             update.clear_rate_limited_until_if = Some(reset_at);
         }
     }
@@ -5804,8 +5811,7 @@ async fn refresh_copilot_quota(
             }
         }
     })?;
-    let quota = parse_copilot_usage_quota(&usage, now_ms)?;
-    let subscription_level = quota.credential_message.clone();
+    let quota = parse_copilot_usage_quota(&usage, now_ms);
     let mut raw = account
         .raw
         .clone()
@@ -5813,8 +5819,27 @@ async fn refresh_copilot_quota(
         .unwrap_or_else(|| json!({}));
     if let Some(object) = raw.as_object_mut() {
         object.insert("copilotUsage".to_string(), usage);
+        object.insert(
+            "copilotUsageScope".to_string(),
+            json!({
+                "authIdentityGeneration":account.auth_identity_generation,
+                "tokenRefreshGeneration":account.token_refresh_generation,
+                "githubDomain":domain,
+                "validUntilMs":now_ms.saturating_add(success_cooldown_ms),
+            }),
+        );
         object.insert("quotaRefreshedAtMs".to_string(), Value::from(now_ms));
     }
+    let quota = match quota {
+        Ok(quota) => quota,
+        Err(error) => {
+            return Err(error.with_partial_update(AccountRefreshUpdate {
+                raw: Some(raw),
+                ..Default::default()
+            }))
+        }
+    };
+    let subscription_level = quota.credential_message.clone();
     let mut update =
         update_from_quota(quota, subscription_level, None, now_ms, success_cooldown_ms);
     update.raw = Some(raw);
@@ -8707,6 +8732,62 @@ mod tests {
             quota_case["missingBalanceState"]
         );
         assert_eq!(missing["qoderQuota"]["exhausted"], false);
+    }
+
+    #[test]
+    fn qoder_quota_only_aggregates_spendable_buckets_and_preserves_unknown_limits() {
+        use crate::domain::accounts::store::{active_account_usage_block_for_share, AccountStore};
+        let now = 1_700_000_000_000;
+        let reset = now + 3_600_000;
+        for (flag, expected) in [
+            (Some(false), "exhausted"),
+            (Some(true), "available"),
+            (None, "available"),
+        ] {
+            for name in ["orgResourcePackage", "addOnQuota"] {
+                let mut input = json!({"isQuotaExceeded":true,"expiresAt":reset,"userQuota":{"total":100,"used":100},name:{"total":50,"used":10}});
+                if let Some(flag) = flag {
+                    input[name]["available"] = json!(flag);
+                }
+                let mut account = imported_account(ProviderType::QoderCosy, json!({}));
+                account.rate_limited_until = Some(reset);
+                let update = parse_qoder_quota_update(&account, &input, now, 300_000).unwrap();
+                let blocked = expected == "exhausted";
+                let mut accounts = AccountStore::default();
+                accounts.accounts.push(account.clone());
+                let saved = accounts.mark_refresh_success(&account.id, update).unwrap();
+                let info =
+                    &saved.quota.as_ref().unwrap().extra_usage.as_ref().unwrap()["qoderQuota"];
+                assert_eq!(info["availability"], expected);
+                assert_eq!(
+                    info["totalCapacity"].as_f64(),
+                    Some(if blocked { 100.0 } else { 150.0 })
+                );
+                assert_eq!(
+                    info["totalRemaining"].as_f64(),
+                    Some(if blocked { 0.0 } else { 40.0 })
+                );
+                assert_eq!(
+                    active_account_usage_block_for_share(&saved, now, false).is_some(),
+                    blocked
+                );
+            }
+        }
+        let mut account = imported_account(ProviderType::QoderCosy, json!({}));
+        account.quota_percent = Some(42.0);
+        account.rate_limited_until = Some(reset);
+        let disabled = json!({"userQuota":{"available":false,"total":100,"remaining":50},"isQuotaExceeded":true,"totalUsagePercentage":50,"expiresAt":reset});
+        let update = parse_qoder_quota_update(&account, &disabled, now, 300_000).unwrap();
+        assert_eq!(update.clear_rate_limited_until_if, None);
+        let mut accounts = AccountStore::default();
+        accounts.accounts.push(account.clone());
+        let saved = accounts.mark_refresh_success(&account.id, update).unwrap();
+        assert_eq!(saved.rate_limited_until, Some(reset));
+        assert_eq!(saved.quota_percent, None);
+        let info = &saved.quota.unwrap().extra_usage.unwrap()["qoderQuota"];
+        assert_eq!(info["availability"], "unknown");
+        assert!(info["totalRemaining"].is_null() && info["totalCapacity"].is_null());
+        assert_eq!(info["buckets"]["qoder_user"]["remaining"], 50.0);
     }
 
     #[test]

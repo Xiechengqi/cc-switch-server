@@ -124,7 +124,8 @@ impl StreamEventTransformer {
         let downstream = downstream_format_for_route(route);
         let unwrap_v1internal =
             super::adapters::is_gemini_v1internal_provider_type(stored.provider_type);
-        let gemini_terminal = unwrap_v1internal.then(GeminiStreamTerminalState::default);
+        let gemini_terminal =
+            unwrap_v1internal.then(|| GeminiStreamTerminalState::for_v1internal_route(route));
         let bridge = match (upstream, downstream) {
             (Some(UpstreamFormat::OpenAiResponses), UpstreamFormat::OpenAiResponses)
                 if stored.provider_type == ProviderType::GrokOAuth
@@ -254,7 +255,57 @@ impl StreamEventTransformer {
         }
     }
 
+    pub(super) fn validate_public_gemini(&mut self) {
+        self.gemini_terminal = Some(GeminiStreamTerminalState::default());
+    }
+
+    // Keep native SSE fields and framing intact. Inspect complete events before
+    // returning their bytes, including when a JSON payload spans network reads.
+    fn native_gemini_bytes(&mut self, chunk: Bytes, finish: bool) -> Result<Bytes, ProxyError> {
+        self.buffer.extend_from_slice(&chunk);
+        let mut consumed = 0;
+        let terminal = self
+            .gemini_terminal
+            .as_mut()
+            .expect("native Gemini observer");
+        while consumed < self.buffer.len() {
+            let pending = &self.buffer[consumed..];
+            let boundary = super::sse_transport::next_event_boundary(pending);
+            let (end, delimiter) = match boundary {
+                Some(boundary) => boundary,
+                None if finish => (pending.len(), 0),
+                None if pending
+                    .len()
+                    .saturating_sub(super::sse_transport::delimiter_prefix_len(pending))
+                    <= MAX_STREAM_TRANSFORM_SSE_EVENT_BYTES =>
+                {
+                    break
+                }
+                None => return Err(stream_transform_sse_event_too_large()),
+            };
+            if end > MAX_STREAM_TRANSFORM_SSE_EVENT_BYTES {
+                return Err(stream_transform_sse_event_too_large());
+            }
+            let text = std::str::from_utf8(&pending[..end])
+                .map_err(|_| ProxyError::bad_gateway("Gemini SSE contains invalid UTF-8"))?;
+            if let Some(payload) = sse_data_payload(text).filter(|payload| payload != "[DONE]") {
+                let value: Value = serde_json::from_str(&payload)
+                    .map_err(|_| ProxyError::bad_gateway("invalid Gemini SSE JSON"))?;
+                terminal.observe_native_wire(&value)?;
+            }
+            consumed += end + delimiter;
+        }
+        if consumed == 0 {
+            return Ok(Bytes::new());
+        }
+        let pending = self.buffer.split_off(consumed);
+        Ok(Bytes::from(std::mem::replace(&mut self.buffer, pending)))
+    }
+
     pub(super) fn push(&mut self, chunk: Bytes) -> Result<Bytes, ProxyError> {
+        if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
+            return self.native_gemini_bytes(chunk, false);
+        }
         let output = match self.upstream {
             None => chunk,
             Some(upstream)
@@ -276,6 +327,9 @@ impl StreamEventTransformer {
     }
 
     pub(super) fn finish(&mut self) -> Result<Bytes, ProxyError> {
+        if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
+            return self.native_gemini_bytes(Bytes::new(), true);
+        }
         let passthrough = self.upstream.is_none()
             || self.upstream.is_some_and(|upstream| {
                 upstream == self.downstream && !self.unwrap_v1internal && self.bridge.is_none()
@@ -1809,7 +1863,7 @@ struct GeminiAnthropicState {
     thinking_signature: Option<String>,
     tools: BTreeMap<GeminiAnthropicToolKey, GeminiAnthropicToolState>,
     tool_order: Vec<GeminiAnthropicToolKey>,
-    usage: BTreeMap<String, Value>,
+    usage: serde_json::Map<String, Value>,
     grounding: GroundingAccumulator,
     grounding_search_emitted: bool,
     emitted_grounding_citations: BTreeSet<String>,
@@ -2600,17 +2654,11 @@ impl GeminiAnthropicState {
         else {
             return;
         };
-        for (key, value) in usage {
-            self.usage.insert(key.clone(), value.clone());
-        }
+        super::gemini_semantics::merge_usage_metadata(&mut self.usage, usage);
     }
 
     fn normalized_usage(&self) -> Value {
-        let mut usage = self
-            .usage
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect::<serde_json::Map<_, _>>();
+        let mut usage = self.usage.clone();
         let prompt_tokens = usage_value_u64(&usage, &["promptTokenCount", "prompt_token_count"]);
         let total_tokens = usage_value_u64(&usage, &["totalTokenCount", "total_token_count"]);
         if let (Some(prompt_tokens), Some(total_tokens)) = (prompt_tokens, total_tokens) {
@@ -3499,7 +3547,7 @@ fn merge_bridge_item(target: &mut Value, incoming: &Value) {
     }
 }
 
-fn merge_chat_usage(target: &mut Option<Value>, incoming: Option<&Value>) -> bool {
+pub(super) fn merge_chat_usage(target: &mut Option<Value>, incoming: Option<&Value>) -> bool {
     let Some(usage) = incoming.filter(|value| {
         value
             .as_object()
@@ -3511,7 +3559,7 @@ fn merge_chat_usage(target: &mut Option<Value>, incoming: Option<&Value>) -> boo
     true
 }
 
-fn merge_json_value(target: &mut Value, incoming: &Value) {
+pub(super) fn merge_json_value(target: &mut Value, incoming: &Value) {
     match (target.as_object_mut(), incoming.as_object()) {
         (Some(target), Some(incoming)) => {
             for (key, value) in incoming {

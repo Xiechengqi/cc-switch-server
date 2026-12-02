@@ -462,7 +462,8 @@ impl GenericForwardingAdapter {
                 ProxyError::bad_gateway("Antigravity generation response is not valid JSON")
             })?;
             if google_embedded_error(&value).is_none() && !looks_like_error_response(&value) {
-                let mut terminal = super::gemini_semantics::GeminiTerminal::default();
+                let mut terminal =
+                    super::gemini_semantics::GeminiTerminal::for_v1internal_route(route);
                 terminal.observe(&unwrap_gemini_v1internal_value(value))?;
                 terminal.validate()?;
             }

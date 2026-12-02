@@ -110,8 +110,89 @@ impl ReportedResponseModelObserver {
     }
 }
 
+/// Identity of the one Codex HTTP attempt whose canonical frames have reached the downstream body.
+#[derive(Clone, Debug, Default)]
+pub(super) struct DeliveredResponseIdentity {
+    id: Option<String>,
+    model: Option<String>,
+}
+
+impl DeliveredResponseIdentity {
+    pub(super) fn observe(&mut self, bytes: &[u8]) {
+        // The Responses transport emits a complete event with a single JSON data line.
+        // Inspect only the final bytes, after event filtering and client-specific patching.
+        let Ok(events) = std::str::from_utf8(bytes) else {
+            return;
+        };
+        for (line, _) in super::sse_transport::lines_with_endings(events) {
+            if self.id.is_some() && self.model.is_some() {
+                break;
+            }
+            let Some(payload) = line.strip_prefix("data:") else {
+                continue;
+            };
+            #[derive(serde::Deserialize)]
+            struct Frame<'a> {
+                #[serde(rename = "type")]
+                kind: &'a str,
+                #[serde(borrow)]
+                response: Option<ResponseFields<'a>>,
+            }
+            #[derive(serde::Deserialize)]
+            struct ResponseFields<'a> {
+                object: Option<&'a str>,
+                id: Option<&'a str>,
+                model: Option<&'a str>,
+            }
+            let Ok(Frame {
+                kind,
+                response: Some(fields),
+            }) = serde_json::from_str(payload)
+            else {
+                continue;
+            };
+            if !matches!(
+                kind,
+                "response.created" | "response.in_progress" | "response.queued"
+            ) || fields.object.is_some_and(|object| object != "response")
+            {
+                continue;
+            }
+            if let Some(id) = fields.id {
+                if id.trim().is_empty()
+                    || id.len() > super::providers::codex::control::MAX_RESPONSE_ID_BYTES
+                    || id.chars().any(char::is_control)
+                    || self.id.as_deref().is_some_and(|prior| prior != id)
+                {
+                    continue;
+                }
+                self.id.get_or_insert_with(|| id.to_owned());
+            }
+            if self.model.is_none() {
+                self.model = fields
+                    .model
+                    .and_then(valid_reported_model_str)
+                    .map(str::to_owned);
+            }
+        }
+    }
+
+    pub(super) fn attach(&self, response: &mut Value) {
+        if let Some(id) = &self.id {
+            response["id"] = Value::String(id.clone());
+        }
+        if let Some(model) = &self.model {
+            response["model"] = Value::String(model.clone());
+        }
+    }
+}
+
 fn valid_reported_response_model(value: &Value) -> Option<String> {
-    let model = value.as_str()?.trim();
+    valid_reported_model_str(value.as_str()?).map(str::to_owned)
+}
+
+fn valid_reported_model_str(model: &str) -> Option<&str> {
+    let model = model.trim();
     if model.is_empty()
         || model.len() > REPORTED_RESPONSE_MODEL_MAX_BYTES
         || !model.bytes().all(|byte| {
@@ -120,7 +201,7 @@ fn valid_reported_response_model(value: &Value) -> Option<String> {
     {
         return None;
     }
-    Some(model.to_string())
+    Some(model)
 }
 
 /// Fill only missing terminal output IDs from the matching completed item.
@@ -1374,6 +1455,47 @@ fn public_responses_stream_event(name: &str) -> bool {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn delivered_response_identity_ignores_tool_ids_and_cross_response_models() {
+        let mut identity = DeliveredResponseIdentity::default();
+        for (value, expected) in [
+            (
+                json!({"type":"response.output_item.added","item":{"id":"tool","model":"wrong"}}),
+                json!({}),
+            ),
+            (
+                json!({"type":"response.created","response":{"object":"item","id":"wrong"}}),
+                json!({}),
+            ),
+            (
+                json!({"type":"response.created","response":{"id":"visible"}}),
+                json!({"id":"visible"}),
+            ),
+            (
+                json!({"type":"response.in_progress","response":{"id":"other","model":"wrong"}}),
+                json!({"id":"visible"}),
+            ),
+            (
+                json!({"type":"response.queued","response":{"model":"named"}}),
+                json!({"id":"visible","model":"named"}),
+            ),
+        ] {
+            identity.observe(format!("data: {value}\n\n").as_bytes());
+            let mut response = json!({});
+            identity.attach(&mut response);
+            assert_eq!(response, expected);
+        }
+        let mut only_model = DeliveredResponseIdentity::default();
+        only_model.observe(
+            br#"data: {"type":"response.created","response":{"model":"model-only"}}
+
+"#,
+        );
+        let mut response = json!({});
+        only_model.attach(&mut response);
+        assert_eq!(response, json!({"model":"model-only"}));
+    }
 
     #[test]
     fn classifies_lifecycle_business_and_terminals() {

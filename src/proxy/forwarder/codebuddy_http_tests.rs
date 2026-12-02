@@ -29,6 +29,8 @@ enum CodeBuddyGenerationReply {
     Value(WorkBuddyValueReply),
     Success,
     SuccessZeroCache,
+    MissingChoiceFinish,
+    SparseUsage,
     EchoCustomTool,
     ParallelTools(BuddyToolEnding),
     ToolFragments(BuddyToolFragments),
@@ -544,6 +546,18 @@ async fn codebuddy_generation(
         .or_else(|| state.replies.last().copied())
         .unwrap_or(CodeBuddyGenerationReply::Success);
     match reply {
+        CodeBuddyGenerationReply::MissingChoiceFinish => sse_response(vec![
+            chat_chunk("buddy-prefix", None), Bytes::from_static(b"data: [DONE]\n\n")
+        ]),
+        CodeBuddyGenerationReply::SparseUsage => {
+            let snapshot = |usage: Value| Bytes::from(format!("data: {}\n\n", json!({"choices":[],"usage":usage})));
+            let input = snapshot(json!({"prompt_tokens":11,"prompt_tokens_details":{"cached_tokens":3}}));
+            sse_response(vec![
+                chat_chunk("buddy-prefix", Some("stop")), input.clone(), input,
+                snapshot(json!({"completion_tokens":0})), snapshot(json!({"completion_tokens":7})),
+                Bytes::from_static(b"data: [DONE]\n\n")
+            ])
+        }
         CodeBuddyGenerationReply::Value(value) => workbuddy_value_reply(value),
         CodeBuddyGenerationReply::BashArguments { valid, prefix } => {
             let mut chunks = Vec::new();
@@ -3665,6 +3679,139 @@ fn codebuddy_intl_cli_cache_and_reasoning_match_captured_usage() {
                     );
                     assert_eq!(fixture.count(&fixture.generation_requests), 1, "{name}");
                     server.abort();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn buddy_share_preserves_sparse_usage_and_rejects_unfinished_choices_on_all_surfaces() {
+    run_codebuddy_async_test(async {
+        for reply in [
+            CodeBuddyGenerationReply::SparseUsage,
+            CodeBuddyGenerationReply::MissingChoiceFinish,
+        ] {
+            for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
+                for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
+                    for route in [
+                        ProxyRoute::CodexChatCompletions,
+                        ProxyRoute::ClaudeMessages,
+                        ProxyRoute::CodexResponses,
+                    ] {
+                        for stream in [false, true] {
+                            let name =
+                                format!("buddy-{reply:?}-{product:?}-{site:?}-{route:?}-{stream}");
+                            let (address, fixture, server) =
+                                spawn_codebuddy_upstream(site, vec![reply]).await;
+                            let state = codebuddy_test_state(&name);
+                            let (id, _) = install_buddy_provider(
+                                &state,
+                                product,
+                                &name,
+                                route.app(),
+                                site,
+                                &format!("http://{address}"),
+                            )
+                            .await;
+                            let share = format!("{name}-share");
+                            install_codebuddy_share(
+                                &state,
+                                &share,
+                                route.app(),
+                                &id,
+                                "owner@example.com",
+                            )
+                            .await;
+                            let (_, path, mut body) = surface_request(route.app(), stream);
+                            if route == ProxyRoute::CodexChatCompletions {
+                                body = Bytes::from(json!({"model":site_model(site),"stream":stream,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"hello"}]}).to_string());
+                            }
+                            let result = super::forward_for_test_surface(
+                                state.clone(),
+                                route,
+                                id,
+                                path,
+                                codebuddy_headers(&share, "owner@example.com", "buddy-terminal"),
+                                body,
+                            )
+                            .await;
+                            let complete = reply == CodeBuddyGenerationReply::SparseUsage;
+                            if complete || stream {
+                                let response = result.unwrap();
+                                assert_eq!(response.status(), StatusCode::OK);
+                                let wire = String::from_utf8(collect(response).await).unwrap();
+                                assert!(wire.contains("buddy-prefix"), "{name}: {wire}");
+                                let frames = codebuddy_response_payloads(&wire, stream);
+                                if complete {
+                                    let usage = |field: &str| {
+                                        frames
+                                            .iter()
+                                            .rev()
+                                            .filter_map(|v| {
+                                                v.get("usage")
+                                                    .or_else(|| v.pointer("/response/usage"))
+                                            })
+                                            .find_map(|u| u.pointer(field).and_then(Value::as_u64))
+                                    };
+                                    let (input, cache, output) = match route {
+                                        ProxyRoute::CodexChatCompletions => (
+                                            "/prompt_tokens",
+                                            "/prompt_tokens_details/cached_tokens",
+                                            "/completion_tokens",
+                                        ),
+                                        ProxyRoute::ClaudeMessages => (
+                                            "/input_tokens",
+                                            "/cache_read_input_tokens",
+                                            "/output_tokens",
+                                        ),
+                                        _ => (
+                                            "/input_tokens",
+                                            "/input_tokens_details/cached_tokens",
+                                            "/output_tokens",
+                                        ),
+                                    };
+                                    assert_eq!(
+                                        usage(input),
+                                        Some(if route == ProxyRoute::ClaudeMessages {
+                                            8
+                                        } else {
+                                            11
+                                        }),
+                                        "{name}: {wire}"
+                                    );
+                                    assert_eq!(usage(cache), Some(3));
+                                    assert_eq!(usage(output), Some(7));
+                                    if route == ProxyRoute::CodexResponses {
+                                        assert_eq!(usage("/total_tokens"), Some(18));
+                                    }
+                                } else {
+                                    assert_eq!(
+                                        frames
+                                            .iter()
+                                            .filter(|v| v.get("error").is_some()
+                                                || v["type"] == "response.failed")
+                                            .count(),
+                                        1,
+                                        "{name}: {wire}"
+                                    );
+                                }
+                            } else {
+                                assert_eq!(result.unwrap_err().status, StatusCode::BAD_GATEWAY);
+                            }
+                            let usage = state.usage_snapshot().await;
+                            let log = usage.logs.last().unwrap();
+                            assert_eq!(log.status_code, if complete { 200 } else { 502 }, "{name}");
+                            if complete {
+                                assert_eq!(
+                                    (log.input_tokens, log.cache_read_tokens, log.output_tokens),
+                                    (Some(8), Some(3), Some(7))
+                                );
+                            }
+                            assert_eq!(fixture.count(&fixture.generation_requests), 1);
+                            server.abort();
+                        }
+                    }
                 }
             }
         }

@@ -7,6 +7,7 @@ fn scope(index: usize) -> AntigravityReplayScope {
 fn chain() -> AntigravityReplayChain {
     AntigravityReplayChain {
         turns: vec![ReplayTurn {
+            candidate_content_hash: None,
             base_history_hash: "history".into(),
             items: vec![ReplayItem::FunctionCall {
                 id: Some("call-1".into()),

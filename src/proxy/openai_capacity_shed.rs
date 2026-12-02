@@ -361,14 +361,20 @@ pub(super) fn sanitize_openai_capacity_shed_json_text_with_retry_after(
     )
 }
 
-pub(super) fn synthesize_openai_capacity_shed_failed_sse(failure: &SemanticFailure) -> Bytes {
-    Bytes::from(format!(
-        "event: response.failed\ndata: {}\n\n",
-        synthesize_openai_capacity_shed_failed_json(failure)
-    ))
+pub(super) fn synthesize_openai_capacity_shed_failed_sse(
+    failure: &SemanticFailure,
+    identity: &super::response_semantics::DeliveredResponseIdentity,
+) -> Bytes {
+    let mut value = capacity_shed_failed_value(failure);
+    identity.attach(&mut value["response"]);
+    Bytes::from(format!("event: response.failed\ndata: {value}\n\n"))
 }
 
 pub(super) fn synthesize_openai_capacity_shed_failed_json(failure: &SemanticFailure) -> String {
+    capacity_shed_failed_value(failure).to_string()
+}
+
+fn capacity_shed_failed_value(failure: &SemanticFailure) -> Value {
     let code = if is_openai_capacity_shed_failure(failure) {
         OPENAI_CAPACITY_SHED_RETRYABLE_CLIENT_CODE
     } else if failure.code.trim().is_empty() {
@@ -397,7 +403,7 @@ pub(super) fn synthesize_openai_capacity_shed_failed_json(failure: &SemanticFail
         value["headers"] =
             json!({"Retry-After": (milliseconds.saturating_add(999) / 1000).max(1).to_string()});
     }
-    value.to_string()
+    value
 }
 
 pub(super) fn omit_openai_responses_done_events(input: &[u8]) -> Bytes {
@@ -741,8 +747,10 @@ data: {"type":"error","error":{"code":"server_is_overloaded","message":"overload
             code: "server_is_overloaded".to_string(),
             message: "Our servers are currently overloaded. Please try again later.".to_string(),
         };
-        let sse = String::from_utf8(synthesize_openai_capacity_shed_failed_sse(&failure).to_vec())
-            .unwrap();
+        let sse = String::from_utf8(
+            synthesize_openai_capacity_shed_failed_sse(&failure, &Default::default()).to_vec(),
+        )
+        .unwrap();
         assert!(sse.contains("event: response.failed"));
         assert!(sse.contains(r#""code":"server_error""#));
         assert!(!sse.contains("server_is_overloaded"));
@@ -774,8 +782,10 @@ data: {"type":"error","error":{"code":"server_is_overloaded","message":"overload
             code: "rate_limit_exceeded".to_string(),
             message: "try again in 3s".to_string(),
         };
-        let sse = String::from_utf8(synthesize_openai_capacity_shed_failed_sse(&failure).to_vec())
-            .unwrap();
+        let sse = String::from_utf8(
+            synthesize_openai_capacity_shed_failed_sse(&failure, &Default::default()).to_vec(),
+        )
+        .unwrap();
         assert!(sse.contains("event: response.failed"));
         assert!(sse.contains(r#""code":"rate_limit_exceeded""#));
         assert!(!sse.contains(r#""code":"server_error""#));

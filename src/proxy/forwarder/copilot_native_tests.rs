@@ -6,6 +6,9 @@ struct CopilotNativeProbe {
     revoke_on_refresh: bool,
     reject_first_model: bool,
     capabilities: Arc<StdMutex<Value>>,
+    billing: Arc<StdMutex<Value>>,
+    usage: Arc<StdMutex<Value>>,
+    usage_requests: Arc<AtomicUsize>,
     stream_fault: Arc<std::sync::Mutex<Option<&'static str>>>,
     stream_dropped: Arc<std::sync::atomic::AtomicBool>,
     model_requests: Arc<std::sync::atomic::AtomicUsize>,
@@ -66,7 +69,7 @@ async fn spawn_copilot_native_upstream(
             probe.revoke_on_refresh && probe.requests.load(std::sync::atomic::Ordering::SeqCst) > 0;
         axum::Json(
             json!({"data":[{"id":"opaque-model", "policy":{"state":if denied {"disabled"} else {"enabled"}},
-            "supported_endpoints":[probe.endpoint.path()], "capabilities":probe.capabilities.lock().unwrap().clone()},
+            "billing":probe.billing.lock().unwrap().clone(),"supported_endpoints":[probe.endpoint.path()], "capabilities":probe.capabilities.lock().unwrap().clone()},
             {"id":"warmup-alternate","policy":{"state":"enabled"},"supported_endpoints":[probe.endpoint.path()]}]}),
         ).into_response()
     }
@@ -232,6 +235,9 @@ async fn spawn_copilot_native_upstream(
         revoke_on_refresh,
         reject_first_model,
         capabilities: Default::default(),
+        billing: Default::default(),
+        usage: Default::default(),
+        usage_requests: Default::default(),
         stream_fault: Default::default(),
         stream_dropped: Default::default(),
         model_requests: Default::default(),
@@ -241,6 +247,15 @@ async fn spawn_copilot_native_upstream(
     };
     let app = axum::Router::new()
         .route("/models", axum::routing::get(models))
+        .route(
+            "/usage",
+            axum::routing::get(
+                |axum::extract::State(probe): axum::extract::State<CopilotNativeProbe>| async move {
+                    probe.usage_requests.fetch_add(1, Ordering::SeqCst);
+                    axum::Json(probe.usage.lock().unwrap().clone())
+                },
+            ),
+        )
         .route(endpoint.path(), axum::routing::post(inference))
         .route(
             "/token",
@@ -1308,5 +1323,122 @@ async fn copilot_warmup_changes_only_recognized_probes_on_legacy_and_typed_profi
             }
             server.abort();
         }
+    }
+}
+
+#[tokio::test]
+async fn copilot_restricted_models_use_one_bound_entitlement_for_discovery_and_generation() {
+    use crate::domain::accounts::copilot::CopilotEndpoint;
+    for (plan, sku, allowed) in [
+        ("individual", "", false),
+        ("individual", "free_educational_quota", false),
+        ("individual_pro", "", true),
+        ("business", "", true),
+        ("future_tier", "", true),
+    ] {
+        let (address, probe, server) =
+            spawn_copilot_native_upstream(CopilotEndpoint::Messages, false, false, false, false)
+                .await;
+        *probe.billing.lock().unwrap() = json!({"restricted_to":["pro_plus","business"]});
+        *probe.usage.lock().unwrap() = json!({"copilot_plan":plan, "access_type_sku":sku, "quota_snapshots":{"premium_interactions":{"entitlement":100,"remaining":80,"percent_remaining":80.0,"unlimited":false}}});
+        if sku == "free_educational_quota" {
+            probe
+                .usage
+                .lock()
+                .unwrap()
+                .as_object_mut()
+                .unwrap()
+                .remove("quota_snapshots");
+        }
+        let state = forwarder_test_state("copilot-billing");
+        let (id, account_id) = install_copilot_test_provider(
+            &state,
+            "billing",
+            AppKind::Claude,
+            format!("http://{address}"),
+            format!("http://{address}/token"),
+        )
+        .await;
+        let usage_url = format!("http://{address}/usage");
+        state
+            .mutate_accounts_immediate(move |accounts| {
+                accounts.accounts[0].raw.as_mut().unwrap()["testCopilotUsageUrl"] = json!(usage_url)
+            })
+            .await
+            .unwrap();
+        let generation = state
+            .find_account_by_id(&account_id)
+            .await
+            .unwrap()
+            .auth_identity_generation;
+        let url = format!("http://{address}/models");
+        let discover = || {
+            state.copilot_model_catalog(&account_id, generation, Duration::from_secs(3), Some(&url))
+        };
+        let (one, two) = tokio::join!(discover(), discover());
+        for catalog in [one.unwrap(), two.unwrap()] {
+            assert_eq!(
+                catalog
+                    .descriptors
+                    .iter()
+                    .any(|m| m.model_id == "opaque-model"),
+                allowed,
+                "{plan} {sku}: {:?}",
+                catalog.account_tier
+            );
+            assert!(catalog
+                .descriptors
+                .iter()
+                .any(|m| m.model_id == "warmup-alternate"));
+            assert_eq!(
+                catalog.models.iter().any(|model| model == "opaque-model"),
+                allowed
+            );
+            assert_eq!(catalog.account_tier.is_none(), plan == "future_tier");
+        }
+        let (path, body) = r5_timing_input(ProxyRoute::ClaudeMessages, "opaque-model", false);
+        let result = Box::pin(forward_for_test_surface(
+            state.clone(),
+            ProxyRoute::ClaudeMessages,
+            id,
+            path,
+            HeaderMap::new(),
+            body,
+        ))
+        .await;
+        if allowed {
+            collect_response_body(result.unwrap()).await;
+        } else {
+            assert_eq!(result.unwrap_err().status, StatusCode::FORBIDDEN);
+        }
+        assert_eq!(probe.requests.load(Ordering::SeqCst), usize::from(allowed));
+        assert_eq!(probe.usage_requests.load(Ordering::SeqCst), 1);
+        if plan == "business" {
+            let prepared = state
+                .prepare_copilot_inference_plan(
+                    &account_id,
+                    generation,
+                    "opaque-model",
+                    CopilotEndpoint::Messages,
+                    Duration::from_secs(3),
+                    true,
+                    Some(&url),
+                )
+                .await
+                .unwrap();
+            state
+                .mutate_accounts_immediate(|accounts| {
+                    accounts.accounts[0].raw.as_mut().unwrap()["copilotUsage"]["copilot_plan"] =
+                        json!("individual")
+                })
+                .await
+                .unwrap();
+            assert!(state
+                .ensure_copilot_inference_plan_current(&prepared)
+                .await
+                .is_err());
+            assert_eq!(probe.requests.load(Ordering::SeqCst), 1);
+        }
+        server.abort();
     }
 }

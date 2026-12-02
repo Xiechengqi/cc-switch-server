@@ -4745,6 +4745,7 @@ async fn forward_with_attempt_inner(
         {
             let response = match aggregate_gemini_v1internal_upstream(
                 &mut upstream,
+                route,
                 execution.request_timeout(),
                 attempt_context.timing.get(),
                 antigravity_service_access
@@ -4913,7 +4914,7 @@ async fn forward_with_attempt_inner(
                 None
             };
             let mut pending_chunk = if antigravity::is_provider(stored.provider_type) {
-                let mut inspector = super::streaming::GeminiPreludeInspector::new();
+                let mut inspector = super::streaming::GeminiPreludeInspector::new(route);
                 let mut prelude = Vec::new();
                 let deadline = stream_first_event_deadline.unwrap_or_else(|| {
                     tokio::time::Instant::now()
@@ -5042,8 +5043,10 @@ async fn forward_with_attempt_inner(
                         responses_image_transport,
                         mandatory_semantic_contract,
                     ));
-            if public_gemini_generation {
-                terminal_detector.observe_public_gemini();
+            if public_gemini_generation || antigravity::is_provider(stored.provider_type) {
+                terminal_detector.observe_gemini_candidates(
+                    antigravity::is_provider(stored.provider_type).then_some(route),
+                );
             }
             let prime_generation = public_gemini_generation
                 || (status.is_success()
@@ -5838,16 +5841,19 @@ async fn forward_with_attempt_inner(
             // The raw prelude remains owned until its pending-chunk owner is
             // admitted. Never leave retained bytes unaccounted between stages.
             drop(antigravity_prelude_memory);
-            let stream_transform =
+            let mut stream_transform =
                 super::stream_transforms::StreamEventTransformer::new_with_downstream_usage(
                     &stored,
                     route,
                     adapter_request.responses_tool_context.clone(),
                     adapter_request.downstream_include_usage,
                 );
+            if public_gemini_generation {
+                stream_transform.validate_public_gemini();
+            }
             let transform_component = if antigravity::is_provider(stored.provider_type) {
                 Some(RequestMemoryComponent::GroundingCitation)
-            } else if stream_transform.bridges_chat()
+            } else if (public_gemini_generation || stream_transform.bridges_chat())
                 && claude_stream_memory.is_none()
                 && grok_stream_memory.is_none()
             {
@@ -6010,6 +6016,7 @@ async fn forward_with_attempt_inner(
                 claude_stream_memory,
                 grok_stream_memory,
                 pending_grok_stream_error: None,
+                delivered_response: Default::default(),
             });
             let stream_step = |mut stream_state: Box<StreamForwardState>| async move {
                 stream_state.downstream_pending_memory.take();
@@ -6491,7 +6498,7 @@ async fn forward_with_attempt_inner(
                                 return stream_state.terminate_transform_error(error).await;
                             }
                             stream_state.downstream_pending_memory = normalized_event_memory;
-                            let transformed = stream_state.retain_grok_delivered_chunk(transformed);
+                            let transformed = stream_state.deliver_chunk(transformed);
                             Ok(Some((transformed, stream_state)))
                         })
                         .await
@@ -6702,8 +6709,8 @@ async fn forward_with_attempt_inner(
                                 }
                                 let transformed =
                                     stream_state.sanitize_openai_capacity_shed_chunk(transformed);
-                                let synthesized =
-                                    stream_state.maybe_synthesize_codex_responses_failed_frame();
+                                let synthesized = stream_state
+                                    .maybe_synthesize_codex_responses_failed_frame(&transformed);
                                 if !synthesized.is_empty() {
                                     stream_state.terminal_frame_sent = true;
                                 }
@@ -6732,8 +6739,7 @@ async fn forward_with_attempt_inner(
                                 {
                                     return stream_state.terminate_transform_error(error).await;
                                 }
-                                let transformed =
-                                    stream_state.retain_grok_delivered_chunk(transformed);
+                                let transformed = stream_state.deliver_chunk(transformed);
                                 return Ok(Some((transformed, stream_state)));
                             }
                             if !responses_transport_finished {
@@ -6832,8 +6838,8 @@ async fn forward_with_attempt_inner(
                                 return stream_state.terminate_transform_error_boxed(error).await;
                             }
                             stream_state.commit_kimi_thinking_replay_stream().await;
-                            let synthesized =
-                                stream_state.maybe_synthesize_codex_responses_failed_frame();
+                            let synthesized = stream_state
+                                .maybe_synthesize_codex_responses_failed_frame(&custom_tail);
                             if !synthesized.is_empty() {
                                 stream_state.terminal_frame_sent = true;
                             }
@@ -6851,8 +6857,7 @@ async fn forward_with_attempt_inner(
                             stream_state.commit_grok_search_observation().await;
                             stream_state.commit_grok_quality_observation();
                             if !custom_tail.is_empty() {
-                                let custom_tail =
-                                    stream_state.retain_grok_delivered_chunk(custom_tail);
+                                let custom_tail = stream_state.deliver_chunk(custom_tail);
                                 return Ok(Some((custom_tail, stream_state)));
                             }
                             Ok(None)
@@ -6912,9 +6917,12 @@ async fn forward_with_attempt_inner(
                                 .interrupted_update_armed
                                 .store(false, Ordering::Relaxed);
                             stream_state.terminal_frame_sent = true;
-                            if let Some(frame) =
-                                stream_terminal_error_frame(stream_state.route, &message, status)
-                            {
+                            if let Some(frame) = stream_terminal_error_with_identity(
+                                stream_state.route,
+                                &message,
+                                status,
+                                &stream_state.delivered_response,
+                            ) {
                                 stream_state.record_image_transport_emit(&frame, false);
                                 Ok(Some((frame, stream_state)))
                             } else {
@@ -7422,7 +7430,7 @@ async fn forward_with_attempt_inner(
         )?;
         let mut response_model_evidence = ResponseModelEvidence::default();
         let mut chat_failure = None;
-        let mut public_gemini_result = None;
+        let mut native_gemini_result = None;
         let usage = if is_count_tokens_request {
             TokenUsage::default()
         } else {
@@ -7430,10 +7438,21 @@ async fn forward_with_attempt_inner(
                 if status.is_success() && semantic_upstream_format == UpstreamFormat::OpenAiChat {
                     chat_failure = super::transforms::chat_choice_failure(value);
                 }
-                if status.is_success() && public_gemini_generation {
-                    let mut terminal = super::gemini_semantics::GeminiTerminal::default();
-                    let result = terminal.observe(value).and_then(|()| terminal.validate());
-                    public_gemini_result = Some((result, terminal.truncated()));
+                if status.is_success()
+                    && (public_gemini_generation || antigravity::is_provider(stored.provider_type))
+                {
+                    let mut terminal = if public_gemini_generation {
+                        Default::default()
+                    } else {
+                        super::gemini_semantics::GeminiTerminal::for_v1internal_route(route)
+                    };
+                    let document = value.get("response").unwrap_or(value);
+                    let result = terminal
+                        .observe(document)
+                        .and_then(|()| terminal.validate());
+                    if public_gemini_generation || terminal.incomplete() || result.is_err() {
+                        native_gemini_result = Some((result, terminal.incomplete()));
+                    }
                 }
                 if value_text_capable {
                     response_model_evidence.observe(value);
@@ -7564,7 +7583,7 @@ async fn forward_with_attempt_inner(
             )
             .await;
         }
-        let status = if let Some((result, truncated)) = public_gemini_result {
+        let status = if let Some((result, truncated)) = native_gemini_result {
             match result {
                 Ok(()) => {
                     request_context.stream_status =
@@ -30412,12 +30431,13 @@ async fn record_gemini_failed_usage(
 
 async fn aggregate_gemini_v1internal_upstream(
     response: &mut reqwest::Response,
+    route: ProxyRoute,
     timeout: Duration,
     timing: Option<ForwardTiming>,
     access: Option<(&ServerState, &antigravity::ServiceAccessContext)>,
 ) -> Result<Value, (ProxyError, TokenUsage)> {
     let deadline = tokio::time::Instant::now() + timeout;
-    let mut aggregator = GeminiV1InternalSseAggregator::new();
+    let mut aggregator = GeminiV1InternalSseAggregator::new(route);
     aggregator.set_timing(timing.clone());
     let result = async {
         loop {
@@ -31700,6 +31720,7 @@ struct StreamForwardState {
     claude_stream_memory: Option<RequestMemoryReservation>,
     grok_stream_memory: Option<RequestMemoryReservation>,
     pending_grok_stream_error: Option<ProxyError>,
+    delivered_response: super::response_semantics::DeliveredResponseIdentity,
 }
 
 #[derive(Debug, Clone)]
@@ -32031,7 +32052,12 @@ impl StreamForwardState {
         Ok(())
     }
 
-    fn retain_grok_delivered_chunk(&mut self, chunk: Bytes) -> Bytes {
+    fn deliver_chunk(&mut self, chunk: Bytes) -> Bytes {
+        if self.stored.provider_type == ProviderType::CodexOAuth
+            && self.route == ProxyRoute::CodexResponses
+        {
+            self.delivered_response.observe(&chunk);
+        }
         if self.stored.provider_type == ProviderType::GrokOAuth {
             if let Some(memory) = self.downstream_pending_memory.take() {
                 // Move the existing reservation to the actual Bytes owner;
@@ -32060,7 +32086,7 @@ impl StreamForwardState {
         sanitize_openai_capacity_shed_sse_bytes(&chunk)
     }
 
-    fn maybe_synthesize_codex_responses_failed_frame(&self) -> Bytes {
+    fn maybe_synthesize_codex_responses_failed_frame(&self, final_bytes: &[u8]) -> Bytes {
         if self.stored.provider_type != ProviderType::CodexOAuth {
             return Bytes::new();
         }
@@ -32074,7 +32100,11 @@ impl StreamForwardState {
         else {
             return Bytes::new();
         };
-        synthesize_openai_capacity_shed_failed_sse(failure)
+        let mut identity = self.delivered_response.clone();
+        if self.route == ProxyRoute::CodexResponses {
+            identity.observe(final_bytes);
+        }
+        synthesize_openai_capacity_shed_failed_sse(failure, &identity)
     }
 }
 
@@ -32713,7 +32743,12 @@ impl StreamForwardState {
         self.interrupted_update_armed
             .store(false, Ordering::Relaxed);
         self.terminal_frame_sent = true;
-        match stream_terminal_error_frame(self.route, &message, status) {
+        match stream_terminal_error_with_identity(
+            self.route,
+            &message,
+            status,
+            &self.delivered_response,
+        ) {
             Some(frame) => {
                 self.record_image_transport_emit(&frame, false);
                 Ok(Some((frame, self)))
@@ -34099,6 +34134,15 @@ fn stream_terminal_error_frame(
     message: &str,
     status_code: u16,
 ) -> Option<Bytes> {
+    stream_terminal_error_with_identity(route, message, status_code, &Default::default())
+}
+
+fn stream_terminal_error_with_identity(
+    route: ProxyRoute,
+    message: &str,
+    status_code: u16,
+    identity: &super::response_semantics::DeliveredResponseIdentity,
+) -> Option<Bytes> {
     let (error_code, message) = stream_error_code_and_message(message);
     let mut error = json!({
         "type": "upstream_error",
@@ -34115,16 +34159,11 @@ fn stream_terminal_error_frame(
     }
     match route {
         ProxyRoute::CodexResponses | ProxyRoute::CodexResponsesCompact => {
+            let mut response = json!({"object":"response","status":"failed","error":error});
+            identity.attach(&mut response);
+            let event = json!({"type":"response.failed","response":response});
             Some(Bytes::from(format!(
-                "event: response.failed\ndata: {}\n\n",
-                json!({
-                    "type": "response.failed",
-                    "response": {
-                        "object": "response",
-                        "status": "failed",
-                        "error": error,
-                    }
-                })
+                "event: response.failed\ndata: {event}\n\n"
             )))
         }
         ProxyRoute::Gemini => {
@@ -55708,6 +55747,69 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         assert!(!body.contains("[DONE]"), "{body}");
         assert_eq!(upstream.requests.lock().unwrap().len(), 1);
         upstream.server.abort();
+    }
+
+    #[tokio::test]
+    async fn codex_failed_stream_keeps_only_the_delivered_attempt_response_identity() {
+        for capacity in [false, true] {
+            for retry in [false, true] {
+                let mut replies = Vec::new();
+                if retry {
+                    replies.push(TestOverflowReply {
+                        status: StatusCode::OK,
+                        content_type: "text/event-stream",
+                        body: capacity_shed_sse("discarded-attempt"),
+                    });
+                }
+                let mut frames = vec![
+                    json!({"type":"response.created","response":{"id":"resp_visible","model":"gpt-visible"}}),
+                    json!({"type":"response.output_text.delta","delta":"visible-text"}),
+                ];
+                if capacity {
+                    frames.push(json!({"type":"error","error":{"code":"server_is_overloaded","message":"upstream overloaded"}}));
+                }
+                replies.push(TestOverflowReply {
+                    status: StatusCode::OK,
+                    content_type: "text/event-stream",
+                    body: frames.iter().map(|v| format!("data: {v}\n\n")).collect(),
+                });
+                let upstream = spawn_test_overflow_upstream(replies).await;
+                let (state, execution) = codex_bridge_test_context(
+                    "codex-delivered-identity",
+                    format!("http://{}", upstream.address),
+                )
+                .await;
+                let response = forward_with_attempt(
+                    state,
+                    ProxyRoute::CodexResponses,
+                    None,
+                    HeaderMap::new(),
+                    Bytes::from_static(br#"{"model":"gpt-5.4","input":"ping","stream":true}"#),
+                    ForwardAttemptContext {
+                        execution: Some(execution),
+                        pending_capacity_retry_delay: Some(Duration::ZERO),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                let body = collect_response_body(response).await;
+                let events = crate::proxy::openai_capacity_shed::openai_payload_values(&body);
+                let failed: Vec<_> = events
+                    .iter()
+                    .filter(|e| e["type"] == "response.failed")
+                    .collect();
+                assert_eq!(failed.len(), 1, "{:?}", String::from_utf8_lossy(&body));
+                assert_eq!(failed[0]["response"]["id"], "resp_visible");
+                assert_eq!(failed[0]["response"]["model"], "gpt-visible");
+                assert!(!String::from_utf8_lossy(&body).contains("discarded-attempt"));
+                assert_eq!(
+                    upstream.requests.lock().unwrap().len(),
+                    1 + usize::from(retry)
+                );
+                upstream.server.abort();
+            }
+        }
     }
 
     #[tokio::test]

@@ -38,7 +38,7 @@ pub(super) struct UpstreamTerminalDetector {
     chat_failure: Option<&'static str>,
     chat_length: bool,
     chat_has_output: bool,
-    public_gemini: Option<super::gemini_semantics::GeminiTerminal>,
+    gemini_candidates: Option<super::gemini_semantics::GeminiTerminal>,
     gemini_failure: Option<String>,
     max_event_bytes: usize,
     responses: Option<ResponsesTransportDecoder>,
@@ -59,7 +59,7 @@ impl UpstreamTerminalDetector {
             chat_failure: None,
             chat_length: false,
             chat_has_output: false,
-            public_gemini: None,
+            gemini_candidates: None,
             gemini_failure: None,
             max_event_bytes,
             responses: (format == UpstreamFormat::OpenAiResponses).then(|| {
@@ -87,8 +87,15 @@ impl UpstreamTerminalDetector {
         self.terminal
     }
 
-    pub(super) fn observe_public_gemini(&mut self) {
-        self.public_gemini = Some(Default::default());
+    pub(super) fn observe_gemini_candidates(
+        &mut self,
+        v1internal_route: Option<super::ProxyRoute>,
+    ) {
+        self.gemini_candidates = Some(
+            v1internal_route
+                .map(super::gemini_semantics::GeminiTerminal::for_v1internal_route)
+                .unwrap_or_default(),
+        );
     }
 
     pub(super) fn generation_failure(&self) -> Option<&str> {
@@ -99,7 +106,7 @@ impl UpstreamTerminalDetector {
         self.chat_has_output
             || self.generation_failure().is_some()
             || self
-                .public_gemini
+                .gemini_candidates
                 .as_ref()
                 .is_some_and(|state| state.ready())
     }
@@ -111,19 +118,22 @@ impl UpstreamTerminalDetector {
                 super::ProxyError::bad_gateway(error.proxy_message(self.max_event_bytes))
             })?;
         }
-        if self.public_gemini.is_none() || self.terminal.is_some() {
+        if self.gemini_candidates.is_none() || self.terminal.is_some() {
             return Ok(());
         }
         let tail = std::mem::take(&mut self.pending);
         if !tail.is_empty() {
             self.terminal = event_terminal(self, &tail);
         }
-        let state = self.public_gemini.as_ref().expect("public Gemini observer");
+        let state = self
+            .gemini_candidates
+            .as_ref()
+            .expect("Gemini candidate observer");
         if self.gemini_failure.is_some() {
             self.terminal = Some(UpstreamTerminal::Failed);
         } else if self.terminal.is_none() {
             state.validate()?;
-            self.terminal = Some(if state.truncated() {
+            self.terminal = Some(if state.incomplete() {
                 UpstreamTerminal::Incomplete
             } else {
                 UpstreamTerminal::Completed
@@ -136,7 +146,7 @@ impl UpstreamTerminalDetector {
         self.pending
             .capacity()
             .saturating_add(
-                self.public_gemini
+                self.gemini_candidates
                     .as_ref()
                     .map_or(0, |state| state.retained_bytes()),
             )
@@ -348,12 +358,12 @@ fn payload_terminal(
             _ => {}
         }
     }
-    if let Some(state) = detector.public_gemini.as_mut() {
+    if let Some(state) = detector.gemini_candidates.as_mut() {
         if value_terminal(format, &value) == Some(UpstreamTerminal::Failed) {
             return Some(UpstreamTerminal::Failed);
         }
         if detector.gemini_failure.is_none() {
-            if let Err(error) = state.observe(&value) {
+            if let Err(error) = state.observe(value.get("response").unwrap_or(&value)) {
                 detector.gemini_failure = Some(error.message);
             }
         }

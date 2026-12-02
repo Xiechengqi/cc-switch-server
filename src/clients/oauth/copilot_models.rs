@@ -68,6 +68,7 @@ pub struct CopilotModelDescriptor {
     pub preview: Option<bool>,
     pub model_type: Option<String>,
     pub supported_endpoints: Vec<String>,
+    pub restricted_to: Vec<String>,
     pub max_context_window_tokens: Option<u64>,
     pub max_output_tokens: Option<u64>,
     pub max_non_streaming_output_tokens: Option<u64>,
@@ -75,6 +76,13 @@ pub struct CopilotModelDescriptor {
     pub supports_vision: Option<bool>,
     pub supports_reasoning: Option<bool>,
     pub reasoning_efforts: Option<Vec<String>>,
+}
+
+impl CopilotModelDescriptor {
+    pub fn allows_tier(&self, tier: Option<&str>) -> bool {
+        self.restricted_to.is_empty()
+            || tier.is_none_or(|tier| self.restricted_to.iter().any(|allowed| allowed == tier))
+    }
 }
 
 #[derive(Debug)]
@@ -99,6 +107,7 @@ impl Eq for CopilotModelCatalogData {}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CopilotModelCatalog {
+    pub account_tier: Option<&'static str>,
     data: Arc<CopilotModelCatalogData>,
     pub source: &'static str,
     pub stale: bool,
@@ -301,7 +310,8 @@ pub fn parse_copilot_models(payload: &Value) -> Vec<CopilotModelDescriptor> {
 // A metadata-free duplicate adds no endpoint/policy permission. Preserve an
 // explicit descriptor over it, but never hide a denied or conflicting row.
 fn copilot_legacy_descriptor(descriptor: &CopilotModelDescriptor) -> bool {
-    descriptor.supported_endpoints.is_empty()
+    descriptor.restricted_to.is_empty()
+        && descriptor.supported_endpoints.is_empty()
         && descriptor.policy_state.is_none()
         && descriptor.model_picker_enabled.is_none()
         && descriptor.model_type.is_none()
@@ -344,6 +354,23 @@ fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor
     {
         return None;
     }
+    let restricted_to = match item.pointer("/billing/restricted_to") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(tiers)) => {
+            let mut result = Vec::with_capacity(tiers.len());
+            for tier in tiers {
+                let tier = tier.as_str()?.trim();
+                if tier.is_empty() {
+                    return None;
+                }
+                result.push(tier.to_ascii_lowercase());
+            }
+            result.sort_unstable();
+            result.dedup();
+            result
+        }
+        _ => return None,
+    };
     let endpoint_metadata = item
         .get("supported_endpoints")
         .or_else(|| capabilities.and_then(|value| value.get("supported_endpoints")));
@@ -401,6 +428,7 @@ fn parse_copilot_model_descriptor(item: &Value) -> Option<CopilotModelDescriptor
         preview,
         model_type,
         supported_endpoints,
+        restricted_to,
         max_context_window_tokens: first_u64(
             item,
             &[
@@ -517,6 +545,7 @@ pub fn public_static_catalog() -> CopilotModelCatalog {
             preview: None,
             model_type: Some("chat".to_string()),
             supported_endpoints: Vec::new(),
+            restricted_to: Vec::new(),
             max_context_window_tokens: None,
             max_output_tokens: None,
             max_non_streaming_output_tokens: None,
@@ -527,6 +556,7 @@ pub fn public_static_catalog() -> CopilotModelCatalog {
         })
         .collect::<Vec<_>>();
     CopilotModelCatalog {
+        account_tier: None,
         data: Arc::new(CopilotModelCatalogData {
             models: descriptors
                 .iter()
@@ -548,6 +578,31 @@ pub fn public_static_catalog() -> CopilotModelCatalog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn copilot_billing_restrictions_survive_legacy_duplicates_and_reject_conflicts() {
+        let row = json!({"id":"model","billing":{"restricted_to":["business","pro_plus"]}});
+        let legacy = json!({"id":"model"});
+        for rows in [json!([row, legacy]), json!([legacy, row])] {
+            let models = parse_copilot_models(&json!({"data":rows}));
+            assert_eq!(models.len(), 1);
+            for (tier, allowed) in [
+                (None, true),
+                (Some("pro"), false),
+                (Some("edu"), false),
+                (Some("pro_plus"), true),
+                (Some("business"), true),
+            ] {
+                assert_eq!(models[0].allows_tier(tier), allowed);
+            }
+        }
+        for other in [json!(["pro"]), json!("business"), json!([false])] {
+            assert!(parse_copilot_models(
+                &json!({"data":[row,{"id":"model","billing":{"restricted_to":other}}]})
+            )
+            .is_empty());
+        }
+    }
 
     #[test]
     fn parser_accepts_public_and_enterprise_shapes_and_deduplicates() {

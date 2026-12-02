@@ -1112,6 +1112,14 @@ async fn public_gemini_observes_generation_outcomes_and_keeps_native_reasons() {
 }
 
 async fn install_public_gemini_fixture(state: &ServerState, endpoint: String) -> String {
+    install_native_gemini_fixture(state, endpoint, false).await
+}
+
+async fn install_native_gemini_fixture(
+    state: &ServerState,
+    endpoint: String,
+    custom: bool,
+) -> String {
     let app = AppKind::Gemini;
     let mut stored = stored_provider(
         app,
@@ -1120,8 +1128,21 @@ async fn install_public_gemini_fixture(state: &ServerState, endpoint: String) ->
         None,
     );
     stored.resource.profile_id = Some(
-        crate::domain::providers::registry::ProfileId::parse("gemini.google_api_key").unwrap(),
+        crate::domain::providers::registry::ProfileId::parse(if custom {
+            "gemini.custom_http"
+        } else {
+            "gemini.google_api_key"
+        })
+        .unwrap(),
     );
+    if custom {
+        stored.resource.custom_binding = Some(
+            serde_json::from_value(
+                json!({"upstreamProtocol":"gemini_native","authScheme":"api_key"}),
+            )
+            .unwrap(),
+        );
+    }
     stored.resource.profile_schema_revision = Some(1);
     let id = stored.provider.id.clone();
     let mut ps = ProviderStore {
@@ -1356,5 +1377,132 @@ fn sse_line_endings_preserve_split_utf8_multiline_data_and_raw_bytes() {
         assert_eq!(decoded, [json!({"text":"你好"})]);
         assert_eq!(all, wire.as_bytes());
         assert!(buffer.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn gemini_finished_candidate_rejects_late_content_on_four_ingresses() {
+    for (late, marker, legal) in [
+        (
+            json!({"candidates":[{"index":0,"content":{"parts":[{"text":"late-text"}]}}]}),
+            "late-text",
+            false,
+        ),
+        (
+            json!({"candidates":[{"index":0,"finishReason":"MAX_TOKENS"}]}),
+            "MAX_TOKENS",
+            false,
+        ),
+        (
+            json!({"candidates":[{"index":1,"content":{"parts":[{"text":"second-candidate"}]},"finishReason":"STOP"}]}),
+            "second-candidate",
+            true,
+        ),
+        (
+            json!({"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":7}}),
+            "usageMetadata",
+            true,
+        ),
+        (
+            json!({"candidates":[{"index":0,"citationMetadata":{"citationSources":[{"uri":"https://example.test/source"}]}}]}),
+            "example.test/source",
+            true,
+        ),
+    ] {
+        for profile in ["key", "custom", "ide", "agy"] {
+            let internal = matches!(profile, "ide" | "agy");
+            let gate = Arc::new(tokio::sync::Notify::new());
+            let release = gate.clone();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let sent = calls.clone();
+            let late = late.clone();
+            let server = axum::Router::new().fallback(axum::routing::post(move || {
+            sent.fetch_add(1,Ordering::SeqCst);
+            let gate = gate.clone();
+            let late = late.clone();
+            async move {
+                let envelope = move |v: Value| if internal { json!({"response":v}) } else { v };
+                let wire = async_stream::stream! {
+                    let first = envelope(json!({"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"delivered-prefix"}]},"finishReason":"STOP"}]}));
+                    yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {first}\n\n")));
+                    gate.notified().await;
+                    let late = envelope(late);
+                    yield Ok(Bytes::from(format!("data: {late}\n\n")));
+                };
+                Response::builder().header(CONTENT_TYPE, "text/event-stream").body(Body::from_stream(wire)).unwrap()
+            }
+        }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
+            let state = forwarder_test_state(&format!("candidate-late-{profile}"));
+            let (id, model) = if internal {
+                let rail = if profile == "ide" {
+                    ProviderType::AntigravityOAuth
+                } else {
+                    ProviderType::AgyOAuth
+                };
+                (
+                    install_antigravity_r5_provider(&state, profile, AppKind::Gemini, rail, origin)
+                        .await
+                        .0,
+                    "gemini-3.5-flash-medium",
+                )
+            } else {
+                (
+                    install_native_gemini_fixture(&state, origin, profile == "custom").await,
+                    "fixture-model",
+                )
+            };
+            let (path, input) = r5_timing_input(ProxyRoute::Gemini, model, true);
+            let response = Box::pin(forward_for_test_surface(
+                state.clone(),
+                ProxyRoute::Gemini,
+                id,
+                path,
+                HeaderMap::new(),
+                input,
+            ))
+            .await
+            .unwrap();
+            let mut stream = response.into_body().into_data_stream();
+            let first = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert!(
+                String::from_utf8_lossy(&first).contains("delivered-prefix"),
+                "{profile}"
+            );
+            release.notify_one();
+            let mut tail = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                tail.extend(chunk.unwrap());
+            }
+            let tail = String::from_utf8(tail).unwrap();
+            let usage = state.usage_snapshot().await;
+            let log = usage.logs.last().unwrap();
+            assert_eq!(tail.contains(marker), legal, "{profile} {marker}: {tail}");
+            if legal {
+                assert_eq!(log.status_code, 200, "{profile} {tail}");
+                if marker == "usageMetadata" {
+                    assert_eq!(
+                        (log.raw_input_tokens, log.output_tokens),
+                        (Some(11), Some(7))
+                    );
+                }
+            } else {
+                super::assert_gemini_stream_error(
+                    &tail,
+                    502,
+                    "UNAVAILABLE",
+                    "TOKENSWITCH_STREAM_ERROR",
+                );
+                assert_eq!(log.status_code, 502, "{profile} {tail}");
+            }
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            task.abort();
+        }
     }
 }

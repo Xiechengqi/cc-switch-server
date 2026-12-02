@@ -4912,8 +4912,7 @@ fn copilot_provider_models_fetch_result(
     catalog: crate::clients::oauth::copilot_models::CopilotModelCatalog,
 ) -> ProviderModelsFetchResult {
     let models = catalog
-        .descriptors
-        .iter()
+        .descriptors.iter()
         .map(|descriptor| FetchedProviderModel {
             id: descriptor.model_id.clone(),
             upstream_model: descriptor.model_id.clone(),
@@ -4939,6 +4938,8 @@ fn copilot_provider_models_fetch_result(
                     "reasoningEfforts": descriptor.reasoning_efforts,
                 },
                 "entitlementSource": "copilot_models_api",
+                "restrictedTo": descriptor.restricted_to,
+                "planStatus": if descriptor.restricted_to.is_empty() { "unrestricted" } else if catalog.account_tier.is_some() { "eligible" } else { "unverified" },
                 "githubDomain": catalog.github_domain,
                 "apiOrigin": catalog.api_origin,
             }),
