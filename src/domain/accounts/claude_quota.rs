@@ -1,4 +1,6 @@
-use serde_json::{Map, Value};
+use std::collections::BTreeMap;
+
+use serde_json::{json, Map, Value};
 
 use crate::domain::accounts::claude_subscription::{
     parse_claude_subscription_plan, ClaudeFableEligibility, CLAUDE_FABLE_MODEL_FAMILY,
@@ -44,6 +46,210 @@ pub struct AccountQuotaProjection {
 
 pub const CLAUDE_SUBSCRIPTION_PLAN_QUOTA_SOURCE: &str = "claude_subscription_plan";
 pub const AWAITING_UPSTREAM_QUOTA_OBSERVATION_REASON: &str = "awaiting_upstream_observation";
+
+fn canonical_usage_tier(name: &str) -> &str {
+    match name {
+        "seven_day_omelette" => "seven_day_opus",
+        "seven_day_overage_included" | "seven_day_oi" | "7d_oi" => CLAUDE_FABLE_QUOTA_TIER,
+        _ => name,
+    }
+}
+
+fn scoped_weekly_tier(row: &Value) -> Option<&'static str> {
+    if row.get("kind")?.as_str()? != "weekly_scoped"
+        || row.get("group")?.as_str()? != "weekly"
+        || row.pointer("/scope/surface").is_some_and(|surface| {
+            !surface.is_null() && !surface.as_str().is_some_and(|s| s.trim().is_empty())
+        })
+    {
+        return None;
+    }
+    match row
+        .pointer("/scope/model/display_name")?
+        .as_str()?
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "fable" => Some(CLAUDE_FABLE_QUOTA_TIER),
+        "opus" => Some("seven_day_opus"),
+        "sonnet" => Some("seven_day_sonnet"),
+        _ => None,
+    }
+}
+
+fn active_usage_tier(
+    name: &str,
+    row: &Value,
+    scoped: bool,
+    now_ms: i64,
+) -> Option<AccountQuotaTier> {
+    let percent = row
+        .get(if scoped { "percent" } else { "utilization" })?
+        .as_f64()?;
+    if !(0.0..=100.0).contains(&percent) {
+        return None;
+    }
+    let resets_at = match row.get("resets_at") {
+        None | Some(Value::Null) => None,
+        Some(value) => {
+            let end = chrono::DateTime::parse_from_rfc3339(value.as_str()?.trim())
+                .ok()?
+                .timestamp_millis();
+            if end <= now_ms {
+                return None;
+            }
+            Some(end)
+        }
+    };
+    let fable = name == CLAUDE_FABLE_QUOTA_TIER;
+    let source = if scoped {
+        Some("anthropic_usage_weekly_scoped")
+    } else if fable {
+        Some("anthropic_usage_7d_oi")
+    } else {
+        None
+    };
+    Some(AccountQuotaTier {
+        name: name.to_owned(),
+        utilization: Some(percent / 100.0),
+        unit: Some("percent".into()),
+        resets_at,
+        scope: matches!(
+            name,
+            CLAUDE_FABLE_QUOTA_TIER | "seven_day_opus" | "seven_day_sonnet"
+        )
+        .then(|| "model_family".into()),
+        capacity_pool: fable.then(|| CLAUDE_FABLE_CAPACITY_POOL.into()),
+        model_family: match name {
+            CLAUDE_FABLE_QUOTA_TIER => Some(CLAUDE_FABLE_MODEL_FAMILY.into()),
+            "seven_day_opus" => Some("claude-opus".into()),
+            "seven_day_sonnet" => Some("claude-sonnet".into()),
+            _ => None,
+        },
+        relative_weekly_capacity: fable.then_some(CLAUDE_FABLE_RELATIVE_WEEKLY_CAPACITY),
+        source: source.map(str::to_owned),
+        ..Default::default()
+    })
+}
+
+pub(crate) fn apply_claude_usage_windows(
+    quota: &mut AccountQuota,
+    fable_eligible: bool,
+    now_ms: i64,
+) {
+    let Some(extra) = quota.extra_usage.as_mut() else {
+        return;
+    };
+    let Some(body) = extra.get("raw").and_then(Value::as_object) else {
+        return;
+    };
+    let mut tiers = BTreeMap::new();
+    for (key, row) in body {
+        if matches!(key.as_str(), "extra_usage" | "limits") {
+            continue;
+        }
+        let name = canonical_usage_tier(key);
+        if let Some(tier) = active_usage_tier(name, row, false, now_ms) {
+            // Prefer the canonical spelling when an old alias is also present.
+            if name == key || !tiers.contains_key(name) {
+                tiers.insert(name, tier);
+            }
+        }
+    }
+    let mut scoped = BTreeMap::<&str, Option<AccountQuotaTier>>::new();
+    for row in body
+        .get("limits")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let Some(name) = scoped_weekly_tier(row) else {
+            continue;
+        };
+        let Some(tier) = active_usage_tier(name, row, true, now_ms) else {
+            continue;
+        };
+        scoped
+            .entry(name)
+            .and_modify(|previous| {
+                if previous.as_ref() != Some(&tier) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(tier));
+    }
+    let mut conflicts = Vec::new();
+    for (name, scoped_tier) in scoped {
+        if let Some(tier) = scoped_tier {
+            tiers.insert(name, tier);
+        } else {
+            conflicts.push(name.to_owned());
+        }
+    }
+    if !fable_eligible {
+        tiers.remove(CLAUDE_FABLE_QUOTA_TIER);
+    }
+    quota.tiers = tiers.into_values().collect();
+    quota.tiers.sort_by_key(|tier| tier_order(&tier.name));
+    extra["source"] = json!("claude_oauth_usage");
+    if !conflicts.is_empty() {
+        if let Some(codes) = extra["warningCodes"].as_array_mut() {
+            codes.push(json!("claude_scoped_window_conflict"));
+        }
+        if let Some(warnings) = extra["warnings"].as_array_mut() {
+            warnings.push(json!(format!(
+                "Conflicting weekly quota rows for {}.",
+                conflicts.join(", ")
+            )));
+        }
+    }
+}
+
+// Early active snapshots stored the complete usage receipt but interpreted values <= 1 as fractions.
+// Only repair snapshots carrying the old active-query envelope. Header observations live separately.
+pub(super) fn repair_legacy_claude_usage(account: &mut Account) {
+    let Some(quota) = account.quota.as_ref().filter(|q| q.success) else {
+        return;
+    };
+    let Some(extra) = quota.extra_usage.as_ref() else {
+        return;
+    };
+    let Some(queried_at) = extra.get("queriedAt").and_then(Value::as_i64) else {
+        return;
+    };
+    let Some(raw) = extra.get("raw").and_then(Value::as_object) else {
+        return;
+    };
+    if raw.is_empty()
+        || extra.get("source").is_some()
+        || extra.get("extraUsage").is_none()
+        || account.quota_refreshed_at != Some(queried_at)
+    {
+        return;
+    }
+    let eligible =
+        claude_fable_plan_eligibility(account, quota) == ClaudeFableEligibility::Eligible;
+    let unbacked: Vec<_> = quota
+        .tiers
+        .iter()
+        .filter(|tier| {
+            !raw.iter().any(|(key, value)| {
+                canonical_usage_tier(key) == tier.name
+                    && value.get("utilization").and_then(Value::as_f64).is_some()
+            })
+        })
+        .cloned()
+        .collect();
+    let quota = account.quota.as_mut().unwrap();
+    apply_claude_usage_windows(quota, eligible, queried_at);
+    for tier in unbacked {
+        if !quota.tiers.iter().any(|current| current.name == tier.name) {
+            quota.tiers.push(tier);
+        }
+    }
+    account.quota_percent = super::store::quota_percent_from_tiers(&quota.tiers);
+}
 
 pub fn project_account_quota(
     account: &Account,
@@ -99,7 +305,28 @@ pub fn project_account_quota_presentation(
     quota: Option<&AccountQuota>,
     now_ms: i64,
 ) -> AccountQuotaProjection {
-    let quota = project_account_quota(account, quota, now_ms);
+    let mut quota = project_account_quota(account, quota, now_ms);
+    if account.provider_type == ProviderType::AntigravityOAuth {
+        let unobserved_tiers = quota
+            .as_mut()
+            .map(super::antigravity_quota::project_hints)
+            .unwrap_or_default();
+        return AccountQuotaProjection {
+            quota,
+            unobserved_tiers,
+        };
+    }
+    if account.provider_type == ProviderType::GitHubCopilot {
+        let unobserved_tiers = quota
+            .as_mut()
+            .and_then(super::copilot::project_premium_hint)
+            .into_iter()
+            .collect();
+        return AccountQuotaProjection {
+            quota,
+            unobserved_tiers,
+        };
+    }
     let unobserved_tiers = quota
         .as_ref()
         .filter(|quota| {
@@ -365,7 +592,9 @@ fn tier_order(name: &str) -> usize {
         CLAUDE_FIVE_HOUR_QUOTA_TIER => 0,
         CLAUDE_SEVEN_DAY_QUOTA_TIER => 1,
         CLAUDE_FABLE_QUOTA_TIER => 2,
-        _ => 3,
+        "seven_day_opus" => 3,
+        "seven_day_sonnet" => 4,
+        _ => 5,
     }
 }
 

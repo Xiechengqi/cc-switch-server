@@ -164,6 +164,7 @@ export type ProviderQuotaSource =
   | "copilot"
   | "codex_oauth"
   | "grok_oauth"
+  | "kimi_code"
   | "claude_oauth"
   | "google_gemini_oauth"
   | "antigravity_oauth"
@@ -183,6 +184,10 @@ export function getProviderQuotaSource(
 ): ProviderQuotaSource {
   if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
     return "copilot";
+  }
+
+  if (provider.meta?.providerType === PROVIDER_TYPES.KIMI_CODE) {
+    return "kimi_code";
   }
 
   if (provider.meta?.providerType === PROVIDER_TYPES.CLAUDE_OAUTH) {

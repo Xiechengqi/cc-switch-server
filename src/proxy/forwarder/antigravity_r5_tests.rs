@@ -383,10 +383,60 @@ async fn antigravity_r5_textual_model_or_signature_error_does_not_rewrite_or_rep
 async fn antigravity_followup_uses_only_its_candidate_signature_on_both_rails() {
     let signature = "fixture-candidate-signature";
     for rail in [ProviderType::AgyOAuth, ProviderType::AntigravityOAuth] {
-        for signature_index in [0, 1] {
+        let cases = [
+            (
+                "top",
+                0,
+                json!({"thoughtSignature":signature}),
+                Some(signature),
+            ),
+            (
+                "snake",
+                0,
+                json!({"thought_signature":signature}),
+                Some(signature),
+            ),
+            (
+                "nested-snake",
+                0,
+                json!({"extra_content":{"google":{"thought_signature":signature}}}),
+                Some(signature),
+            ),
+            (
+                "nested-camel",
+                0,
+                json!({"extra_content":{"google":{"thoughtSignature":signature}}}),
+                Some(signature),
+            ),
+            (
+                "empty-first",
+                0,
+                json!({"thoughtSignature":"","extra_content":{"google":{"thoughtSignature":signature}}}),
+                Some(signature),
+            ),
+            (
+                "equal",
+                0,
+                json!({"thoughtSignature":signature,"extra_content":{"google":{"thoughtSignature":signature}}}),
+                Some(signature),
+            ),
+            (
+                "conflict",
+                0,
+                json!({"thoughtSignature":"a-different-valid-signature","extra_content":{"google":{"thoughtSignature":signature}}}),
+                None,
+            ),
+            (
+                "other-candidate",
+                1,
+                json!({"extra_content":{"google":{"thoughtSignature":signature}}}),
+                None,
+            ),
+        ];
+        for (label, signature_index, part, expected) in cases {
             let mut frames = vec![
                 json!({"index":0,"content":{"role":"model","parts":[{"functionCall":{"id":"call-a","name":"lookup","args":{}}}]}}),
-                json!({"index":signature_index,"content":{"role":"model","parts":[{"thoughtSignature":signature}]},"finishReason":"STOP"}),
+                json!({"index":signature_index,"content":{"role":"model","parts":[part]},"finishReason":"STOP"}),
             ];
             if signature_index != 0 {
                 frames.push(json!({"index":0,"finishReason":"STOP"}));
@@ -402,7 +452,7 @@ async fn antigravity_followup_uses_only_its_candidate_signature_on_both_rails() 
                 .collect::<String>();
             let (endpoint, requests, server) =
                 antigravity_r5_probe(wire.into(), StatusCode::OK).await;
-            let fixture = format!("ag-candidate-{rail:?}-{signature_index}");
+            let fixture = format!("ag-candidate-{rail:?}-{label}");
             let state = forwarder_test_state(&fixture);
             let (id, _) =
                 install_antigravity_r5_provider(&state, &fixture, AppKind::Gemini, rail, endpoint)
@@ -432,11 +482,7 @@ async fn antigravity_followup_uses_only_its_candidate_signature_on_both_rails() 
                 .1
                 .pointer("/request/contents/1/parts/0/thoughtSignature")
                 .and_then(Value::as_str);
-            assert_eq!(
-                sent == Some(signature),
-                signature_index == 0,
-                "{fixture}: {sent:?}"
-            );
+            assert_eq!(sent, expected, "{fixture}");
             server.abort();
         }
     }

@@ -54,6 +54,47 @@ pub fn kimi_thinking_replay_model_family(model: &str) -> Option<&'static str> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct KimiCredentialScope(String);
+
+impl KimiCredentialScope {
+    pub fn fingerprint(&self) -> &str {
+        &self.0
+    }
+
+    pub fn from_store(
+        accounts: &crate::domain::accounts::store::AccountStore,
+        id: &str,
+    ) -> Option<Self> {
+        let account = accounts.find_for_provider(
+            crate::domain::providers::model::ProviderType::KimiCode,
+            Some(id),
+        )?;
+        Some(Self::capture(account, accounts.account_incarnation(id)?))
+    }
+
+    pub fn capture(account: &crate::domain::accounts::store::Account, incarnation: u64) -> Self {
+        let device =
+            crate::domain::kimi_cli::device_identity_from_profile(account.profile.as_ref());
+        let device = device.as_ref();
+        Self(scoped_digest(
+            b"tokenswitch-client:kimi-credential:v1\0",
+            [
+                &account.id,
+                &incarnation.to_string(),
+                &account.auth_identity_generation.to_string(),
+                &account.token_refresh_generation.to_string(),
+                account.access_token.as_deref().unwrap_or_default().trim(),
+                device.map_or("", |d| d.device_id.as_str()),
+                device.map_or("", |d| d.device_name.as_str()),
+                device.map_or("", |d| d.device_model.as_str()),
+                device.map_or("", |d| d.os_version.as_str()),
+            ],
+            "kimi-credential-v1",
+        ))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KimiModelCatalogScope(String);
 
@@ -63,22 +104,18 @@ impl KimiModelCatalogScope {
         provider_id: &str,
         provider_revision: u64,
         runtime_fingerprint: &str,
-        account_id: &str,
-        auth_identity_generation: u64,
-        token_refresh_generation: u64,
+        credential: &KimiCredentialScope,
     ) -> Self {
         Self(scoped_digest(
-            b"tokenswitch-client:kimi-model-catalog:v1\0",
+            b"tokenswitch-client:kimi-model-catalog:v2\0",
             [
                 app,
                 provider_id,
                 &provider_revision.to_string(),
                 runtime_fingerprint,
-                account_id,
-                &auth_identity_generation.to_string(),
-                &token_refresh_generation.to_string(),
+                &credential.0,
             ],
-            "kimi-model-catalog-v1",
+            "kimi-model-catalog-v2",
         ))
     }
 }
@@ -93,9 +130,7 @@ impl KimiThinkingReplayScope {
         provider_id: &str,
         provider_revision: u64,
         runtime_fingerprint: &str,
-        account_id: &str,
-        auth_identity_generation: u64,
-        token_refresh_generation: u64,
+        credential: &KimiCredentialScope,
         share_id: &str,
         user_namespace: &str,
         session_id: &str,
@@ -104,7 +139,6 @@ impl KimiThinkingReplayScope {
         let app = app.trim();
         let provider_id = provider_id.trim();
         let runtime_fingerprint = runtime_fingerprint.trim();
-        let account_id = account_id.trim();
         let share_id = share_id.trim();
         let user_namespace = user_namespace.trim();
         let session_id = session_id.trim();
@@ -112,7 +146,6 @@ impl KimiThinkingReplayScope {
         if app.is_empty()
             || provider_id.is_empty()
             || runtime_fingerprint.is_empty()
-            || account_id.is_empty()
             || share_id.is_empty()
             || user_namespace.is_empty()
             || session_id.is_empty()
@@ -121,21 +154,19 @@ impl KimiThinkingReplayScope {
             return None;
         }
         Some(Self(scoped_digest(
-            b"tokenswitch-client:kimi-thinking-replay:v2\0",
+            b"tokenswitch-client:kimi-thinking-replay:v3\0",
             [
                 app,
                 provider_id,
                 &provider_revision.to_string(),
                 runtime_fingerprint,
-                account_id,
-                &auth_identity_generation.to_string(),
-                &token_refresh_generation.to_string(),
+                &credential.0,
                 share_id,
                 user_namespace,
                 session_id,
                 model_family,
             ],
-            "kimi-thinking-replay-v2",
+            "kimi-thinking-replay-v3",
         )))
     }
 }
@@ -150,9 +181,15 @@ fn scoped_digest<const N: usize>(domain: &[u8], values: [&str; N], prefix: &str)
     format!("{prefix}:{:x}", hasher.finalize())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KimiCatalogModel {
+    pub id: String,
+    pub raw: Value,
+}
+
 #[derive(Debug)]
 pub struct KimiModelCatalogData {
-    pub models: Vec<String>,
+    pub models: Vec<KimiCatalogModel>,
     _memory: Option<ResidentMemoryReservation>,
     _payload_memory: Option<ResidentMemoryReservation>,
 }
@@ -164,6 +201,12 @@ pub struct KimiModelCatalog {
     pub fetched_at_ms: i64,
     pub stale: bool,
     expires_at_ms: i64,
+}
+
+impl KimiModelCatalog {
+    pub fn weak_snapshot(&self) -> std::sync::Weak<KimiModelCatalogData> {
+        Arc::downgrade(&self.data)
+    }
 }
 
 impl std::ops::Deref for KimiModelCatalog {
@@ -183,20 +226,20 @@ pub struct KimiModelCatalogCache {
 #[derive(Debug, Clone)]
 pub struct KimiModelFetchError {
     pub capacity_rejected: bool,
+    pub(crate) incomplete: bool,
     pub status: Option<StatusCode>,
     pub message: String,
 }
 
 #[derive(Debug)]
 pub struct FetchedKimiModelCatalog {
-    pub models: Vec<String>,
-    pub upstream_non_empty: bool,
+    pub models: Vec<KimiCatalogModel>,
     _memory: Option<ResidentMemoryReservation>,
 }
 
 impl PartialEq for FetchedKimiModelCatalog {
     fn eq(&self, other: &Self) -> bool {
-        self.models == other.models && self.upstream_non_empty == other.upstream_non_empty
+        self.models == other.models
     }
 }
 impl Eq for FetchedKimiModelCatalog {}
@@ -206,6 +249,7 @@ impl KimiModelFetchError {
         crate::metrics::record_resident_retention_refused("kimi_catalog_fetch");
         Self {
             capacity_rejected: true,
+            incomplete: false,
             status: Some(StatusCode::SERVICE_UNAVAILABLE),
             message: "Kimi model discovery capacity is exhausted".into(),
         }
@@ -270,6 +314,7 @@ async fn fetch_kimi_models_with_parent(
     }
     let mut response = request.send().await.map_err(|error| KimiModelFetchError {
         capacity_rejected: false,
+        incomplete: false,
         status: None,
         message: format!("Kimi model request failed: {error}"),
     })?;
@@ -281,12 +326,14 @@ async fn fetch_kimi_models_with_parent(
     .await
     .map_err(|error| KimiModelFetchError {
         capacity_rejected: false,
+        incomplete: false,
         status: Some(status),
         message: format!("Kimi model response could not be read: {error}"),
     })?;
     if !status.is_success() {
         return Err(KimiModelFetchError {
             capacity_rejected: false,
+            incomplete: false,
             status: Some(status),
             message: format!("Kimi model request returned HTTP {status}"),
         });
@@ -296,11 +343,13 @@ async fn fetch_kimi_models_with_parent(
         .ok_or_else(KimiModelFetchError::capacity)?;
     let value = serde_json::from_slice::<Value>(&body).map_err(|error| KimiModelFetchError {
         capacity_rejected: false,
+        incomplete: false,
         status: Some(status),
         message: format!("Kimi model response is not valid JSON: {error}"),
     })?;
     let mut fetched = parse_kimi_models(&value).map_err(|message| KimiModelFetchError {
         capacity_rejected: false,
+        incomplete: kimi_catalog_incomplete(&value),
         status: Some(status),
         message,
     })?;
@@ -315,49 +364,71 @@ async fn fetch_kimi_models_with_parent(
     Ok(fetched)
 }
 
+fn kimi_catalog_incomplete(value: &Value) -> bool {
+    value
+        .get("has_more")
+        .is_some_and(|v| v.as_bool() != Some(false))
+        || [
+            "next_cursor",
+            "nextCursor",
+            "next_page_token",
+            "nextPageToken",
+            "next_page",
+            "next",
+            "hasMore",
+        ]
+        .iter()
+        .any(|key| {
+            value.get(*key).is_some_and(|v| {
+                !v.is_null() && v.as_str() != Some("") && v.as_bool() != Some(false)
+            })
+        })
+}
+
 pub fn parse_kimi_models(value: &Value) -> Result<FetchedKimiModelCatalog, String> {
+    if kimi_catalog_incomplete(value) {
+        return Err("incomplete Kimi model catalog: upstream continuation is unverified".into());
+    }
+    if !value["error"].is_null()
+        || value["type"] == "error"
+        || value["object"] == "error"
+        || value["success"] == false
+    {
+        return Err("Kimi model discovery returned an error object".into());
+    }
     let entries = value
         .get("data")
         .or_else(|| value.get("models"))
         .unwrap_or(value)
         .as_array()
         .ok_or_else(|| "Kimi model response does not contain an array catalog".to_string())?;
-    let upstream_non_empty = entries.iter().any(|entry| {
-        entry
+    let mut models = Vec::new();
+    for entry in entries {
+        let id = entry
             .as_str()
-            .or_else(|| {
-                entry
-                    .get("id")
-                    .or_else(|| entry.get("name"))
-                    .and_then(Value::as_str)
-            })
-            .is_some_and(|model| !model.trim().is_empty())
-    });
-    let mut models = entries
-        .iter()
-        .filter_map(|entry| {
-            entry.as_str().or_else(|| {
-                entry
-                    .get("id")
-                    .or_else(|| entry.get("name"))
-                    .and_then(Value::as_str)
-            })
-        })
-        .map(str::trim)
-        .filter(|model| crate::domain::kimi_cli::KIMI_REVIEWED_WIRE_MODELS.contains(model))
-        .map(str::to_string)
-        .collect::<Vec<_>>();
-    models.sort();
-    models.dedup();
-    if upstream_non_empty && models.is_empty() {
+            .or_else(|| entry.get("id").and_then(Value::as_str))
+            .or_else(|| entry.get("name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "Kimi model entry is missing an identifier".to_string())?;
+        if crate::domain::kimi_cli::KIMI_REVIEWED_WIRE_MODELS.contains(&id)
+            && !models.iter().any(|model: &KimiCatalogModel| model.id == id)
+        {
+            models.push(KimiCatalogModel {
+                id: id.to_string(),
+                raw: entry.clone(),
+            });
+        }
+    }
+    if !entries.is_empty() && models.is_empty() {
         return Err(
             "Kimi model response contains no reviewed model identifiers; catalog contract may have drifted"
                 .to_string(),
         );
     }
+    models.sort_by(|left, right| left.id.cmp(&right.id));
     Ok(FetchedKimiModelCatalog {
         models,
-        upstream_non_empty,
         _memory: None,
     })
 }
@@ -373,6 +444,13 @@ pub fn unavailable_catalog() -> KimiModelCatalog {
         fetched_at_ms: 0,
         stale: false,
         expires_at_ms: 0,
+    }
+}
+
+pub fn capacity_rejected_catalog() -> KimiModelCatalog {
+    KimiModelCatalog {
+        source: "kimi_models_capacity_rejected",
+        ..unavailable_catalog()
     }
 }
 
@@ -876,7 +954,15 @@ mod tests {
 
     fn replay_scope(suffix: &str) -> KimiThinkingReplayScope {
         KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 3, "share", "user", suffix, "k3",
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-3".into()),
+            "share",
+            "user",
+            suffix,
+            "k3",
         )
         .unwrap()
     }
@@ -912,15 +998,39 @@ mod tests {
     #[test]
     fn replay_scope_requires_every_tenant_component_and_normalizes_families() {
         assert!(KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 3, "", "user", "session", "k3"
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-3".into()),
+            "",
+            "user",
+            "session",
+            "k3"
         )
         .is_none());
         assert!(KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 3, "share", "", "session", "k3"
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-3".into()),
+            "share",
+            "",
+            "session",
+            "k3"
         )
         .is_none());
         assert!(KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 3, "share", "user", "", "k3"
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-3".into()),
+            "share",
+            "user",
+            "",
+            "k3"
         )
         .is_none());
         assert_eq!(kimi_thinking_replay_model_family("kimi-k3"), Some("k3"));
@@ -937,11 +1047,27 @@ mod tests {
         assert!(kimi_thinking_replay_user_namespace(" ").is_none());
 
         let token_generation_three = KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 3, "share", "user", "session", "k3",
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-3".into()),
+            "share",
+            "user",
+            "session",
+            "k3",
         )
         .unwrap();
         let token_generation_four = KimiThinkingReplayScope::derive(
-            "claude", "provider", 1, "runtime", "account", 2, 4, "share", "user", "session", "k3",
+            "claude",
+            "provider",
+            1,
+            "runtime",
+            &KimiCredentialScope("credential-4".into()),
+            "share",
+            "user",
+            "session",
+            "k3",
         )
         .unwrap();
         assert_ne!(token_generation_three, token_generation_four);
@@ -1161,14 +1287,38 @@ mod tests {
     #[tokio::test]
     async fn authoritative_empty_catalog_is_cached_and_scopes_fence_generations() {
         let cache = KimiModelCatalogCache::default();
-        let first = KimiModelCatalogScope::derive("claude", "p", 1, "r", "a", 2, 3);
-        let changed_auth = KimiModelCatalogScope::derive("claude", "p", 1, "r", "a", 3, 3);
-        let changed_token = KimiModelCatalogScope::derive("claude", "p", 1, "r", "a", 2, 4);
-        let changed_runtime = KimiModelCatalogScope::derive("claude", "p", 1, "r2", "a", 2, 3);
+        let first = KimiModelCatalogScope::derive(
+            "claude",
+            "p",
+            1,
+            "r",
+            &KimiCredentialScope("original".into()),
+        );
+        let changed_auth = KimiModelCatalogScope::derive(
+            "claude",
+            "p",
+            1,
+            "r",
+            &KimiCredentialScope("new-account".into()),
+        );
+        let changed_token = KimiModelCatalogScope::derive(
+            "claude",
+            "p",
+            1,
+            "r",
+            &KimiCredentialScope("new-token".into()),
+        );
+        let changed_runtime = KimiModelCatalogScope::derive(
+            "claude",
+            "p",
+            1,
+            "r2",
+            &KimiCredentialScope("original".into()),
+        );
         cache.insert(first.clone(), Vec::new(), 1_000).await;
         assert_eq!(
             cache.fresh(&first, 1_001).await.unwrap().models,
-            Vec::<String>::new()
+            Vec::<KimiCatalogModel>::new()
         );
         assert!(cache.fresh(&changed_auth, 1_001).await.is_none());
         assert!(cache.fresh(&changed_token, 1_001).await.is_none());
@@ -1188,30 +1338,27 @@ mod tests {
 
     #[test]
     fn model_parser_accepts_reviewed_shapes_and_preserves_empty_authority() {
+        let parsed = parse_kimi_models(&serde_json::json!({"data": [
+            {"id": "kimi-for-coding", "display_name": "Coding"},
+            {"id": "future-unreviewed-model"}, {"name": "k3"}, {"id": "kimi-for-coding"}
+        ]}))
+        .unwrap();
         assert_eq!(
-            parse_kimi_models(&serde_json::json!({
-                "data": [
-                    {"id": "kimi-for-coding"},
-                    {"id": "future-unreviewed-model"},
-                    {"name": "k3"},
-                    {"id": "kimi-for-coding"}
-                ]
-            }))
-            .unwrap(),
-            FetchedKimiModelCatalog {
-                models: vec!["k3".to_string(), "kimi-for-coding".to_string()],
-                upstream_non_empty: true,
-                _memory: None,
-            }
+            parsed
+                .models
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["k3", "kimi-for-coding"]
         );
-        assert_eq!(
-            parse_kimi_models(&serde_json::json!({"models": []})).unwrap(),
-            FetchedKimiModelCatalog {
-                models: Vec::new(),
-                upstream_non_empty: false,
-                _memory: None,
-            }
-        );
+        assert_eq!(parsed.models[1].raw["display_name"], "Coding");
+        assert!(parse_kimi_models(&serde_json::json!({"models": []}))
+            .unwrap()
+            .models
+            .is_empty());
+        assert!(parse_kimi_models(&serde_json::json!({"data": [{}]})).is_err());
+        assert!(parse_kimi_models(&serde_json::json!({"data": [], "success": false})).is_err());
+        assert!(parse_kimi_models(&serde_json::json!({"data": [], "next_page": 2})).is_err());
         assert!(parse_kimi_models(&serde_json::json!({
             "data": [{"id": "future-unreviewed-model"}]
         }))
@@ -1281,7 +1428,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(fetched.models, ["kimi-for-coding-highspeed"]);
+        assert_eq!(fetched.models.len(), 1);
+        assert_eq!(fetched.models[0].id, "kimi-for-coding-highspeed");
 
         let limited = fetch_kimi_models(
             &reqwest::Client::new(),

@@ -4050,7 +4050,7 @@ fn runtime_snapshot_for_share(
         "subscriptionLevel": descriptor.upstream_provider.as_ref().and_then(|item| item.subscription_level.clone()).or_else(|| share.subscription_level.clone()),
         "subscriptionExpiresAt": descriptor.upstream_provider.as_ref().and_then(|item| item.subscription_expires_at.clone()),
         "subscriptionRemainingMs": descriptor.upstream_provider.as_ref().and_then(|item| item.subscription_remaining_ms),
-        "quotaPercent": descriptor.upstream_provider.as_ref().and_then(|item| item.quota_percent).or(share.quota_percent),
+        "quotaPercent": descriptor.upstream_provider.as_ref().map_or(share.quota_percent, |item| item.quota_percent),
         "tokensUsed": share.tokens_used,
         "requestsCount": share.requests_count,
         "health": health,
@@ -7175,6 +7175,79 @@ mod tests {
                 capability.sync_status = status.into();
                 capability.reason = reason.map(str::to_string);
             }
+        }
+    }
+
+    #[test]
+    fn kimi_week_replay_and_conflict_preserve_share_usage_across_reload() {
+        use crate::domain::providers::coding_plan::parse_kimi_quota;
+        use crate::domain::sharing::quota_cycle_source::kimi_observation;
+
+        let (mut shares, mut usage, _, fence) = account_quota_fixture();
+        let source = shares
+            .quota_cycle_ledger
+            .register_source(
+                "kimi-account".into(),
+                "kimi_code".into(),
+                "shared_weekly".into(),
+                fence.clone(),
+            )
+            .unwrap();
+        shares
+            .quota_cycle_sources
+            .insert("quota-share".into(), source.clone());
+        quota_share(&mut shares).provider_type = ProviderType::KimiCode;
+        let now = 1_800_000_000_000;
+        let end = now + 10_000;
+        let raw = json!({"usages":{"limit_7d":{"used_ratio":0.75,"reset_time":end}}});
+        let initial = kimi_observation(&raw, now).unwrap();
+        usage
+            .quota_ledger
+            .begin_collection(&source, initial.start().unwrap());
+        shares
+            .quota_cycle_ledger
+            .observe(&source, &fence, &initial)
+            .unwrap();
+        let mut log = account_quota_log(&source, "kimi-generation", "a@example.com", now, 31);
+        log.provider_type = ProviderType::KimiCode;
+        usage.push(log);
+        shares
+            .project_account_reset("quota-share", &source, &usage, now)
+            .unwrap();
+        let cycle = shares.get("quota-share").unwrap().user_grants["a@example.com"]
+            .account_quota_cycle
+            .clone()
+            .unwrap();
+        let mut shares: ShareStore =
+            serde_json::from_slice(&serde_json::to_vec(&shares).unwrap()).unwrap();
+        let usage: UsageStore =
+            serde_json::from_slice(&serde_json::to_vec(&usage).unwrap()).unwrap();
+        let mut conflicting = raw.clone();
+        conflicting["usage"] = json!({"limit":100,"used":75,"resetTime":end+1000});
+        for body in [raw.clone(), conflicting, raw] {
+            let obs = parse_kimi_quota(&body, now + 1)
+                .unwrap()
+                .account_reset_window;
+            assert_eq!(obs, kimi_observation(&body, now + 1));
+            if let Some(obs) = obs {
+                shares
+                    .quota_cycle_ledger
+                    .observe(&source, &fence, &obs)
+                    .unwrap();
+            }
+            shares
+                .project_account_reset("quota-share", &source, &usage, now + 1)
+                .unwrap();
+            let grant = &shares.get("quota-share").unwrap().user_grants["a@example.com"];
+            assert_eq!(
+                grant.account_quota_cycle.as_ref().unwrap().cycle_id,
+                cycle.cycle_id
+            );
+            assert_eq!(
+                grant.account_quota_cycle.as_ref().unwrap().ends_at_ms,
+                Some(end)
+            );
+            assert_eq!(grant.usage_quota.unwrap().effective_tokens_used, 31);
         }
     }
 

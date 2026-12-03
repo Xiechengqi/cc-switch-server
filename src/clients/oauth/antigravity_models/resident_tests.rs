@@ -16,6 +16,7 @@ fn key() -> CacheKey {
 
 fn catalog(revision: u64, empty: bool) -> CachedCatalog {
     CachedCatalog {
+        denied_status: None,
         descriptors: Arc::new(if empty {
             Vec::new()
         } else {

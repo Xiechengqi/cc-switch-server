@@ -1454,3 +1454,124 @@ async fn chat_choice_errors_after_delivery_keep_one_terminal_and_late_usage() {
         }
     }
 }
+
+#[tokio::test]
+async fn ollama_chat_stops_publishing_finished_choices_and_keeps_usage_tails() {
+    for route in [
+        ProxyRoute::CodexChatCompletions,
+        ProxyRoute::CodexResponses,
+        ProxyRoute::ClaudeMessages,
+    ] {
+        assert_chat_choice_tails(ProviderType::OllamaCloud, route).await;
+    }
+}
+
+async fn assert_chat_choice_tails(product: ProviderType, route: ProxyRoute) {
+    let chunk = |delta: Value, finish: Option<&str>| {
+        let value = json!({"id":"chat-fixture","object":"chat.completion.chunk","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+        format!("data: {value}\n\n")
+    };
+    let stop = chunk(json!({}), Some("stop"));
+    let done = "data: [DONE]\n\n";
+    let cases = [
+        ("stop", true, done.to_owned(), 200),
+        ("missing-finish", false, done.to_owned(), 502),
+        ("missing-done", true, String::new(), 502),
+        ("late-text", true, format!("{}{done}", chunk(json!({"content":"LATE-TEXT"}),None)), 502),
+        ("late-tool", true, format!("{}{done}", chunk(json!({"tool_calls":[{"index":0,"function":{"arguments":"LATE-ARGS"}}]}),None)), 502),
+        ("conflict", true, format!("{}{done}",chunk(json!({}),Some("length"))), 502),
+        ("usage", true, format!("data: {{\"choices\":[],\"usage\":{{\"prompt_tokens\":7,\"completion_tokens\":3}}}}\n\n{done}"), 200),
+    ];
+    for (label, finish, tail, status) in cases {
+        let mut prefix = chunk(json!({"content":"delivered-prefix"}), None);
+        if finish {
+            prefix.push_str(&stop);
+        }
+        let release = Arc::new(tokio::sync::Notify::new());
+        let gate = release.clone();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let count = calls.clone();
+        let router = axum::Router::new().fallback(axum::routing::post(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let (gate, prefix, tail) = (gate.clone(), prefix.clone(), tail.clone());
+            async move {
+                let body = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(Bytes::from(prefix));
+                    gate.notified().await;
+                    yield Ok(Bytes::from(tail));
+                };
+                Response::builder()
+                    .header(CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from_stream(body))
+                    .unwrap()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let case = format!("{product:?}-{route:?}-{label}");
+        let state = forwarder_test_state(&case);
+        let (id, path, body) = match product {
+            ProviderType::OllamaCloud => {
+                let id = install_ollama_r5_provider(&state, route.app(), &origin).await;
+                let mut input = ollama_r5_request(route, json!("low"));
+                input["stream"] = json!(true);
+                (id, None, Bytes::from(input.to_string()))
+            }
+            ProviderType::KimiCode => {
+                let id = kimi_r7_profiles(&state, &case, &origin).await;
+                let (path, body) = kimi_r7_input(route, true, &json!({}));
+                (id, path, body)
+            }
+            _ => unreachable!(),
+        };
+        let response = tokio::time::timeout(
+            Duration::from_secs(5),
+            Box::pin(forward_for_test_surface(
+                state.clone(),
+                route,
+                id,
+                path,
+                HeaderMap::new(),
+                body,
+            )),
+        )
+        .await
+        .expect("upstream prefix held")
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut stream = response.into_body().into_data_stream();
+        let mut wire = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !String::from_utf8_lossy(&wire).contains("delivered-prefix") {
+                wire.extend(stream.next().await.expect("missing initial text").unwrap());
+            }
+        })
+        .await
+        .expect("prefix was not delivered before release");
+        release.notify_one();
+        while let Some(bytes) = stream.next().await {
+            wire.extend(bytes.unwrap());
+        }
+        let wire = String::from_utf8(wire).unwrap();
+        assert!(
+            !wire.contains("LATE-TEXT") && !wire.contains("LATE-ARGS"),
+            "{case}: {wire}"
+        );
+        let errors = wire
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("data: ")?).ok())
+            .filter(|frame| frame.get("error").is_some() || frame["type"] == "response.failed")
+            .count();
+        assert_eq!(errors, usize::from(status == 502), "{case}: {wire}");
+        let usage = state.usage_snapshot().await;
+        assert_eq!(usage.logs.len(), 1);
+        let log = &usage.logs[0];
+        assert_eq!(log.status_code, status, "{case}: {wire}");
+        if label == "usage" {
+            assert_eq!((log.input_tokens, log.output_tokens), (Some(7), Some(3)));
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        server.abort();
+    }
+}

@@ -435,6 +435,8 @@
     "codeBuddyUsageSummary": "官方用量（账号）：今日 {{today}} · 本月 {{month}} credits",
     "codeBuddyUsageUnavailable": "官方用量暂不可用",
     "codingPlanQuota": {
+      "daily": "24 小时",
+      "other": "限额窗口",
       "fiveHour": "5 小时",
       "loading": "正在加载额度",
       "monthly": "每月",
@@ -527,6 +529,12 @@
       "keepEditing": "继续编辑",
       "title": "放弃未保存的更改？"
     }
+  },
+  "savedModels": {
+    "saveBinding": "保存账号或凭据绑定后即可读取模型。",
+    "source": "目录来源：{{source}}",
+    "route": "上游模型：{{model}}",
+    "empty": "已保存的绑定返回了空目录。"
   },
   "buddyModels": {
     "auto": "自动选择",
@@ -1744,6 +1752,13 @@
     "buddyNextKnownExpiry": "最近已知到期 {{time}}",
     "buddyExpiryPending": "到期状态待刷新",
     "awaitingObservation": "待观测",
+    "copilotState": {
+      "usage_unknown": "Premium 用量未知",
+      "no_allowance": "无 Premium 配额",
+      "unlimited": "Premium 请求不限量",
+      "organization_available": "组织共享额度可用",
+      "organization_exhausted": "组织共享额度已用尽"
+    },
     "copilotPremium": "高级请求",
     "credentialParseFailed": "凭据数据解析失败",
     "cursorCredits": "用量",

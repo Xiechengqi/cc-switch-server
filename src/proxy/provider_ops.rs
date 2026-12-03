@@ -728,6 +728,15 @@ impl ProviderExecution {
                         "single-model Provider has no upstream model",
                     ));
                 }
+                let upstream_model =
+                    if self.plan.upstream_protocol == UpstreamProtocol::GeminiNative {
+                        crate::domain::providers::gemini_ingress::native_model_id(upstream_model)
+                            .ok_or_else(|| {
+                                ProxyError::bad_request("invalid fixed Gemini model resource")
+                            })?
+                    } else {
+                        upstream_model
+                    };
                 if runtime_model_is_body_field(self) {
                     request.body = replace_request_model(&request.body, upstream_model)?;
                 }

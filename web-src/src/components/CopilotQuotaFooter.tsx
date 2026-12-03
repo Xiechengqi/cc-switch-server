@@ -8,10 +8,8 @@ import { subscriptionApi } from "@/lib/api/subscription";
 import type { AppId } from "@/lib/api";
 import { resolveManagedAccountIdentity } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
-import {
-  TierBadge,
-  utilizationColor,
-} from "@/components/SubscriptionQuotaFooter";
+import { countdownStr, utilizationColor } from "@/components/SubscriptionQuotaFooter";
+import type { QuotaTier } from "@/types/subscription";
 import {
   PROVIDER_REFRESH_TITLE_KEY,
   resolveQuotaQueriedAt,
@@ -183,7 +181,23 @@ const CopilotQuotaFooter: React.FC<CopilotQuotaFooterProps> = ({
   }
 
   const tiers = quota.tiers;
-  if (tiers.length === 0) return null;
+  const hints = quota.hints ?? [];
+  if (tiers.length === 0 && hints.length === 0) return null;
+  const hintText = hints.map((hint) => (
+    <span key={hint.name} className="text-muted-foreground">
+      {t(`subscription.copilotState.${hint.reason}`, { defaultValue: hint.label ?? hint.name })}
+    </span>
+  ));
+  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 5 });
+  const premiumLabel = (tier: QuotaTier) => tier.scope === "organization"
+    ? t("subscription.copilotState.organization_exhausted")
+    : t("subscription.copilotPremium");
+  const usageText = (tier: QuotaTier) => {
+    const percent = `${number.format(tier.utilization)}%`;
+    return tier.used != null && tier.limit != null
+      ? `${number.format(tier.used)}/${number.format(tier.limit)} · ${percent}`
+      : percent;
+  };
 
   if (inline) {
     return (
@@ -211,8 +225,11 @@ const CopilotQuotaFooter: React.FC<CopilotQuotaFooterProps> = ({
 
         <div className="flex items-center gap-2">
           {tiers.map((tier) => (
-            <TierBadge key={tier.name} tier={tier} t={t} />
+            <span key={tier.name} className={utilizationColor(tier.utilization)}>
+              {premiumLabel(tier)} {usageText(tier)} {countdownStr(tier.resetsAt)}
+            </span>
           ))}
+          {hintText}
         </div>
       </div>
     );
@@ -248,9 +265,7 @@ const CopilotQuotaFooter: React.FC<CopilotQuotaFooterProps> = ({
 
       <div className="flex flex-col gap-2">
         {tiers.map((tier) => {
-          const label = t("subscription.copilotPremium", {
-            defaultValue: "Premium",
-          });
+          const label = premiumLabel(tier);
           return (
             <div key={tier.name} className="flex items-center gap-3 text-xs">
               <span
@@ -276,11 +291,12 @@ const CopilotQuotaFooter: React.FC<CopilotQuotaFooterProps> = ({
               <span
                 className={`font-semibold tabular-nums ${utilizationColor(tier.utilization)}`}
               >
-                {Math.round(tier.utilization)}%
+                {usageText(tier)}
               </span>
             </div>
           );
         })}
+        {hintText}
       </div>
     </div>
   );

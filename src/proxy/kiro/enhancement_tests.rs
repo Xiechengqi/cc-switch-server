@@ -420,3 +420,97 @@ fn enhancement_signed_whitespace_and_aggregated_usage_keep_authority() {
     assert_eq!(total["cache_usage_source"], "upstream_token_usage");
     assert_eq!(total["credit_usage"], 0.25);
 }
+
+#[test]
+fn kiro_history_and_compaction_pair_mapped_ids_and_preserve_arguments() {
+    let first = format!("{}:first", "a".repeat(64));
+    let second = format!("{}:next", "a".repeat(64));
+    let valid = "Z".repeat(64);
+    let body = json!({"model":"claude-sonnet-4-8","messages":[
+        {"role":"user","content":"look up"},
+        {"role":"assistant","content":[
+            {"type":"tool_use","id":first,"name":"left","input":{"id":first}},
+            {"type":"tool_use","id":second,"name":"right","input":{"tool_use_id":second}}
+        ]},
+        {"role":"user","content":[
+            {"type":"tool_result","tool_use_id":second,"content":"right-receipt"},
+            {"type":"tool_result","tool_use_id":first,"content":"left-receipt"}
+        ]},
+        {"role":"assistant","content":[{"type":"tool_use","id":valid,"name":"last","input":{}}]},
+        {"role":"user","content":[{"type":"tool_result","tool_use_id":valid,"content":"last-receipt"}]}
+    ]});
+    let encoded = |id: &str| {
+        format!(
+            "toolu_{}",
+            hex::encode(&Sha256::digest(id.as_bytes())[..29])
+        )
+    };
+    for (product, compact) in [
+        (CodeWhispererProduct::Kiro, false),
+        (CodeWhispererProduct::Kiro, true),
+        (CodeWhispererProduct::AmazonQ, false),
+    ] {
+        let mut input = body.clone();
+        if compact {
+            client_features::prepare_canonical(&mut input, client_features::Operation::Compact)
+                .unwrap();
+        }
+        let mut account = test_account();
+        account.product = product;
+        let sent = anthropic_to_kiro_request(&input, &account, ToolCompatibilityMode::Raw)
+            .unwrap()
+            .body;
+        let history = sent["conversationState"]["history"].as_array().unwrap();
+        let calls = history
+            .iter()
+            .find_map(|m| m.pointer("/assistantResponseMessage/toolUses"))
+            .unwrap();
+        let results = history
+            .iter()
+            .find_map(|m| {
+                m.pointer("/userInputMessage/userInputMessageContext/toolResults")
+                    .filter(|v| v.as_array().is_some_and(|r| !r.is_empty()))
+            })
+            .unwrap();
+        let (left, right) = if product == CodeWhispererProduct::Kiro {
+            (encoded(&first), encoded(&second))
+        } else {
+            (first.clone(), second.clone())
+        };
+        assert_ne!(left, right);
+        assert_eq!(calls[0]["toolUseId"], left);
+        assert_eq!(calls[1]["toolUseId"], right);
+        assert_eq!(calls[0]["input"]["id"], first);
+        assert_eq!(calls[1]["input"]["tool_use_id"], second);
+        assert_eq!(results[0]["toolUseId"], right);
+        assert_eq!(results[0]["content"][0]["text"], "right-receipt");
+        assert_eq!(results[1]["toolUseId"], left);
+        assert_eq!(sent.pointer("/conversationState/currentMessage/userInputMessage/userInputMessageContext/toolResults/0/toolUseId"),Some(&json!(valid)));
+        assert_eq!(input["messages"][1]["content"][0]["id"], first);
+    }
+}
+
+#[test]
+fn kiro_ambiguous_historical_tool_ids_fail_before_send() {
+    let bad = "call:relay.1";
+    let collision = format!(
+        "toolu_{}",
+        hex::encode(&Sha256::digest(bad.as_bytes())[..29])
+    );
+    let tool = |id: &str| json!({"type":"tool_use","id":id,"name":"look","input":{}});
+    let result = |id: &str| json!({"type":"tool_result","tool_use_id":id,"content":"receipt"});
+    for (calls, results) in [
+        (vec![tool(bad), tool(&collision)], vec![result(bad)]),
+        (vec![tool(&collision), tool(bad)], vec![result(bad)]),
+        (vec![tool(bad), tool(bad)], vec![result(bad)]),
+        (vec![tool("x")], vec![result(bad)]),
+        (vec![tool(bad)], vec![result(bad), result(bad)]),
+        (vec![tool("")], vec![result("")]),
+    ] {
+        let request = json!({"model":"claude-sonnet-4-8","messages":[
+            {"role":"assistant","content":calls},{"role":"user","content":results}]});
+        let error = prepare_kiro_request(&server_account(), &request).unwrap_err();
+        assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
+        assert!(!error.message.contains(bad));
+    }
+}

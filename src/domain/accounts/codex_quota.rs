@@ -250,6 +250,67 @@ fn stamped<T>(value: T, observed_at_ms: i64) -> Observed<T> {
     }
 }
 
+pub(crate) fn used_fraction(percent: f64) -> Option<f64> {
+    (0.0..=100.0).contains(&percent).then_some(percent / 100.0)
+}
+
+/// Recover an inverted short-window reading only from its own saved WHAM receipt.
+pub(super) fn restore_active_session_percent(account: &mut super::store::Account) {
+    let Some(quota) = &mut account.quota else {
+        return;
+    };
+    let Some(extra) = &quota.extra_usage else {
+        return;
+    };
+    let Some(observed) = extra.get("queriedAt").and_then(Value::as_i64) else {
+        return;
+    };
+    if account.quota_refreshed_at != Some(observed) {
+        return;
+    }
+    let Some(rate) = extra.pointer("/raw/rate_limit") else {
+        return;
+    };
+    let mut short = [
+        rate.get("primary_window").or_else(|| rate.get("primary")),
+        rate.get("secondary_window")
+            .or_else(|| rate.get("secondary")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|w| w.get("limit_window_seconds").and_then(Value::as_i64) == Some(18_000));
+    let Some(window) = short.next() else { return };
+    if short.next().is_some() {
+        return;
+    }
+    let Some(percent) = window
+        .get("used_percent")
+        .or_else(|| window.get("percent_used"))
+        .and_then(Value::as_f64)
+        .filter(|v| *v > 50.0 && *v <= 100.0)
+    else {
+        return;
+    };
+    // Only the legacy active parser inverted consumption at this point in the countdown.
+    let Some(seconds_left) = window.get("reset_after_seconds").and_then(Value::as_i64) else {
+        return;
+    };
+    let remaining = (seconds_left as f64 / 18_000.0).clamp(0.0, 1.0);
+    if remaining <= 0.85 || (remaining * 100.0 - percent).abs() >= 25.0 {
+        return;
+    }
+    let previous_summary = super::store::quota_percent_from_tiers(&quota.tiers);
+    let Some(tier) = quota.tiers.iter_mut().find(|t| t.name == "five_hour") else {
+        return;
+    };
+    if tier.utilization == Some((100.0 - percent) / 100.0) {
+        tier.utilization = used_fraction(percent);
+        if previous_summary == account.quota_percent {
+            account.quota_percent = super::store::quota_percent_from_tiers(&quota.tiers);
+        }
+    }
+}
+
 fn window(value: &Value, at: i64) -> CodexQuotaWindow {
     let seconds = value
         .get("limit_window_seconds")

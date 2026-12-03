@@ -1,5 +1,7 @@
 //! Copilot's catalog advertises protocol capability, not arbitrary target URLs.
 //! Selection never guesses from model names or retries another endpoint.
+pub(crate) mod quota;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopilotEndpoint {
     Messages,
@@ -106,31 +108,68 @@ pub(crate) fn account_tier(
     domain: &str,
     now_ms: i64,
 ) -> Option<&'static str> {
-    let usage = current_usage_snapshot(account, domain, now_ms)?;
+    usage_tier(current_usage_snapshot(account, domain, now_ms)?)
+}
+
+/// Seat labels and the catalog's restricted_to names use the same official plan/SKU observation.
+pub(crate) fn usage_tier(usage: &serde_json::Value) -> Option<&'static str> {
     match usage
         .get("access_type_sku")
-        .and_then(serde_json::Value::as_str)
+        .or_else(|| usage.get("accessTypeSku"))
+        .and_then(|v| v.as_str())
     {
         Some("free_educational_quota") => return Some("edu"),
         Some("free_limited_copilot") => return Some("free"),
         _ => {}
     }
-    match usage
-        .get("copilot_plan")?
-        .as_str()?
-        .trim()
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    let plan = ["copilot_plan", "copilotPlan", "plan"]
+        .into_iter()
+        .find_map(|key| usage.get(key)?.as_str())?;
+    match plan.trim().to_ascii_lowercase().as_str() {
         "free" => Some("free"),
         "individual" | "pro" => Some("pro"),
-        "individual_pro" | "pro_plus" => Some("pro_plus"),
+        "individual_pro" | "pro_plus" | "pro+" => Some("pro_plus"),
         "individual_max" | "max" => Some("max"),
-        "individual_edu" | "edu" => Some("edu"),
+        "individual_edu" | "edu" | "education" => Some("edu"),
         "business" => Some("business"),
         "enterprise" => Some("enterprise"),
         _ => None,
     }
+}
+
+pub(crate) fn plan_label(tier: Option<&str>) -> &'static str {
+    match tier {
+        Some("free") => "Copilot Free",
+        Some("edu") => "Copilot Education",
+        Some("pro") => "Copilot Pro",
+        Some("pro_plus") => "Copilot Pro+",
+        Some("max") => "Copilot Max",
+        Some("business") => "Copilot Business",
+        Some("enterprise") => "Copilot Enterprise",
+        _ => "GitHub Copilot",
+    }
+}
+
+/// Numeric tiers on the Router protocol require a measured percentage.
+pub(super) fn project_premium_hint(
+    quota: &mut super::store::AccountQuota,
+) -> Option<super::claude_quota::AccountQuotaTierHint> {
+    let state = quota.extra_usage.as_ref()?.get("premiumState")?.as_str()?;
+    let index = quota
+        .tiers
+        .iter()
+        .position(|tier| tier.name == "premium" && tier.utilization.is_none())?;
+    let tier = quota.tiers.remove(index);
+    Some(super::claude_quota::AccountQuotaTierHint {
+        name: tier.name,
+        label: tier.label.unwrap_or_else(|| "Premium usage unknown".into()),
+        scope: tier.scope.unwrap_or_else(|| "account".into()),
+        capacity_pool: "copilot_premium".into(),
+        model_family: None,
+        relative_weekly_capacity: None,
+        source: "copilot_internal_user".into(),
+        reason: state.into(),
+    })
 }
 
 #[cfg(test)]

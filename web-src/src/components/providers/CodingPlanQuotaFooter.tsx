@@ -25,6 +25,8 @@ interface CodingPlanQuotaFooterProps {
 
 const WINDOW_LABEL_KEYS: Record<CodingPlanQuotaWindow["kind"], string> = {
   five_hour: "provider.codingPlanQuota.fiveHour",
+  daily: "provider.codingPlanQuota.daily",
+  other: "provider.codingPlanQuota.other",
   weekly: "provider.codingPlanQuota.weekly",
   monthly: "provider.codingPlanQuota.monthly",
 };
@@ -80,7 +82,7 @@ export function formatCodingPlanQuotaWindow(
           window.unit?.trim() ? ` ${window.unit.trim()}` : ""
         }`
       : null;
-  const utilization = `${Math.round(window.utilization)}%`;
+  const utilization = `${compactNumber(window.utilization)}%`;
   const countdown = resetCountdown(window.resetsAtMs, nowMs);
   return [
     label,

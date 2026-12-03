@@ -435,6 +435,8 @@
     "codeBuddyUsageSummary": "官方用量（帳號）：今日 {{today}} · 本月 {{month}} credits",
     "codeBuddyUsageUnavailable": "官方用量暫時無法使用",
     "codingPlanQuota": {
+      "daily": "24 小時",
+      "other": "限額視窗",
       "fiveHour": "5 小時",
       "loading": "正在載入額度",
       "monthly": "每月",
@@ -527,6 +529,12 @@
       "keepEditing": "繼續編輯",
       "title": "放棄未儲存的變更？"
     }
+  },
+  "savedModels": {
+    "saveBinding": "儲存帳號或憑證綁定後即可讀取模型。",
+    "source": "目錄來源：{{source}}",
+    "route": "上游模型：{{model}}",
+    "empty": "已儲存的綁定傳回空目錄。"
   },
   "buddyModels": {
     "auto": "自動選擇",
@@ -1739,6 +1747,13 @@
     "buddyNextKnownExpiry": "最近已知到期 {{time}}",
     "buddyExpiryPending": "到期狀態待更新",
     "awaitingObservation": "待觀測",
+    "copilotState": {
+      "usage_unknown": "Premium 用量未知",
+      "no_allowance": "無 Premium 配額",
+      "unlimited": "Premium 請求不限量",
+      "organization_available": "組織共享額度可用",
+      "organization_exhausted": "組織共享額度已用盡"
+    },
     "copilotPremium": "進階請求",
     "credentialParseFailed": "憑據資料解析失敗",
     "cursorCredits": "用量",

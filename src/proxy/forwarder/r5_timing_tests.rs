@@ -1506,3 +1506,184 @@ async fn gemini_finished_candidate_rejects_late_content_on_four_ingresses() {
         }
     }
 }
+
+#[tokio::test]
+async fn public_gemini_checkpoints_belong_to_one_candidate_and_resume_only_on_request() {
+    for custom in [false, true] {
+        for streaming in [false, true] {
+            for (reason, token_index) in [
+                ("STOP", None),
+                ("MAX_TOKENS", Some(0)),
+                ("CONTINUATION", Some(0)),
+                ("CONTINUATION", None),
+                ("CONTINUATION", Some(1)),
+                ("cancel", Some(0)),
+            ] {
+                if reason == "cancel" && !streaming {
+                    continue;
+                }
+                let label = format!("public-segment-{custom}-{streaming}-{reason}-{token_index:?}");
+                let calls = Arc::new(AtomicUsize::new(0));
+                let counted = calls.clone();
+                let gate = Arc::new(tokio::sync::Notify::new());
+                let release = gate.clone();
+                let app = axum::Router::new().fallback(axum::routing::post(move |body: Bytes| {
+                    let number = counted.fetch_add(1, Ordering::SeqCst);
+                    let release = release.clone();
+                    async move {
+                        let input: Value = serde_json::from_slice(&body).unwrap();
+                        if number > 0 {
+                            assert_eq!(input["continuationToken"], "fixture-checkpoint");
+                            let next = json!({"candidates":[{"index":0,"content":{"parts":[{"text":"segment-two"}]},"finishReason":"STOP"}]});
+                            return if streaming {
+                                ([(CONTENT_TYPE,"text/event-stream")],format!("data: {next}\n\n")).into_response()
+                            } else { axum::Json(next).into_response() };
+                        }
+                        let mut first = json!({"index":0,"content":{"parts":[{"text":"segment-one"}]}});
+                        if token_index == Some(0) { first["continuationToken"] = json!("fixture-checkpoint"); }
+                        let mut candidates = vec![first];
+                        if token_index == Some(1) {
+                            candidates.push(json!({"index":1,"continuationToken":"other-checkpoint","finishReason":"STOP"}));
+                        }
+                        if streaming {
+                            let prefix = json!({"candidates":candidates,"usageMetadata":{"promptTokenCount":11}});
+                            let end = json!({"candidates":[{"index":0,"finishReason":reason}],"usageMetadata":{"candidatesTokenCount":3}});
+                            let wire = async_stream::stream! {
+                                yield Ok::<_,std::io::Error>(Bytes::from(format!("data: {prefix}\n\n")));
+                                release.notified().await;
+                                yield Ok(Bytes::from(format!("data: {end}\n\n")));
+                            };
+                            Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from_stream(wire)).unwrap()
+                        } else {
+                            candidates[0]["finishReason"] = json!(reason);
+                            axum::Json(json!({"candidates":candidates,"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":3}})).into_response()
+                        }
+                    }
+                }));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let endpoint = format!("http://{}", listener.local_addr().unwrap());
+                let server = tokio::spawn(async move {
+                    axum::serve(listener, app).await.unwrap();
+                });
+                let state = forwarder_test_state(&label);
+                let id = install_native_gemini_fixture(&state, endpoint, custom).await;
+                let (path, input) = r5_timing_input(ProxyRoute::Gemini, "fixture-model", streaming);
+                let resp = Box::pin(forward_for_test_surface(
+                    state.clone(),
+                    ProxyRoute::Gemini,
+                    id.clone(),
+                    path.clone(),
+                    HeaderMap::new(),
+                    input.clone(),
+                ))
+                .await
+                .unwrap();
+                let valid = reason != "CONTINUATION" || token_index == Some(0);
+                assert_eq!(
+                    resp.status().as_u16(),
+                    if valid || streaming { 200 } else { 502 },
+                    "{label}"
+                );
+                let bytes = if streaming {
+                    let mut stream = resp.into_body().into_data_stream();
+                    let prefix = tokio::time::timeout(Duration::from_secs(5), stream.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap();
+                    assert!(
+                        String::from_utf8_lossy(&prefix).contains("segment-one"),
+                        "{label}"
+                    );
+                    if reason == "cancel" {
+                        drop(prefix);
+                        drop(stream);
+                        tokio::time::timeout(Duration::from_secs(2), async {
+                            loop {
+                                let usage = state.usage_snapshot().await;
+                                if usage.logs.len() == 1
+                                    && usage.logs[0].stream_status.as_deref()
+                                        == Some("client_cancelled")
+                                {
+                                    break;
+                                }
+                                tokio::task::yield_now().await;
+                            }
+                        })
+                        .await
+                        .unwrap();
+                        assert_eq!(calls.load(Ordering::SeqCst), 1);
+                        server.abort();
+                        continue;
+                    }
+                    gate.notify_one();
+                    let mut wire = prefix.to_vec();
+                    while let Some(chunk) = stream.next().await {
+                        wire.extend(chunk.unwrap());
+                    }
+                    wire
+                } else {
+                    collect_response_body(resp).await.to_vec()
+                };
+                let output = std::str::from_utf8(&bytes).unwrap();
+                if valid {
+                    assert!(
+                        output.contains(reason) && output.contains("segment-one"),
+                        "{label} {output}"
+                    );
+                    assert_eq!(
+                        output.contains("fixture-checkpoint"),
+                        token_index == Some(0),
+                        "{label}"
+                    );
+                } else if streaming {
+                    super::assert_gemini_stream_error(
+                        output,
+                        502,
+                        "UNAVAILABLE",
+                        "TOKENSWITCH_STREAM_ERROR",
+                    );
+                }
+                let usage = state.usage_snapshot().await;
+                assert_eq!(usage.logs.len(), 1, "{label}");
+                let log = &usage.logs[0];
+                assert_eq!(
+                    (log.status_code, log.raw_input_tokens, log.output_tokens),
+                    (if valid { 200 } else { 502 }, Some(11), Some(3)),
+                    "{label}"
+                );
+                if valid {
+                    assert_eq!(
+                        log.stream_status.as_deref(),
+                        Some(if reason == "STOP" {
+                            "completed"
+                        } else {
+                            "incomplete"
+                        }),
+                        "{label}"
+                    );
+                }
+                assert_eq!(calls.load(Ordering::SeqCst), 1, "{label}");
+                if reason == "CONTINUATION" && valid {
+                    let mut next: Value = serde_json::from_slice(&input).unwrap();
+                    next["continuationToken"] = json!("fixture-checkpoint");
+                    let next = Box::pin(forward_for_test_surface(
+                        state.clone(),
+                        ProxyRoute::Gemini,
+                        id,
+                        path,
+                        HeaderMap::new(),
+                        Bytes::from(next.to_string()),
+                    ))
+                    .await
+                    .unwrap();
+                    assert_eq!(next.status(), StatusCode::OK);
+                    assert!(String::from_utf8_lossy(&collect_response_body(next).await)
+                        .contains("segment-two"));
+                    assert_eq!(calls.load(Ordering::SeqCst), 2);
+                }
+                server.abort();
+            }
+        }
+    }
+}

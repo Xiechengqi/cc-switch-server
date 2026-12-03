@@ -15,6 +15,9 @@ pub(crate) fn build_raw_payload(
         .as_object()
         .cloned()
         .ok_or("Trae Chat request must be an object")?;
+    if capability.supports_images == Some(false) {
+        reject_images(&request, model)?;
+    }
     normalize_messages_with_images(&mut request, true)?;
     normalize_tool_choice(&mut request)?;
     normalize_tools(&mut request)?;

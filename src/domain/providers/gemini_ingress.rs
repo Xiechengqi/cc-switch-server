@@ -9,6 +9,17 @@ pub struct GeminiIngress {
     pub driver_id: String,
 }
 
+/// A Gemini model resource contains exactly one model ID after the optional prefix.
+pub(crate) fn native_model_id(name: &str) -> Option<&str> {
+    let id = name.strip_prefix("models/").unwrap_or(name);
+    (!id.is_empty()
+        && !matches!(id, "." | "..")
+        && !id
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || "/:?#\\".contains(c)))
+    .then_some(id)
+}
+
 impl GeminiIngress {
     pub fn allows_profile(profile: &str) -> bool {
         matches!(

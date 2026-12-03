@@ -89,22 +89,32 @@ impl CodeBuddyUpstreamError {
         self
     }
 
-    pub fn from_event(value: &Value) -> Option<Self> {
-        let code = recursive_business_code(value, 0)?;
-        if code == 0 {
+    fn from_event(value: &Value, named_error: bool) -> Option<Self> {
+        let code = recursive_business_code(value, 0).filter(|code| *code != 0);
+        let error = value.get("error");
+        let explicit = named_error
+            || value.get("type").and_then(Value::as_str) == Some("error")
+            || error.is_some_and(|v| {
+                v.as_object().is_some_and(|object| !object.is_empty())
+                    || v.as_str().is_some_and(|message| !message.trim().is_empty())
+            });
+        if code.is_none() && !explicit {
             return None;
         }
         let message = value
             .get("msg")
             .or_else(|| value.get("message"))
             .or_else(|| value.pointer("/error/message"))
+            .or(error)
             .and_then(Value::as_str)
             .map(sanitize_error_message)
             .filter(|message| !message.is_empty())
             .unwrap_or_else(|| "CodeBuddy stream returned an upstream error".to_string());
         Some(Self {
-            status: status_for_code(code).as_u16(),
-            code: Some(code),
+            status: code
+                .map_or(axum::http::StatusCode::BAD_GATEWAY, status_for_code)
+                .as_u16(),
+            code,
             message,
             retry_after_seconds: None,
         })
@@ -537,13 +547,15 @@ impl CodeBuddySseDecoder {
         let text = std::str::from_utf8(event)
             .map_err(|_| ProxyError::bad_gateway("CodeBuddy SSE event is not UTF-8"))?;
         let mut data_lines = Vec::new();
+        let mut named_error = false;
         for line in text.split(['\n', '\r']) {
             let line = line.trim_end_matches('\r');
             if let Some(value) = line.strip_prefix("data:") {
                 data_lines.push(value.trim_start());
+            } else if let Some(name) = line.strip_prefix("event:") {
+                named_error = name.trim() == "error";
             } else if !line.is_empty()
                 && !line.starts_with(':')
-                && !line.starts_with("event:")
                 && !line.starts_with("id:")
                 && !line.starts_with("retry:")
             {
@@ -552,11 +564,11 @@ impl CodeBuddySseDecoder {
                 );
             }
         }
-        if data_lines.is_empty() {
+        if data_lines.is_empty() && !named_error {
             return Ok(());
         }
         let data = data_lines.join("\n");
-        if data == "[DONE]" {
+        if data == "[DONE]" && !named_error {
             if self.saw_done {
                 return Err(
                     ProxyError::bad_gateway("CodeBuddy SSE emitted duplicate [DONE]").into(),
@@ -568,9 +580,7 @@ impl CodeBuddySseDecoder {
         if self.saw_done {
             return Err(ProxyError::bad_gateway("CodeBuddy SSE emitted data after [DONE]").into());
         }
-        let mut value = serde_json::from_str::<Value>(&data).map_err(|error| {
-            ProxyError::bad_gateway(format!("invalid CodeBuddy SSE chunk: {error}"))
-        })?;
+        let mut value = parse_buddy_sse_payload(&data, named_error)?;
         // Observe even an error frame carrying usage, before classification
         // or synthetic role/response fields can change the evidence.
         if let Some(usage) = value.get_mut("usage").filter(|v| v.is_object()) {
@@ -579,7 +589,7 @@ impl CodeBuddySseDecoder {
         if let Some(usage) = &mut self.value_usage {
             usage.observe_json(&value);
         }
-        if let Some(error) = CodeBuddyUpstreamError::from_event(&value) {
+        if let Some(error) = CodeBuddyUpstreamError::from_event(&value, named_error) {
             return Err(CodeBuddySseDecodeError::Upstream(error));
         }
         match value.get("usage") {
@@ -1176,6 +1186,7 @@ impl CodeBuddyChatSseAggregator {
         let text = std::str::from_utf8(event)
             .map_err(|_| ProxyError::bad_gateway("CodeBuddy Chat SSE event is not UTF-8"))?;
         let mut data = None;
+        let mut named_error = false;
         for (line, _) in super::sse_transport::lines_with_endings(text) {
             if let Some(value) = line.strip_prefix("data:") {
                 if data.is_some() {
@@ -1184,16 +1195,19 @@ impl CodeBuddyChatSseAggregator {
                     ));
                 }
                 data = Some(value.trim_start());
-            } else if !line.is_empty() && !line.starts_with(':') && !line.starts_with("event:") {
+            } else if let Some(name) = line.strip_prefix("event:") {
+                named_error = name.trim() == "error";
+            } else if !line.is_empty() && !line.starts_with(':') {
                 return Err(ProxyError::bad_gateway(
                     "CodeBuddy Chat SSE contains an unsupported field",
                 ));
             }
         }
-        let Some(data) = data else {
+        if data.is_none() && !named_error {
             return Ok(());
-        };
-        if data == "[DONE]" {
+        }
+        let data = data.unwrap_or_default();
+        if data == "[DONE]" && !named_error {
             if self.terminal {
                 return Err(ProxyError::bad_gateway(
                     "CodeBuddy Chat SSE emitted duplicate [DONE]",
@@ -1207,10 +1221,8 @@ impl CodeBuddyChatSseAggregator {
                 "CodeBuddy Chat SSE emitted data after [DONE]",
             ));
         }
-        let value = serde_json::from_str::<Value>(data).map_err(|error| {
-            ProxyError::bad_gateway(format!("invalid CodeBuddy Chat SSE chunk: {error}"))
-        })?;
-        if let Some(error) = CodeBuddyUpstreamError::from_event(&value) {
+        let value = parse_buddy_sse_payload(data, named_error)?;
+        if let Some(error) = CodeBuddyUpstreamError::from_event(&value, named_error) {
             return Err(error.into_proxy_error());
         }
         let object = value
@@ -1561,6 +1573,17 @@ fn append_fragment(
     Ok(())
 }
 
+fn parse_buddy_sse_payload(data: &str, named_error: bool) -> Result<Value, ProxyError> {
+    match serde_json::from_str(data) {
+        Ok(value) => Ok(value),
+        // Some named SSE errors have an empty or plain-text body.
+        Err(_) if named_error => Ok(Value::Null),
+        Err(error) => Err(ProxyError::bad_gateway(format!(
+            "invalid CodeBuddy SSE chunk: {error}"
+        ))),
+    }
+}
+
 fn recursive_business_code(value: &Value, depth: usize) -> Option<i64> {
     if depth > 6 {
         return None;
@@ -1638,7 +1661,7 @@ mod tests {
         let body = json!({"code":11102,"msg":message});
         for error in [
             CodeBuddyUpstreamError::from_status_body(400, body.to_string().as_bytes()),
-            CodeBuddyUpstreamError::from_event(&body).unwrap(),
+            CodeBuddyUpstreamError::from_event(&body, false).unwrap(),
         ] {
             assert!(error.message.contains("unsupported image"));
             assert!(!error.message.contains("iVBOR"));
@@ -1783,10 +1806,13 @@ mod tests {
         assert!(!error.is_authentication_failure());
 
         for code in [12_005, 11_212, 11_216, 12_153] {
-            let error = CodeBuddyUpstreamError::from_event(&json!({
-                "code": code,
-                "message": "authorization unavailable"
-            }))
+            let error = CodeBuddyUpstreamError::from_event(
+                &json!({
+                    "code": code,
+                    "message": "authorization unavailable"
+                }),
+                false,
+            )
             .unwrap();
             assert_eq!(
                 error.downstream_status(),
@@ -1811,6 +1837,7 @@ mod tests {
                 ),
                 CodeBuddyUpstreamError::from_event(
                     &json!({"code":11128,"msg":"unapproved channel"}),
+                    false,
                 )
                 .unwrap(),
             ] {
@@ -1848,22 +1875,65 @@ mod tests {
         assert!(!downstream.message.contains("refresh-secret"));
         assert!(downstream.message.contains("11102"));
 
-        let stream = CodeBuddyUpstreamError::from_event(&json!({
-            "code": 14003,
-            "msg": "api_key=stream-secret",
-        }))
+        let stream = CodeBuddyUpstreamError::from_event(
+            &json!({
+                "code": 14003,
+                "msg": "api_key=stream-secret",
+            }),
+            false,
+        )
         .unwrap();
         assert!(stream.is_rate_limited());
         assert!(!stream.into_proxy_error().message.contains("stream-secret"));
 
-        let unknown_stream = CodeBuddyUpstreamError::from_event(&json!({
-            "code": 123456,
-            "msg": "denied",
-        }))
+        let unknown_stream = CodeBuddyUpstreamError::from_event(
+            &json!({
+                "code": 123456,
+                "msg": "denied",
+            }),
+            false,
+        )
         .unwrap()
         .into_proxy_error();
         assert_eq!(unknown_stream.status, axum::http::StatusCode::BAD_GATEWAY);
         assert_eq!(unknown_stream.message, "denied");
+    }
+
+    #[test]
+    fn explicit_stream_errors_survive_chunk_boundaries_and_do_not_match_choice_text() {
+        let ok = b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"error\"},\"finish_reason\":\"stop\"}],\"error\":null}\n\n";
+        for empty in [Value::Null, json!({}), json!("  ")] {
+            assert!(CodeBuddyUpstreamError::from_event(&json!({"error":empty}), false).is_none());
+        }
+        for tail in [
+            "event: error\ndata: {}\n\n",
+            "event: error\ndata: temporary failure\n\n",
+            "event: error\n\n",
+            "data: {\"error\":{\"message\":\"failed\"}}\n\n",
+            "data: {\"type\":\"error\",\"code\":\"upstream_stream_error\"}\n\n",
+        ] {
+            for split in [0, ok.len(), ok.len() + 3] {
+                let bytes = [ok.as_slice(), tail.as_bytes()].concat();
+                let mut decoder = CodeBuddySseDecoder::default();
+                let prefix = decoder
+                    .push_classified(Bytes::copy_from_slice(&bytes[..split]))
+                    .unwrap();
+                if split >= ok.len() {
+                    assert!(std::str::from_utf8(&prefix).unwrap().contains("error"));
+                }
+                let error = decoder
+                    .push_classified(Bytes::copy_from_slice(&bytes[split..]))
+                    .unwrap_err();
+                let CodeBuddySseDecodeError::Upstream(error) = error else {
+                    panic!("explicit error misclassified: {tail}");
+                };
+                assert_eq!(
+                    error.downstream_status(),
+                    axum::http::StatusCode::BAD_GATEWAY
+                );
+                assert!(!decoder.is_terminal());
+            }
+        }
     }
 
     #[test]
@@ -2649,7 +2719,7 @@ mod tests {
             assert!(!error.is_authentication_failure());
             assert_eq!(error.downstream_status().as_u16(), expected);
             assert_eq!(
-                CodeBuddyUpstreamError::from_event(&json!({"code":code}))
+                CodeBuddyUpstreamError::from_event(&json!({"code":code}), false)
                     .unwrap()
                     .downstream_status()
                     .as_u16(),
@@ -2663,7 +2733,7 @@ mod tests {
             );
             assert_eq!(error.downstream_status().as_u16(), expected);
         }
-        let error = CodeBuddyUpstreamError::from_event(&json!({"code":19999})).unwrap();
+        let error = CodeBuddyUpstreamError::from_event(&json!({"code":19999}), false).unwrap();
         assert_eq!(error.downstream_status().as_u16(), 502);
     }
 }

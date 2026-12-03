@@ -21,6 +21,9 @@ use super::{ProxyError, ProxyRoute};
 
 const MAX_STREAM_TRANSFORM_SSE_EVENT_BYTES: usize = 128 * 1024 * 1024;
 
+mod copilot_item_ids;
+use copilot_item_ids::CopilotItemIds;
+
 #[cfg(test)]
 #[path = "stream_transforms/codex_phase_tests.rs"]
 mod codex_phase_tests;
@@ -33,7 +36,8 @@ pub(super) struct StreamEventTransformer {
     responses_tool_context: transforms::ResponsesToolContext,
     bridge: Option<StreamBridgeState>,
     chat_compat: Option<super::openai_chat_compat::OpenAiChatStreamCanonicalizer>,
-    ollama_terminal: Option<super::ollama::ChatStreamTerminal>,
+    bridged_chat_terminal: Option<super::openai_chat_compat::ChatStreamTerminal>,
+    copilot_items: Option<CopilotItemIds>,
     unwrap_v1internal: bool,
     gemini_terminal: Option<GeminiStreamTerminalState>,
     tos_violation: bool,
@@ -81,7 +85,16 @@ impl StreamEventTransformer {
             .saturating_add(self.responses_tool_context.retained_bytes())
             .saturating_add(bridge)
             .saturating_add(chat_compat)
+            .saturating_add(self.bridged_chat_terminal.as_ref().map_or(
+                0,
+                super::openai_chat_compat::ChatStreamTerminal::retained_bytes,
+            ))
             .saturating_add(gemini_terminal)
+            .saturating_add(
+                self.copilot_items
+                    .as_ref()
+                    .map_or(0, CopilotItemIds::retained_bytes),
+            )
     }
 
     pub(super) fn new<T>(
@@ -226,21 +239,22 @@ impl StreamEventTransformer {
             } else {
                 "passthrough"
             };
+        let strict_chat = upstream == Some(UpstreamFormat::OpenAiChat)
+            && matches!(
+                stored.provider_type,
+                ProviderType::OllamaCloud | ProviderType::KimiCode
+            );
         let chat_compat = (downstream == UpstreamFormat::OpenAiChat).then(|| {
             let canonicalizer =
                 super::openai_chat_compat::OpenAiChatStreamCanonicalizer::new(chat_compat_path);
-            if stored.provider_type == ProviderType::OllamaCloud
-                && upstream == Some(UpstreamFormat::OpenAiChat)
-            {
+            if strict_chat {
                 canonicalizer.require_terminal()
             } else {
                 canonicalizer
             }
         });
-        let ollama_terminal = (stored.provider_type == ProviderType::OllamaCloud
-            && upstream == Some(UpstreamFormat::OpenAiChat)
-            && downstream != UpstreamFormat::OpenAiChat)
-            .then(super::ollama::ChatStreamTerminal::default);
+        let bridged_chat_terminal = (strict_chat && downstream != UpstreamFormat::OpenAiChat)
+            .then(super::openai_chat_compat::ChatStreamTerminal::default);
         Self {
             upstream,
             downstream,
@@ -248,7 +262,11 @@ impl StreamEventTransformer {
             responses_tool_context,
             bridge,
             chat_compat,
-            ollama_terminal,
+            bridged_chat_terminal,
+            copilot_items: (stored.provider_type == ProviderType::GitHubCopilot
+                && route == ProxyRoute::CodexResponses
+                && upstream == Some(UpstreamFormat::OpenAiResponses))
+            .then(CopilotItemIds::new),
             unwrap_v1internal,
             gemini_terminal,
             tos_violation: false,
@@ -303,6 +321,9 @@ impl StreamEventTransformer {
     }
 
     pub(super) fn push(&mut self, chunk: Bytes) -> Result<Bytes, ProxyError> {
+        if let Some(items) = &mut self.copilot_items {
+            return items.push(chunk);
+        }
         if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
             return self.native_gemini_bytes(chunk, false);
         }
@@ -327,6 +348,9 @@ impl StreamEventTransformer {
     }
 
     pub(super) fn finish(&mut self) -> Result<Bytes, ProxyError> {
+        if let Some(items) = &mut self.copilot_items {
+            return items.finish();
+        }
         if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
             return self.native_gemini_bytes(Bytes::new(), true);
         }
@@ -338,7 +362,7 @@ impl StreamEventTransformer {
             Bytes::new()
         } else {
             let mut output = self.drain_complete_events(true)?.to_vec();
-            if let Some(terminal) = self.ollama_terminal.as_ref() {
+            if let Some(terminal) = self.bridged_chat_terminal.as_ref() {
                 terminal.finish()?;
             }
             if let Some(terminal) = self.gemini_terminal.as_ref() {
@@ -417,7 +441,7 @@ impl StreamEventTransformer {
             return Ok(String::new());
         };
         if payload == "[DONE]" {
-            if let Some(terminal) = self.ollama_terminal.as_mut() {
+            if let Some(terminal) = self.bridged_chat_terminal.as_mut() {
                 terminal.complete()?;
             }
             if let Some(terminal) = self.gemini_terminal.as_ref() {
@@ -438,8 +462,8 @@ impl StreamEventTransformer {
             crate::metrics::record_stream_transform_protocol_error("invalid_json");
             ProxyError::bad_gateway(format!("upstream SSE data is not valid JSON: {error}"))
         })?;
-        if let Some(terminal) = self.ollama_terminal.as_mut() {
-            terminal.observe(&value)?;
+        if let Some(terminal) = self.bridged_chat_terminal.as_mut() {
+            terminal.observe(&value, false)?;
         }
         if self.unwrap_v1internal {
             self.tos_violation |=
@@ -6914,7 +6938,8 @@ mod tests {
                 ResponsesAnthropicState::default(),
             )),
             chat_compat: None,
-            ollama_terminal: None,
+            bridged_chat_terminal: None,
+            copilot_items: None,
             unwrap_v1internal: false,
             gemini_terminal: None,
             tos_violation: false,
@@ -9103,7 +9128,8 @@ mod tests {
                 GrokResponsesToolsState::new(context),
             )),
             chat_compat: None,
-            ollama_terminal: None,
+            bridged_chat_terminal: None,
+            copilot_items: None,
             unwrap_v1internal: false,
             gemini_terminal: None,
             tos_violation: false,

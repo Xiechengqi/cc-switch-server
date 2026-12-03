@@ -435,6 +435,8 @@
     "codeBuddyUsageSummary": "公式使用量（アカウント）：本日 {{today}} · 今月 {{month}} credits",
     "codeBuddyUsageUnavailable": "公式使用量は一時的に利用できません",
     "codingPlanQuota": {
+      "daily": "24時間",
+      "other": "制限枠",
       "fiveHour": "5 時間",
       "loading": "クォータを読み込み中",
       "monthly": "月間",
@@ -527,6 +529,12 @@
       "keepEditing": "編集を続ける",
       "title": "未保存の変更を破棄しますか？"
     }
+  },
+  "savedModels": {
+    "saveBinding": "アカウントまたは認証情報の紐付けを保存するとモデルを取得できます。",
+    "source": "取得元：{{source}}",
+    "route": "上流モデル：{{model}}",
+    "empty": "保存済みの設定から取得したモデルはありません。"
   },
   "buddyModels": {
     "auto": "自動選択",
@@ -1739,6 +1747,13 @@
     "buddyNextKnownExpiry": "確認済みの次の有効期限 {{time}}",
     "buddyExpiryPending": "期限状態の更新待ち",
     "awaitingObservation": "観測待ち",
+    "copilotState": {
+      "usage_unknown": "Premium 使用量は不明",
+      "no_allowance": "Premium 枠なし",
+      "unlimited": "Premium リクエストは無制限",
+      "organization_available": "組織の共有枠を利用可能",
+      "organization_exhausted": "組織の共有枠を消費済み"
+    },
     "copilotPremium": "プレミアム",
     "credentialParseFailed": "認証情報を解析できませんでした",
     "cursorCredits": "使用量",

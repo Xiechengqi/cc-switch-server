@@ -337,7 +337,8 @@ async fn kimi_quota_unknown_preserves_persisted_reading_until_next_valid_observa
                     0 => json!({"usage":{"limit":100,"used":25}}),
                     1 => json!({"usages":{"limit_5h":{"used_ratio":0.4}}}),
                     2 => json!({"usage":{"limit":100}}),
-                    3 => json!({"usage":{"limit":100,"used":42}}),
+                    3 => json!({"usages":{}}),
+                    4 => json!({"usage":{"limit":100,"used":42}}),
                     _ => panic!("unexpected Kimi quota request"),
                 })
             }
@@ -368,6 +369,12 @@ async fn kimi_quota_unknown_preserves_persisted_reading_until_next_valid_observa
         .unwrap();
     assert_eq!(first.quota_percent, Some(25.0));
     assert_eq!(first.quota.as_ref().unwrap().tiers.len(), 1);
+    let first = state
+        .refresh_bound_account_quota_for_generation(provider, &id, generation, true)
+        .await
+        .unwrap();
+    assert_eq!(first.quota_percent, Some(40.0));
+    assert_eq!(first.quota.as_ref().unwrap().tiers[0].name, "five_hour");
     for _ in 0..2 {
         let next = state
             .refresh_bound_account_quota_for_generation(provider, &id, generation, true)
@@ -410,7 +417,7 @@ async fn kimi_quota_unknown_preserves_persisted_reading_until_next_valid_observa
         .await
         .unwrap()
         .is_err());
-    assert_eq!(requests.load(Ordering::SeqCst), 4);
+    assert_eq!(requests.load(Ordering::SeqCst), 5);
     server.abort();
 }
 
@@ -586,5 +593,12 @@ async fn kimi_k3_chat_metering_preserves_unknown_zero_and_authoritative_root() {
             assert_eq!(sends.load(Ordering::SeqCst), 1);
             server.abort();
         }
+    }
+}
+
+#[tokio::test]
+async fn kimi_chat_checks_finished_choices_on_native_and_responses_routes() {
+    for route in [ProxyRoute::CodexChatCompletions, ProxyRoute::CodexResponses] {
+        assert_chat_choice_tails(ProviderType::KimiCode, route).await;
     }
 }

@@ -1234,3 +1234,112 @@ fn grok_core03_completed_ws_turn_survives_later_connection_exit_and_slot_holds_n
     assert_eq!(timing.request().snapshot()["result"], "complete");
     assert_eq!(timing.attempt_snapshot()["result"], "complete");
 }
+
+#[tokio::test]
+async fn grok_direct_idle_distinguishes_upstream_silence_from_a_paused_reader() {
+    for case in [
+        "before-content",
+        "after-content",
+        "continuous",
+        "paused-reader",
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let sent = calls.clone();
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let gate = ready.clone();
+        let app = axum::Router::new().fallback(axum::routing::post(move || {
+            sent.fetch_add(1,Ordering::SeqCst);
+            let gate = gate.clone();
+            async move {
+                let frames = async_stream::stream! {
+                    if case != "before-content" {
+                        yield Ok::<_,std::io::Error>(Bytes::from_static(GROK_CORE03_CONTENT.as_bytes()));
+                    }
+                    if case == "paused-reader" { gate.notified().await; }
+                    else {
+                        for _ in 0..9 {
+                            tokio::time::sleep(Duration::from_millis(45)).await;
+                            let frame = if case == "continuous" { "data: {\"type\":\"response.output_text.delta\",\"delta\":\"more\"}\n\n" }
+                                else { ": heartbeat\n\n" };
+                            yield Ok(Bytes::from_static(frame.as_bytes()));
+                        }
+                    }
+                    yield Ok(Bytes::from_static(GROK_CORE03_TERMINAL.as_bytes()));
+                };
+                Response::builder().header(CONTENT_TYPE,"text/event-stream").body(Body::from_stream(frames)).unwrap()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let name = format!("grok-read-idle-{case}");
+        let state = forwarder_test_state(&name);
+        let mut execution = install_grok_test_execution(
+            &state,
+            &name,
+            format!("http://{origin}/v1"),
+            None,
+            "access",
+            None,
+            &[],
+        )
+        .await;
+        let policy = &mut Arc::make_mut(&mut execution.plan).transport_policy;
+        policy.stream_first_byte_timeout_ms =
+            Some(if case == "before-content" { 200 } else { 2_000 });
+        policy.stream_idle_timeout_ms = Some(200);
+        let (_, body) = grok_core03_body(ProxyRoute::CodexResponses, true);
+        let result = Box::pin(forward_with_attempt(
+            state.clone(),
+            ProxyRoute::CodexResponses,
+            None,
+            HeaderMap::new(),
+            body,
+            grok_core03_attempt(execution),
+        ))
+        .await;
+        if case == "before-content" {
+            let error = result.unwrap_err();
+            assert_eq!(error.status, StatusCode::GATEWAY_TIMEOUT, "{case}: {error}");
+        } else {
+            let mut stream = result.unwrap().into_body().into_data_stream();
+            let mut output = Vec::new();
+            while !String::from_utf8_lossy(&output).contains("hello") {
+                output.extend(
+                    tokio::time::timeout(Duration::from_secs(2), stream.next())
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap(),
+                );
+            }
+            if case == "paused-reader" {
+                ready.notify_one();
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            while let Some(bytes) = stream.next().await {
+                output.extend(bytes.unwrap());
+            }
+            let wire = std::str::from_utf8(&output).unwrap();
+            assert_eq!(
+                wire.contains("response.completed"),
+                case != "after-content",
+                "{case}: {wire}"
+            );
+            assert_eq!(
+                wire.contains("response.failed"),
+                case == "after-content",
+                "{case}: {wire}"
+            );
+            let usage = state.usage_snapshot().await;
+            assert_eq!(usage.logs.len(), 1, "{case}");
+            assert_eq!(
+                usage.logs[0].status_code,
+                if case == "after-content" { 504 } else { 200 },
+                "{case}"
+            );
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "{case}");
+        server.abort();
+    }
+}

@@ -30,6 +30,9 @@ enum CodeBuddyGenerationReply {
     Success,
     SuccessZeroCache,
     MissingChoiceFinish,
+    ErrorAfterStop {
+        numeric: bool,
+    },
     SparseUsage,
     EchoCustomTool,
     ParallelTools(BuddyToolEnding),
@@ -546,6 +549,20 @@ async fn codebuddy_generation(
         .or_else(|| state.replies.last().copied())
         .unwrap_or(CodeBuddyGenerationReply::Success);
     match reply {
+        CodeBuddyGenerationReply::ErrorAfterStop { numeric } => {
+            let (header, error) = if numeric {
+                ("", json!({"code":11102, "message":"missing model"}))
+            } else {
+                ("event: error\n", json!({"code":"upstream_stream_error","message":"upstream unavailable"}))
+            };
+            let payload = json!({"error":error,"usage":{"prompt_tokens":11,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":3}}});
+            sse_response(vec![
+                chat_chunk("buddy-prefix", None),
+                chat_chunk("", Some("stop")),
+                Bytes::from(format!("{header}data: {payload}\n\n")),
+                Bytes::from_static(b"data: [DONE]\n\n"),
+            ])
+        }
         CodeBuddyGenerationReply::MissingChoiceFinish => sse_response(vec![
             chat_chunk("buddy-prefix", None), Bytes::from_static(b"data: [DONE]\n\n")
         ]),
@@ -3691,6 +3708,8 @@ fn buddy_share_preserves_sparse_usage_and_rejects_unfinished_choices_on_all_surf
         for reply in [
             CodeBuddyGenerationReply::SparseUsage,
             CodeBuddyGenerationReply::MissingChoiceFinish,
+            CodeBuddyGenerationReply::ErrorAfterStop { numeric: false },
+            CodeBuddyGenerationReply::ErrorAfterStop { numeric: true },
         ] {
             for product in [ProviderType::CodeBuddyOAuth, ProviderType::WorkBuddyOAuth] {
                 for site in [CodeBuddySite::Intl, CodeBuddySite::Cn] {
@@ -3737,6 +3756,13 @@ fn buddy_share_preserves_sparse_usage_and_rejects_unfinished_choices_on_all_surf
                             )
                             .await;
                             let complete = reply == CodeBuddyGenerationReply::SparseUsage;
+                            let expected_status = match reply {
+                                CodeBuddyGenerationReply::SparseUsage => StatusCode::OK,
+                                CodeBuddyGenerationReply::ErrorAfterStop { numeric: true } => {
+                                    StatusCode::FORBIDDEN
+                                }
+                                _ => StatusCode::BAD_GATEWAY,
+                            };
                             if complete || stream {
                                 let response = result.unwrap();
                                 assert_eq!(response.status(), StatusCode::OK);
@@ -3797,12 +3823,13 @@ fn buddy_share_preserves_sparse_usage_and_rejects_unfinished_choices_on_all_surf
                                     );
                                 }
                             } else {
-                                assert_eq!(result.unwrap_err().status, StatusCode::BAD_GATEWAY);
+                                assert_eq!(result.unwrap_err().status, expected_status);
                             }
                             let usage = state.usage_snapshot().await;
+                            assert_eq!(usage.logs.len(), 1, "{name}");
                             let log = usage.logs.last().unwrap();
-                            assert_eq!(log.status_code, if complete { 200 } else { 502 }, "{name}");
-                            if complete {
+                            assert_eq!(log.status_code, expected_status.as_u16(), "{name}");
+                            if reply != CodeBuddyGenerationReply::MissingChoiceFinish {
                                 assert_eq!(
                                     (log.input_tokens, log.cache_read_tokens, log.output_tokens),
                                     (Some(8), Some(3), Some(7))

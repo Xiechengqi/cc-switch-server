@@ -37,6 +37,7 @@ import {
   useBuddyModelCatalog,
   type BuddyModelCatalogControl,
 } from "./BuddyModelSelector";
+import type { SavedModelScope } from "@/lib/api/providers";
 import { UpstreamModelInput } from "./UpstreamModelInput";
 import { useZenModelCatalog, type ZenModelCatalogControl } from "./ZenModelSelector";
 import { resolveBundleIcon } from "./bundleIcon";
@@ -398,12 +399,14 @@ function CardGapStatus({ gap }: { gap: BundleGap | null }) {
 function SurfaceModelRow({
   catalog,
   zenCatalog,
+  savedScope,
   surface,
   validation,
   onChange,
 }: {
   catalog?: BuddyModelCatalogControl;
   zenCatalog?: ZenModelCatalogControl;
+  savedScope?: SavedModelScope | null;
   surface: BundleSurfaceEditorDraft;
   validation: BundleValidationIssue | null;
   onChange: (surface: BundleSurfaceEditorDraft) => void;
@@ -467,6 +470,7 @@ function SurfaceModelRow({
             <UpstreamModelInput
               catalog={catalog}
               zenCatalog={zenCatalog}
+              savedScope={savedScope}
               id={bundleValidationFieldId({
                 code: "surfaceUpstreamModelRequired",
                 field: "upstreamModel",
@@ -1586,6 +1590,48 @@ export function ProviderBundleEditor({
     credentialProfile?.credentialPolicy.mode === "managed_account"
       ? credentialProfile.credentialPolicy.accountProviderType
       : undefined;
+  const hasSavedCatalog = [
+    "family.cursor_oauth", "family.cursor_api_key", "family.qoder_cosy", "family.kimi_code",
+  ].includes(family.familyId);
+  const savedBindingDraft = useMemo(
+    () => hasSavedCatalog && persisted && bundle ? editProviderBundleDraft(bundle) : undefined,
+    [hasSavedCatalog, persisted, bundle],
+  );
+  function savedModelScope(app?: CoreProviderApp): SavedModelScope | null | undefined {
+    if (!hasSavedCatalog) return undefined;
+    const saved = savedBindingDraft;
+    const resource = app && bundle?.surfaces[app];
+    if (!app || !saved || !resource?.runtime) return null;
+    const bindingChanged =
+      saved.id !== draft.id || saved.expectedRevision !== draft.expectedRevision ||
+      saved.endpoint !== draft.endpoint ||
+      Object.values(draft.secrets).some((secret) => secret.clear || secret.value);
+    if (bindingChanged) return null;
+
+    const original = saved.surfaces.find((surface) => surface.app === app);
+    const current = draft.surfaces.find((surface) => surface.app === app);
+    if (!original || !current || current.endpoint !== original.endpoint ||
+      current.profileId !== original.profileId || current.secret.clear || current.secret.value ||
+      stableStringify(original.headers) !== stableStringify(current.headers)) return null;
+
+    if (managedProviderType) {
+      const binding = resource.provider.meta?.authBinding;
+      if (binding?.accountId !== draft.accountId || binding.authIdentityGeneration !== draft.accountGeneration) return null;
+      const currentAccount = accountsQuery.data?.find((account) =>
+        account.id === draft.accountId &&
+        normalizeManagedAuthProvider(account.provider) === normalizeManagedAuthProvider(managedProviderType),
+      );
+      if (accountsQuery.data && currentAccount?.authIdentityGeneration !== draft.accountGeneration) return null;
+    }
+    return {
+      app, providerId: resource.provider.id, providerRevision: resource.revision,
+      runtimeFingerprint: resource.runtime.runtimeFingerprint,
+    };
+  }
+  const globalCatalogApp = credentialSourceApp && bundle?.enabledApps.includes(credentialSourceApp) &&
+    bundle.surfaces[credentialSourceApp]?.runtime
+    ? credentialSourceApp
+    : bundle?.enabledApps.find((app) => bundle.surfaces[app]?.runtime) ?? credentialSourceApp;
   const buddyCatalog = useBuddyModelCatalog(
     managedProviderType, draft.accountId, draft.accountGeneration,
     draft.modelPolicyScope === "global" ? draft.modelPolicy === "single"
@@ -2817,6 +2863,7 @@ export function ProviderBundleEditor({
                         <UpstreamModelInput
                           catalog={buddyCatalog}
                           zenCatalog={zenCatalog}
+                          savedScope={savedModelScope(globalCatalogApp)}
                           id={bundleValidationFieldId({
                             code: "upstreamModelRequired",
                             field: "upstreamModel",
@@ -2857,6 +2904,7 @@ export function ProviderBundleEditor({
                           <SurfaceModelRow
                             catalog={buddyCatalog}
                             zenCatalog={zenCatalog}
+                            savedScope={savedModelScope(surface.app)}
                             key={surface.app}
                             surface={surface}
                             validation={validation}
@@ -2874,6 +2922,7 @@ export function ProviderBundleEditor({
                       <SurfaceModelRow
                         catalog={buddyCatalog}
                         zenCatalog={zenCatalog}
+                        savedScope={savedModelScope(surface.app)}
                         key={surface.app}
                         surface={surface}
                         validation={validation}

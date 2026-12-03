@@ -45,6 +45,71 @@ pub(super) fn normalize_messages(messages: &[Value]) -> Vec<Value> {
     normalized
 }
 
+/// Only rewrite ID fields on the outgoing copy of Kiro conversation history.
+pub(super) fn normalize_tool_call_ids(messages: &mut [Value]) -> Result<(), ProxyError> {
+    // A valid client ID may be identical to the encoding of another ID in this
+    // request. Reserve that namespace in either encounter order.
+    let mut owners = HashMap::<String, Option<[u8; 32]>>::new();
+    let mut pending = HashSet::<String>::new();
+    let mut previous_assistant = false;
+    for message in messages {
+        let assistant = message["role"] == "assistant";
+        if assistant && !previous_assistant {
+            pending.clear();
+        }
+        previous_assistant = assistant;
+        let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        for block in blocks {
+            let field = match (assistant, block["type"].as_str()) {
+                (true, Some("tool_use")) => "id",
+                (false, Some("tool_result")) => "tool_use_id",
+                _ => continue,
+            };
+            let raw = block[field]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    ProxyError::bad_request(
+                        "Kiro historical tool call ID must be a nonempty string",
+                    )
+                })?;
+            if raw.len() <= 64
+                && raw
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+            {
+                if raw.len() == 64
+                    && raw.starts_with("toolu_")
+                    && owners.entry(raw.to_owned()).or_insert(None).is_some()
+                {
+                    return Err(ProxyError::bad_request(
+                        "Kiro historical tool call ID collides with a mapped ID",
+                    ));
+                }
+                continue;
+            }
+            let digest: [u8; 32] = Sha256::digest(raw.as_bytes()).into();
+            let mapped = format!("toolu_{}", hex::encode(&digest[..29]));
+            if assistant {
+                if owners.insert(mapped.clone(), Some(digest)).is_some() {
+                    return Err(ProxyError::bad_request(
+                        "Kiro historical tool call has a duplicate or colliding mapped ID",
+                    ));
+                }
+                pending.insert(mapped.clone());
+            } else if owners.get(&mapped) != Some(&Some(digest)) || !pending.remove(&mapped) {
+                return Err(ProxyError::bad_request(
+                    "Kiro historical tool result has no unique adjacent call for its mapped ID",
+                ));
+            }
+            block[field] = Value::String(mapped);
+        }
+    }
+    Ok(())
+}
+
 fn content_blocks(content: Option<&Value>) -> Vec<Value> {
     match content {
         Some(Value::String(text)) => vec![json!({"type":"text","text":text})],

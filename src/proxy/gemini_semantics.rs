@@ -206,13 +206,16 @@ impl GeminiTerminal {
                 }
                 state.output |= candidate_has_output(candidate);
                 if let Some(reason) = reason {
-                    if reason == "CONTINUATION" && self.v1internal_route.is_some() {
+                    if reason == "CONTINUATION" {
                         if !state.has_checkpoint {
                             return Err(ProxyError::bad_gateway(
                                 "Gemini CONTINUATION has no checkpoint for its candidate",
                             ));
                         }
-                        if self.v1internal_route != Some(super::ProxyRoute::Gemini) {
+                        if self
+                            .v1internal_route
+                            .is_some_and(|route| route != super::ProxyRoute::Gemini)
+                        {
                             return Err(ProxyError::bad_gateway("Gemini generation requires a continuation that this client protocol cannot represent"));
                         }
                         state.output = true;
@@ -234,9 +237,10 @@ impl GeminiTerminal {
 
     pub(super) fn incomplete(&self) -> bool {
         self.candidates.values().any(|candidate| {
-            candidate.finish_reason.as_deref() == Some("MAX_TOKENS")
-                || (self.v1internal_route.is_some()
-                    && candidate.finish_reason.as_deref() == Some("CONTINUATION"))
+            matches!(
+                candidate.finish_reason.as_deref(),
+                Some("MAX_TOKENS" | "CONTINUATION")
+            )
         })
     }
 

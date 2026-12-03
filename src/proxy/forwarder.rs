@@ -13,7 +13,7 @@ use axum::http::header::{
     ACCEPT, CACHE_CONTROL, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use bytes::Bytes;
@@ -89,8 +89,9 @@ use super::execution::transport::{
 use super::grok_replay::GrokReplayScope;
 use super::kimi_runtime::{
     kimi_thinking_replay_model_family, kimi_thinking_replay_user_namespace,
-    restore_kimi_thinking_replay_content, KimiThinkingReplayScope, KimiThinkingReplaySnapshot,
-    KimiThinkingReplayStreamAccumulator, KimiThinkingReplayStreamOutcome,
+    restore_kimi_thinking_replay_content, KimiCredentialScope, KimiThinkingReplayScope,
+    KimiThinkingReplaySnapshot, KimiThinkingReplayStreamAccumulator,
+    KimiThinkingReplayStreamOutcome,
 };
 use super::kiro;
 use super::openai_capacity_shed::{
@@ -298,7 +299,7 @@ fn forward_timing_surface(route: ProxyRoute, gemini_path: Option<&str>) -> &'sta
     match route {
         ProxyRoute::ClaudeCountTokens => "anthropic_count_tokens",
         ProxyRoute::Gemini
-            if gemini_path.and_then(|path| path.rsplit(':').next()) == Some("countTokens") =>
+            if gemini_path.and_then(adapters::gemini_action) == Some("countTokens") =>
         {
             "gemini_count_tokens"
         }
@@ -2724,13 +2725,13 @@ async fn forward_with_attempt_inner(
             && !(route == ProxyRoute::Gemini
                 && gemini_path
                     .as_deref()
-                    .is_some_and(|path| path.rsplit(':').next() == Some("countTokens")));
+                    .is_some_and(|path| adapters::gemini_action(path) == Some("countTokens")));
         let value_metering = request_context.share_id.is_some()
             && route != ProxyRoute::ClaudeCountTokens
             && !(route == ProxyRoute::Gemini
                 && gemini_path
                     .as_deref()
-                    .is_some_and(|path| path.rsplit(':').next() == Some("countTokens")));
+                    .is_some_and(|path| adapters::gemini_action(path) == Some("countTokens")));
         let value_text_capable = crate::domain::usage::value_pricing::supports_value_text_runtime(
             execution.plan.profile_id.as_str(),
             execution.plan.driver_id.as_str(),
@@ -2745,7 +2746,7 @@ async fn forward_with_attempt_inner(
         ) && (route != ProxyRoute::Gemini
             || gemini_path.as_deref().is_some_and(|path| {
                 matches!(
-                    path.rsplit(':').next(),
+                    adapters::gemini_action(path),
                     Some("generateContent" | "streamGenerateContent")
                 )
             }));
@@ -2790,7 +2791,7 @@ async fn forward_with_attempt_inner(
             let count_tokens = route == ProxyRoute::Gemini
                 && gemini_path
                     .as_deref()
-                    .is_some_and(|path| path.rsplit(':').next() == Some("countTokens"));
+                    .is_some_and(|path| adapters::gemini_action(path) == Some("countTokens"));
             antigravity::service_access(&execution, &accounts_for_selection, count_tokens)?;
         }
         if execution.driver_is("oauth.claude_messages")
@@ -3172,6 +3173,24 @@ async fn forward_with_attempt_inner(
             }
         }
         execution.enforce_model_policy(&mut adapter_request)?;
+        if route == ProxyRoute::Gemini
+            && execution.driver_is("http.gemini_native")
+            && matches!(
+                execution.plan.model_policy,
+                crate::domain::providers::runtime::RuntimeModelPolicy::Single { .. }
+            )
+        {
+            let action = gemini_path_for_request
+                .as_deref()
+                .and_then(adapters::gemini_action)
+                .ok_or_else(|| ProxyError::bad_request("invalid Gemini model action"))?;
+            let model = adapter_request
+                .actual_model
+                .as_deref()
+                .ok_or_else(|| ProxyError::bad_request("missing fixed Gemini model"))?;
+            adapter_request.body =
+                adapters::apply_fixed_gemini_resource(&adapter_request.body, action, model)?;
+        }
         let codex_responses_lite = execution
             .gate_openai_codex_responses_lite(&adapter_request, codex_responses_lite_requested);
         if execution.driver_is("special.qoder_cosy") {
@@ -3325,6 +3344,7 @@ async fn forward_with_attempt_inner(
         let mut claude_thread_declared_betas = Vec::new();
         let explicit_claude_session_id = request_context.session_id.clone();
         let mut antigravity_service_access = None;
+        let mut kimi_replay_credential = None;
         let (mut adapter_request, url, mut target_headers) = if execution
             .driver_is("oauth.claude_messages")
         {
@@ -3396,6 +3416,13 @@ async fn forward_with_attempt_inner(
                 ensure_execution_gemini_v1internal_project(&state, &execution).await?;
             }
             let accounts = accounts_snapshot_for_execution_auth(&state, &execution).await?;
+            if route == ProxyRoute::ClaudeMessages && execution.driver_is("oauth.kimi_code") {
+                if let Some((ProviderType::KimiCode, account_id, _)) =
+                    execution.managed_account_identity_target()
+                {
+                    kimi_replay_credential = KimiCredentialScope::from_store(&accounts, account_id);
+                }
+            }
             let mut target_headers = adapter.build_headers(app, &stored, &accounts)?;
             target_headers.extend(adapter_request.upstream_headers.iter().cloned());
             if execution.driver_is("oauth.openai_codex") {
@@ -3674,7 +3701,7 @@ async fn forward_with_attempt_inner(
         let kimi_thinking_replay = prepare_kimi_thinking_replay(
             &state,
             &execution,
-            route,
+            kimi_replay_credential,
             &request_context,
             &mut adapter_request.body,
         )
@@ -4737,12 +4764,9 @@ async fn forward_with_attempt_inner(
             response_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         }
 
-        let gemini_action = gemini_path_for_request.as_deref().and_then(|path| {
-            path.split('?')
-                .next()?
-                .rsplit_once(':')
-                .map(|(_, action)| action)
-        });
+        let gemini_action = gemini_path_for_request
+            .as_deref()
+            .and_then(adapters::gemini_action);
         let public_gemini_generation = route == ProxyRoute::Gemini
             && execution.driver_is("http.gemini_native")
             && stored.provider_type == ProviderType::Gemini
@@ -5866,7 +5890,10 @@ async fn forward_with_attempt_inner(
             }
             let transform_component = if antigravity::is_provider(stored.provider_type) {
                 Some(RequestMemoryComponent::GroundingCitation)
-            } else if (public_gemini_generation || stream_transform.bridges_chat())
+            } else if (public_gemini_generation
+                || stream_transform.bridges_chat()
+                || (stored.provider_type == ProviderType::GitHubCopilot
+                    && route == ProxyRoute::CodexResponses))
                 && claude_stream_memory.is_none()
                 && grok_stream_memory.is_none()
             {
@@ -6002,6 +6029,7 @@ async fn forward_with_attempt_inner(
                 image_transport: responses_image_transport
                     .then(|| ImageTransportMetrics::new("responses", "sse", started)),
                 image_keepalive_interval: image_keepalive_interval(&execution),
+                grok_idle_read_remaining: None,
                 text_upstream_deadline: (!responses_image_transport)
                     .then(|| {
                         if pending_chunk_committed_output {
@@ -6060,6 +6088,9 @@ async fn forward_with_attempt_inner(
                     .terminal_detector
                     .timing()
                     .map(|timing| timing.wait(WaitKind::UpstreamRead));
+                let grok_read_started = stream_state
+                    .grok_idle_read_remaining
+                    .map(|_| tokio::time::Instant::now());
                 let next_chunk = if let Some(chunk) = stream_state.pending_chunk.take() {
                     chunk_already_inspected = stream_state.pending_chunk_already_inspected;
                     stream_state.pending_chunk_already_inspected = false;
@@ -6102,8 +6133,12 @@ async fn forward_with_attempt_inner(
                     }
                 } else {
                     let timeout_kind = stream_state.next_timeout_kind();
+                    let deadline = grok_read_started
+                        .zip(stream_state.grok_idle_read_remaining)
+                        .map(|(start, remaining)| start + remaining)
+                        .or(stream_state.text_upstream_deadline);
                     match (
-                        stream_state.text_upstream_deadline,
+                        deadline,
                         stream_state
                             .downstream_keepalive
                             .as_ref()
@@ -6151,6 +6186,12 @@ async fn forward_with_attempt_inner(
                     }
                 };
 
+                if let (Some(start), Some(remaining)) = (
+                    grok_read_started,
+                    &mut stream_state.grok_idle_read_remaining,
+                ) {
+                    *remaining = remaining.saturating_sub(start.elapsed());
+                }
                 drop(wait);
                 if image_heartbeat {
                     let heartbeat = Bytes::from_static(b": keepalive\n\n");
@@ -14119,7 +14160,10 @@ async fn bridge_responses_websocket_inner(
     let mut active_tool_argument_memory: Option<RequestMemoryReservation> = None;
     let mut refresh_target_before_connect = false;
     let mut upstream_read_deadline = None;
-    let mut output_patcher = CodexWebsocketOutputPatcher::default();
+    let mut output_patcher = CodexWebsocketOutputPatcher {
+        delivered_response: matches!(mode, ResponsesWebsocketMode::Codex).then(Default::default),
+        ..Default::default()
+    };
     let mut response_repeat_tracker =
         matches!(mode, ResponsesWebsocketMode::Grok).then(ResponsesRepeatTracker::default);
     let connection_id = new_audit_correlation_id("connection");
@@ -17065,6 +17109,7 @@ fn run_codex_websocket_http_fallback<'a>(
         let codex_interrupts = execution.driver_is("oauth.openai_codex");
 
         loop {
+            output_patcher.reset_delivered_response();
             let timing = attempt_context
                 .request_memory()
                 .and_then(RequestMemoryBudget::timing)
@@ -18095,11 +18140,11 @@ async fn terminate_codex_http_fallback_with_error(
     .await;
     let error_body =
         if error.retry_after_seconds().is_some() && error.status == StatusCode::TOO_MANY_REQUESTS {
-            websocket_proxy_error_body(&error)
+            websocket_proxy_error_body(&error).into()
         } else if error_code == "upstream_closed_before_terminal" {
-            websocket_missing_terminal_error_body()
+            WebsocketErrorFrame::MissingTerminal
         } else {
-            websocket_stream_error_body(error.client_message(), error_code)
+            websocket_stream_error_body(error.client_message(), error_code).into()
         };
     let mut pending_messages = replay_payloads
         .into_iter()
@@ -19540,7 +19585,7 @@ async fn relay_codex_http_fallback_event(
         let wait = timing
             .as_ref()
             .map(|timing| timing.wait(WaitKind::DownstreamWrite));
-        let result = downstream.send(message).await;
+        let result = output_patcher.send_frame(downstream, message).await;
         drop(wait);
         if result.is_ok() {
             if let Some(timing) = &timing {
@@ -19982,7 +20027,7 @@ async fn send_responses_websocket_message(
         let wait = timing
             .as_ref()
             .map(|timing| timing.wait(WaitKind::DownstreamWrite));
-        let result = downstream.send(message).await;
+        let result = output_patcher.send_frame(downstream, message).await;
         drop(wait);
         if let Some(timing) = &timing {
             match &result {
@@ -20017,9 +20062,9 @@ async fn terminate_responses_websocket_without_terminal(
         ProxyError::bad_gateway(MESSAGE)
     };
     let error_body = if size_error {
-        websocket_message_too_big_error_body()
+        websocket_message_too_big_error_body().into()
     } else {
-        websocket_missing_terminal_error_body()
+        WebsocketErrorFrame::MissingTerminal
     };
     let outcome = if size_error {
         ProviderOutcome::Failure { status_code: 413 }
@@ -20052,10 +20097,11 @@ fn terminate_responses_websocket_with_error<'a>(
     pending_lifecycle_messages: &'a mut Vec<TungsteniteMessage>,
     error: ProxyError,
     metric_kind: Option<&'static str>,
-    error_body: String,
+    error_body: impl Into<WebsocketErrorFrame>,
     provider_outcome: Option<ProviderOutcome>,
     active_usage_turn: &'a mut Option<ResponsesWebsocketUsageTurn>,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProxyError>> + Send + 'a>> {
+    let error_body = error_body.into();
     Box::pin(async move {
         if error.is_request_memory_exhausted() {
             pending_lifecycle_messages.clear();
@@ -20098,6 +20144,13 @@ fn terminate_responses_websocket_with_error<'a>(
                 return Ok(());
             }
         }
+        // Pending lifecycle frames can become visible during the drain above.
+        let error_body = match error_body {
+            WebsocketErrorFrame::Body(body) => body,
+            WebsocketErrorFrame::MissingTerminal => {
+                websocket_missing_terminal_error_body(output_patcher.delivered_response.as_ref())
+            }
+        };
         if send_responses_websocket_message(
             downstream,
             output_patcher,
@@ -20185,6 +20238,7 @@ fn responses_websocket_http_error(
 
 #[derive(Debug, Default)]
 struct CodexWebsocketOutputPatcher {
+    delivered_response: Option<response_semantics::DeliveredResponseIdentity>,
     output_items_by_index: BTreeMap<i64, Value>,
     output_items_fallback: Vec<Value>,
     cache_write: Option<PreviousResponseCacheWriteContext>,
@@ -20197,10 +20251,37 @@ impl CodexWebsocketOutputPatcher {
         cache_write: Option<PreviousResponseCacheWriteContext>,
         grok_tool_context: Option<transforms::ResponsesToolContext>,
     ) {
+        self.reset_delivered_response();
         self.clear_output_items();
         self.cache_write = cache_write;
         self.grok_tools =
             grok_tool_context.map(super::stream_transforms::GrokResponsesToolsState::new);
+    }
+
+    fn reset_delivered_response(&mut self) {
+        if let Some(identity) = &mut self.delivered_response {
+            *identity = Default::default();
+        }
+    }
+
+    async fn send_frame(
+        &mut self,
+        downstream: &mut WebSocket,
+        message: AxumWsMessage,
+    ) -> Result<(), axum::Error> {
+        let update = self
+            .delivered_response
+            .as_ref()
+            .and_then(|identity| match &message {
+                AxumWsMessage::Text(text) => identity.after_payload(text.as_bytes()),
+                AxumWsMessage::Binary(bytes) => identity.after_payload(bytes),
+                _ => None,
+            });
+        downstream.send(message).await?;
+        if let Some(identity) = update {
+            self.delivered_response = Some(identity);
+        }
+        Ok(())
     }
 
     fn patch_messages(&mut self, message: TungsteniteMessage) -> Vec<TungsteniteMessage> {
@@ -20554,8 +20635,21 @@ fn websocket_message_too_big_error_body() -> String {
     .to_string()
 }
 
-fn websocket_missing_terminal_error_body() -> String {
-    json!({
+enum WebsocketErrorFrame {
+    Body(String),
+    MissingTerminal,
+}
+
+impl From<String> for WebsocketErrorFrame {
+    fn from(body: String) -> Self {
+        Self::Body(body)
+    }
+}
+
+fn websocket_missing_terminal_error_body(
+    identity: Option<&response_semantics::DeliveredResponseIdentity>,
+) -> String {
+    let mut body = json!({
         "type": "response.failed",
         "response": {
             "object": "response",
@@ -20566,8 +20660,11 @@ fn websocket_missing_terminal_error_body() -> String {
                 "message": "upstream websocket closed before a terminal response event"
             }
         }
-    })
-    .to_string()
+    });
+    if let Some(identity) = identity {
+        identity.attach(&mut body["response"]);
+    }
+    body.to_string()
 }
 
 fn websocket_stream_error_body(message: &str, code: &str) -> String {
@@ -21829,9 +21926,8 @@ async fn forward_codebuddy(options: CodeBuddyForwardOptions) -> Result<Response,
     }
 }
 
-/// Failed buffered WorkBuddy streams must not lose usage/model evidence, or
-/// turn a sent-but-unknown timeout into a free request. Legacy CodeBuddy keeps
-/// its existing logging/recovery behavior.
+/// Preserve observed upstream usage on both Buddy products. The monetary guard
+/// also distinguishes a known rejection from an attempt with unknown cost.
 #[allow(clippy::too_many_arguments)]
 async fn record_codebuddy_metered_failure(
     state: &ServerState,
@@ -21843,10 +21939,6 @@ async fn record_codebuddy_metered_failure(
     raw_usage: StreamUsageAccumulator,
     guard: Option<&crate::state::ValueAttemptGuard>,
 ) {
-    let Some(guard) = guard else {
-        record_qoder_nonstream_failure(state, stored, request, context, started, error).await;
-        return;
-    };
     let observed = raw_usage.finish_with_status();
     let usage = observed.usage;
     let mut failure = context.clone();
@@ -21855,11 +21947,19 @@ async fn record_codebuddy_metered_failure(
     failure.value_streamed_text_bytes = Some(observed.streamed_text_bytes);
     failure.usage_estimated = observed.usage_estimated;
     failure.is_streaming = request.stream_requested;
-    failure.stream_status = request.stream_requested.then(|| "upstream_error".into());
     failure.usage_state = observed.parse_error.then_some(UsageState::ParseError);
-    if !guard.proves_no_usage() {
-        failure.failure_kind = Some("upstream_outcome_unknown".into());
-    }
+    let status = if guard.is_none() && error.is_request_memory_exhausted() {
+        failure.outcome = Some(UsageOutcome::InternalError);
+        failure.failure_kind = Some("memory_capacity".into());
+        failure.error_message = Some(error.client_message().to_string());
+        "memory_capacity"
+    } else {
+        if guard.is_some_and(|guard| !guard.proves_no_usage()) {
+            failure.failure_kind = Some("upstream_outcome_unknown".into());
+        }
+        "upstream_error"
+    };
+    failure.stream_status = request.stream_requested.then(|| status.into());
     log_usage(
         state,
         stored,
@@ -22075,9 +22175,7 @@ async fn send_codebuddy_generation(
     decoder
         .set_tool_contract(payload, &request_id)
         .map_err(CodeBuddyForwardAttemptError::Proxy)?;
-    if value_attempt_guard.is_some() {
-        decoder.enable_value_usage();
-    }
+    decoder.enable_value_usage();
     let mut received_chunk = false;
     loop {
         let timeout = if received_chunk {
@@ -26260,6 +26358,20 @@ async fn forward_claude_deepseek_metered(
         }
     }
     let facts = crate::domain::usage::value_pricing::value_request_facts(&body);
+    let mut generation = DeepSeekGenerationLog {
+        state: state.clone(),
+        stored: stored.clone(),
+        model: model_metadata,
+        context: request_context.clone(),
+        streaming: stream_requested,
+        started,
+        first_token_ms: None,
+        pending: None,
+        accepted: false,
+        input_tokens,
+        estimate: Default::default(),
+        usage: StreamUsageAccumulator::default(),
+    };
     let mut metering = crate::state::ValueGenerationAdmission {
         context: &mut request_context,
         attempt: value_attempt,
@@ -26301,7 +26413,10 @@ async fn forward_claude_deepseek_metered(
             prepared.thinking_enabled,
             prepared.search_enabled,
             Some(&mut metering),
-            move |bytes| {
+            |bytes, context| {
+                if let Some(context) = context {
+                    generation.sent(context);
+                }
                 drop(
                     send_wait
                         .lock()
@@ -26342,8 +26457,15 @@ async fn forward_claude_deepseek_metered(
                 }
             },
         )
-        .await
-        .map_err(deepseek_upstream_error_to_proxy_error)?;
+        .await;
+    let upstream = match upstream {
+        Ok(response) => response,
+        Err(error) => {
+            let error = deepseek_upstream_error_to_proxy_error(error);
+            generation.fail(&error).await;
+            return Err(error);
+        }
+    };
     drop(headers_wait);
     let status = upstream.status();
     let status_code = status.as_u16();
@@ -26361,227 +26483,239 @@ async fn forward_claude_deepseek_metered(
             None,
         )
         .await;
-        record_provider_outcome(&state, &stored, ProviderOutcome::from_status(status_code)).await;
-        return Err(ProxyError {
+        let error = ProxyError {
             status: StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY),
             message: format!("DeepSeek upstream returned HTTP {status_code}: {body}"),
-        });
+        };
+        generation.fail(&error).await;
+        return Err(error);
     }
 
-    // DeepSeek Web returns text fragments. The Claude adapter estimates both
-    // token counts locally, including the usage fields in its synthesized SSE.
-    request_context.usage_estimated = true;
-    if stream_requested {
-        let request_id = log_usage(
-            &state,
-            &stored,
-            status_code,
-            started.elapsed().as_millis(),
-            model_metadata.clone(),
-            TokenUsage {
-                input_tokens: Some(u64::from(input_tokens)),
-                ..Default::default()
-            },
-            UsageLogContext {
-                is_streaming: true,
-                stream_status: Some("pending".to_string()),
-                ..request_context.clone()
-            },
-        )
-        .await;
-        let quota_started_at_ms = request_context.started_at_ms;
-        let share_id = request_context.share_id.clone();
-        let user_email = request_context.user_email.clone();
-        let sse_stream: BoxStream<'static, Result<Bytes, std::io::Error>> = if prepared.has_tools()
-        {
-            let collected = {
-                let _read_wait = timing
-                    .get()
-                    .map(|timing| timing.wait(WaitKind::UpstreamRead));
-                deepseek::collect_deepseek_response(
-                    upstream.bytes_stream(),
-                    prepared.thinking_enabled,
-                )
-                .await?
-            };
-            let collected = deepseek::finalize_collected_response(collected, &prepared)?;
-            stream::iter(
-                deepseek::collected_response_to_claude_sse(
-                    &collected,
-                    &response_model,
-                    input_tokens,
-                )
+    generation.accepted = true;
+    let stream: BoxStream<'static, Result<Bytes, std::io::Error>> = if !stream_requested
+        || prepared.has_tools()
+    {
+        let collected = {
+            let _read_wait = timing
+                .get()
+                .map(|timing| timing.wait(WaitKind::UpstreamRead));
+            deepseek::collect_deepseek_response(
+                upstream.bytes_stream(),
+                prepared.thinking_enabled,
+                generation.estimate.clone(),
+            )
+            .await
+            .and_then(|response| deepseek::finalize_collected_response(response, &prepared))
+        };
+        let collected = match collected {
+            Ok(response) => response,
+            Err(error) => {
+                generation.fail(&error).await;
+                return Err(error);
+            }
+        };
+        if !stream_requested {
+            let message = deepseek::claude_message_json(&collected, &response_model, input_tokens);
+            if let Some(timing) = timing.get() {
+                timing.observe_anthropic_value(&message);
+                timing.observe_terminal(TimingResult::Complete);
+            }
+            generation.usage.observe_json(&message);
+            generation.complete().await;
+            return Ok(axum::Json(message).into_response());
+        }
+        stream::iter(
+            deepseek::collected_response_to_claude_sse(&collected, &response_model, input_tokens)
                 .into_iter()
                 .map(Ok),
-            )
-            .boxed()
-        } else {
-            deepseek::deepseek_bytes_stream_to_claude_sse(
-                upstream.bytes_stream(),
-                response_model,
-                input_tokens,
-                prepared.thinking_enabled,
-            )
-            .boxed()
-        };
-        let forward_timing = timing.get();
-        let stream = async_stream::stream! {
-            let _account_in_flight_guard = account_in_flight_guard;
-            let _share_invocation_guard = share_invocation_guard;
-            let mut interrupt_guard = ShareStreamInterruptGuard {
-                armed: true,
-                state: state.clone(),
-                stored: stored.clone(),
-                request_id: request_id.clone(),
-                status_code,
-                share_id: share_id.clone(),
-                user_email: user_email.clone(),
-                                quota_started_at_ms,
-                started,
-                first_token_ms: None,
-                usage: StreamUsageAccumulator::default(),
-            };
-            let mut first_token_ms = None;
-            let mut timing_detector = UpstreamTerminalDetector::new(UpstreamFormat::AnthropicMessages);
-            timing_detector.set_timing(forward_timing.clone());
-            tokio::pin!(sse_stream);
-            loop {
-                let read_wait = forward_timing.as_ref().map(|timing| timing.wait(WaitKind::UpstreamRead));
-                let chunk = sse_stream.next().await;
-                drop(read_wait);
-                let Some(chunk) = chunk else { break; };
-                let chunk = match chunk {
-                    Ok(chunk) => chunk,
-                    Err(error) => {
-                        if let Some(timing) = &forward_timing { timing.observe_terminal(TimingResult::Failed); }
-                        let usage_result = std::mem::take(&mut interrupt_guard.usage)
-                            .finish_with_status();
-                        let usage = usage_result.usage;
-                        update_stream_usage_result(
-                            &state,
-                            &stored,
-                            &request_id,
-                            StatusCode::BAD_GATEWAY.as_u16(),
-                            started.elapsed().as_millis(),
-                            first_token_ms,
-                            usage_result,
-                            Some("upstream_error"),
-                        )
-                        .await;
-                        record_share_invocation_result(
-                            &state,
-                            share_id.as_deref(),
-                            user_email.as_deref(),
-                            quota_started_at_ms,
-                            usage,
-                        ).await;
-                        record_provider_outcome(&state, &stored, ProviderOutcome::NetworkFailure).await;
-                        interrupt_guard.disarm();
-                        yield Err::<Bytes, std::io::Error>(error);
-                        return;
+        )
+        .boxed()
+    } else {
+        deepseek::deepseek_bytes_stream_to_claude_sse(
+            upstream.bytes_stream(),
+            response_model,
+            input_tokens,
+            prepared.thinking_enabled,
+            generation.estimate.clone(),
+        )
+        .boxed()
+    };
+    let forward_timing = timing.get();
+    let stream = async_stream::stream! {
+        let _account = account_in_flight_guard;
+        let _share = share_invocation_guard;
+        let mut detector = UpstreamTerminalDetector::new(UpstreamFormat::AnthropicMessages);
+        detector.set_timing(forward_timing.clone());
+        tokio::pin!(stream);
+        loop {
+            let read_wait = forward_timing.as_ref().map(|timing| timing.wait(WaitKind::UpstreamRead));
+            let chunk = stream.next().await;
+            drop(read_wait);
+            match chunk {
+                Some(Ok(chunk)) => {
+                    let _ = detector.push(&chunk);
+                    generation.usage.push(&chunk);
+                    if !chunk.is_empty() { generation.first_token_ms.get_or_insert_with(|| started.elapsed().as_millis()); }
+                    // Once the terminal frame is offered to the caller it might never poll for EOF.
+                    if detector.terminal() == Some(UpstreamTerminal::Completed) {
+                        if let Some(timing) = &forward_timing { timing.observe_terminal(TimingResult::Complete); }
+                        generation.complete().await;
                     }
-                };
-                // The existing renderer owns all protocol decisions. This
-                // independent observer cannot reject, rewrite or retry a frame.
-                let _ = timing_detector.push(&chunk);
-                interrupt_guard.usage.push(&chunk);
-                if first_token_ms.is_none() && !chunk.is_empty() {
-                    first_token_ms = Some(started.elapsed().as_millis());
-                    interrupt_guard.first_token_ms = first_token_ms;
+                    yield Ok::<_, std::io::Error>(chunk);
                 }
-                yield Ok::<Bytes, std::io::Error>(chunk);
-            }
-            if let Some(timing) = &forward_timing {
-                match timing_detector.terminal() {
-                    Some(UpstreamTerminal::Completed) => timing.observe_terminal(TimingResult::Complete),
-                    Some(UpstreamTerminal::Incomplete) => timing.observe_terminal(TimingResult::Incomplete),
-                    Some(UpstreamTerminal::Failed) => timing.observe_terminal(TimingResult::Failed),
-                    None => {}
+                Some(Err(error)) => {
+                    if let Some(timing) = &forward_timing { timing.observe_terminal(TimingResult::Failed); }
+                    generation.fail(&ProxyError::bad_gateway(&error)).await;
+                    yield Err(error);
+                    return;
                 }
+                None => break,
             }
-            let usage_result = std::mem::take(&mut interrupt_guard.usage)
-                .finish_with_status();
-            let usage = usage_result.usage;
+        }
+    };
+    let mut response = Response::new(Body::from_stream(stream));
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
+    Ok(response)
+}
+
+struct DeepSeekGenerationLog {
+    state: ServerState,
+    stored: StoredProvider,
+    model: UsageModelMetadata,
+    context: UsageLogContext,
+    streaming: bool,
+    started: Instant,
+    first_token_ms: Option<u128>,
+    pending: Option<tokio::task::JoinHandle<String>>,
+    accepted: bool,
+    input_tokens: u32,
+    estimate: deepseek::DeepSeekOutputEstimate,
+    usage: StreamUsageAccumulator,
+}
+
+impl DeepSeekGenerationLog {
+    fn sent(&mut self, context: &UsageLogContext) {
+        self.context = context.clone();
+        if self.pending.is_some() {
+            return;
+        }
+        let state = self.state.clone();
+        let stored = self.stored.clone();
+        let model = self.model.clone();
+        let elapsed = self.started.elapsed().as_millis();
+        let context = UsageLogContext {
+            is_streaming: self.streaming,
+            usage_estimated: true,
+            stream_status: Some("pending".into()),
+            ..context.clone()
+        };
+        self.pending = Some(tokio::spawn(async move {
+            log_usage(
+                &state,
+                &stored,
+                200,
+                elapsed,
+                model,
+                TokenUsage::default(),
+                context,
+            )
+            .await
+        }));
+    }
+
+    async fn complete(&mut self) {
+        if let Some(task) = self.settle(200, "completed", None) {
+            let _ = task.await;
+        }
+    }
+
+    async fn fail(&mut self, error: &ProxyError) {
+        if let Some(task) = self.settle(
+            error.status.as_u16(),
+            "upstream_error",
+            Some(error.client_message().to_owned()),
+        ) {
+            let _ = task.await;
+        }
+    }
+
+    // Take the pending write before the first await. Dropping the response during persistence
+    // leaves the one settlement task running, including its Share counter update.
+    fn settle(
+        &mut self,
+        status: u16,
+        terminal: &'static str,
+        message: Option<String>,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let pending = self.pending.take()?;
+        let state = self.state.clone();
+        let stored = self.stored.clone();
+        let context = self.context.clone();
+        let duration = self.started.elapsed().as_millis();
+        let first_token_ms = self.first_token_ms;
+        let mut result = std::mem::take(&mut self.usage).finish_with_status();
+        result.usage_estimated = true;
+        if self.accepted {
+            let input = u64::from(self.input_tokens);
+            let output = u64::from(self.estimate.tokens());
+            result.usage = TokenUsage {
+                input_tokens: Some(input),
+                raw_input_tokens: Some(input),
+                output_tokens: (output > 0 || terminal == "completed").then_some(output),
+                total_tokens: Some(input + output),
+                ..Default::default()
+            };
+        }
+        Some(tokio::spawn(async move {
+            let Ok(id) = pending.await else {
+                state.mark_quota_usage_degraded();
+                return;
+            };
+            if message.is_some() || context.attempt_count.is_some_and(|n| n > 1) {
+                let _ = state
+                    .update_usage_log(&id, |log| {
+                        log.error_message = message.map(bounded_codex_image_message);
+                        log.attempt_count =
+                            log.attempt_count.max(context.attempt_count.unwrap_or(1));
+                    })
+                    .await;
+            }
+            let usage = result.usage;
             update_stream_usage_result(
                 &state,
                 &stored,
-                &request_id,
-                status_code,
-                started.elapsed().as_millis(),
+                &id,
+                status,
+                duration,
                 first_token_ms,
-                usage_result,
-                Some("completed"),
+                result,
+                Some(terminal),
             )
             .await;
             record_share_invocation_result(
                 &state,
-                share_id.as_deref(),
-                user_email.as_deref(),
-                quota_started_at_ms,
+                context.share_id.as_deref(),
+                context.user_email.as_deref(),
+                context.started_at_ms,
                 usage,
-            ).await;
-            record_provider_outcome(&state, &stored, ProviderOutcome::from_status(status_code)).await;
-            interrupt_guard.disarm();
-        };
-        let mut response = Response::new(Body::from_stream(stream));
-        *response.status_mut() = StatusCode::OK;
-        response
-            .headers_mut()
-            .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-        return Ok(response);
+            )
+            .await;
+            if terminal == "client_cancelled" {
+                crate::metrics::record_stream_client_cancelled(stored.app.as_str());
+            } else {
+                record_provider_outcome(&state, &stored, ProviderOutcome::from_status(status))
+                    .await;
+            }
+        }))
     }
+}
 
-    let collected = {
-        let _read_wait = timing
-            .get()
-            .map(|timing| timing.wait(WaitKind::UpstreamRead));
-        deepseek::collect_deepseek_response(upstream.bytes_stream(), prepared.thinking_enabled)
-            .await?
-    };
-    let collected = deepseek::finalize_collected_response(collected, &prepared)?;
-    let message = deepseek::claude_message_json(&collected, &response_model, input_tokens);
-    if let Some(timing) = timing.get() {
-        timing.observe_anthropic_value(&message);
-        timing.observe_terminal(TimingResult::Complete);
+impl Drop for DeepSeekGenerationLog {
+    fn drop(&mut self) {
+        drop(self.settle(499, "client_cancelled", None));
     }
-    let output_tokens =
-        deepseek::estimate_tokens(&format!("{}{}", collected.thinking, collected.content));
-    let bytes =
-        serde_json::to_vec(&message).map_err(|error| ProxyError::bad_gateway(error.to_string()))?;
-    let usage = TokenUsage {
-        input_tokens: Some(u64::from(input_tokens)),
-        output_tokens: Some(u64::from(output_tokens)),
-        ..Default::default()
-    };
-    let quota_started_at_ms = request_context.started_at_ms;
-    let share_id_for_record = request_context.share_id.clone();
-    let user_email_for_record = request_context.user_email.clone();
-    log_usage(
-        &state,
-        &stored,
-        status_code,
-        started.elapsed().as_millis(),
-        model_metadata,
-        usage,
-        request_context,
-    )
-    .await;
-    record_share_invocation_result(
-        &state,
-        share_id_for_record.as_deref(),
-        user_email_for_record.as_deref(),
-        quota_started_at_ms,
-        usage,
-    )
-    .await;
-    record_provider_outcome(&state, &stored, ProviderOutcome::from_status(status_code)).await;
-    drop(share_invocation_guard);
-    let mut response = Response::new(Body::from(bytes));
-    *response.status_mut() = StatusCode::OK;
-    response
-        .headers_mut()
-        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-    Ok(response)
 }
 
 fn deepseek_upstream_error_to_proxy_error(error: DeepSeekUpstreamError) -> ProxyError {
@@ -31391,13 +31525,11 @@ fn codex_image_tool_rejection_body(body: &[u8]) -> bool {
 async fn prepare_kimi_thinking_replay(
     state: &ServerState,
     execution: &ProviderExecution,
-    route: ProxyRoute,
+    credential: Option<KimiCredentialScope>,
     request_context: &UsageLogContext,
     body: &mut Bytes,
 ) -> Option<KimiThinkingReplayWriteContext> {
-    if route != ProxyRoute::ClaudeMessages || !execution.driver_is("oauth.kimi_code") {
-        return None;
-    }
+    let credential = credential?;
     let share_id = request_context
         .share_id
         .as_deref()
@@ -31426,19 +31558,12 @@ async fn prepare_kimi_thinking_replay(
     if provider_type != ProviderType::KimiCode {
         return None;
     }
-    let account = state
-        .find_account_for_provider(ProviderType::KimiCode, account_id)
-        .await
-        .filter(|account| account.auth_identity_generation == auth_identity_generation)?;
-    let token_refresh_generation = account.token_refresh_generation;
     let scope = KimiThinkingReplayScope::derive(
         execution.plan.provider_key.app.as_str(),
         &execution.stored.provider.id,
         execution.plan.provider_revision,
         &execution.plan.runtime_fingerprint,
-        account_id,
-        auth_identity_generation,
-        token_refresh_generation,
+        &credential,
         share_id,
         &user_namespace,
         session_id,
@@ -31470,7 +31595,7 @@ async fn prepare_kimi_thinking_replay(
         runtime_fingerprint: execution.plan.runtime_fingerprint.clone(),
         account_id: account_id.to_string(),
         auth_identity_generation,
-        token_refresh_generation,
+        credential,
         share_id: share_id.to_string(),
     })
 }
@@ -31557,15 +31682,9 @@ async fn kimi_thinking_replay_binding_is_current(
     {
         return false;
     }
-    let Some(account) = state
-        .find_account_for_provider(ProviderType::KimiCode, &context.account_id)
-        .await
-    else {
-        return false;
-    };
-    if account.auth_identity_generation != context.auth_identity_generation
-        || account.token_refresh_generation != context.token_refresh_generation
-    {
+    let credential =
+        KimiCredentialScope::from_store(&*state.accounts.read().await, &context.account_id);
+    if credential.as_ref() != Some(&context.credential) {
         return false;
     }
     let shares = state.shares.read().await;
@@ -31722,6 +31841,9 @@ struct StreamForwardState {
     image_transport: Option<ImageTransportMetrics>,
     image_keepalive_interval: Duration,
     text_upstream_deadline: Option<tokio::time::Instant>,
+    // After Grok text output commits, count time polling its upstream. The
+    // downstream client can leave this body unpolled between reads.
+    grok_idle_read_remaining: Option<Duration>,
     downstream_keepalive: Option<super::downstream_keepalive::DownstreamKeepalive>,
     account_in_flight_guard: Option<AccountInFlightGuard>,
     share_invocation_guard: Option<ShareInFlightGuard>,
@@ -32132,7 +32254,7 @@ struct KimiThinkingReplayWriteContext {
     runtime_fingerprint: String,
     account_id: String,
     auth_identity_generation: u64,
-    token_refresh_generation: u64,
+    credential: KimiCredentialScope,
     share_id: String,
 }
 
@@ -32670,7 +32792,13 @@ impl StreamForwardState {
     }
 
     fn observe_text_upstream_event(&mut self, semantic_event: bool) {
-        if self.image_transport.is_none() && semantic_event {
+        if self.image_transport.is_some() || !semantic_event {
+            return;
+        }
+        if self.grok_responses_sse.is_some() {
+            self.grok_idle_read_remaining = self.timeouts.idle;
+            self.text_upstream_deadline = None;
+        } else {
             self.text_upstream_deadline = self
                 .timeouts
                 .idle
@@ -33921,7 +34049,13 @@ fn validate_gemini_action(stored: &StoredProvider, path: Option<&str>) -> Result
                 .strip_prefix("models/")?
                 .rsplit_once(':')
         })
-        .filter(|(model, _)| !model.is_empty())
+        .filter(|(model, _)| {
+            !model.is_empty()
+                && (binding.driver_id != "http.gemini_native"
+                    || (!model.starts_with("models/")
+                        && crate::domain::providers::gemini_ingress::native_model_id(model)
+                            .is_some()))
+        })
         .map(|(_, action)| action);
     if !action.is_some_and(|action| binding.accepts_action(action)) {
         return Err(ProxyError::bad_request(
@@ -34297,6 +34431,7 @@ mod tests {
     include!("forwarder/codex_images_policy_tests.rs");
     include!("forwarder/claude_timing_tests.rs");
     include!("forwarder/r5_timing_tests.rs");
+    include!("forwarder/deepseek_settlement_tests.rs");
     include!("forwarder/claude_r5_tests.rs");
     include!("forwarder/claude_effort_tests.rs");
     include!("forwarder/claude_thinking_history_tests.rs");
@@ -36001,13 +36136,10 @@ mod tests {
         );
         stored.resource.profile_schema_revision = Some(1);
         stored.resource.revision = 1;
-        let accounts = state.accounts_snapshot().await;
-        let mut providers = ProviderStore {
-            providers: vec![stored],
-            ..ProviderStore::default()
-        };
-        providers.rebuild_runtime_index(&accounts).unwrap();
-        state.replace_provider_store_for_test(providers).await;
+        state
+            .mutate_providers_immediate(move |providers| providers.providers.push(stored))
+            .await
+            .unwrap();
         (provider_id, bound_account_id)
     }
 
@@ -41260,7 +41392,7 @@ mod tests {
 
     #[tokio::test]
     async fn kimi_replay_write_is_blocked_by_credential_or_provider_generation_drift() {
-        for drift in ["account", "token", "provider"] {
+        for drift in ["account", "token", "device", "recreated", "provider"] {
             let state = forwarder_test_state(&format!("kimi-replay-{drift}-drift"));
             let (provider_id, account_id) = install_kimi_replay_test_provider(
                 &state,
@@ -41293,7 +41425,7 @@ mod tests {
             let context = prepare_kimi_thinking_replay(
                 &state,
                 &execution,
-                ProxyRoute::ClaudeMessages,
+                KimiCredentialScope::from_store(&*state.accounts.read().await, &account_id),
                 &request_context,
                 &mut body,
             )
@@ -41319,6 +41451,36 @@ mod tests {
                         .find(|account| account.id == account_id)
                         .unwrap();
                     account.token_refresh_generation += 1;
+                    state.replace_account_store_for_test(accounts).await;
+                }
+                "device" | "recreated" => {
+                    let mut accounts = state.accounts_snapshot().await;
+                    let account = accounts
+                        .find_for_provider(ProviderType::KimiCode, Some(&account_id))
+                        .unwrap()
+                        .clone();
+                    if drift == "recreated" {
+                        assert!(accounts.delete(&account_id));
+                        let new = accounts.upsert(
+                            serde_json::from_value(serde_json::to_value(&account).unwrap())
+                                .unwrap(),
+                        );
+                        assert_eq!(
+                            (new.auth_identity_generation, new.token_refresh_generation),
+                            (
+                                account.auth_identity_generation,
+                                account.token_refresh_generation
+                            )
+                        );
+                    } else {
+                        let current = accounts
+                            .accounts
+                            .iter_mut()
+                            .find(|a| a.id == account_id)
+                            .unwrap();
+                        current.profile.as_mut().unwrap()["kimiDevice"]["deviceId"] =
+                            json!("replacement-device");
+                    }
                     state.replace_account_store_for_test(accounts).await;
                 }
                 "provider" => {
@@ -48686,6 +48848,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                                                 "type": "response.created",
                                                 "response": {
                                                     "id": "resp-committed",
+                                                    "model": "actual-model",
                                                     "status": "in_progress"
                                                 }
                                             }),
@@ -49472,10 +49635,12 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
     enum DeepSeekSessionFixtureMode {
         RebuildCachedSession,
         UnauthorizedCachedSession,
+        Generation(DeepSeekFixtureEnd),
     }
 
     #[derive(Clone)]
     struct DeepSeekSessionFixtureObservations {
+        body_waiting: Arc<tokio::sync::Notify>,
         session_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         pow_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         completion_requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -49491,6 +49656,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         tokio::task::JoinHandle<()>,
     ) {
         let observations = DeepSeekSessionFixtureObservations {
+            body_waiting: Default::default(),
             session_requests: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             pow_requests: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             completion_requests: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -49583,6 +49749,9 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                         let request = observations
                             .completion_requests
                             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if let DeepSeekSessionFixtureMode::Generation(end) = mode {
+                            return deepseek_fixture_response(end, observations.body_waiting);
+                        }
                         let status = match (mode, request) {
                             (DeepSeekSessionFixtureMode::RebuildCachedSession, 1) => {
                                 StatusCode::NOT_FOUND
@@ -58707,6 +58876,14 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         assert!(events
             .iter()
             .any(|event| { event.get("type").and_then(Value::as_str) == Some("response.failed") }));
+        let failures: Vec<_> = events
+            .iter()
+            .filter(|v| v["type"] == "response.failed")
+            .collect();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["response"]["id"], "resp-committed");
+        assert_eq!(failures[0]["response"]["model"], "actual-model");
+        assert_eq!(upstream.websocket_requests.load(Ordering::SeqCst), 1);
         assert!(!events.iter().any(|event| {
             event.get("type").and_then(Value::as_str) == Some("response.completed")
         }));
@@ -58867,6 +59044,14 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
                     .and_then(Value::as_str)
                     == Some("upstream_closed_before_terminal")
         }));
+        let failures: Vec<_> = events
+            .iter()
+            .filter(|v| v["type"] == "response.failed")
+            .collect();
+        assert_eq!(failures.len(), 1);
+        assert_eq!(failures[0]["response"]["id"], "resp-interrupted");
+        assert!(failures[0]["response"].get("model").is_none());
+        assert_eq!(primary.websocket_requests.load(Ordering::SeqCst), 0);
         assert!(!events.iter().any(|event| {
             event.get("type").and_then(Value::as_str) == Some("response.completed")
         }));

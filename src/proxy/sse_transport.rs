@@ -1,3 +1,4 @@
+pub(super) mod raw;
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

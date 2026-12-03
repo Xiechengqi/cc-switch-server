@@ -110,7 +110,7 @@ impl ReportedResponseModelObserver {
     }
 }
 
-/// Identity of the one Codex HTTP attempt whose canonical frames have reached the downstream body.
+/// Identity from lifecycle frames delivered for one Codex response attempt.
 #[derive(Clone, Debug, Default)]
 pub(super) struct DeliveredResponseIdentity {
     id: Option<String>,
@@ -131,50 +131,55 @@ impl DeliveredResponseIdentity {
             let Some(payload) = line.strip_prefix("data:") else {
                 continue;
             };
-            #[derive(serde::Deserialize)]
-            struct Frame<'a> {
-                #[serde(rename = "type")]
-                kind: &'a str,
-                #[serde(borrow)]
-                response: Option<ResponseFields<'a>>,
+            if let Some(next) = self.after_payload(payload.as_bytes()) {
+                *self = next;
             }
-            #[derive(serde::Deserialize)]
-            struct ResponseFields<'a> {
-                object: Option<&'a str>,
-                id: Option<&'a str>,
-                model: Option<&'a str>,
-            }
-            let Ok(Frame {
-                kind,
-                response: Some(fields),
-            }) = serde_json::from_str(payload)
-            else {
-                continue;
-            };
-            if !matches!(
-                kind,
-                "response.created" | "response.in_progress" | "response.queued"
-            ) || fields.object.is_some_and(|object| object != "response")
-            {
-                continue;
-            }
-            if let Some(id) = fields.id {
-                if id.trim().is_empty()
+        }
+    }
+
+    // Prepare a bounded update before a socket send consumes the frame. The writer
+    // installs it only after the actual downstream write succeeds.
+    pub(super) fn after_payload(&self, payload: &[u8]) -> Option<Self> {
+        if self.id.is_some() && self.model.is_some() {
+            return None;
+        }
+        #[derive(serde::Deserialize)]
+        struct Frame<'a> {
+            #[serde(rename = "type")]
+            kind: &'a str,
+            #[serde(borrow)]
+            response: Option<ResponseFields<'a>>,
+        }
+        #[derive(serde::Deserialize)]
+        struct ResponseFields<'a> {
+            object: Option<&'a str>,
+            id: Option<&'a str>,
+            model: Option<&'a str>,
+        }
+        let frame: Frame = serde_json::from_slice(payload).ok()?;
+        let fields = frame.response?;
+        if !matches!(
+            frame.kind,
+            "response.created" | "response.in_progress" | "response.queued"
+        ) || fields.object.is_some_and(|object| object != "response")
+            || fields.id.is_some_and(|id| {
+                id.trim().is_empty()
                     || id.len() > super::providers::codex::control::MAX_RESPONSE_ID_BYTES
                     || id.chars().any(char::is_control)
                     || self.id.as_deref().is_some_and(|prior| prior != id)
-                {
-                    continue;
-                }
-                self.id.get_or_insert_with(|| id.to_owned());
-            }
-            if self.model.is_none() {
-                self.model = fields
-                    .model
-                    .and_then(valid_reported_model_str)
-                    .map(str::to_owned);
-            }
+            })
+        {
+            return None;
         }
+        let id = fields.id.filter(|_| self.id.is_none());
+        let model = fields
+            .model
+            .filter(|_| self.model.is_none())
+            .and_then(valid_reported_model_str);
+        (id.is_some() || model.is_some()).then(|| Self {
+            id: id.map(str::to_owned).or_else(|| self.id.clone()),
+            model: model.map(str::to_owned).or_else(|| self.model.clone()),
+        })
     }
 
     pub(super) fn attach(&self, response: &mut Value) {

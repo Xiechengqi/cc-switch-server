@@ -39,6 +39,21 @@ export interface ZenModelCatalog {
   }>;
 }
 
+export interface SavedModelScope {
+  app: CoreProviderApp;
+  providerId: string;
+  providerRevision: number;
+  runtimeFingerprint: string;
+}
+
+interface SavedProviderModels {
+  scope: SavedModelScope;
+  source: string;
+  fetchedAtMs: number;
+  stale: boolean;
+  models: Array<{ id: string; upstreamModel: string; displayName?: string | null }>;
+}
+
 export interface BuddyAccountModels {
   providerType: BuddyProviderType;
   accountId: string;
@@ -218,7 +233,7 @@ export type CodingPlanQuotaState =
   | "unavailable";
 
 export interface CodingPlanQuotaWindow {
-  kind: "five_hour" | "weekly" | "monthly";
+  kind: "five_hour" | "daily" | "weekly" | "monthly" | "other";
   scope?: string;
   utilization: number;
   resetsAtMs?: number;
@@ -481,6 +496,16 @@ export type ProviderCredentialPatch =
 export type ProviderCredentialPatches = Record<string, ProviderCredentialPatch>;
 
 export const providersApi = {
+  async fetchSavedModels(scope: SavedModelScope, signal?: AbortSignal): Promise<SavedProviderModels> {
+    const result = await invokeCommand<SavedProviderModels>("fetch_saved_provider_models",
+      { ...scope }, { cache: "no-store", signal });
+    if (result.scope.app !== scope.app || result.scope.providerId !== scope.providerId
+      || result.scope.providerRevision !== scope.providerRevision
+      || result.scope.runtimeFingerprint !== scope.runtimeFingerprint) {
+      throw new Error("Model catalog binding changed");
+    }
+    return result;
+  },
   async fetchZenModels(forceRefresh = false, signal?: AbortSignal): Promise<ZenModelCatalog> {
     return invokeCommand<ZenModelCatalog>("fetch_opencode_zen_models", { forceRefresh }, { cache: "no-store", signal });
   },

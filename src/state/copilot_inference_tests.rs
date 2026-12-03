@@ -247,7 +247,10 @@ async fn r5_kimi_and_copilot_share_one_parent_and_capacity_is_not_auth_failure()
     use crate::proxy::kimi_runtime::{KimiModelCatalogCache, KimiModelCatalogScope};
     let parent = ResidentMemoryBudget::new(None);
     let kimi = KimiModelCatalogCache::with_parent(parent.clone());
-    let scope = KimiModelCatalogScope::derive("claude", "p", 1, "r", "a", 1, 1);
+    let account =
+        serde_json::from_value(serde_json::json!({"id":"a","providerType":"kimi_code"})).unwrap();
+    let credential = crate::proxy::kimi_runtime::KimiCredentialScope::capture(&account, 1);
+    let scope = KimiModelCatalogScope::derive("claude", "p", 1, "r", &credential);
     let held = kimi.insert(scope, vec!["k3".into()], 1).await;
     let bytes = parent.snapshot().used_bytes;
     parent.configure_limit(Some(bytes));

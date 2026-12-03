@@ -21,13 +21,19 @@ impl StopReason {
             Some("MAX_TOKENS") => Some("max_tokens"),
             Some("MODEL_CONTEXT_WINDOW_EXCEEDED") => Some("model_context_window_exceeded"),
             Some("STOP_SEQUENCE") => Some("stop_sequence"),
+            Some(_) => return,
             _ => self.reason,
         };
         if self.reason == Some("stop_sequence") {
-            self.sequence = payload
+            if let Some(matched) = payload
                 .get("stopSequence")
                 .and_then(Value::as_str)
-                .map(str::to_owned);
+                .filter(|sequence| !sequence.is_empty())
+            {
+                self.sequence = Some(matched.to_owned());
+            }
+        } else {
+            self.sequence = None;
         }
     }
 

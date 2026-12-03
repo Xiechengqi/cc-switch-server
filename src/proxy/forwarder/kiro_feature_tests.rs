@@ -517,3 +517,126 @@ async fn kiro_forwards_ordered_tool_references_and_amazon_q_refuses_before_gener
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn kiro_and_amazon_q_messages_preserve_stop_sequence_across_usage_events() {
+    let stop = json!({"stopReason":"STOP_SEQUENCE","stopSequence":"END"});
+    let usage = json!({"tokenUsage":{"uncachedInputTokens":7,"outputTokens":9}});
+    let duplicate = json!({"stopReason":"STOP_SEQUENCE"});
+    let refusal = json!({"stopReason":"CONTENT_FILTERED"});
+    for (case, metadata, reason, sequence) in [
+        (
+            "usage-last",
+            vec![&stop, &usage],
+            "stop_sequence",
+            Some("END"),
+        ),
+        (
+            "usage-first",
+            vec![&usage, &stop],
+            "stop_sequence",
+            Some("END"),
+        ),
+        (
+            "duplicate",
+            vec![&stop, &duplicate, &usage],
+            "stop_sequence",
+            Some("END"),
+        ),
+        ("no-match", vec![&duplicate, &usage], "stop_sequence", None),
+        (
+            "refusal",
+            vec![&stop, &refusal, &usage, &stop],
+            "refusal",
+            None,
+        ),
+    ] {
+        let mut frames =
+            kiro::fixture_event_frame("assistantResponseEvent", &json!({"content":"answer"}));
+        for payload in metadata {
+            frames.extend(kiro::fixture_event_frame("metadataEvent", payload));
+        }
+        frames.extend(kiro::fixture_event_frame("endEvent", &json!({})));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let app = axum::Router::new().fallback(axum::routing::post(move |headers: HeaderMap| {
+            let frames = frames.clone();
+            let counter = counter.clone();
+            async move {
+                if let Some(catalog) = kiro_core03_catalog(&headers) {
+                    return catalog;
+                }
+                counter.fetch_add(1, Ordering::SeqCst);
+                (
+                    [(CONTENT_TYPE, "application/vnd.amazon.eventstream")],
+                    frames,
+                )
+                    .into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let route = ProxyRoute::ClaudeMessages;
+        for kind in [ProviderType::KiroOAuth, ProviderType::AmazonQOAuth] {
+            let state = forwarder_test_state(&format!("stop-sequence-{case}-{}", kind.as_str()));
+            let id =
+                kiro_core03_provider(&state, kind, route, &endpoint, "http://127.0.0.1:9").await;
+            for streaming in [false, true] {
+                let response = forward_for_test_surface(
+                    state.clone(),
+                    route,
+                    id.clone(),
+                    None,
+                    HeaderMap::new(),
+                    kiro_core03_body(route, kiro_core03_model(kind), streaming),
+                )
+                .await
+                .unwrap();
+                assert_eq!(response.status(), StatusCode::OK);
+                let bytes = collect_response_body(response).await;
+                let (delta, usage) = if streaming {
+                    let delta = std::str::from_utf8(&bytes)
+                        .unwrap()
+                        .lines()
+                        .filter_map(|line| line.strip_prefix("data: "))
+                        .map(|data| serde_json::from_str::<Value>(data).unwrap())
+                        .find(|event| event["type"] == "message_delta")
+                        .unwrap();
+                    (delta["delta"].clone(), delta["usage"].clone())
+                } else {
+                    let message: Value = serde_json::from_slice(&bytes).unwrap();
+                    let usage = message["usage"].clone();
+                    (message, usage)
+                };
+                assert_eq!(
+                    delta["stop_reason"], reason,
+                    "{kind:?} {case} stream={streaming}"
+                );
+                assert_eq!(delta.get("stop_sequence"), Some(&json!(sequence)));
+                assert_eq!(usage["output_tokens"], 9);
+            }
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let usage = state.usage_snapshot().await;
+                    if usage.logs.len() == 2
+                        && usage.logs.iter().all(|row| row.output_tokens == Some(9))
+                    {
+                        assert!(usage
+                            .logs
+                            .iter()
+                            .all(|row| row.status_code == 200 && row.provider_type == kind));
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("JSON and SSE usage must reach their respective request logs");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 4, "{case}");
+        server.abort();
+    }
+}

@@ -107,7 +107,7 @@ export interface UseCodexOauthQuotaOptions {
   autoQuery?: boolean;
 }
 
-export interface UseGrokOauthQuotaOptions {
+export interface UseManagedOauthQuotaOptions {
   enabled?: boolean;
 }
 
@@ -205,24 +205,25 @@ export function useCodexOauthQuota(
   });
 }
 
-export function useGrokOauthQuota(
+export function useManagedOauthQuota(
   meta: ProviderMeta | undefined,
-  options: UseGrokOauthQuotaOptions = {},
+  authProvider: typeof PROVIDER_TYPES.GROK_OAUTH | typeof PROVIDER_TYPES.KIMI_CODE,
+  options: UseManagedOauthQuotaOptions = {},
 ) {
   const { enabled = true } = options;
   const identity = resolveManagedAccountIdentity(
     meta,
-    PROVIDER_TYPES.GROK_OAUTH,
+    authProvider,
   );
   return useQuery({
     queryKey: oauthQuotaAccountKey(
-      PROVIDER_TYPES.GROK_OAUTH,
+      authProvider,
       identity?.accountId,
       identity?.authIdentityGeneration,
     ),
     queryFn: async () =>
       fetchOauthQuotaWithFallback(
-        PROVIDER_TYPES.GROK_OAUTH,
+        authProvider,
         identity!.accountId,
         meta?.providerType,
         undefined,

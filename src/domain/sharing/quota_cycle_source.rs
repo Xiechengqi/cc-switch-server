@@ -338,9 +338,35 @@ pub fn account_observation(account: &Account) -> Option<QuotaWindowObservation> 
             if extra.get("source").and_then(Value::as_str) != Some("copilot_internal_user") {
                 return None;
             }
-            let tier = quota.tiers.iter().find(|tier| {
-                tier.name == "premium" && tier.limit.is_some_and(|limit| limit > 0.0)
-            })?;
+            let now = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
+            let domain =
+                crate::domain::accounts::capability_evidence::copilot_github_domain(account);
+            let receipt =
+                crate::domain::accounts::copilot::current_usage_snapshot(account, domain, now)?;
+            if raw != receipt
+                || observed_at_ms > now
+                || account.raw.as_ref()?.get("quotaRefreshedAtMs")?.as_i64()? != observed_at_ms
+            {
+                return None;
+            }
+            let mut premium = quota.tiers.iter().filter(|tier| tier.name == "premium");
+            let tier = premium.next()?;
+            let measured = crate::domain::accounts::copilot::quota::PremiumReceipt::parse(
+                receipt,
+                observed_at_ms,
+            )?
+            .tier;
+            if premium.next().is_some()
+                || measured.limit != tier.limit
+                || measured.resets_at != tier.resets_at
+                || !tier
+                    .limit
+                    .is_some_and(|limit| limit.is_finite() && limit > 0.0)
+                || tier.resets_at? <= now
+                || tier.resets_at?.saturating_sub(observed_at_ms) > 31 * 86_400_000
+            {
+                return None;
+            }
             checked_observation(
                 "premium_monthly",
                 None,
@@ -430,27 +456,8 @@ fn checked_observation(
 }
 
 pub fn kimi_observation(raw: &Value, observed_at_ms: i64) -> Option<QuotaWindowObservation> {
-    let mut candidates = Vec::new();
-    for field in ["usage", "seven_day"] {
-        if let Some(window) = raw.get(field) {
-            let end = ["resets_at", "resetTime", "reset_at", "resetAt"]
-                .into_iter()
-                .find_map(|field| window.get(field).and_then(timestamp_ms))?;
-            candidates.push(end);
-        }
-    }
-    candidates.sort_unstable();
-    candidates.dedup();
-    if candidates.len() != 1 {
-        return None;
-    }
-    checked_observation(
-        "shared_weekly",
-        None,
-        candidates[0],
-        Some(604_800_000),
-        observed_at_ms,
-    )
+    crate::domain::providers::coding_plan::kimi::KimiUsage::parse(raw, observed_at_ms)
+        .weekly_observation()
 }
 
 pub fn coding_plan_capability(
@@ -808,24 +815,56 @@ mod tests {
     #[test]
     fn quota_copilot_uses_only_finite_live_premium_allowance_and_real_reset() {
         let mut copilot = account(ProviderType::GitHubCopilot, Value::Null);
+        let now = crate::infra::time::now_ms() as i64;
+        let end = now + 86_400_000;
+        let receipt = json!({"quota_reset_date_utc":end,"quota_snapshots":{"premium_interactions":{"entitlement":50}}});
+        copilot.quota_refreshed_at = Some(now);
+        copilot.raw = Some(
+            json!({"copilotUsage":receipt,"quotaRefreshedAtMs":now,"copilotUsageScope":{
+            "githubDomain":"github.com","validUntilMs":end,"authIdentityGeneration":copilot.auth_identity_generation,
+            "tokenRefreshGeneration":copilot.token_refresh_generation}}),
+        );
         copilot.quota.as_mut().unwrap().extra_usage =
-            Some(json!({"source":"copilot_internal_user"}));
+            Some(json!({"source":"copilot_internal_user","raw":receipt}));
         copilot.quota.as_mut().unwrap().tiers.push(
             serde_json::from_value(json!({
-                "name":"premium","limit":50,"resetsAt":1_800_100_000_000i64
+                "name":"premium","limit":50,"resetsAt":end
             }))
             .unwrap(),
         );
         let observation = account_observation(&copilot).unwrap();
-        assert_eq!(observation.ends_at_ms, 1_800_100_000_000);
+        assert_eq!(observation.ends_at_ms, end);
         assert_eq!(observation.starts_at_ms, None);
         assert_eq!(observation.duration_ms, None); // no guessed 30-day month
+        assert_eq!(account_observation(&copilot), Some(observation));
+        for raw in [
+            json!({"quota_snapshots":{"premium_interactions":{"entitlement":50}}}),
+            json!({"quota_reset_date_utc":end+1000,"quota_snapshots":{"premium_interactions":{"entitlement":50}}}),
+            json!({"quota_reset_date_utc":end,"quota_snapshots":{"premium_interactions":{"unlimited":true}}}),
+        ] {
+            let mut detached = copilot.clone();
+            detached.raw.as_mut().unwrap()["copilotUsage"] = raw.clone();
+            detached
+                .quota
+                .as_mut()
+                .unwrap()
+                .extra_usage
+                .as_mut()
+                .unwrap()["raw"] = raw;
+            assert!(account_observation(&detached).is_none());
+        }
+        copilot.token_refresh_generation += 1;
+        assert!(account_observation(&copilot).is_none());
+        copilot.token_refresh_generation -= 1;
+        copilot.raw.as_mut().unwrap()["copilotUsageScope"]["validUntilMs"] = json!(now);
+        assert!(account_observation(&copilot).is_none());
+        copilot.raw.as_mut().unwrap()["copilotUsageScope"]["validUntilMs"] = json!(end);
         copilot.quota.as_mut().unwrap().tiers[0].limit = None; // unlimited
         assert!(account_observation(&copilot).is_none());
         copilot.quota.as_mut().unwrap().tiers[0].limit = Some(50.0);
         copilot.quota.as_mut().unwrap().tiers[0].resets_at = None;
         assert!(account_observation(&copilot).is_none());
-        copilot.quota.as_mut().unwrap().tiers[0].resets_at = Some(1_800_100_000_000);
+        copilot.quota.as_mut().unwrap().tiers[0].resets_at = Some(end);
         copilot
             .quota
             .as_mut()

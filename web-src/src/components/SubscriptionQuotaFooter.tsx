@@ -406,6 +406,7 @@ export function formatCompactTier(
   tier: QuotaTier,
   t?: (key: string, options?: Record<string, unknown>) => string,
   nowMs = Date.now(),
+  percentDigits = 0,
 ): string {
   const label =
     tier.label?.trim() ||
@@ -420,7 +421,7 @@ export function formatCompactTier(
   if (buddyPackage && amount) return [label, amount, countdown].filter(Boolean).join(" ");
   const utilization = buddyPackage && tier.utilization > 0 && tier.utilization < 0.1
     ? "<0.1%"
-    : `${buddyPackage ? Math.round(tier.utilization * 10) / 10 : Math.round(tier.utilization)}%`;
+    : `${buddyPackage ? Math.round(tier.utilization * 10) / 10 : Number(tier.utilization.toFixed(percentDigits))}%`;
   return [label, amount, utilization, countdown].filter(Boolean).join(" ");
 }
 
@@ -442,7 +443,7 @@ export function formatQuotaSummary(
     quota.subscription
       ? formatSubscriptionExpirySummary(quota.subscription, t, nowMs)
       : null,
-    ...tiers.map((tier) => formatCompactTier(tier, t, nowMs)),
+    ...tiers.map((tier) => formatCompactTier(tier, t, nowMs, quota.tool === "kimi_code" ? 2 : 0)),
     ...unobservedTiers.map((tier) => formatUnobservedQuotaTier(tier, t)),
     formatBankedResetSummary(quota.bankedReset, t, nowMs),
     quota.quotaStatus === "valid_non_numeric"
@@ -698,6 +699,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
   const allowUnknownTierNames =
     appIdForExpiredHint === "antigravity_oauth" ||
     appIdForExpiredHint === "agy_oauth" ||
+    appIdForExpiredHint === "kimi_code" ||
     appIdForExpiredHint === "grok_oauth";
   const buddy = appIdForExpiredHint === "workbuddy_oauth" || appIdForExpiredHint === "codebuddy_oauth";
   const tiers = (quota.tiers || []).filter((tier) => {
@@ -834,7 +836,7 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
           {tiers
             .filter((tier) => !SUPPRESSED_TIERS.has(tier.name))
             .map((tier) => (
-              <TierBar key={tier.name} tier={tier} t={t} />
+              <TierBar key={tier.name} tier={tier} t={t} percentDigits={quota.tool === "kimi_code" ? 2 : 0} />
             ))}
         </div>
       )}
@@ -934,7 +936,8 @@ export const TierBadge: React.FC<{
 const TierBar: React.FC<{
   tier: QuotaTier;
   t: (key: string, options?: Record<string, unknown>) => string;
-}> = ({ tier, t }) => {
+  percentDigits: number;
+}> = ({ tier, t, percentDigits }) => {
   if (/^codebuddy_package_[1-9]\d*$/.test(tier.name)) {
     return <div className="text-xs break-words">{formatCompactTier(tier, t)}</div>;
   }
@@ -977,7 +980,7 @@ const TierBar: React.FC<{
         <span
           className={`font-semibold tabular-nums ${utilizationColor(tier.utilization)}`}
         >
-          {Math.round(tier.utilization)}%
+          {Number(tier.utilization.toFixed(percentDigits))}%
         </span>
         {resetText && (
           <span

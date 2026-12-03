@@ -919,6 +919,39 @@ mod tests {
         assert!(decoded.width().max(decoded.height()) <= MAX_LONG_SIDE);
     }
 
+    #[test]
+    #[ignore = "offline timing sample for repeated Kiro image preparation"]
+    fn kiro_repeated_image_preparation_cost() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        noise(768, 768)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let input = BASE64.encode(bytes.into_inner());
+        let mut times = Vec::new();
+        for _ in 0..5 {
+            let budget = RequestMemoryBudget::new(64 * 1024 * 1024);
+            let start = std::time::Instant::now();
+            let prepared = prepare_image(&input, Some(&budget)).unwrap();
+            times.push(start.elapsed().as_micros());
+            assert!(prepared.data.len() <= MAX_WIRE_BASE64_CHARS);
+            let field_bytes = prepared.data.len();
+            drop(prepared);
+            let memory = budget.snapshot();
+            assert_eq!(memory.used_bytes, 0);
+            eprintln!(
+                "input_base64={} output_base64={field_bytes} request_peak={} request_after={}",
+                input.len(),
+                memory.high_water_bytes,
+                memory.used_bytes
+            );
+        }
+        times.sort_unstable();
+        eprintln!(
+            "prepare_us min={} median={} max={}",
+            times[0], times[2], times[4]
+        );
+    }
+
     fn animated_gif() -> Vec<u8> {
         let mut bytes = Vec::new();
         {

@@ -22,7 +22,7 @@ import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
 import CursorOauthQuotaFooter from "@/components/CursorOauthQuotaFooter";
 import GeminiOauthQuotaFooter from "@/components/GeminiOauthQuotaFooter";
-import GrokOauthQuotaFooter from "@/components/GrokOauthQuotaFooter";
+import ManagedOauthQuotaFooter from "@/components/ManagedOauthQuotaFooter";
 import KiroOauthQuotaFooter from "@/components/KiroOauthQuotaFooter";
 import OllamaQuotaFooter from "@/components/OllamaQuotaFooter";
 import { ProviderIcon } from "@/components/ProviderIcon";
@@ -80,8 +80,8 @@ function BundleQuotaSummary({
   if (quotaSource === "codex_oauth") {
     return <CodexOauthQuotaFooter meta={provider.meta} inline />;
   }
-  if (quotaSource === "grok_oauth") {
-    return <GrokOauthQuotaFooter meta={provider.meta} inline />;
+  if (quotaSource === "grok_oauth" || quotaSource === "kimi_code") {
+    return <ManagedOauthQuotaFooter authProvider={quotaSource} meta={provider.meta} inline />;
   }
   if (quotaSource === "claude_oauth") {
     return <ClaudeOauthQuotaFooter meta={provider.meta} inline />;

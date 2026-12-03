@@ -2,12 +2,26 @@ use crate::infra::resident_memory::ResidentMemoryBudget;
 
 fn scope(suffix: &str) -> KimiThinkingReplayScope {
     KimiThinkingReplayScope::derive(
-        "claude", "p", 1, "r", "a", 1, 1, "share", "user", suffix, "k3",
+        "claude",
+        "p",
+        1,
+        "r",
+        &KimiCredentialScope("credential".into()),
+        "share",
+        "user",
+        suffix,
+        "k3",
     )
     .unwrap()
 }
 fn catalog_scope(suffix: &str) -> KimiModelCatalogScope {
-    KimiModelCatalogScope::derive("claude", suffix, 1, "r", "a", 1, 1)
+    KimiModelCatalogScope::derive(
+        "claude",
+        suffix,
+        1,
+        "r",
+        &KimiCredentialScope("credential".into()),
+    )
 }
 fn content() -> Bytes {
     Bytes::from_static(br#"[{"type":"thinking","thinking":"x","signature":"sig"},{"type":"tool_use","id":"t","name":"read","input":{}}]"#)
@@ -254,7 +268,8 @@ async fn r5_kimi_fetch_owner_survives_prepublication_await_and_moves_to_snapshot
     let snapshot = cache
         .insert_fetched(catalog_scope("first"), fetched, 1)
         .await;
-    assert_eq!(snapshot.models, ["k3"]);
+    assert_eq!(snapshot.models.len(), 1);
+    assert_eq!(snapshot.models[0].id, "k3");
     drop(cache);
     assert!(parent.snapshot().used_bytes >= before);
     drop(snapshot);

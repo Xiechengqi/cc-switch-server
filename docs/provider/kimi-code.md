@@ -53,11 +53,15 @@ Kimi refresh 使用固定 token endpoint、client ID、Kimi CLI User-Agent 和�
 模型采用权威发现 + fail-closed reviewed allowlist：
 
 - `kimi-for-coding`、`kimi`、`kimi-code` 以及登记的 Claude 风格 aliases 映射为 wire model `kimi-for-coding`。
-- `kimi-for-coding-highspeed` 保持独立 wire model，只由当前 authenticated catalog 中的同名模型授权；不与默认档或 K3 互换。
+- `kimi-for-coding-highspeed` 使用同名上游模型。只有账号目录列出这个 ID 时，Share 才展示高速档。
 - `kimi-k3` 和 `k3` 映射为 wire model `k3`。
-- single-model policy 先选择配置模型；passthrough 只允许上述登记 alias。未知模型直接返回 400，不透传到 Kimi。
-- 模型目录按 App、Provider revision/runtime、Account、identity/token generation 隔离并 single-flight 获取。成功空目录是权威结果；只有 network/408/429/5xx 才可读取完全相同作用域内、24 小时硬上限内的 stale cache。认证错误、超限响应、坏 JSON、未知成功结构和“上游非空但全部模型均不在 reviewed allowlist”均失败关闭并清理当前 scope；运行时不存在静态 entitlement fallback。
-- `/v1/models` 只在当前 Share 选中的 Kimi Provider 范围内公开上游目录与 reviewed allowlist 的交集 aliases，不参与 Provider 或账号选择。
+- Kimi Profile 默认使用配置的固定模型，显式切换到透传后按上述别名解析，未知 ID 返回 400。没有 Profile 的旧记录可从本地配置推导固定模型。[模型策略](../../src/domain/providers/model_routing.rs#L85)
+- 管理端 `POST /api/providers/:id/fetch-models` 主动读取绑定账号的 `/coding/v1/models`，返回已适配的上游 ID、显示名和原始模型描述。签名 Share 的 `GET /v1/models` 从同一份目录按实际模型展开公开别名。两端使用相同的取数时间。管理端的再次拉取可以在五分钟有效期内更新 Share 目录。
+- 回执显式还有下一页时，管理端返回 502。Share 的来源为 `kimi_models_incomplete`，已有完整目录时携带其原始时间和 `stale=true`。首次发现未完时返回空选项与未知时间。固定模型只公布能解析到该目标的别名。
+- Share 目录的 `upstreamDefaultReasoningEffort` 来自该模型行，`defaultReasoningEffort` 表示本地省略 effort 的策略。K3 的本地值为 `max`。单次实际发包值见请求记录的 `effective_reasoning_effort`。已知输入模态取模型声明与当前适配器支持范围的交集。
+- 上游成功返回空数组时，两端的可选项都为空，账号留下目录可用、当前无模型的观测。能力面板按账号身份代次和取数时刻展示这项观测，有效期 24 小时。目录缓存另按当前凭据核对，每次成功拉取可以更新观测。只有陌生 ID、缺少 ID 的记录、非数组或坏 JSON 视为协议异常，清除该绑定的旧目录。管理端返回 502，Share 返回空列表和 `kimi_models_unavailable`。网络、408、429、5xx 的暂时失败可以读取同一绑定 24 小时内的缓存，返回 `kimi_models_cache`、`stale=true` 和原取数时间。
+- 缓存和并发取数按 App、Provider 版本及运行配置、账号实例、身份与 token 代次、实际 Bearer 及设备身份摘要隔离。目录请求结束、同账号 401 恢复、缓存返回和能力观察写入都会核对绑定。容量不足时，管理端返回 503，Share 的来源为 `kimi_models_capacity_rejected`。[账号目录](../../src/state.rs) · [发现解析](../../src/proxy/kimi_runtime.rs)
+- 生成先应用 Provider 的模型映射，再将本地登记的别名转成上游模型。当前生成入口不逐请求读取目录。目录中移除的已适配模型仍可被显式请求，上游决定该账号的实际调用结果。目录原始行里的协议、effort、图片或工具字段保留作上游声明。[选模](../../src/proxy/kimi.rs) · [管理与签名 Share 回归](../../src/api/mod.rs)
 
 ## Thinking 与工具续接
 
@@ -66,10 +70,14 @@ Kimi refresh 使用固定 token endpoint、client ID、Kimi CLI User-Agent 和�
 - 正的精确 thinking token budget 返回 400，并引导选择 effort，不再近似成离散档位。零预算明确关闭。驼峰/下划线字段逐项校验，冲突不按优先级丢弃；省略仍使用既有模型默认。
 - `requested_reasoning_effort` 保留合法源档位，`effective_reasoning_effort` 只从最终准备的 Kimi body 读取，并在每次准备前清空；这些字段不证明上游已经执行。schema/default、工具正文和 signed history 中的同名业务字段不参与源控制解析。
 - Claude Messages 使用 Kimi 所有的 `clear_thinking_20251015` edit；Chat bridge 只在 Kimi thinking 合同下回填 reasoning history。
-- signed thinking replay 必须同时匹配 App、Provider revision/runtime、Account identity generation、token refresh generation、Share、签名用户哈希、session 和 model family。缓存只接受带签名 thinking 与 tool-use 的完整 assistant turn，单条/总容量、block 数量和 TTL 都有上限。
-- 非流与流式写入都在提交前重新验证 Provider、Account binding 与两个 credential generations；流式只在 `message_stop` 提交，因此即使上游连接暂不 EOF，也能保存完整合法 turn。错误、未知 delta、截断或代际漂移不写入。
+- signed thinking replay 使用组装本次出站凭据的账号快照，匹配 App、Provider 版本、运行配置、账号实例、凭据及设备身份摘要、Share、签名用户哈希、session 和 model family。缓存只接受带签名 thinking 与 tool-use 的完整 assistant turn，单条/总容量、block 数量和 TTL 都有上限。
+- 非流与流式写入都在提交前重新验证 Provider、Share 和同一份账号凭据范围；流式只在 `message_stop` 提交，因此即使上游连接暂不 EOF，也能保存完整合法 turn。错误、未知 delta、截断或代际漂移不写入。
 - 仅当本次确实应用 replay 且上游返回 400/422 时 CAS 删除对应旧值，避免一个失败请求清理另一会话或更新后的内容。
 - replay 的 hit、miss、content mismatch、上游拒绝、过期与 CAS 冲突使用固定枚举 metric；不携带 Provider、Account、Share、用户或 session 标签。
+
+## 额度与 Share 周期
+
+OAuth 使用绑定账号读取 `/coding/v1/usages`，静态 Kimi Coding Plan 使用其 Provider 的 Key 读取。两者共用按窗口归一的领域解析器，支持次数、剩余次数、嵌套使用比例和旧格式百分数。月总和月代码各自展示。OAuth 供应商卡显示当前绑定和凭据代次的额度。账号级七天窗口只有一个合法未来结束时间时，Share 才采纳这次观测，重复观测保留本周期已用量。[窗口解析](../../src/domain/providers/coding_plan/kimi.rs) · [Share 周期](../../src/domain/sharing/quota_cycle_source.rs)
 
 ## 资源与 Chat schema
 
@@ -81,7 +89,7 @@ Kimi Chat 的 function parameters（含 legacy functions）在已有四入站桥
 
 ## 验收边界
 
-本仓离线 Kimi 回归覆盖 device poll 串行化、slow-down、稳定设备身份、JWT principal、账号 Profile round-trip、header 最终覆盖、三个 App 的精确 endpoint、权威/空/stale/协议漂移模型目录、模型 allowlist、K3 effort、signature-only/placeholder/parallel-tool thinking replay、同账号单次 401 和 Provider/Account/token 代际漂移。真实 Kimi Code 账号仍需分别验证：
+本仓离线 Kimi 回归覆盖 device poll 串行化、slow-down、稳定设备身份、JWT principal、账号 Profile round-trip、header 最终覆盖、Claude/Codex 的实际出站 endpoint、权威/空/stale/协议漂移模型目录、模型 allowlist、K3 effort、signature-only/placeholder/parallel-tool thinking replay、同账号单次 401 和 Provider/Account/token 代际漂移。真实 Kimi Code 账号仍需分别验证：
 
 - device 登录与 refresh-token 轮换；
 - Claude/Codex 两个 Surface 的非流和流式文本；

@@ -853,7 +853,9 @@ async fn trae_raw_discovery_uses_cn_catalog_and_intl_stops_before_network_io() {
                 Some(&json!(false))
             );
             assert_eq!(
-                fetched.models[0].raw.pointer("/capabilities/images"),
+                fetched.models[0]
+                    .raw
+                    .pointer("/capabilities/channelAcceptsImages"),
                 Some(&json!(true))
             );
         }
@@ -910,4 +912,78 @@ async fn trae_raw_provider_tests_require_explicit_models_without_global_defaults
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
+}
+
+#[tokio::test]
+async fn trae_signed_catalog_reports_per_model_lengths_and_image_declarations() {
+    use crate::api::grok_catalog_provider_tests::{
+        configure_test_router, configure_test_share_binding, signed_catalog_get,
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let upstream=axum::Router::new().fallback(axum::routing::any(|uri:axum::http::Uri| async move{
+        axum::Json(if uri.path()=="/api/ide/v1/model_list"{
+            json!({"model_configs":[{"model_name":"Vision","context_window":200000,"max_tokens":32000,"features":{"multimodal":{"enable":true}}},
+                {"model_name":"Unknown","max_tokens":0},{"model_name":"Disabled","supportsImages":true,"disabledMultimodal":true}]})
+        }else{
+            json!({"Code":0,"config_info_list":[{"config_name":"Solo-Test","context_window_tokens":{"dev":200000,"max":1000000},
+                "display_config":{"display_name":"SOLO fixture","model_capability":"reasoning_model"},"model_detail_list":[{"max_tokens":32000}]}]})
+        })
+    }));
+    let task = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+    for kind in [ProviderType::TraeRaw, ProviderType::TraeSolo] {
+        let state = provider_api_test_state("trae-model-details");
+        let execution = install_trae_channel_execution(
+            &state,
+            format!("http://{addr}"),
+            AppKind::Codex,
+            kind,
+            false,
+        )
+        .await;
+        configure_test_router(&state).await;
+        configure_test_share_binding(
+            &state,
+            "trae-share",
+            AppKind::Codex,
+            execution.stored.provider.id.clone(),
+            kind,
+        )
+        .await;
+        let admin = fetch_provider_models_inner(&state, &execution, Some(2000))
+            .await
+            .unwrap();
+        let share =
+            signed_catalog_get(&state, "trae-share", "/v1/models?app=codex", StatusCode::OK).await;
+        let rows = share["data"].as_array().unwrap();
+        assert_eq!(rows.len(), admin.models.len());
+        for row in rows {
+            let model = admin.models.iter().find(|m| row["id"] == m.id).unwrap();
+            let caps = &model.raw["capabilities"];
+            match model.id.as_str() {
+                "Vision" | "Solo-Test" => {
+                    assert_eq!(row["contextWindow"], 200000);
+                    assert_eq!(row["maxOutputTokens"], 32000);
+                    if kind == ProviderType::TraeSolo {
+                        assert_eq!(row["maxModeContextWindow"], 1000000);
+                        assert_eq!(row["inputModalities"], json!(["text"]));
+                    } else {
+                        assert!(row.get("maxModeContextWindow").is_none());
+                        assert_eq!(row["inputModalities"], json!(["text", "image"]));
+                    }
+                }
+                "Unknown" | "Disabled" => {
+                    assert_eq!(row["inputModalities"], json!(["text"]));
+                    assert!(row.get("maxOutputTokens").is_none());
+                    assert_eq!(caps["channelAcceptsImages"], true);
+                    assert_eq!(
+                        caps["images"].as_bool(),
+                        (model.id == "Disabled").then_some(false)
+                    );
+                }
+                _ => panic!("unexpected Trae model"),
+            }
+        }
+    }
+    task.abort();
 }

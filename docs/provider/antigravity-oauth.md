@@ -10,6 +10,8 @@ Agy 使用独立的 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` / `TOKENSWITCH_CLIENT_AGY
 
 Agy 的项目和额度控制面使用 `daily-cloudcode-pa.googleapis.com`：先只读 `loadCodeAssist` 取得已有项目/资格，再读取 `retrieveUserQuotaSummary.groups[].buckets[]`。按 bucketId 保留独立额度窗口、剩余比例和重置时间；未知或坏窗口不猜成模型权限，冲突重复窗口或超过 256 个 bucket 失败关闭。Summary 不替代 `fetchAvailableModels` 模型目录。结构化不合资格直接失败，不因 paidTier、allowedTiers 或文本提示自动开通、切站或接受条款。Hub 仍读取原 `retrieveUserQuota`；两者不混用响应形状。
 
+IDE 的 `retrieveUserQuota` 只采纳具名模型中有效的数值 `remainingFraction`。显式为零表示已耗尽。缺失或超出 [0, 1] 的模型在 Web 和 Share 的 `unobservedTiers` 中显示为待观测，其余已测桶仍参与汇总。同一模型组取已测桶中的最小余量。账号级 `model_capacity` 仅在所有具名桶均明确耗尽时标为不可用。[IDE 额度](../../src/domain/accounts/antigravity_quota.rs)
+
 对象 `anyOf` / `oneOf` 投影保留字段并集和 required 交集，父层约束保留，嵌套对象递归合并，冲突字段不采用第一个分支。该投影是上游 Schema 子集的有界放宽，不宣称完整等价于 JSON Schema；未知类型组合的厂商接受性仍须真实验证。
 
 生成流在真实文本、思考、工具、媒体、grounding 或明确安全拒绝出现前不提交下游成功；usage、role-only、空文本和孤立签名不算生成。首语义阶段受绝对 deadline、1 MiB 原始字节上限和现有请求内存预算约束。流/非流共用终态校验：空 STOP、缺终态以及 `MALFORMED_FUNCTION_CALL`、`UNEXPECTED_TOOL_CALL`、`MALFORMED_RESPONSE` 失败；已经输出后也只报告错误，不重放、续写或拼接。

@@ -15,7 +15,9 @@ use crate::cursor_client_contract::{
     PUBLIC_API_CLIENT_VERSION, SDK_CLIENT_TYPE,
 };
 
-const CURSOR_PUBLIC_API_ORIGIN: &str = "https://api.cursor.com";
+pub(crate) const CURSOR_PUBLIC_API_ORIGIN: &str = "https://api.cursor.com";
+pub(crate) const CURSOR_OAUTH_MODELS_URL: &str =
+    "https://api2.cursor.sh/aiserver.v1.AiService/AvailableModels";
 const MAX_CURSOR_PUBLIC_BODY_BYTES: usize = 1024 * 1024;
 const MAX_CURSOR_ERROR_DETAIL_CHARS: usize = 512;
 const MAX_CURSOR_PRESENTATION_CHARS: usize = 256;
@@ -337,29 +339,126 @@ pub async fn available_models(
     available_models_at_origin(client, api_key, CURSOR_PUBLIC_API_ORIGIN).await
 }
 
-async fn available_models_at_origin(
+pub(crate) async fn available_models_at_origin(
     client: &reqwest::Client,
     api_key: &str,
     origin: &str,
 ) -> Result<Vec<String>, CursorPublicApiError> {
     let value = cursor_public_json_at_origin(client, api_key, origin, "/v1/models").await?;
-    let items = model_items(&value).ok_or_else(|| CursorPublicApiError {
+    parse_catalog(&value, &["/items", "/data", "/models"], &["id", "model"])
+}
+
+pub(crate) async fn oauth_available_models(
+    client: &reqwest::Client,
+    access_token: &str,
+    url: &str,
+    timeout: std::time::Duration,
+) -> Result<Vec<String>, CursorPublicApiError> {
+    let response = client
+        .post(url)
+        .bearer_auth(access_token)
+        .header("connect-protocol-version", "1")
+        .header("accept", "application/json")
+        .json(&json!({}))
+        .timeout(timeout)
+        .send()
+        .await
+        .map_err(|_| CursorPublicApiError {
+            status_code: 502,
+            retryable: true,
+            message: "Cursor AvailableModels request failed".to_string(),
+        })?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(CursorPublicApiError {
+            status_code: status.as_u16(),
+            retryable: status.is_server_error() || status.as_u16() == 429,
+            message: format!("Cursor AvailableModels returned HTTP {}", status.as_u16()),
+        });
+    }
+    let json_response = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|h| h.to_str().ok())
+        .and_then(|h| h.split(';').next())
+        .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("application/json"));
+    if !json_response {
+        return Err(unsupported_catalog());
+    }
+    let bytes = read_limited(response, "AvailableModels").await?;
+    let payload: Value = serde_json::from_slice(&bytes).map_err(|_| unsupported_catalog())?;
+    parse_catalog(
+        &payload,
+        &[
+            "/models",
+            "/availableModels",
+            "/available_models",
+            "/model",
+            "/models/models",
+            "/models/items",
+            "/models/list",
+        ],
+        &["modelId", "model_id", "id", "slug"],
+    )
+}
+
+fn unsupported_catalog() -> CursorPublicApiError {
+    CursorPublicApiError {
         status_code: 502,
         retryable: false,
-        message: "Cursor /v1/models returned an unsupported response shape".to_string(),
-    })?;
-    let mut models = items
-        .iter()
-        .filter_map(|item| {
-            item.as_str()
-                .map(str::to_string)
-                .or_else(|| first_string(item, &["/id", "/model", "/name"]))
-        })
-        .filter(|model| !model.trim().is_empty())
-        .collect::<Vec<_>>();
-    models.sort();
-    models.dedup();
-    Ok(models)
+        message: "Cursor model discovery did not return a supported JSON model list".to_string(),
+    }
+}
+
+fn parse_catalog(
+    payload: &Value,
+    list_paths: &[&str],
+    id_keys: &[&str],
+) -> Result<Vec<String>, CursorPublicApiError> {
+    if payload.get("error").is_some_and(|error| !error.is_null()) {
+        return Err(unsupported_catalog());
+    }
+    let mut lists = payload.as_array().into_iter().chain(
+        list_paths
+            .iter()
+            .filter_map(|path| payload.pointer(path).and_then(Value::as_array)),
+    );
+    let rows = lists.next().ok_or_else(unsupported_catalog)?;
+    if lists.next().is_some() {
+        return Err(unsupported_catalog());
+    }
+    let mut models = std::collections::BTreeMap::new();
+    for row in rows {
+        let mut ids = id_keys.iter().filter_map(|key| row.get(*key));
+        let id = ids.next().or_else(|| row.get("name")).unwrap_or(row);
+        let id = id
+            .as_str()
+            .filter(|value| {
+                !value.is_empty() && !value.contains(|c: char| c.is_whitespace() || c.is_control())
+            })
+            .ok_or_else(unsupported_catalog)?;
+        if ids.any(|other| other.as_str() != Some(id)) {
+            return Err(unsupported_catalog());
+        }
+        let mut usable = true;
+        for (key, allowed) in [
+            ("disabled", false),
+            ("isDisabled", false),
+            ("usable", true),
+            ("isUsable", true),
+        ] {
+            if let Some(flag) = row.get(key) {
+                usable &= flag.as_bool().ok_or_else(unsupported_catalog)? == allowed;
+            }
+        }
+        // Conflicting rows cannot restore a model the same receipt explicitly disabled.
+        *models.entry(id).or_insert(true) &= usable;
+    }
+    Ok(models
+        .into_iter()
+        .filter(|(_, usable)| *usable)
+        .map(|(id, _)| id.to_owned())
+        .collect())
 }
 
 async fn cursor_public_json_at_origin(
@@ -385,6 +484,10 @@ async fn cursor_public_json_at_origin(
             message: format!("Cursor public API request failed: {error}"),
         })?;
     let status = response.status();
+    if path == "/v1/models" && !status.is_success() {
+        // A delayed or broken error body must not hide an already observed revocation.
+        return Err(cursor_http_error("model discovery", status, &[], api_key));
+    }
     let body = read_limited(response, "public API").await?;
     if !status.is_success() {
         return Err(cursor_http_error(
@@ -604,15 +707,6 @@ fn first_scalar_string(value: &Value, pointers: &[&str]) -> Option<String> {
     })
 }
 
-fn model_items(value: &Value) -> Option<&Vec<Value>> {
-    value
-        .get("items")
-        .or_else(|| value.get("data"))
-        .or_else(|| value.get("models"))
-        .and_then(Value::as_array)
-        .or_else(|| value.as_array())
-}
-
 fn sha256_hex(value: &str) -> String {
     hex::encode(Sha256::digest(value.as_bytes()))
 }
@@ -756,9 +850,48 @@ mod tests {
             Some("cursor@example.com")
         );
         assert_eq!(
-            model_items(&json!({"items": [{"id": "composer-2.5"}]})).map(Vec::len),
-            Some(1)
+            parse_catalog(
+                &json!({"items": [{"id": "composer-2.5"}]}),
+                &["/items"],
+                &["id"]
+            )
+            .unwrap(),
+            ["composer-2.5"]
         );
+    }
+
+    #[test]
+    fn cursor_catalog_preserves_explicit_ids_and_rejects_ambiguous_or_malformed_receipts() {
+        let parse = |value: Value| {
+            parse_catalog(
+                &value,
+                &["/models", "/models/list", "/availableModels"],
+                &["modelId", "id"],
+            )
+        };
+        for rows in [
+            json!({"models":{"list":[{"modelId":"A-high-fast","name":"Label A"},{"name":"B"}]}}),
+            json!({"availableModels":["B","A-high-fast","B"]}),
+            json!([{"id":"hidden","isUsable":false},"hidden","A-high-fast",{"name":"B"}]),
+        ] {
+            assert_eq!(parse(rows).unwrap(), ["A-high-fast", "B"]);
+        }
+        for empty in [json!({"models":[]}), json!([{"id":"off","disabled":true}])] {
+            assert!(parse(empty).unwrap().is_empty());
+        }
+        for invalid in [
+            json!({}),
+            json!({"models":null}),
+            json!({"models":[],"availableModels":[]}),
+            json!({"error":{"message":"private"},"models":["unexpected"]}),
+            json!([{"modelId":"A","id":"B"}]),
+            json!([{"id":1}]),
+            json!([{"name":"display label"}]),
+            json!([{"id":"A","isDisabled":"false"}]),
+            json!(["A", {}]),
+        ] {
+            assert_eq!(parse(invalid).unwrap_err().status_code, 502);
+        }
     }
 
     #[test]

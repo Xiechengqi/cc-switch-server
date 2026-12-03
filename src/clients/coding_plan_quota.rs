@@ -690,20 +690,32 @@ mod tests {
             "Bearer plan-key"
         );
 
-        let minimax = build_standard_request(
-            &client,
-            &quota(
-                CodingPlanQuotaAdapter::Minimax,
-                "https://api.minimax.io/v1/api/openplatform/coding_plan/remains",
-            ),
-            &credentials,
-        )
-        .unwrap();
-        assert_eq!(
-            minimax.headers().get(AUTHORIZATION).unwrap(),
-            "Bearer plan-key"
-        );
-        assert_eq!(minimax.headers().get(ACCEPT).unwrap(), "application/json");
+        for (region, host) in [("cn", "api.minimaxi.com"), ("global", "api.minimax.io")] {
+            for app in ["claude", "codex"] {
+                let id = format!("{app}.minimax_{region}");
+                let profile = crate::domain::providers::registry::profile_by_id(&id).unwrap();
+                let quota = &profile.coding_plan.as_ref().unwrap().quota;
+                let minimax = build_standard_request(&client, quota, &credentials).unwrap();
+                assert_eq!(minimax.url().host_str(), Some(host));
+                assert_eq!(
+                    minimax.url().path(),
+                    "/v1/api/openplatform/coding_plan/remains"
+                );
+                assert_eq!(
+                    minimax.headers().get(AUTHORIZATION).unwrap(),
+                    "Bearer plan-key"
+                );
+                assert_eq!(minimax.headers().get(ACCEPT).unwrap(), "application/json");
+                let now = 1_800_000_000_000;
+                let data = serde_json::json!({"model_remains":[{"model_name":"general",
+                    "current_interval_remaining_percent":75,"remains_time":0,"end_time":now+60_000}]});
+                let view = parse_standard_quota(quota.adapter, &data, now).unwrap();
+                assert_eq!(
+                    (view.windows[0].utilization, view.windows[0].resets_at_ms),
+                    (25.0, Some(now + 60_000))
+                );
+            }
+        }
     }
 
     #[test]

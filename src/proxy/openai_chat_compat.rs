@@ -1,4 +1,4 @@
-use axum::http::StatusCode;
+use super::sse_transport::raw::{rewrite_sse_data_payload, sse_data_payload, RawSseEventDecoder};
 use bytes::Bytes;
 use serde_json::Value;
 
@@ -6,18 +6,126 @@ use super::ProxyError;
 
 const MAX_OPENAI_CHAT_SSE_EVENT_BYTES: usize = 128 * 1024 * 1024;
 
+/// Native Chat validates each choice independently before publishing its bytes.
+/// Bridges already validate generated deltas against their tool and text state.
+#[derive(Debug, Default)]
+pub(super) struct ChatStreamTerminal {
+    choices: Vec<(u64, Option<Box<str>>)>,
+    done: bool,
+}
+
+impl ChatStreamTerminal {
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.choices.capacity() * std::mem::size_of::<(u64, Option<Box<str>>)>()
+            + self
+                .choices
+                .iter()
+                .filter_map(|(_, reason)| reason.as_ref())
+                .map(|reason| reason.len())
+                .sum::<usize>()
+    }
+
+    pub(super) fn observe(&mut self, value: &Value, native: bool) -> Result<(), ProxyError> {
+        if self.done {
+            return Err(ProxyError::bad_gateway("Chat emitted data after [DONE]"));
+        }
+        let Some(choices) = value.get("choices") else {
+            return Ok(());
+        };
+        let choices = choices
+            .as_array()
+            .ok_or_else(|| ProxyError::bad_gateway("Chat choices must be an array"))?;
+        for (position, choice) in choices.iter().enumerate() {
+            let index = match choice.get("index") {
+                Some(index) => index
+                    .as_u64()
+                    .ok_or_else(|| ProxyError::bad_gateway("invalid Chat choice index"))?,
+                None => position as u64,
+            };
+            let reason = choice
+                .get("finish_reason")
+                .filter(|v| !v.is_null())
+                .map(|v| {
+                    v.as_str().filter(|s| !s.trim().is_empty()).ok_or_else(|| {
+                        ProxyError::bad_gateway("Chat finish_reason must be a nonempty string")
+                    })
+                })
+                .transpose()?;
+            let pos = self.choices.iter().position(|(key, _)| *key == index);
+            let finish = match pos {
+                Some(pos) => &mut self.choices[pos].1,
+                None => {
+                    // Chat Completions permits up to 128 output choices. Sparse
+                    // wire indices must never determine the allocation size.
+                    if self.choices.len() >= 128 {
+                        return Err(ProxyError::bad_gateway("too many Chat choices"));
+                    }
+                    self.choices.push((index, None));
+                    &mut self.choices.last_mut().expect("inserted Chat choice").1
+                }
+            };
+            if let Some(previous) = finish.as_deref() {
+                let payload = super::transforms::openai_chat_choice_payload(choice);
+                if native
+                    && (reason.is_some_and(|next| next != previous)
+                        || !super::transforms::openai_chat_visible_text_fragments(payload)
+                            .is_empty()
+                        || super::chat_reasoning::text(payload).is_some()
+                        || payload.get("function_call").is_some_and(|v| !v.is_null())
+                        || payload
+                            .get("tool_calls")
+                            .and_then(Value::as_array)
+                            .is_some_and(|calls| !calls.is_empty()))
+                {
+                    return Err(ProxyError::bad_gateway(
+                        "Chat choice emitted data after finish_reason",
+                    ));
+                }
+            } else if let Some(reason) = reason {
+                *finish = Some(reason.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn complete(&mut self) -> Result<(), ProxyError> {
+        if self.done
+            || self.choices.is_empty()
+            || self.choices.iter().any(|(_, finish)| finish.is_none())
+        {
+            return Err(ProxyError::bad_gateway(
+                "Chat [DONE] requires a preceding finish_reason for every choice",
+            ));
+        }
+        self.done = true;
+        Ok(())
+    }
+
+    pub(super) fn finish(&self) -> Result<(), ProxyError> {
+        if self.done {
+            Ok(())
+        } else {
+            Err(ProxyError::bad_gateway("Chat stream ended before [DONE]"))
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct OpenAiChatStreamCanonicalizer {
     decoder: RawSseEventDecoder,
     fallback_created: i64,
     frozen_created: Option<i64>,
     path: &'static str,
-    terminal: Option<super::ollama::ChatStreamTerminal>,
+    terminal: Option<ChatStreamTerminal>,
 }
 
 impl OpenAiChatStreamCanonicalizer {
     pub(crate) fn retained_bytes(&self) -> usize {
         self.decoder.retained_bytes()
+            + self
+                .terminal
+                .as_ref()
+                .map_or(0, ChatStreamTerminal::retained_bytes)
     }
 
     pub(crate) fn new(path: &'static str) -> Self {
@@ -35,7 +143,7 @@ impl OpenAiChatStreamCanonicalizer {
     }
 
     pub(crate) fn require_terminal(mut self) -> Self {
-        self.terminal = Some(super::ollama::ChatStreamTerminal::default());
+        self.terminal = Some(ChatStreamTerminal::default());
         self
     }
 
@@ -76,18 +184,21 @@ impl OpenAiChatStreamCanonicalizer {
             }
             return Ok(event);
         }
-        if payload.is_empty() || payload == b"[DONE]" || matches!(payload, b"ping" | b"keepalive") {
+        if payload.is_empty() || matches!(payload, b"ping" | b"keepalive") {
             return Ok(event);
         }
         let mut value = match serde_json::from_slice::<Value>(payload) {
             Ok(value) => value,
             Err(_) => {
                 crate::metrics::record_openai_chat_compat("invalid_chunk", self.path);
+                if self.terminal.is_some() {
+                    return Err(ProxyError::bad_gateway("invalid JSON in native Chat SSE"));
+                }
                 return Ok(event);
             }
         };
         if let Some(terminal) = self.terminal.as_mut() {
-            terminal.observe(&value)?;
+            terminal.observe(&value, true)?;
         }
         if !looks_like_chat_stream_chunk(&value) {
             return Ok(event);
@@ -204,186 +315,6 @@ fn looks_like_chat_completion(value: &Value) -> bool {
         Some(_) => false,
         None => object.get("choices").is_some_and(Value::is_array),
     }
-}
-
-#[derive(Debug)]
-struct RawSseEventDecoder {
-    pending: Vec<u8>,
-    line_start: usize,
-    scan_at: usize,
-    max_event_bytes: usize,
-}
-
-impl RawSseEventDecoder {
-    fn retained_bytes(&self) -> usize {
-        self.pending.capacity()
-    }
-
-    fn new(max_event_bytes: usize) -> Self {
-        Self {
-            pending: Vec::new(),
-            line_start: 0,
-            scan_at: 0,
-            max_event_bytes: max_event_bytes.max(1),
-        }
-    }
-
-    fn push(&mut self, chunk: &[u8]) -> Result<Vec<Vec<u8>>, ProxyError> {
-        let mut events = Vec::new();
-        let mut offset = 0;
-        while offset < chunk.len() {
-            let room = self
-                .max_event_bytes
-                .saturating_add(1)
-                .saturating_sub(self.pending.len());
-            if room == 0 {
-                return Err(openai_chat_event_too_large(self.max_event_bytes));
-            }
-            let end = offset.saturating_add(room).min(chunk.len());
-            self.pending.extend_from_slice(&chunk[offset..end]);
-            offset = end;
-            events.extend(self.drain(false)?);
-        }
-        Ok(events)
-    }
-
-    fn finish(&mut self) -> Result<Vec<Vec<u8>>, ProxyError> {
-        self.drain(true)
-    }
-
-    fn drain(&mut self, finish: bool) -> Result<Vec<Vec<u8>>, ProxyError> {
-        let mut events = Vec::new();
-        let mut consumed = 0;
-        loop {
-            // The blank line can dispatch on CR. Keep its optional LF in the
-            // same size check if the frame is already at the exact wire limit.
-            let blank_cr_fits = self.pending.len() - self.line_start == 1
-                && self.pending.len() - consumed < self.max_event_bytes;
-            let Some((line_end, delimiter_len)) =
-                next_line_boundary(&self.pending, self.scan_at, finish || blank_cr_fits)
-            else {
-                self.scan_at = self
-                    .pending
-                    .len()
-                    .saturating_sub(usize::from(self.pending.last() == Some(&b'\r')));
-                break;
-            };
-            let next_line = line_end.saturating_add(delimiter_len);
-            if next_line.saturating_sub(consumed) > self.max_event_bytes {
-                return Err(openai_chat_event_too_large(self.max_event_bytes));
-            }
-            if line_end == self.line_start {
-                events.push(self.pending[consumed..next_line].to_vec());
-                consumed = next_line;
-                self.line_start = next_line;
-                self.scan_at = next_line;
-            } else {
-                self.line_start = next_line;
-                self.scan_at = next_line;
-            }
-        }
-        if consumed > 0 {
-            self.pending.drain(..consumed);
-            self.line_start = self.line_start.saturating_sub(consumed);
-            self.scan_at = self.scan_at.saturating_sub(consumed);
-        }
-        if self.pending.len() > self.max_event_bytes {
-            return Err(openai_chat_event_too_large(self.max_event_bytes));
-        }
-        if finish && !self.pending.is_empty() {
-            events.push(std::mem::take(&mut self.pending));
-            self.line_start = 0;
-            self.scan_at = 0;
-        }
-        Ok(events)
-    }
-}
-
-fn next_line_boundary(buffer: &[u8], start: usize, finish: bool) -> Option<(usize, usize)> {
-    let mut index = start;
-    while index < buffer.len() {
-        match buffer[index] {
-            b'\n' => return Some((index, 1)),
-            b'\r' => match buffer.get(index + 1) {
-                Some(b'\n') => return Some((index, 2)),
-                Some(_) => return Some((index, 1)),
-                None if finish => return Some((index, 1)),
-                None => return None,
-            },
-            _ => index += 1,
-        }
-    }
-    None
-}
-
-fn openai_chat_event_too_large(limit: usize) -> ProxyError {
-    ProxyError {
-        status: StatusCode::PAYLOAD_TOO_LARGE,
-        message: format!("OpenAI Chat SSE event exceeded {limit} bytes"),
-    }
-}
-
-fn for_each_raw_line(value: &[u8], mut visit: impl FnMut(&[u8], &[u8])) {
-    let mut start = 0;
-    while start < value.len() {
-        let Some((end, delimiter_len)) = next_line_boundary(value, start, true) else {
-            visit(&value[start..], &[]);
-            return;
-        };
-        visit(&value[start..end], &value[end..end + delimiter_len]);
-        start = end + delimiter_len;
-    }
-}
-
-fn sse_data_payload(event: &[u8]) -> Option<Vec<u8>> {
-    let mut payload = Vec::new();
-    let mut has_data = false;
-    let mut valid_utf8 = true;
-    for_each_raw_line(event, |line, _| {
-        if line.is_empty() || line.starts_with(b":") {
-            return;
-        }
-        let Ok(line) = std::str::from_utf8(line) else {
-            valid_utf8 = false;
-            return;
-        };
-        let (field, value) = line
-            .split_once(':')
-            .map(|(field, value)| (field, value.strip_prefix(' ').unwrap_or(value)))
-            .unwrap_or((line, ""));
-        if field == "data" {
-            if has_data {
-                payload.push(b'\n');
-            }
-            payload.extend_from_slice(value.as_bytes());
-            has_data = true;
-        }
-    });
-    (valid_utf8 && has_data).then_some(payload)
-}
-
-fn rewrite_sse_data_payload(event: &[u8], payload: &[u8]) -> Vec<u8> {
-    let mut output = Vec::with_capacity(event.len().saturating_add(payload.len()));
-    let mut replaced = false;
-    for_each_raw_line(event, |line, delimiter| {
-        let is_data = std::str::from_utf8(line).ok().is_some_and(|line| {
-            line.split_once(':')
-                .map(|(field, _)| field == "data")
-                .unwrap_or(line == "data")
-        });
-        if is_data {
-            if !replaced {
-                output.extend_from_slice(b"data: ");
-                output.extend_from_slice(payload);
-                output.extend_from_slice(delimiter);
-                replaced = true;
-            }
-            return;
-        }
-        output.extend_from_slice(line);
-        output.extend_from_slice(delimiter);
-    });
-    output
 }
 
 fn trim_ascii_whitespace(mut value: &[u8]) -> &[u8] {
@@ -641,6 +572,35 @@ mod tests {
 #[cfg(test)]
 mod ollama_r5_terminal_tests {
     use super::*;
+
+    #[test]
+    fn native_chat_finishes_each_choice_and_leaves_unrestricted_passthrough_alone() {
+        let choices = |choices: Value| serde_json::json!({"choices": choices});
+        let first = choices(serde_json::json!([
+            {"index":7,"delta":{"content":"alpha"},"finish_reason":"stop"},
+            {"index":1,"delta":{"content":"beta"}}
+        ]));
+        let last = choices(
+            serde_json::json!([{"index":1,"delta":{"content":"!"},"finish_reason":"length"}]),
+        );
+        let mut stream = ChatStreamTerminal::default();
+        stream.observe(&first, true).unwrap();
+        assert!(stream.complete().is_err());
+        stream.observe(&last, true).unwrap();
+        stream.complete().unwrap();
+        stream.finish().unwrap();
+
+        let late = choices(serde_json::json!([{"index":7,"delta":{"reasoning_content":"late"}}]));
+        let wire = Bytes::from(format!("data: {first}\n\ndata: {late}\n\n"));
+        assert!(OpenAiChatStreamCanonicalizer::new("passthrough")
+            .require_terminal()
+            .push(wire.clone())
+            .is_err());
+        let mut unrestricted = OpenAiChatStreamCanonicalizer::new("passthrough");
+        assert!(std::str::from_utf8(&unrestricted.push(wire).unwrap())
+            .unwrap()
+            .contains("late"));
+    }
 
     #[test]
     fn ollama_r5_raw_chat_terminal_requires_finish_and_handles_fragmentation() {

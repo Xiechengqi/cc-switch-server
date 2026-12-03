@@ -593,6 +593,16 @@ mod tests {
     }
 
     #[test]
+    fn claude_active_one_percent_reaches_the_subscription_card() {
+        let mut account = claude_max_account(false, vec![]);
+        let quota = account.quota.as_mut().unwrap();
+        quota.extra_usage.as_mut().unwrap()["raw"] = json!({"five_hour":{"utilization":1}});
+        crate::domain::accounts::claude_quota::apply_claude_usage_windows(quota, true, 1000);
+        let card = subscription_quota_from_account(&account, "claude_oauth");
+        assert_eq!(card["tiers"][0]["utilization"], 1.0);
+    }
+
+    #[test]
     fn utilization_for_ui_scales_fractions_to_percent() {
         assert_eq!(utilization_for_ui(Some(0.42)), 42.0);
         assert_eq!(utilization_for_ui(Some(42.0)), 42.0);
@@ -653,6 +663,38 @@ mod tests {
         assert_eq!(quota["bankedReset"]["availableCount"], 2);
         assert_eq!(quota["bankedReset"]["detailsAvailable"], true);
         assert_eq!(quota["bankedReset"]["credits"][0]["id"], "credit-a");
+    }
+
+    #[test]
+    fn antigravity_ide_card_separates_partial_model_readings_from_numeric_tiers() {
+        use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
+        let mut account = sample_account(AccountQuota {
+            success: true,
+            extra_usage: Some(json!({})),
+            ..Default::default()
+        });
+        account.provider_type = ProviderType::AntigravityOAuth;
+        for valid in [false, true] {
+            let mut buckets =
+                vec![json!({"modelId":"gemini-pro-unknown", "resetTime":"2027-01-01T00:00:00Z"})];
+            if valid {
+                buckets.push(json!({"modelId":"gemini-pro-known","remainingFraction":0.25}));
+            }
+            let response: IdeQuotaResponse =
+                serde_json::from_value(json!({"buckets":buckets})).unwrap();
+            response.apply(account.quota.as_mut().unwrap());
+            let card = subscription_quota_from_account(&account, "antigravity_oauth");
+            assert_eq!(card["quotaStatus"], "partial");
+            let tiers = card["tiers"].as_array().unwrap();
+            assert_eq!(tiers.len(), usize::from(valid));
+            if valid {
+                assert_eq!(tiers[0]["utilization"], 75.0);
+            }
+            let hints = card["unobservedTiers"].as_array().unwrap();
+            assert_eq!(hints.len(), 1);
+            assert_eq!(hints[0]["name"], "gemini-pro-unknown");
+            assert!(hints[0].get("utilization").is_none());
+        }
     }
 
     #[test]

@@ -100,6 +100,16 @@ fn catalog_bytes(key: &ModelCacheKey, descriptors: &[KiroModelDescriptor]) -> us
                 .saturating_mul(std::mem::size_of::<KiroModelDescriptor>()),
         );
     for value in descriptors {
+        if let Some(types) = &value.supported_input_types {
+            bytes = bytes.saturating_add(
+                types
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<String>()),
+            );
+            for kind in types {
+                bytes = bytes.saturating_add(kind.capacity());
+            }
+        }
         bytes = bytes
             .saturating_add(value.model_id.capacity())
             .saturating_add(value.display_name.as_ref().map_or(0, String::capacity))
@@ -134,6 +144,7 @@ mod tests {
             display_name: Some("fixture".into()),
             description: Some("reviewed description".into()),
             max_input_tokens: Some(200000),
+            supported_input_types: None,
             max_output_tokens: Some(1000),
         }]
     }

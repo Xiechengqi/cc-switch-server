@@ -781,12 +781,15 @@ fn anthropic_to_kiro_request_with_catalog(
         return Err(ProxyError::bad_request("messages is empty"));
     }
 
-    let normalized_messages = normalize_messages(raw_messages);
+    let mut normalized_messages = normalize_messages(raw_messages);
     let last_user_idx = normalized_messages
         .iter()
         .rposition(|m| m.get("role").and_then(|v| v.as_str()) == Some("user"))
         .ok_or_else(|| ProxyError::bad_request("missing user message"))?;
-    let messages = &normalized_messages[..=last_user_idx];
+    let messages = &mut normalized_messages[..=last_user_idx];
+    if account.product == CodeWhispererProduct::Kiro {
+        history::normalize_tool_call_ids(messages)?;
+    }
     let raw_read = history_uses_read_pages(messages)
         || body
             .get("tools")

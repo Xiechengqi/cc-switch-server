@@ -1585,16 +1585,18 @@ fn record_managed_refresh_terminal_audit(
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ManagedAccountRefreshAccess {
     BoundAccount,
+    BoundKimi(crate::proxy::kimi_runtime::KimiCredentialScope),
     ActiveAccount,
 }
 
 impl ManagedAccountRefreshAccess {
-    fn flight_key(self) -> &'static str {
+    fn flight_key(&self) -> &str {
         match self {
             Self::BoundAccount => "bound",
+            Self::BoundKimi(credential) => credential.fingerprint(),
             Self::ActiveAccount => "active",
         }
     }
@@ -1781,9 +1783,9 @@ fn ensure_managed_account_refresh_access(
     accounts: &AccountStore,
     provider_type: ProviderType,
     account_id: &str,
-    access: ManagedAccountRefreshAccess,
+    access: &ManagedAccountRefreshAccess,
 ) -> Result<(), ManagedAccountRefreshError> {
-    if access == ManagedAccountRefreshAccess::ActiveAccount
+    if access == &ManagedAccountRefreshAccess::ActiveAccount
         && provider_type == ProviderType::CodexOAuth
         && accounts
             .active_codex_oauth_account()
@@ -1791,6 +1793,14 @@ fn ensure_managed_account_refresh_access(
             != Some(account_id)
     {
         return Err(ManagedAccountRefreshError::InactiveCodexAccount);
+    }
+    if let ManagedAccountRefreshAccess::BoundKimi(expected) = access {
+        if crate::proxy::kimi_runtime::KimiCredentialScope::from_store(accounts, account_id)
+            .as_ref()
+            != Some(expected)
+        {
+            return Err(ManagedAccountRefreshError::IdentityChanged { provider_type });
+        }
     }
     Ok(())
 }
@@ -14484,6 +14494,19 @@ impl ServerStateInner {
         let update_failure_kind = failure_kind.clone();
         match self
             .update_usage_log(&request_id, |log| {
+                // The DeepSeek driver settles generation independently of the downstream HTTP
+                // body. A 200 header or a later client disconnect cannot replace its known outcome.
+                if log.provider_type == ProviderType::DeepSeekAccount
+                    && log.completed_at_ms > 0
+                    && matches!(
+                        log.stream_status.as_deref(),
+                        Some("upstream_error" | "client_cancelled" | "completed")
+                    )
+                {
+                    log.end_to_end_duration_ms = log.end_to_end_duration_ms.max(duration_ms);
+                    log.attempt_count = log.attempt_count.max(attempt_count);
+                    return;
+                }
                 log.status_code = status_code;
                 log.outcome = outcome;
                 log.failure_kind = update_failure_kind;
@@ -14699,12 +14722,15 @@ impl ServerStateInner {
         access: ManagedAccountRefreshAccess,
     ) -> Result<(), ManagedAccountRefreshError> {
         let now = crate::infra::time::now_ms() as i64;
-        let account = {
+        let (account, incarnation) = {
             let accounts = self.accounts.read().await;
-            ensure_managed_account_refresh_access(&accounts, provider_type, account_id, access)?;
-            accounts
-                .find_for_provider(provider_type, Some(account_id))
-                .cloned()
+            ensure_managed_account_refresh_access(&accounts, provider_type, account_id, &access)?;
+            (
+                accounts
+                    .find_for_provider(provider_type, Some(account_id))
+                    .cloned(),
+                accounts.account_incarnation(account_id),
+            )
         };
         let Some(account) = account else {
             return if expected_auth_identity_generation.is_some() {
@@ -14728,6 +14754,17 @@ impl ServerStateInner {
         if !force && !account_needs_native_refresh(&account, now) {
             return Ok(());
         }
+        // All bound Kimi callers coalesce only on the credentials that will be refreshed.
+        let access = if provider_type == ProviderType::KimiCode
+            && access == ManagedAccountRefreshAccess::BoundAccount
+        {
+            let incarnation = incarnation.ok_or(ManagedAccountRefreshError::NotFound)?;
+            ManagedAccountRefreshAccess::BoundKimi(
+                crate::proxy::kimi_runtime::KimiCredentialScope::capture(&account, incarnation),
+            )
+        } else {
+            access
+        };
         let refresh_generation = (
             account.auth_identity_generation,
             account.token_refresh_generation,
@@ -14770,7 +14807,7 @@ impl ServerStateInner {
                         expected_auth_identity_generation,
                         force,
                         refresh_generation,
-                        access,
+                        &access,
                     ))
                     .catch_unwind()
                     .await
@@ -14783,6 +14820,7 @@ impl ServerStateInner {
                                     &account_id,
                                     refresh_generation,
                                     refresh_started.elapsed(),
+                                    &access,
                                 )
                                 .await;
                             Err(ManagedAccountRefreshError::Refresh {
@@ -14815,6 +14853,7 @@ impl ServerStateInner {
         account_id: &str,
         refresh_generation: (u64, u64),
         elapsed: Duration,
+        access: &ManagedAccountRefreshAccess,
     ) {
         crate::metrics::record_oauth_refresh_attempt(
             provider_type.as_str(),
@@ -14822,15 +14861,29 @@ impl ServerStateInner {
             elapsed,
             true,
         );
-        let account = self
-            .find_account_for_provider(provider_type, account_id)
-            .await
-            .filter(|account| {
-                (
-                    account.auth_identity_generation,
-                    account.token_refresh_generation,
-                ) == refresh_generation
-            });
+        let account = {
+            let accounts = self.accounts.read().await;
+            if matches!(access, ManagedAccountRefreshAccess::BoundKimi(_))
+                && ensure_managed_account_refresh_access(
+                    &accounts,
+                    provider_type,
+                    account_id,
+                    access,
+                )
+                .is_err()
+            {
+                return;
+            }
+            accounts
+                .find_for_provider(provider_type, Some(account_id))
+                .filter(|account| {
+                    (
+                        account.auth_identity_generation,
+                        account.token_refresh_generation,
+                    ) == refresh_generation
+                })
+                .cloned()
+        };
         let Some(account) = account else {
             tracing::warn!(
                 provider_type = %provider_type.as_str(),
@@ -14879,7 +14932,7 @@ impl ServerStateInner {
         expected_auth_identity_generation: Option<u64>,
         force: bool,
         refresh_generation_before_lock: (u64, u64),
-        access: ManagedAccountRefreshAccess,
+        access: &ManagedAccountRefreshAccess,
     ) -> Result<(), ManagedAccountRefreshError> {
         let now = crate::infra::time::now_ms() as i64;
         let account = {
@@ -14916,7 +14969,7 @@ impl ServerStateInner {
             .lock(account.provider_type, &account.id)
             .await;
 
-        let _active_account_guard = if access == ManagedAccountRefreshAccess::ActiveAccount
+        let _active_account_guard = if access == &ManagedAccountRefreshAccess::ActiveAccount
             && provider_type == ProviderType::CodexOAuth
         {
             Some(self.codex_active_account_operations.read().await)
@@ -17833,343 +17886,289 @@ impl ServerStateInner {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) async fn kimi_model_catalog(
         self: &Arc<Self>,
-        app: AppKind,
-        provider_id: &str,
-        provider_revision: u64,
-        runtime_fingerprint: &str,
-        account_id: &str,
-        expected_auth_identity_generation: u64,
+        plan: &crate::domain::providers::runtime::ProviderRuntimePlan,
         request_timeout: Duration,
+        refresh: bool,
         #[cfg(test)] models_url_override: Option<&str>,
     ) -> crate::proxy::kimi_runtime::KimiModelCatalog {
         use crate::proxy::kimi_runtime::{
-            fetch_kimi_models, unavailable_catalog, KimiModelCatalogScope,
+            fetch_kimi_models, unavailable_catalog, KimiCredentialScope, KimiModelCatalogScope,
         };
 
-        if self.credential_persistence_degraded()
-            || !self
-                .kimi_catalog_runtime_matches(
-                    app,
-                    provider_id,
-                    provider_revision,
-                    runtime_fingerprint,
-                    account_id,
-                    expected_auth_identity_generation,
-                )
-                .await
-        {
-            return unavailable_catalog();
-        }
-        let Some(account_before_refresh) = self
-            .find_account_for_provider(ProviderType::KimiCode, account_id)
-            .await
-            .filter(|account| {
-                account.auth_identity_generation == expected_auth_identity_generation
-            })
-        else {
+        let Some((before, incarnation)) = self.kimi_catalog_account(plan).await else {
             return unavailable_catalog();
         };
-        let scope_before_refresh = KimiModelCatalogScope::derive(
-            app.as_str(),
-            provider_id,
-            provider_revision,
-            runtime_fingerprint,
-            account_id,
-            expected_auth_identity_generation,
-            account_before_refresh.token_refresh_generation,
-        );
+        let account_id = &before.id;
+        let generation = before.auth_identity_generation;
+        let catalog_scope = |credential: &KimiCredentialScope| {
+            KimiModelCatalogScope::derive(
+                plan.provider_key.app.as_str(),
+                &plan.provider_key.provider_id,
+                plan.provider_revision,
+                &plan.runtime_fingerprint,
+                credential,
+            )
+        };
+        let now = || crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
+        let cache = &self.kimi_model_catalogs;
+        let before_credential = KimiCredentialScope::capture(&before, incarnation);
         if let Err(error) = self
-            .refresh_managed_account_if_needed_for_generation(
+            .refresh_managed_account_inner(
                 ProviderType::KimiCode,
                 account_id,
-                expected_auth_identity_generation,
+                Some(generation),
+                false,
+                ManagedAccountRefreshAccess::BoundKimi(before_credential.clone()),
             )
             .await
         {
-            tracing::warn!(account_id, error = ?error, "Kimi model discovery token refresh failed");
-            return if kimi_refresh_error_is_retryable(&error) {
-                self.kimi_model_catalogs
-                    .stale(
-                        &scope_before_refresh,
-                        crate::infra::time::now_ms().min(i64::MAX as u128) as i64,
-                    )
+            let credential = before_credential;
+            let scope = catalog_scope(&credential);
+            if kimi_refresh_error_is_retryable(&error) {
+                let stale = cache.stale(&scope, now()).await;
+                if self
+                    .kimi_catalog_credential_matches(plan, &credential)
                     .await
-                    .unwrap_or_else(unavailable_catalog)
+                {
+                    return stale.unwrap_or_else(unavailable_catalog);
+                }
             } else {
-                self.kimi_model_catalogs
-                    .invalidate(&scope_before_refresh)
-                    .await;
-                unavailable_catalog()
-            };
+                cache.invalidate(&scope).await;
+            }
+            return unavailable_catalog();
         }
 
-        let Some(mut account) = self
-            .find_account_for_provider(ProviderType::KimiCode, account_id)
-            .await
-            .filter(|account| {
-                account.auth_identity_generation == expected_auth_identity_generation
-            })
-        else {
-            return unavailable_catalog();
-        };
-        let Some(mut access_token) = account
-            .access_token
-            .as_deref()
-            .map(str::trim)
-            .filter(|token| !token.is_empty())
-            .map(str::to_string)
-        else {
-            return unavailable_catalog();
-        };
-        let Some(mut identity) =
-            crate::domain::kimi_cli::device_identity_from_profile(account.profile.as_ref())
-        else {
-            return unavailable_catalog();
-        };
-        let mut scope = KimiModelCatalogScope::derive(
-            app.as_str(),
-            provider_id,
-            provider_revision,
-            runtime_fingerprint,
-            account_id,
-            expected_auth_identity_generation,
-            account.token_refresh_generation,
-        );
-        let mut now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        if let Some(catalog) = self.kimi_model_catalogs.fresh(&scope, now_ms).await {
-            return catalog;
-        }
-        let Some(mut catalog_guard) = self.kimi_model_catalogs.lock(&scope).await else {
-            crate::metrics::record_resident_retention_refused("kimi_catalog_flight");
-            let mut catalog = unavailable_catalog();
-            catalog.source = "kimi_models_capacity_rejected";
-            return catalog;
-        };
-        now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        if let Some(catalog) = self.kimi_model_catalogs.fresh(&scope, now_ms).await {
-            return catalog;
-        }
-
-        #[cfg(test)]
-        let models_url = models_url_override.unwrap_or(crate::domain::kimi_cli::KIMI_MODELS_URL);
-        #[cfg(not(test))]
         let models_url = crate::domain::kimi_cli::KIMI_MODELS_URL;
+        #[cfg(test)]
+        let models_url = models_url_override.unwrap_or(models_url);
         let http = self.http_client().await;
-        let mut fetched =
-            fetch_kimi_models(&http, models_url, &access_token, &identity, request_timeout).await;
-        if fetched
-            .as_ref()
-            .is_err_and(|error| error.status == Some(reqwest::StatusCode::UNAUTHORIZED))
-        {
-            if let Err(error) = self
-                .refresh_managed_account_now_for_generation(
-                    ProviderType::KimiCode,
-                    account_id,
-                    expected_auth_identity_generation,
-                )
-                .await
-            {
-                tracing::warn!(account_id, error = ?error, "Kimi model discovery same-account refresh failed");
-                self.kimi_model_catalogs.invalidate(&scope).await;
-                return unavailable_catalog();
-            }
-            let Some(refreshed) = self
-                .find_account_for_provider(ProviderType::KimiCode, account_id)
-                .await
-                .filter(|current| {
-                    current.auth_identity_generation == expected_auth_identity_generation
-                })
-            else {
+        for attempt in 0..2 {
+            let Some((account, current_incarnation)) = self.kimi_catalog_account(plan).await else {
                 return unavailable_catalog();
             };
-            if !self
-                .kimi_catalog_runtime_matches(
-                    app,
-                    provider_id,
-                    provider_revision,
-                    runtime_fingerprint,
-                    account_id,
-                    expected_auth_identity_generation,
-                )
-                .await
-            {
+            if current_incarnation != incarnation {
                 return unavailable_catalog();
             }
-            drop(catalog_guard);
-            account = refreshed;
             let Some(token) = account
                 .access_token
                 .as_deref()
                 .map(str::trim)
-                .filter(|token| !token.is_empty())
+                .filter(|t| !t.is_empty())
             else {
                 return unavailable_catalog();
             };
-            access_token = token.to_string();
-            let Some(refreshed_identity) =
+            let Some(device) =
                 crate::domain::kimi_cli::device_identity_from_profile(account.profile.as_ref())
             else {
                 return unavailable_catalog();
             };
-            identity = refreshed_identity;
-            scope = KimiModelCatalogScope::derive(
-                app.as_str(),
-                provider_id,
-                provider_revision,
-                runtime_fingerprint,
-                account_id,
-                expected_auth_identity_generation,
-                account.token_refresh_generation,
-            );
-            let Some(refreshed_guard) = self.kimi_model_catalogs.lock(&scope).await else {
+            let credential = KimiCredentialScope::capture(&account, incarnation);
+            let scope = catalog_scope(&credential);
+            let previous = cache.fresh(&scope, now()).await;
+            if !refresh || attempt > 0 {
+                if let Some(catalog) = previous.as_ref() {
+                    return if self
+                        .kimi_catalog_credential_matches(plan, &credential)
+                        .await
+                    {
+                        catalog.clone()
+                    } else {
+                        unavailable_catalog()
+                    };
+                }
+            }
+            let previous = previous.map(|catalog| catalog.weak_snapshot());
+            let Some(_guard) = cache.lock(&scope).await else {
                 crate::metrics::record_resident_retention_refused("kimi_catalog_flight");
-                let mut catalog = unavailable_catalog();
-                catalog.source = "kimi_models_capacity_rejected";
-                return catalog;
+                return crate::proxy::kimi_runtime::capacity_rejected_catalog();
             };
-            catalog_guard = refreshed_guard;
-            now_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-            if let Some(catalog) = self.kimi_model_catalogs.fresh(&scope, now_ms).await {
-                return catalog;
+            let latest = cache.fresh(&scope, now()).await;
+            if !self
+                .kimi_catalog_credential_matches(plan, &credential)
+                .await
+            {
+                return unavailable_catalog();
             }
-            fetched =
-                fetch_kimi_models(&http, models_url, &access_token, &identity, request_timeout)
-                    .await;
-        }
-
-        match fetched {
-            Ok(fetched_catalog) => {
-                let current = self
-                    .find_account_for_provider(ProviderType::KimiCode, account_id)
-                    .await;
-                if current.as_ref().is_none_or(|current| {
-                    current.auth_identity_generation != expected_auth_identity_generation
-                        || current.token_refresh_generation != account.token_refresh_generation
-                }) || !self
-                    .kimi_catalog_runtime_matches(
-                        app,
-                        provider_id,
-                        provider_revision,
-                        runtime_fingerprint,
-                        account_id,
-                        expected_auth_identity_generation,
-                    )
-                    .await
+            if let Some(catalog) = latest {
+                // A concurrent fetch can satisfy an explicit admin refresh, even in the same millisecond.
+                if previous
+                    .as_ref()
+                    .is_none_or(|old| !old.ptr_eq(&catalog.weak_snapshot()))
                 {
-                    return unavailable_catalog();
-                }
-                let observed_at_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-                let has_entitlement = fetched_catalog.upstream_non_empty;
-                let catalog = self
-                    .kimi_model_catalogs
-                    .insert_fetched(scope, fetched_catalog, observed_at_ms)
-                    .await;
-                drop(catalog_guard);
-                if let Err(error) = self
-                    .record_kimi_catalog_observations_if_current(
-                        account_id,
-                        expected_auth_identity_generation,
-                        has_entitlement,
-                    )
-                    .await
-                {
-                    tracing::warn!(account_id, error = %error, "failed to persist Kimi model capability evidence");
-                }
-                catalog
-            }
-            Err(error) => {
-                tracing::warn!(account_id, error = %error, "Kimi model discovery failed");
-                if error.capacity_rejected {
-                    self.kimi_model_catalogs.invalidate(&scope).await;
-                    let mut catalog = unavailable_catalog();
-                    catalog.source = "kimi_models_capacity_rejected";
                     return catalog;
                 }
-                if error.retryable() {
-                    self.kimi_model_catalogs
-                        .stale(&scope, now_ms)
+            }
+            let fetched =
+                fetch_kimi_models(&http, models_url, token, &device, request_timeout).await;
+            if !self
+                .kimi_catalog_credential_matches(plan, &credential)
+                .await
+            {
+                return unavailable_catalog();
+            }
+            match fetched {
+                Ok(fetched) => {
+                    let observed_at_ms = now();
+                    let has_entitlement = !fetched.models.is_empty();
+                    let catalog = cache.insert_fetched(scope, fetched, observed_at_ms).await;
+                    if catalog.fetched_at_ms == 0 {
+                        return catalog;
+                    }
+                    if let Err(error) = self
+                        .record_kimi_catalog_observations_if_current(
+                            plan,
+                            account_id,
+                            &credential,
+                            has_entitlement,
+                            observed_at_ms,
+                        )
                         .await
-                        .unwrap_or_else(unavailable_catalog)
-                } else {
-                    self.kimi_model_catalogs.invalidate(&scope).await;
-                    unavailable_catalog()
+                    {
+                        tracing::warn!(account_id, %error, "failed to persist Kimi model capability evidence");
+                    }
+                    return if self
+                        .kimi_catalog_credential_matches(plan, &credential)
+                        .await
+                    {
+                        catalog
+                    } else {
+                        unavailable_catalog()
+                    };
+                }
+                Err(error)
+                    if attempt == 0 && error.status == Some(reqwest::StatusCode::UNAUTHORIZED) =>
+                {
+                    cache.invalidate(&scope).await;
+                    if self
+                        .refresh_managed_account_inner(
+                            ProviderType::KimiCode,
+                            account_id,
+                            Some(generation),
+                            true,
+                            ManagedAccountRefreshAccess::BoundKimi(credential),
+                        )
+                        .await
+                        .is_err()
+                    {
+                        return unavailable_catalog();
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(account_id, error = %error, "Kimi model discovery failed");
+                    if error.incomplete {
+                        let previous = cache.incomplete(&scope, now()).await;
+                        return if self
+                            .kimi_catalog_credential_matches(plan, &credential)
+                            .await
+                        {
+                            previous
+                        } else {
+                            unavailable_catalog()
+                        };
+                    }
+                    if error.retryable() {
+                        let stale = cache.stale(&scope, now()).await;
+                        if self
+                            .kimi_catalog_credential_matches(plan, &credential)
+                            .await
+                        {
+                            return stale.unwrap_or_else(unavailable_catalog);
+                        }
+                    } else {
+                        cache.invalidate(&scope).await;
+                        if error.capacity_rejected {
+                            return crate::proxy::kimi_runtime::capacity_rejected_catalog();
+                        }
+                    }
+                    return unavailable_catalog();
                 }
             }
         }
+        unavailable_catalog()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn kimi_catalog_runtime_matches(
+    async fn kimi_catalog_account(
         &self,
-        app: AppKind,
-        provider_id: &str,
-        provider_revision: u64,
-        runtime_fingerprint: &str,
-        account_id: &str,
-        expected_auth_identity_generation: u64,
-    ) -> bool {
+        expected: &crate::domain::providers::runtime::ProviderRuntimePlan,
+    ) -> Option<(Account, u64)> {
+        use crate::domain::providers::runtime::{RuntimeAuthRef, RuntimeConfigurationState};
+        if self.credential_persistence_degraded() {
+            return None;
+        }
         let providers = self.providers.read().await;
-        let Some(_stored) = providers.providers.iter().find(|stored| {
-            stored.app == app
-                && stored.provider.id == provider_id
-                && stored.provider_type == ProviderType::KimiCode
-                && stored.resource.revision == provider_revision
-        }) else {
-            return false;
+        let key = &expected.provider_key;
+        let current = providers.runtime_plan(key.app, &key.provider_id)?;
+        if current.driver_id.as_str() != "oauth.kimi_code"
+            || current.configuration_state == RuntimeConfigurationState::NeedsAttention
+            || current.provider_revision != expected.provider_revision
+            || current.runtime_fingerprint != expected.runtime_fingerprint
+            || current.auth_ref != expected.auth_ref
+        {
+            return None;
+        }
+        let RuntimeAuthRef::ManagedAccount {
+            account_id,
+            expected_provider_type: ProviderType::KimiCode,
+            auth_identity_generation,
+        } = &current.auth_ref
+        else {
+            return None;
         };
-        let Some(plan) = providers.runtime_plan(app, provider_id) else {
-            return false;
-        };
-        plan.provider_revision == provider_revision
-            && plan.runtime_fingerprint == runtime_fingerprint
-            && plan.configuration_state
-                != crate::domain::providers::runtime::RuntimeConfigurationState::NeedsAttention
-            && plan.driver_id.as_str() == "oauth.kimi_code"
-            && matches!(
-                &plan.auth_ref,
-                crate::domain::providers::runtime::RuntimeAuthRef::ManagedAccount {
-                    account_id: bound_account_id,
-                    expected_provider_type: ProviderType::KimiCode,
-                    auth_identity_generation,
-                } if bound_account_id == account_id
-                    && *auth_identity_generation == expected_auth_identity_generation
-            )
+        self.find_account_for_provider_with_incarnation(ProviderType::KimiCode, account_id)
+            .await
+            .filter(|(account, _)| account.auth_identity_generation == *auth_identity_generation)
+    }
+
+    async fn kimi_catalog_credential_matches(
+        &self,
+        plan: &crate::domain::providers::runtime::ProviderRuntimePlan,
+        expected: &crate::proxy::kimi_runtime::KimiCredentialScope,
+    ) -> bool {
+        self.kimi_catalog_account(plan)
+            .await
+            .is_some_and(|(account, incarnation)| {
+                &crate::proxy::kimi_runtime::KimiCredentialScope::capture(&account, incarnation)
+                    == expected
+            })
     }
 
     async fn record_kimi_catalog_observations_if_current(
         &self,
+        plan: &crate::domain::providers::runtime::ProviderRuntimePlan,
         account_id: &str,
-        auth_identity_generation: u64,
+        credential: &crate::proxy::kimi_runtime::KimiCredentialScope,
         has_entitlement: bool,
+        observed_at_ms: i64,
     ) -> anyhow::Result<bool> {
-        let observed_at_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        let account_id = account_id.to_string();
-        self.mutate_accounts_immediate(move |accounts| {
-            let current = accounts.find_for_provider(ProviderType::KimiCode, Some(&account_id));
-            if current.is_none_or(|account| {
-                account.auth_identity_generation != auth_identity_generation
-            }) {
+        let _references = self.reference_mutations.lock().await;
+        if !self.kimi_catalog_credential_matches(plan, credential).await {
+            return Ok(false);
+        }
+        self.mutate_accounts_immediate_under_reference_guard(|accounts| {
+            if crate::proxy::kimi_runtime::KimiCredentialScope::from_store(accounts, account_id)
+                .as_ref()
+                != Some(credential)
+            {
                 return false;
             }
             accounts.record_account_capability_observations(
-                &account_id,
+                account_id,
                 [
-                    crate::domain::accounts::capability_evidence::AccountCapabilityObservationDraft::kimi_feature(
-                        crate::domain::accounts::capability_evidence::MODEL_CATALOG_DIMENSION,
-                        crate::domain::accounts::capability_evidence::AccountCapabilityObservationState::Supported,
+                    AccountCapabilityObservationDraft::kimi_feature(
+                        MODEL_CATALOG_DIMENSION,
+                        AccountCapabilityObservationState::Supported,
                         "coding_v1_models",
                         None,
                         observed_at_ms,
                     ),
-                    crate::domain::accounts::capability_evidence::AccountCapabilityObservationDraft::kimi_feature(
+                    AccountCapabilityObservationDraft::kimi_feature(
                         crate::domain::accounts::capability_evidence::MODEL_ENTITLEMENT_DIMENSION,
                         if has_entitlement {
-                            crate::domain::accounts::capability_evidence::AccountCapabilityObservationState::Supported
+                            AccountCapabilityObservationState::Supported
                         } else {
-                            crate::domain::accounts::capability_evidence::AccountCapabilityObservationState::Unsupported
+                            AccountCapabilityObservationState::Unsupported
                         },
                         "coding_v1_models",
                         (!has_entitlement).then_some("authoritative_empty_catalog"),
@@ -19818,7 +19817,7 @@ impl ServerStateInner {
             thinking_enabled,
             search_enabled,
             None,
-            |body| body,
+            |body, _| body,
             || {},
             || {},
         )
@@ -19842,7 +19841,8 @@ impl ServerStateInner {
         thinking_enabled: bool,
         search_enabled: bool,
         mut metering: Option<&mut ValueGenerationAdmission<'_>>,
-        observe_completion: impl Fn(bytes::Bytes) -> bytes::Bytes + Send + Sync,
+        mut observe_completion: impl FnMut(bytes::Bytes, Option<&UsageLogContext>) -> bytes::Bytes
+            + Send,
         observe_headers: impl Fn() + Send + Sync,
         observe_session_repair: impl Fn() + Send + Sync,
     ) -> Result<reqwest::Response, DeepSeekUpstreamError> {
@@ -20009,7 +20009,7 @@ impl ServerStateInner {
                         thinking_enabled,
                         search_enabled,
                     },
-                    &observe_completion,
+                    |body| observe_completion(body, metering.as_ref().map(|meter| &*meter.context)),
                     &observe_headers,
                 )
                 .await
@@ -33969,6 +33969,87 @@ mod tests {
         fs::remove_dir_all(config_dir).unwrap();
     }
 
+    #[tokio::test]
+    async fn queued_kimi_catalog_refresh_does_not_refresh_a_recreated_account() {
+        let state = test_state();
+        let id = "kimi-queued-refresh";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let observed = requests.clone();
+        let upstream = Router::new().route(
+            "/token",
+            post(move || {
+                observed.fetch_add(1, AtomicOrdering::SeqCst);
+                async { axum::http::StatusCode::UNAUTHORIZED }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+        let input = |token: &str| {
+            serde_json::from_value(json!({
+            "id":id,"providerType":"kimi_code","accessToken":token,"refreshToken":"test-refresh",
+            "expiresAt":i64::MAX / 2,"profile":{"userId":"fixture","kimiDevice":{"deviceId":"fixture-device"}},
+            "raw":{"testOAuthTokenUrl":format!("http://{address}/token")}
+        })).unwrap()
+        };
+        let first = state
+            .mutate_accounts_immediate(|accounts| accounts.upsert(input("old-token")))
+            .await
+            .unwrap();
+        let credential = crate::proxy::kimi_runtime::KimiCredentialScope::from_store(
+            &state.accounts_snapshot().await,
+            id,
+        )
+        .unwrap();
+        let guard = state
+            .account_refresh_locks
+            .lock(ProviderType::KimiCode, id)
+            .await;
+        let refresh_state = state.clone();
+        let task = tokio::spawn(async move {
+            refresh_state
+                .refresh_managed_account_inner(
+                    ProviderType::KimiCode,
+                    id,
+                    Some(first.auth_identity_generation),
+                    true,
+                    ManagedAccountRefreshAccess::BoundKimi(credential),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while state
+                .managed_account_refreshes
+                .active
+                .lock()
+                .unwrap()
+                .is_empty()
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let new = state
+            .mutate_accounts_immediate(|accounts| {
+                assert!(accounts.delete(id));
+                accounts.upsert(input("new-token"))
+            })
+            .await
+            .unwrap();
+        assert_eq!(new.auth_identity_generation, first.auth_identity_generation);
+        assert_eq!(new.token_refresh_generation, first.token_refresh_generation);
+        drop(guard);
+        assert!(matches!(
+            task.await.unwrap(),
+            Err(ManagedAccountRefreshError::IdentityChanged {
+                provider_type: ProviderType::KimiCode
+            })
+        ));
+        assert_eq!(requests.load(AtomicOrdering::SeqCst), 0);
+        server.abort();
+    }
+
     #[test]
     fn managed_refresh_coordinator_rejects_new_flights_after_shutdown_begins() {
         let coordinator = ManagedAccountRefreshCoordinator::default();
@@ -34101,6 +34182,7 @@ mod tests {
                 "stale-refresh-owner-panic-account",
                 original_generation,
                 Duration::ZERO,
+                &ManagedAccountRefreshAccess::BoundAccount,
             )
             .await;
         let live = state

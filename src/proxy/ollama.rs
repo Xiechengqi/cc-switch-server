@@ -4,58 +4,6 @@ use serde_json::{json, Value};
 use crate::domain::providers::model::AppKind;
 
 use super::transforms::TransformError;
-use super::ProxyError;
-
-/// Cloud completion requires both a usable finish reason and the wire terminal.
-#[derive(Debug, Default)]
-pub(super) struct ChatStreamTerminal {
-    finished: bool,
-    done: bool,
-}
-
-impl ChatStreamTerminal {
-    pub(super) fn observe(&mut self, value: &Value) -> Result<(), ProxyError> {
-        if self.done {
-            return Err(ProxyError::bad_gateway(
-                "Ollama Chat emitted data after [DONE]",
-            ));
-        }
-        if let Some(reason) = value
-            .pointer("/choices/0/finish_reason")
-            .filter(|reason| !reason.is_null())
-        {
-            if reason
-                .as_str()
-                .is_none_or(|reason| reason.trim().is_empty())
-            {
-                return Err(ProxyError::bad_gateway(
-                    "Ollama Chat finish_reason must be a nonempty string",
-                ));
-            }
-            self.finished = true;
-        }
-        Ok(())
-    }
-
-    pub(super) fn complete(&mut self) -> Result<(), ProxyError> {
-        if !self.finished || self.done {
-            return Err(ProxyError::bad_gateway(
-                "Ollama Chat [DONE] requires one preceding finish_reason",
-            ));
-        }
-        self.done = true;
-        Ok(())
-    }
-
-    pub(super) fn finish(&self) -> Result<(), ProxyError> {
-        if !self.done {
-            return Err(ProxyError::bad_gateway(
-                "Ollama Chat stream ended before [DONE]",
-            ));
-        }
-        Ok(())
-    }
-}
 
 pub(super) fn normalize_effort(value: &Value) -> Result<Option<Value>, TransformError> {
     let effort = value

@@ -273,6 +273,63 @@ fn provider_test_error_category(response: &TestProviderResponse) -> Option<Strin
     Some(category.to_string())
 }
 
+pub(in crate::api) async fn web_fetch_saved_provider_models(
+    state: &ServerState,
+    args: &Value,
+) -> Result<Value, ApiError> {
+    #[derive(Deserialize, serde::Serialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Scope {
+        app: AppKind,
+        provider_id: String,
+        provider_revision: u64,
+        runtime_fingerprint: String,
+    }
+    let scope: Scope = serde_json::from_value(args.clone()).map_err(ApiError::bad_request)?;
+    let execution =
+        providers::resolve_provider_execution_by_key(state, scope.app, &scope.provider_id).await?;
+    if !matches!(
+        execution.stored.provider_type,
+        ProviderType::CursorOAuth
+            | ProviderType::CursorApiKey
+            | ProviderType::KimiCode
+            | ProviderType::QoderCosy
+    ) {
+        return Err(ApiError::bad_request(
+            "This provider has no saved-account model picker",
+        ));
+    }
+    // The compiled fingerprint includes the managed account ID and identity
+    // generation, or the static credential generation for the SDK key.
+    let matches = |plan: &crate::domain::providers::runtime::ProviderRuntimePlan| {
+        plan.provider_revision == scope.provider_revision
+            && plan.runtime_fingerprint == scope.runtime_fingerprint
+    };
+    if !matches(&execution.plan) {
+        return Err(ApiError::conflict("Saved model discovery binding changed"));
+    }
+    let fetched = providers::fetch_provider_models_inner(state, &execution, None).await?;
+    if !state
+        .provider_runtime_plan(scope.app, &scope.provider_id)
+        .await
+        .is_some_and(|plan| matches(&plan))
+    {
+        return Err(ApiError::conflict("Saved model discovery binding changed"));
+    }
+    let models: Vec<_> = fetched
+        .models
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id":m.id, "upstreamModel":m.upstream_model, "displayName":m.display_name,
+            })
+        })
+        .collect();
+    Ok(
+        json!({"scope":scope,"models":models,"source":fetched.source,"stale":fetched.stale,"fetchedAtMs":fetched.fetched_at_ms}),
+    )
+}
+
 pub(in crate::api) async fn web_fetch_buddy_account_models(
     state: &ServerState,
     args: &Value,
@@ -366,30 +423,22 @@ pub(in crate::api) async fn web_fetch_models_for_config(
     let models_url = web_optional_string_any(args, &["modelsUrl", "models_url"]);
     let url = models_url.unwrap_or_else(|| format!("{}/models", base_url.trim_end_matches('/')));
     let http_client = state.http_client().await;
-    let response = http_client
-        .get(&url)
-        .header("authorization", format!("Bearer {api_key}"))
-        .send()
-        .await
-        .map_err(|error| {
-            ApiError::bad_gateway(format!(
-                "fetch models failed: {}",
-                redact_provider_test_error(&error.to_string())
-            ))
-        })?;
-    if !response.status().is_success() {
-        let status = response.status();
-        let body = response.text().await.unwrap_or_default();
-        return Err(ApiError::bad_gateway(format!(
-            "fetch models failed: {status}: {}",
-            redact_provider_test_error(&body)
-        )));
-    }
-    let raw = response
-        .json::<Value>()
-        .await
-        .map_err(|error| ApiError::bad_gateway(format!("parse models failed: {error}")))?;
-    let models = parse_provider_models(&raw)
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        reqwest::header::AUTHORIZATION,
+        reqwest::header::HeaderValue::from_str(&format!("Bearer {api_key}"))
+            .map_err(|_| ApiError::bad_request("invalid model discovery credentials"))?,
+    );
+    let fetched = providers::http_catalog::fetch(
+        &http_client,
+        url,
+        headers,
+        std::time::Duration::from_secs(30),
+        providers::http_catalog::CatalogWire::Compatible,
+    )
+    .await?;
+    let models = fetched
+        .models
         .into_iter()
         .map(|model| {
             json!({

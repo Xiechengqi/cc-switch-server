@@ -23,6 +23,86 @@ const MAX_MODELS_RESPONSE_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_STALE_CATALOG_AGE_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_CACHED_CATALOGS: usize = 128;
 
+// ModelDetails' enum differs from the request-side thinking-level enum.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct CatalogThinkingLevel {
+    #[serde(rename = "thinkingLevel", skip_serializing_if = "Option::is_none")]
+    camel: Option<Value>,
+    #[serde(rename = "thinking_level", skip_serializing_if = "Option::is_none")]
+    snake: Option<Value>,
+}
+
+impl CatalogThinkingLevel {
+    fn from_model(model: &Value) -> Self {
+        let field = |key| match model.get(key) {
+            Some(value @ (Value::Number(_) | Value::String(_))) => Some(value.clone()),
+            None | Some(Value::Null) => None,
+            // Record a malformed alias without retaining arbitrary nested model data.
+            Some(_) => Some(Value::Null),
+        };
+        Self {
+            camel: field("thinkingLevel"),
+            snake: field("thinking_level"),
+        }
+    }
+
+    pub fn conflicts(&self) -> bool {
+        match (&self.camel, &self.snake) {
+            (Some(a), Some(b)) if a != b => {
+                let level = Self::normalize(a);
+                level.is_none() || level != Self::normalize(b)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn level(&self) -> Option<&'static str> {
+        if self.conflicts() {
+            return None;
+        }
+        self.camel
+            .as_ref()
+            .or(self.snake.as_ref())
+            .and_then(Self::normalize)
+    }
+
+    fn normalize(value: &Value) -> Option<&'static str> {
+        if let Some(number) = value.as_f64() {
+            return match number {
+                1.0 => Some("low"),
+                2.0 => Some("medium"),
+                3.0 => Some("high"),
+                4.0 => Some("minimal"),
+                5.0 | 7.0 | 100.0 => Some("xhigh"),
+                6.0 => Some("max"),
+                _ => None,
+            };
+        }
+        let name = value.as_str()?.trim();
+        if name.len() > 32 {
+            return None;
+        }
+        let upper = name.to_ascii_uppercase();
+        match upper.strip_prefix("THINKING_LEVEL_").unwrap_or(&upper) {
+            "MINIMAL" => Some("minimal"),
+            "LOW" => Some("low"),
+            "MEDIUM" => Some("medium"),
+            "HIGH" => Some("high"),
+            "EXTRA_HIGH" | "XHIGH" => Some("xhigh"),
+            "MAX" => Some("max"),
+            _ => None,
+        }
+    }
+
+    fn retained_bytes(&self) -> usize {
+        [&self.camel, &self.snake]
+            .into_iter()
+            .flatten()
+            .map(crate::infra::resident_memory::retained_json_bytes)
+            .sum()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct AntigravityModelDescriptor {
     pub model_id: String,
@@ -34,6 +114,7 @@ pub struct AntigravityModelDescriptor {
     pub supports_thinking: Option<bool>,
     pub supports_web_search: Option<bool>,
     pub thinking_budget: Option<u64>,
+    pub thinking_level: CatalogThinkingLevel,
     pub recommended: Option<bool>,
     pub max_tokens: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -104,6 +185,8 @@ struct CacheKey {
 
 #[derive(Debug, Clone)]
 struct CachedCatalog {
+    /// An explicit denial supersedes the previous same-identity snapshot.
+    denied_status: Option<u16>,
     descriptors: Arc<Vec<AntigravityModelDescriptor>>,
     source_url: String,
     fetched_at_ms: i64,
@@ -255,6 +338,7 @@ fn catalog_retained_bytes(key: &CacheKey, catalog: &CachedCatalog) -> usize {
         |bytes, descriptor| {
             bytes
                 .saturating_add(descriptor.model_id.capacity())
+                .saturating_add(descriptor.thinking_level.retained_bytes())
                 .saturating_add(descriptor.display_name.as_ref().map_or(0, String::capacity))
                 .saturating_add(descriptor.reset_time.as_ref().map_or(0, String::capacity))
                 .saturating_add(descriptor.supported_mime_types.iter().fold(
@@ -384,6 +468,26 @@ async fn model_catalog_for_identity(
         }
     };
     let status = response.status();
+    if matches!(status.as_u16(), 401 | 403) {
+        let mut denial = CachedCatalog {
+            denied_status: Some(status.as_u16()),
+            descriptors: Arc::default(),
+            source_url: source_url.to_string(),
+            fetched_at_ms: chrono::Utc::now().timestamp_millis(),
+            request_revision,
+            _memory: None,
+        };
+        let mut entries = cache().lock().await;
+        if !key.client_identity.is_current() {
+            return Err(AntigravityModelCatalogFailure::superseded_identity());
+        }
+        publish_catalog_with_parent(&mut entries, key, &mut denial, &process_resident_memory());
+        return Err(AntigravityModelCatalogFailure::new(
+            status.as_u16(),
+            false,
+            format!("Antigravity model catalog returned HTTP {status}"),
+        ));
+    }
     let mut response = response;
     let body = match crate::infra::http::read_response_body_limited(
         &mut response,
@@ -437,6 +541,7 @@ async fn model_catalog_for_identity(
     let fetched_at_ms = chrono::Utc::now().timestamp_millis();
     let source_url = source_url.to_string();
     let mut current = CachedCatalog {
+        denied_status: None,
         descriptors: Arc::new(descriptors),
         source_url,
         fetched_at_ms,
@@ -466,6 +571,13 @@ async fn model_catalog_for_identity(
         }
     };
     if let Some(cached) = replacement? {
+        if let Some(status) = cached.denied_status {
+            return Err(AntigravityModelCatalogFailure::new(
+                status,
+                false,
+                "Newer Antigravity catalog request was denied",
+            ));
+        }
         return Ok(AntigravityModelCatalog {
             descriptors: cached.descriptors.as_ref().clone(),
             source: "authenticated_fetch_available_models",
@@ -507,7 +619,7 @@ async fn stale_or_failure(
             entries.remove(key);
         }
         drop(entries);
-        if let Some(cached) = cached {
+        if let Some(cached) = cached.filter(|value| value.denied_status.is_none()) {
             if !key.client_identity.is_current() {
                 return Err(AntigravityModelCatalogFailure::superseded_identity());
             }
@@ -530,27 +642,49 @@ async fn stale_or_failure(
 }
 
 fn parse_descriptors(raw: &Value) -> Result<Vec<AntigravityModelDescriptor>, String> {
+    if raw.get("error").is_some_and(|value| !value.is_null()) {
+        return Err("Antigravity model catalog returned an error object".to_owned());
+    }
     let models = raw
         .get("models")
         .and_then(Value::as_object)
         .ok_or_else(|| "Antigravity model catalog omitted the models object".to_string())?;
-    let deprecated = deprecated_aliases(raw);
+    let mut denied = BTreeSet::new();
+    let mut canonical = BTreeSet::new();
+    for (id, row) in models {
+        let Some(id) = normalize_model_id(id) else {
+            continue;
+        };
+        if !row.is_object() {
+            return Err("Antigravity model catalog contains a non-object descriptor".to_owned());
+        }
+        let key = id.to_ascii_lowercase();
+        if catalog_model_unavailable(row) {
+            denied.insert(key.clone());
+        }
+        canonical.insert(key);
+    }
+    if !models.is_empty() && canonical.is_empty() {
+        return Err("Antigravity model catalog has no usable model identifiers".to_owned());
+    }
+    let deprecated = deprecated_aliases(raw, &canonical);
     let mut descriptors = BTreeMap::<String, AntigravityModelDescriptor>::new();
     for (raw_model_id, model) in models {
         let Some(model_id) = normalize_model_id(raw_model_id) else {
             continue;
         };
-        let object = model.as_object();
-        let quota = object
-            .and_then(|object| object.get("quotaInfo"))
-            .and_then(Value::as_object);
+        let key = model_id.to_ascii_lowercase();
+        if denied.contains(&key) || (descriptors.contains_key(&key) && raw_model_id != &model_id) {
+            continue;
+        }
+        let quota = model.get("quotaInfo").and_then(Value::as_object);
         let remaining_fraction = quota
             .and_then(|quota| quota.get("remainingFraction"))
             .and_then(Value::as_f64)
             .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
         let descriptor = AntigravityModelDescriptor {
             family: model_family(&model_id),
-            display_name: optional_string(object, "displayName"),
+            display_name: optional_string(model, "displayName"),
             remaining_fraction,
             reset_time: quota
                 .and_then(|quota| quota.get("resetTime"))
@@ -558,15 +692,16 @@ fn parse_descriptors(raw: &Value) -> Result<Vec<AntigravityModelDescriptor>, Str
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .map(str::to_string),
-            supports_images: optional_bool(object, "supportsImages"),
-            supports_thinking: optional_bool(object, "supportsThinking"),
-            supports_web_search: optional_web_search_capability(object),
-            thinking_budget: optional_u64(object, "thinkingBudget"),
-            recommended: optional_bool(object, "recommended"),
-            max_tokens: optional_u64(object, "maxTokens"),
-            max_output_tokens: optional_u64(object, "maxOutputTokens"),
-            supported_mime_types: object
-                .and_then(|object| object.get("supportedMimeTypes"))
+            supports_images: model["supportsImages"].as_bool(),
+            supports_thinking: model["supportsThinking"].as_bool(),
+            supports_web_search: optional_web_search_capability(model),
+            thinking_budget: model["thinkingBudget"].as_u64(),
+            thinking_level: CatalogThinkingLevel::from_model(model),
+            recommended: model["recommended"].as_bool(),
+            max_tokens: model["maxTokens"].as_u64(),
+            max_output_tokens: model["maxOutputTokens"].as_u64(),
+            supported_mime_types: model
+                .get("supportedMimeTypes")
                 .and_then(Value::as_object)
                 .map(|values| {
                     values
@@ -577,16 +712,56 @@ fn parse_descriptors(raw: &Value) -> Result<Vec<AntigravityModelDescriptor>, Str
                         .collect()
                 })
                 .unwrap_or_default(),
-            deprecated_aliases: deprecated.get(&model_id).cloned().unwrap_or_default(),
+            deprecated_aliases: deprecated.get(&key).cloned().unwrap_or_default(),
             model_id: model_id.clone(),
         };
-        descriptors.insert(model_id, descriptor);
+        descriptors.insert(key, descriptor);
     }
     Ok(descriptors.into_values().collect())
 }
 
-fn deprecated_aliases(raw: &Value) -> BTreeMap<String, Vec<String>> {
-    let mut aliases = BTreeMap::<String, BTreeSet<String>>::new();
+fn catalog_model_unavailable(row: &Value) -> bool {
+    let conflicts = |fields: &[&str], allowed: bool| {
+        fields.iter().any(|field| {
+            row.get(*field)
+                .is_some_and(|v| !v.is_null() && v.as_bool() != Some(allowed))
+        })
+    };
+    conflicts(
+        &[
+            "disabled",
+            "isInternal",
+            "is_internal",
+            "internal",
+            "internalOnly",
+            "internal_only",
+        ],
+        false,
+    ) || conflicts(
+        &[
+            "authorized",
+            "available",
+            "enabled",
+            "isEnabled",
+            "is_enabled",
+            "public",
+            "isPublic",
+            "is_public",
+        ],
+        true,
+    ) || row.get("visibility").is_some_and(|value| {
+        !value.is_null()
+            && !value.as_str().is_some_and(|v| {
+                let v = v.trim();
+                v.is_empty()
+                    || v.eq_ignore_ascii_case("public")
+                    || v.eq_ignore_ascii_case("authorized")
+            })
+    })
+}
+
+fn deprecated_aliases(raw: &Value, canonical: &BTreeSet<String>) -> BTreeMap<String, Vec<String>> {
+    let mut targets_by_alias = BTreeMap::<String, (String, Option<String>)>::new();
     let Some(entries) = raw.get("deprecatedModelIds").and_then(Value::as_object) else {
         return BTreeMap::new();
     };
@@ -594,19 +769,33 @@ fn deprecated_aliases(raw: &Value) -> BTreeMap<String, Vec<String>> {
         let Some(old_id) = normalize_model_id(old_id) else {
             continue;
         };
-        let Some(new_id) = value
+        let key = old_id.to_ascii_lowercase();
+        if canonical.contains(&key) {
+            continue;
+        }
+        let Some(target) = value
             .get("newModelId")
             .and_then(Value::as_str)
             .and_then(normalize_model_id)
+            .map(|id| id.to_ascii_lowercase())
         else {
             continue;
         };
-        aliases.entry(new_id).or_default().insert(old_id);
+        let (_, known) = targets_by_alias
+            .entry(key)
+            .or_insert_with(|| (old_id, Some(target.clone())));
+        if known.as_deref() != Some(&target) {
+            // A spelling with two destinations cannot confer either model's capabilities.
+            *known = None;
+        }
+    }
+    let mut aliases = BTreeMap::<String, Vec<String>>::new();
+    for (old, target) in targets_by_alias.into_values() {
+        if let Some(target) = target {
+            aliases.entry(target).or_default().push(old);
+        }
     }
     aliases
-        .into_iter()
-        .map(|(model, aliases)| (model, aliases.into_iter().collect()))
-        .collect()
 }
 
 fn normalize_model_id(value: &str) -> Option<String> {
@@ -644,8 +833,8 @@ fn model_family(model_id: &str) -> &'static str {
     }
 }
 
-fn optional_string(object: Option<&serde_json::Map<String, Value>>, field: &str) -> Option<String> {
-    object?
+fn optional_string(object: &Value, field: &str) -> Option<String> {
+    object
         .get(field)?
         .as_str()
         .map(str::trim)
@@ -653,12 +842,7 @@ fn optional_string(object: Option<&serde_json::Map<String, Value>>, field: &str)
         .map(str::to_string)
 }
 
-fn optional_bool(object: Option<&serde_json::Map<String, Value>>, field: &str) -> Option<bool> {
-    object?.get(field)?.as_bool()
-}
-
-fn optional_web_search_capability(object: Option<&serde_json::Map<String, Value>>) -> Option<bool> {
-    let object = object?;
+fn optional_web_search_capability(object: &Value) -> Option<bool> {
     let values = [
         object.get("supportsWebSearch").and_then(Value::as_bool),
         object.get("supports_web_search").and_then(Value::as_bool),
@@ -673,10 +857,6 @@ fn optional_web_search_capability(object: Option<&serde_json::Map<String, Value>
     .flatten()
     .collect::<BTreeSet<_>>();
     (values.len() == 1).then(|| *values.first().expect("one capability value"))
-}
-
-fn optional_u64(object: Option<&serde_json::Map<String, Value>>, field: &str) -> Option<u64> {
-    object?.get(field)?.as_u64()
 }
 
 #[cfg(test)]
@@ -1025,6 +1205,7 @@ mod tests {
             ..old.clone()
         };
         let cached = |revision| CachedCatalog {
+            denied_status: None,
             descriptors: Arc::new(Vec::new()),
             _memory: None,
             source_url: old.source_url.clone(),
@@ -1078,6 +1259,7 @@ mod tests {
             ..old.clone()
         };
         let cached = |request_revision| CachedCatalog {
+            denied_status: None,
             descriptors: Arc::new(Vec::new()),
             _memory: None,
             source_url: old.source_url.clone(),
@@ -1118,6 +1300,7 @@ mod tests {
                 &mut entries,
                 variant,
                 CachedCatalog {
+                    denied_status: None,
                     descriptors: Arc::new(Vec::new()),
                     _memory: None,
                     source_url: key.source_url.clone(),
@@ -1159,6 +1342,7 @@ mod tests {
         cache().lock().await.insert(
             new.clone(),
             CachedCatalog {
+                denied_status: None,
                 descriptors: Arc::new(Vec::new()),
                 _memory: None,
                 source_url: new.source_url.clone(),
@@ -1208,11 +1392,83 @@ mod tests {
     }
 
     #[test]
+    fn explicit_denials_cover_canonical_duplicates_and_deprecated_aliases() {
+        let catalog = parse_descriptors(&json!({"models":{
+            "gemini-live":{}, "models/Gemini-Secret":{"supportsWebSearch":true},
+            "gemini-secret":{"available":true,"authorized":false}, "old":{"disabled":true},
+            "another":{"isInternal":true},"blocked":{"available":false},
+            "org":{"visibility":"PRIVATE"}
+        },"deprecatedModelIds":{
+            "old":{"newModelId":"gemini-live"},"ok":{"newModelId":"gemini-live"},
+            "ambiguous":{"newModelId":"gemini-live"},"models/AMBIGUOUS":{"newModelId":"blocked"}
+        }}))
+        .unwrap();
+        assert_eq!(catalog.len(), 1);
+        assert_eq!(catalog[0].model_id, "gemini-live");
+        assert_eq!(catalog[0].deprecated_aliases, ["ok"]);
+        assert!(parse_descriptors(&json!({"models":{"bad":false}})).is_err());
+        assert!(
+            parse_descriptors(&json!({"models":{"only":{"authorized":false}}}))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn successful_empty_catalog_is_authoritative() {
         assert!(parse_descriptors(&json!({"models": {}}))
             .unwrap()
             .is_empty());
         assert!(parse_descriptors(&json!({"data": []})).is_err());
+    }
+
+    #[test]
+    fn model_thinking_level_preserves_catalog_aliases_and_unknowns() {
+        for (model, expected, conflict, fields) in [
+            (json!({}), None, false, json!({})),
+            (
+                json!({"thinking_level":100}),
+                Some("xhigh"),
+                false,
+                json!({"thinking_level":100}),
+            ),
+            (
+                json!({"thinkingLevel":6,"thinking_level":"THINKING_LEVEL_MAX"}),
+                Some("max"),
+                false,
+                json!({"thinkingLevel":6,"thinking_level":"THINKING_LEVEL_MAX"}),
+            ),
+            (
+                json!({"thinkingLevel":0}),
+                None,
+                false,
+                json!({"thinkingLevel":0}),
+            ),
+            (
+                json!({"thinkingLevel":"future"}),
+                None,
+                false,
+                json!({"thinkingLevel":"future"}),
+            ),
+            (
+                json!({"thinkingLevel":1,"thinking_level":2}),
+                None,
+                true,
+                json!({"thinkingLevel":1,"thinking_level":2}),
+            ),
+            (
+                json!({"thinkingLevel":null,"thinking_level":"medium"}),
+                Some("medium"),
+                false,
+                json!({"thinking_level":"medium"}),
+            ),
+        ] {
+            let parsed = parse_descriptors(&json!({"models":{"gemini-test":model}})).unwrap();
+            let observation = &parsed[0].thinking_level;
+            assert_eq!(observation.level(), expected);
+            assert_eq!(observation.conflicts(), conflict);
+            assert_eq!(json!(observation), fields);
+        }
     }
 
     #[test]

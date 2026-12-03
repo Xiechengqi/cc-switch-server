@@ -5,11 +5,16 @@ use crate::infra::resident_memory::{
     process_resident_memory, retained_json_bytes, ResidentMemoryBudget, ResidentMemoryReservation,
 };
 
-pub(super) fn models_bytes(models: &Vec<String>) -> usize {
+pub(super) fn models_bytes(models: &Vec<KimiCatalogModel>) -> usize {
     models
         .capacity()
-        .saturating_mul(std::mem::size_of::<String>())
-        .saturating_add(models.iter().map(String::capacity).sum::<usize>())
+        .saturating_mul(std::mem::size_of::<KimiCatalogModel>())
+        .saturating_add(
+            models
+                .iter()
+                .map(|m| m.id.capacity().saturating_add(retained_json_bytes(&m.raw)))
+                .sum::<usize>(),
+        )
 }
 
 impl Default for KimiModelCatalogCache {
@@ -61,6 +66,30 @@ impl KimiModelCatalogCache {
         })
     }
 
+    /// Keep the last complete receipt at its original age, and require a fresh
+    /// fetch on the next read after the upstream explicitly truncated its list.
+    pub(crate) async fn incomplete(
+        &self,
+        scope: &KimiModelCatalogScope,
+        now: i64,
+    ) -> KimiModelCatalog {
+        let mut guard = self.catalogs.write().await;
+        let mut result = if let Some(previous) = guard
+            .get_mut(scope)
+            .filter(|c| now.saturating_sub(c.fetched_at_ms) < KIMI_STALE_MODEL_CATALOG_TTL_MS)
+        {
+            previous.expires_at_ms = 0;
+            let mut old = previous.clone();
+            old.stale = true;
+            old
+        } else {
+            unavailable_catalog()
+        };
+        result.source = "kimi_models_incomplete";
+        result
+    }
+
+    #[cfg(test)]
     pub async fn insert(
         &self,
         scope: KimiModelCatalogScope,
@@ -70,8 +99,13 @@ impl KimiModelCatalogCache {
         self.insert_fetched(
             scope,
             FetchedKimiModelCatalog {
-                models,
-                upstream_non_empty: true,
+                models: models
+                    .into_iter()
+                    .map(|id| KimiCatalogModel {
+                        id,
+                        raw: Value::Null,
+                    })
+                    .collect(),
                 _memory: None,
             },
             fetched_at_ms,
@@ -86,13 +120,10 @@ impl KimiModelCatalogCache {
         fetched_at_ms: i64,
     ) -> KimiModelCatalog {
         let FetchedKimiModelCatalog {
-            mut models,
+            models,
             _memory: payload_memory,
             ..
         } = fetched;
-        models.retain(|model| !model.trim().is_empty());
-        models.sort();
-        models.dedup();
         let mut catalogs = self.catalogs.write().await;
         // Authoritative replacement must revoke the old entry even if the new
         // owner cannot be admitted. External snapshots keep their own charge.
@@ -122,9 +153,7 @@ impl KimiModelCatalogCache {
         );
         let Some(memory) = self.parent.reserve(bytes) else {
             crate::metrics::record_resident_retention_refused("kimi_catalog");
-            let mut catalog = unavailable_catalog();
-            catalog.source = "kimi_models_capacity_rejected";
-            return catalog;
+            return capacity_rejected_catalog();
         };
         let catalog = KimiModelCatalog {
             data: Arc::new(KimiModelCatalogData {

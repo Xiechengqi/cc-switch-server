@@ -1,11 +1,13 @@
 use crate::proxy::ProxyError;
-use async_stream::stream;
+use async_stream::{stream, try_stream};
 use bytes::Bytes;
 use futures_util::{Stream, StreamExt};
 use rand::RngCore;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::time::{Duration, Instant};
 
 const MAX_STREAM_BYTES: usize = 64 * 1024 * 1024;
 const MAX_SSE_LINE_BYTES: usize = 2 * 1024 * 1024;
@@ -90,6 +92,7 @@ pub struct DeepSeekToolCall {
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DeepSeekCollectedResponse {
+    output_tokens: u32,
     pub thinking: String,
     pub content: String,
     pub tool_calls: Vec<DeepSeekToolCall>,
@@ -587,50 +590,97 @@ pub fn estimate_tokens(text: &str) -> u32 {
     }
 }
 
+// DeepSeek can leave HTTP open after FINISHED while sending trailing search citations.
+const CITATION_TAIL: Duration = Duration::from_millis(750);
+
+#[derive(Clone, Default)]
+pub struct DeepSeekOutputEstimate(Arc<AtomicU64>);
+
+impl DeepSeekOutputEstimate {
+    fn observe(&self, delta: &DeepSeekDelta) {
+        let (DeepSeekDelta::Thinking(text) | DeepSeekDelta::Content(text)) = delta;
+        let chars = text.chars().filter(|c| !c.is_whitespace()).count() as u64;
+        self.0.fetch_add(chars, Ordering::Relaxed);
+    }
+
+    pub fn tokens(&self) -> u32 {
+        self.0.load(Ordering::Relaxed).div_ceil(4) as u32
+    }
+}
+
+fn response_deltas<S>(
+    upstream: S,
+    thinking_expected: bool,
+    estimate: DeepSeekOutputEstimate,
+) -> impl Stream<Item = Result<DeepSeekDelta, std::io::Error>> + Send
+where
+    S: Stream<Item = Result<Bytes, reqwest::Error>> + Send,
+{
+    try_stream! {
+        tokio::pin!(upstream);
+        let mut decoder = DeepSeekSseDecoder::new(thinking_expected);
+        let mut line_buffer = StrictLineBuffer::default();
+        let mut received = 0usize;
+        let mut deadline = None;
+        loop {
+            let item = match deadline {
+                None => upstream.next().await,
+                Some(end) => tokio::select! {
+                    biased;
+                    // Only a real EOF completes an unterminated line. At the deadline a
+                    // partial citation can still be in flight after the terminal marker.
+                    _ = tokio::time::sleep_until(end) => break,
+                    item = upstream.next() => item,
+                },
+            };
+            let eof = item.is_none();
+            let lines = if let Some(chunk) = item {
+                let bytes = chunk.map_err(|e| std::io::Error::other(format!("DeepSeek upstream stream failed: {e}")))?;
+                received = received.saturating_add(bytes.len());
+                if received > MAX_STREAM_BYTES {
+                    Err(std::io::Error::other("DeepSeek stream exceeds 64 MiB"))?;
+                }
+                line_buffer.push(&bytes).map_err(std::io::Error::other)?
+            } else {
+                std::mem::take(&mut line_buffer).finish().map_err(std::io::Error::other)?.into_iter().collect()
+            };
+            for line in lines {
+                let deltas = decoder.consume_line(&line).map_err(std::io::Error::other)?;
+                if deadline.is_none() && (decoder.finished_marker || decoder.done_marker) {
+                    deadline = Some(Instant::now() + CITATION_TAIL);
+                }
+                for delta in deltas {
+                    estimate.observe(&delta);
+                    yield delta;
+                }
+            }
+            if eof { break; }
+        }
+        let has_content = decoder.content_started;
+        let citations = decoder.finish().map_err(std::io::Error::other)?;
+        if !citations.is_empty() {
+            let delta = DeepSeekDelta::Content(if has_content { format!("\n\n{citations}") } else { citations });
+            estimate.observe(&delta);
+            yield delta;
+        }
+    }
+}
+
 pub async fn collect_deepseek_response<S>(
     upstream: S,
     thinking_expected: bool,
+    estimate: DeepSeekOutputEstimate,
 ) -> Result<DeepSeekCollectedResponse, ProxyError>
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Send,
 {
-    tokio::pin!(upstream);
-    let mut decoder = DeepSeekSseDecoder::new(thinking_expected);
-    let mut line_buffer = StrictLineBuffer::default();
-    let mut retained = 0usize;
+    let deltas = response_deltas(upstream, thinking_expected, estimate.clone());
+    tokio::pin!(deltas);
     let mut output = DeepSeekCollectedResponse::default();
-    while let Some(item) = upstream.next().await {
-        let bytes = item.map_err(|error| {
-            ProxyError::bad_gateway(format!("DeepSeek upstream stream failed: {error}"))
-        })?;
-        retained = retained.saturating_add(bytes.len());
-        if retained > MAX_STREAM_BYTES {
-            return Err(ProxyError::bad_gateway("DeepSeek stream exceeds 64 MiB"));
-        }
-        for line in line_buffer.push(&bytes).map_err(ProxyError::bad_gateway)? {
-            for delta in decoder
-                .consume_line(&line)
-                .map_err(ProxyError::bad_gateway)?
-            {
-                append_delta(&mut output, delta);
-            }
-        }
+    while let Some(delta) = deltas.next().await {
+        append_delta(&mut output, delta.map_err(ProxyError::bad_gateway)?);
     }
-    if let Some(line) = line_buffer.finish().map_err(ProxyError::bad_gateway)? {
-        for delta in decoder
-            .consume_line(&line)
-            .map_err(ProxyError::bad_gateway)?
-        {
-            append_delta(&mut output, delta);
-        }
-    }
-    let citations = decoder.finish().map_err(ProxyError::bad_gateway)?;
-    if !citations.is_empty() {
-        if !output.content.is_empty() {
-            output.content.push_str("\n\n");
-        }
-        output.content.push_str(&citations);
-    }
+    output.output_tokens = estimate.tokens();
     Ok(output)
 }
 
@@ -666,7 +716,7 @@ pub fn claude_message_json(
             "input":call.arguments
         }));
     }
-    let output_tokens = estimate_tokens(&format!("{}{}", collected.thinking, collected.content));
+    let output_tokens = collected.output_tokens;
     json!({
         "id": next_message_id(),
         "type": "message",
@@ -730,7 +780,7 @@ pub fn collected_response_to_claude_sse(
         output.push(content_block_stop(index));
         index += 1;
     }
-    let output_tokens = estimate_tokens(&format!("{}{}", collected.thinking, collected.content));
+    let output_tokens = collected.output_tokens;
     output.extend(terminal_events(
         if collected.tool_calls.is_empty() {
             "end_turn"
@@ -747,177 +797,63 @@ pub fn deepseek_bytes_stream_to_claude_sse<S>(
     response_model: String,
     input_tokens: u32,
     thinking_expected: bool,
+    estimate: DeepSeekOutputEstimate,
 ) -> impl Stream<Item = Result<Bytes, std::io::Error>> + Send
 where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Send + 'static,
 {
     stream! {
         yield Ok(message_start(&response_model, input_tokens));
-        let mut decoder = DeepSeekSseDecoder::new(thinking_expected);
-        let mut line_buffer = StrictLineBuffer::default();
-        let mut retained = 0usize;
         let mut thinking_index = None;
         let mut content_index = None;
         let mut thinking_open = false;
         let mut content_open = false;
         let mut next_index = 0usize;
-        let mut output_text = String::new();
-        tokio::pin!(upstream);
-        while let Some(item) = upstream.next().await {
-            let bytes = match item {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    yield Err(std::io::Error::other(format!("DeepSeek upstream stream failed: {error}")));
-                    return;
-                }
+        let deltas = response_deltas(upstream, thinking_expected, estimate.clone());
+        tokio::pin!(deltas);
+        while let Some(item) = deltas.next().await {
+            let delta = match item {
+                Ok(delta) => delta,
+                Err(error) => { yield Err(error); return; }
             };
-            retained = retained.saturating_add(bytes.len());
-            if retained > MAX_STREAM_BYTES {
-                yield Err(std::io::Error::other("DeepSeek stream exceeds 64 MiB"));
-                return;
-            }
-            let lines = match line_buffer.push(&bytes) {
-                Ok(lines) => lines,
-                Err(error) => {
-                    yield Err(std::io::Error::other(error));
-                    return;
-                }
-            };
-            for line in lines {
-                let deltas = match decoder.consume_line(&line) {
-                    Ok(deltas) => deltas,
-                    Err(error) => {
-                        yield Err(std::io::Error::other(error));
-                        return;
-                    }
-                };
-                for delta in deltas {
-                    match delta {
-                        DeepSeekDelta::Thinking(text) => {
-                            let was_none = thinking_index.is_none();
-                            let index = *thinking_index.get_or_insert_with(|| {
-                                let index = next_index;
-                                next_index += 1;
-                                index
-                            });
-                            if was_none {
-                                yield Ok(sse_event("content_block_start", &json!({
-                                    "type":"content_block_start","index":index,
-                                    "content_block":{"type":"thinking","thinking":""}
-                                })));
-                                thinking_open = true;
-                            }
-                            output_text.push_str(&text);
-                            yield Ok(sse_event("content_block_delta", &json!({
-                                "type":"content_block_delta","index":index,
-                                "delta":{"type":"thinking_delta","thinking":text}
-                            })));
-                        }
-                        DeepSeekDelta::Content(text) => {
-                            let was_none = content_index.is_none();
-                            let index = *content_index.get_or_insert_with(|| {
-                                let index = next_index;
-                                next_index += 1;
-                                index
-                            });
-                            if was_none {
-                                if thinking_open {
-                                    yield Ok(content_block_stop(thinking_index.expect("thinking index exists while open")));
-                                    thinking_open = false;
-                                }
-                                yield Ok(text_block_start(index));
-                                content_open = true;
-                            }
-                            output_text.push_str(&text);
-                            yield Ok(text_delta(index, &text));
-                        }
-                    }
-                }
-            }
-        }
-        let tail = match line_buffer.finish() {
-            Ok(tail) => tail,
-            Err(error) => {
-                yield Err(std::io::Error::other(error));
-                return;
-            }
-        };
-        if let Some(line) = tail {
-            let deltas = match decoder.consume_line(&line) {
-                Ok(deltas) => deltas,
-                Err(error) => {
-                    yield Err(std::io::Error::other(error));
-                    return;
-                }
-            };
-            for delta in deltas {
-                match delta {
-                    DeepSeekDelta::Thinking(text) => {
-                        let was_none = thinking_index.is_none();
-                        let index = *thinking_index.get_or_insert_with(|| {
-                            let index = next_index;
-                            next_index += 1;
-                            index
-                        });
-                        if was_none {
-                            yield Ok(sse_event("content_block_start", &json!({
-                                "type":"content_block_start","index":index,
-                                "content_block":{"type":"thinking","thinking":""}
-                            })));
-                            thinking_open = true;
-                        }
-                        output_text.push_str(&text);
-                        yield Ok(sse_event("content_block_delta", &json!({
-                            "type":"content_block_delta","index":index,
-                            "delta":{"type":"thinking_delta","thinking":text}
+            match delta {
+                DeepSeekDelta::Thinking(text) => {
+                    let was_none = thinking_index.is_none();
+                    let index = *thinking_index.get_or_insert_with(|| {
+                        let index = next_index;
+                        next_index += 1;
+                        index
+                    });
+                    if was_none {
+                        yield Ok(sse_event("content_block_start", &json!({
+                            "type":"content_block_start","index":index,
+                            "content_block":{"type":"thinking","thinking":""}
                         })));
+                        thinking_open = true;
                     }
-                    DeepSeekDelta::Content(text) => {
-                        let was_none = content_index.is_none();
-                        let index = *content_index.get_or_insert_with(|| {
-                            let index = next_index;
-                            next_index += 1;
-                            index
-                        });
-                        if was_none {
-                            if thinking_open {
-                                yield Ok(content_block_stop(thinking_index.expect("thinking index exists while open")));
-                                thinking_open = false;
-                            }
-                            yield Ok(text_block_start(index));
-                            content_open = true;
+                    yield Ok(sse_event("content_block_delta", &json!({
+                        "type":"content_block_delta","index":index,
+                        "delta":{"type":"thinking_delta","thinking":text}
+                    })));
+                }
+                DeepSeekDelta::Content(text) => {
+                    let was_none = content_index.is_none();
+                    let index = *content_index.get_or_insert_with(|| {
+                        let index = next_index;
+                        next_index += 1;
+                        index
+                    });
+                    if was_none {
+                        if thinking_open {
+                            yield Ok(content_block_stop(thinking_index.expect("thinking index exists while open")));
+                            thinking_open = false;
                         }
-                        output_text.push_str(&text);
-                        yield Ok(text_delta(index, &text));
+                        yield Ok(text_block_start(index));
+                        content_open = true;
                     }
+                    yield Ok(text_delta(index, &text));
                 }
             }
-        }
-        let citations = match decoder.finish() {
-            Ok(citations) => citations,
-            Err(error) => {
-                yield Err(std::io::Error::other(error));
-                return;
-            }
-        };
-        if !citations.is_empty() {
-            let was_none = content_index.is_none();
-            let index = *content_index.get_or_insert_with(|| {
-                let index = next_index;
-                next_index += 1;
-                index
-            });
-            if was_none {
-                if thinking_open {
-                    yield Ok(content_block_stop(thinking_index.expect("thinking index exists while open")));
-                    thinking_open = false;
-                }
-                yield Ok(text_block_start(index));
-                content_open = true;
-            }
-            let citations = if output_text.is_empty() { citations } else { format!("\n\n{citations}") };
-            output_text.push_str(&citations);
-            yield Ok(text_delta(index, &citations));
         }
         if thinking_open { yield Ok(content_block_stop(thinking_index.expect("thinking index exists while open"))); }
         if content_open { yield Ok(content_block_stop(content_index.expect("content index exists while open"))); }
@@ -925,7 +861,7 @@ where
             yield Ok(text_block_start(0));
             yield Ok(content_block_stop(0));
         }
-        for event in terminal_events("end_turn", estimate_tokens(&output_text)) {
+        for event in terminal_events("end_turn", estimate.tokens()) {
             yield Ok(event);
         }
     }
@@ -1319,6 +1255,7 @@ mod tests {
                 fixture.as_bytes(),
             ))]),
             true,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -1348,6 +1285,7 @@ mod tests {
                     fixture.as_bytes(),
                 ))]),
                 false,
+                Default::default(),
             )
             .await;
             assert!(result.is_err(), "fixture unexpectedly passed: {fixture}");
@@ -1368,6 +1306,7 @@ mod tests {
             "deepseek-v4-pro".to_string(),
             3,
             true,
+            Default::default(),
         );
         tokio::pin!(output);
         let mut chunks = Vec::new();
@@ -1399,6 +1338,7 @@ mod tests {
             "deepseek-v4-flash".to_string(),
             1,
             false,
+            Default::default(),
         );
         tokio::pin!(output);
         let mut saw_error = false;

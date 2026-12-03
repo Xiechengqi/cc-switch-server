@@ -137,6 +137,8 @@ struct AvailableModel {
     description: Option<String>,
     #[serde(default)]
     token_limits: Option<AvailableModelTokenLimits>,
+    #[serde(default, alias = "inputModalities")]
+    supported_input_types: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -160,6 +162,8 @@ pub struct KiroModelDescriptor {
     pub max_input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supported_input_types: Option<Vec<String>>,
 }
 
 impl KiroModelCatalog {
@@ -478,6 +482,7 @@ pub fn static_model_catalog(source: &'static str) -> KiroModelCatalog {
             display_name: None,
             description: None,
             max_input_tokens: None,
+            supported_input_types: None,
             max_output_tokens: None,
         })
         .collect();
@@ -701,6 +706,16 @@ async fn fetch_models_request(
             valid_model_id(&model_id).then(|| KiroModelDescriptor {
                 model_id,
                 display_name: clean_optional(model.model_name),
+                supported_input_types: model.supported_input_types.map(|types| {
+                    let mut types: Vec<_> = types
+                        .iter()
+                        .map(|v| v.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .collect();
+                    types.sort_unstable();
+                    types.dedup();
+                    types
+                }),
                 description: clean_optional(model.description),
                 max_input_tokens: valid_token_limit(
                     model
@@ -794,6 +809,12 @@ fn merge_descriptor(target: &mut KiroModelDescriptor, source: &KiroModelDescript
     }
     merge_optional_text(&mut target.display_name, &source.display_name);
     merge_optional_text(&mut target.description, &source.description);
+    if let Some(types) = &source.supported_input_types {
+        match &mut target.supported_input_types {
+            Some(current) => current.retain(|t| types.contains(t)),
+            None => target.supported_input_types = Some(types.clone()),
+        }
+    }
     target.max_input_tokens = minimum_optional(target.max_input_tokens, source.max_input_tokens);
     target.max_output_tokens = minimum_optional(target.max_output_tokens, source.max_output_tokens);
 }
@@ -880,6 +901,7 @@ mod tests {
             display_name: Some("A".to_string()),
             description: None,
             max_input_tokens: Some(1_000_000),
+            supported_input_types: None,
             max_output_tokens: None,
         };
         let second = KiroModelDescriptor {
@@ -887,6 +909,7 @@ mod tests {
             display_name: Some("Model A".to_string()),
             description: Some("complete description".to_string()),
             max_input_tokens: Some(200_000),
+            supported_input_types: None,
             max_output_tokens: Some(32_000),
         };
         merge_descriptor(&mut first, &second);
@@ -1856,6 +1879,7 @@ mod tests {
             display_name: None,
             description: None,
             max_input_tokens: None,
+            supported_input_types: None,
             max_output_tokens: None,
         };
         CACHE.lock().await.publish_models(

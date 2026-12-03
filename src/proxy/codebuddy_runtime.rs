@@ -796,6 +796,16 @@ fn json_i64(value: Option<&Value>) -> Option<i64> {
         .or_else(|| value.as_str()?.trim().parse::<i64>().ok())
 }
 
+pub(crate) fn normalized_model_selector(requested: &str) -> String {
+    requested
+        .trim()
+        .strip_prefix("codebuddy/")
+        .or_else(|| requested.trim().strip_prefix("workbuddy/"))
+        .unwrap_or(requested.trim())
+        .trim()
+        .to_ascii_lowercase()
+}
+
 pub fn resolve_codebuddy_model_id(
     site: CodeBuddySite,
     requested: &str,
@@ -803,13 +813,7 @@ pub fn resolve_codebuddy_model_id(
     request: &Value,
 ) -> Result<String, String> {
     requested_buddy_reasoning_effort(request)?;
-    let requested = requested
-        .trim()
-        .strip_prefix("codebuddy/")
-        .or_else(|| requested.trim().strip_prefix("workbuddy/"))
-        .unwrap_or(requested.trim())
-        .trim()
-        .to_ascii_lowercase();
+    let requested = normalized_model_selector(requested);
     if requested.is_empty() {
         return Err("CodeBuddy request model is empty".to_string());
     }

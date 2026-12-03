@@ -331,6 +331,16 @@ pub struct AccountQuotaTier {
     pub source: Option<String>,
 }
 
+pub(crate) fn quota_percent_from_tiers(tiers: &[AccountQuotaTier]) -> Option<f64> {
+    tiers
+        .iter()
+        .filter(|tier| !tier.name.starts_with("review_"))
+        .filter_map(|tier| tier.utilization)
+        .filter(|value| value.is_finite())
+        .map(|value| (value * 100.0).clamp(0.0, 10_000.0))
+        .max_by(|left, right| left.total_cmp(right))
+}
+
 pub fn active_account_capacity_pool_limit<'a>(
     account: &'a Account,
     capacity_pool: &str,
@@ -1024,8 +1034,21 @@ impl AccountStore {
                     account.id == *id && account.provider_type == ProviderType::ClaudeOAuth
                 })
         });
-        for account in &store.accounts {
+        for account in &mut store.accounts {
+            if account.provider_type == ProviderType::GitHubCopilot {
+                super::copilot::quota::repair_legacy_snapshot(account);
+            }
+            if account.provider_type == ProviderType::KimiCode {
+                crate::domain::providers::coding_plan::kimi::repair_legacy_snapshot(account);
+            }
+            if account.provider_type == ProviderType::AntigravityOAuth {
+                super::antigravity_quota::repair_legacy_snapshot(account);
+            }
+            if account.provider_type == ProviderType::CodexOAuth {
+                super::codex_quota::restore_active_session_percent(account);
+            }
             if account.provider_type == ProviderType::ClaudeOAuth {
+                super::claude_quota::repair_legacy_claude_usage(account);
                 store
                     .claude_thread_owner_ids
                     .entry(account.id.clone())
@@ -1550,7 +1573,15 @@ impl AccountStore {
         }
         let qoder_quota_snapshot =
             account.provider_type == ProviderType::QoderCosy && update.quota.is_some();
-        if qoder_quota_snapshot || update.quota_percent.is_some() {
+        if qoder_quota_snapshot
+            || (matches!(
+                account.provider_type,
+                ProviderType::ClaudeOAuth
+                    | ProviderType::GitHubCopilot
+                    | ProviderType::AntigravityOAuth
+            ) && update.quota.as_ref().is_some_and(|quota| quota.success))
+            || update.quota_percent.is_some()
+        {
             account.quota_percent = update.quota_percent;
         }
         if let Some(value) = update.quota {
@@ -3369,6 +3400,175 @@ mod tests {
             Some(owner.as_str())
         );
         std::fs::remove_dir_all(config_dir).unwrap();
+    }
+
+    #[test]
+    fn copilot_legacy_quota_reload_recomputes_a_matching_receipt_without_renewing_it() {
+        let dir = account_store_test_dir("copilot-legacy-receipt");
+        fs::create_dir_all(&dir).unwrap();
+        let receipt = json!({"copilot_plan":"business","quota_snapshots":{"premium_interactions":{"entitlement":"1000","quota_remaining":"999.9"}}});
+        let current = json!({"id":"seat","providerType":"github_copilot","authIdentityGeneration":2,"tokenRefreshGeneration":3,
+            "subscriptionLevel":"GitHub Copilot","quotaPercent":100,"quotaRefreshedAt":1000,
+            "raw":{"copilotUsage":receipt,"quotaRefreshedAtMs":1000,"copilotUsageScope":{"authIdentityGeneration":2,"tokenRefreshGeneration":3,"githubDomain":"github.com","validUntilMs":1200}},
+            "quota":{"success":true,"credentialMessage":"GitHub Copilot","tiers":[{"name":"premium","utilization":1}],
+            "extraUsage":{"source":"copilot_internal_user","queriedAt":1000,"raw":receipt}}});
+        let mut old = current.clone();
+        old["id"] = json!("old");
+        old["tokenRefreshGeneration"] = json!(4);
+        fs::write(
+            accounts_path(&dir),
+            serde_json::to_vec(&json!({"accounts":[current,old]})).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let store = AccountStore::load_or_default(&dir).unwrap();
+            let parsed = &store.accounts[0];
+            assert!((parsed.quota_percent.unwrap() - 0.01).abs() < 1e-9);
+            assert_eq!(
+                parsed.subscription_level.as_deref(),
+                Some("Copilot Business")
+            );
+            assert_eq!(parsed.quota_refreshed_at, Some(1000));
+            assert_eq!(
+                parsed.raw.as_ref().unwrap()["copilotUsageScope"]["validUntilMs"],
+                1200
+            );
+            assert_eq!(store.accounts[1].quota_percent, Some(100.0));
+            store.save(&dir).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn kimi_legacy_oauth_snapshot_reloads_using_its_recorded_windows() {
+        let dir = account_store_test_dir("kimi-quota-windows");
+        fs::create_dir_all(&dir).unwrap();
+        let source = json!({"id":"kimi","providerType":"kimi_code","quotaPercent":100,"quotaRefreshedAt":1000,
+            "quota":{"success":true,"tiers":[{"name":"five_hour","utilization":1}],
+            "extraUsage":{"queriedAt":1000,"source":"coding_v1_usages","raw":{"five_hour":{"utilization":1},
+            "usages":{"limit_7d":{"used_ratio":0.75}}}}}});
+        let mut other = source.clone();
+        other["id"] = json!("without-receipt");
+        other["quota"]["extraUsage"]["raw"] = Value::Null;
+        fs::write(
+            accounts_path(&dir),
+            serde_json::to_vec(&json!({"accounts":[source,other]})).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let store = AccountStore::load_or_default(&dir).unwrap();
+            assert_eq!(store.accounts[0].quota_percent, Some(75.0));
+            let quota = store.accounts[0].quota.as_ref().unwrap();
+            assert_eq!(quota.tiers[0].utilization, Some(0.01));
+            assert_eq!(quota.extra_usage.as_ref().unwrap()["queriedAt"], 1000);
+            assert_eq!(store.accounts[1].quota_percent, Some(100.0));
+            store.save(&dir).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn antigravity_ide_reload_repairs_only_the_matching_quota_and_capacity_observation() {
+        let dir = account_store_test_dir("ide-quota-capacity");
+        fs::create_dir_all(&dir).unwrap();
+        let current = json!({"id":"ide","providerType":"antigravity_oauth","authIdentityGeneration":1,
+            "quotaPercent":100,"quotaRefreshedAt":1000,"quota":{"success":true,"tiers":[{"name":"gemini_pro","utilization":1}],
+            "extraUsage":{"queriedAt":1000,"retrieveUserQuota":{"buckets":[{"modelId":"gemini-pro","remainingFraction":-0.25}]}}},
+            "capabilityObservations":{"antigravity_code_plan:model_capacity":{"capability":"antigravity_code_plan",
+            "dimension":"model_capacity","source":"retrieve_user_quota","state":"unsupported",
+            "observedAtMs":1000,"expiresAtMs":2000,"authIdentityGeneration":1}}});
+        let mut newer = current.clone();
+        newer["id"] = json!("newer");
+        newer["capabilityObservations"]["antigravity_code_plan:model_capacity"]["observedAtMs"] =
+            json!(1500);
+        fs::write(
+            accounts_path(&dir),
+            serde_json::to_vec(&json!({"accounts":[current,newer]})).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let store = AccountStore::load_or_default(&dir).unwrap();
+            for (account, expected_state) in store.accounts.iter().zip(["unknown", "unsupported"]) {
+                assert_eq!(account.quota_percent, None);
+                let tier = &account.quota.as_ref().unwrap().tiers[0];
+                assert_eq!((&*tier.name, tier.utilization), ("gemini-pro", None));
+                let evidence =
+                    &account.capability_observations["antigravity_code_plan:model_capacity"];
+                assert_eq!(
+                    serde_json::to_value(evidence.state).unwrap(),
+                    expected_state
+                );
+                assert_eq!(evidence.expires_at_ms, 2000);
+            }
+            store.save(&dir).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn codex_active_percent_restores_only_the_matching_wham_snapshot() {
+        let dir = account_store_test_dir("codex-active-percent");
+        fs::create_dir_all(&dir).unwrap();
+        let current = json!({"id":"current","providerType":"codex_oauth","quotaPercent":10,
+            "quotaRefreshedAt":1000,"quota":{"success":true,"tiers":[{"name":"five_hour","utilization":0.1}],
+            "extraUsage":{"queriedAt":1000,"raw":{"rate_limit":{"primary_window":{
+                "limit_window_seconds":18000,"used_percent":90,"reset_after_seconds":17940}}}}}});
+        let mut older = current.clone();
+        older["id"] = json!("older");
+        older["quota"]["extraUsage"]["queriedAt"] = json!(900);
+        let mut outside = current.clone();
+        outside["id"] = json!("outside");
+        outside["quota"]["extraUsage"]["raw"]["rate_limit"]["primary_window"]
+            ["reset_after_seconds"] = json!(15_300);
+        fs::write(
+            accounts_path(&dir),
+            serde_json::to_vec(&json!({"accounts":[current,older,outside]})).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let store = AccountStore::load_or_default(&dir).unwrap();
+            assert_eq!(store.accounts[0].quota_percent, Some(90.0));
+            assert_eq!(
+                store.accounts[0].quota.as_ref().unwrap().tiers[0].utilization,
+                Some(0.9)
+            );
+            assert_eq!(store.accounts[1].quota_percent, Some(10.0));
+            assert_eq!(store.accounts[2].quota_percent, Some(10.0));
+            store.save(&dir).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn claude_legacy_active_receipt_repairs_low_percent_once_on_reload() {
+        let dir = account_store_test_dir("claude-active-percent");
+        fs::create_dir_all(&dir).unwrap();
+        let mut legacy = json!({"id":"with-raw","providerType":"claude_oauth","quotaPercent":100,
+            "quotaRefreshedAt":1000,"quota":{"success":true,"tiers":[{"name":"five_hour","utilization":1}],
+            "extraUsage":{"extraUsage":null,"queriedAt":1000,"raw":{"five_hour":{"utilization":1}}}}});
+        let complete = legacy.clone();
+        legacy["id"] = json!("without-raw");
+        legacy["quota"]["extraUsage"]["raw"] = Value::Null;
+        fs::write(
+            accounts_path(&dir),
+            serde_json::to_vec(&json!({"accounts":[complete,legacy]})).unwrap(),
+        )
+        .unwrap();
+        for _ in 0..2 {
+            let store = AccountStore::load_or_default(&dir).unwrap();
+            assert_eq!(store.accounts[0].quota_percent, Some(1.0));
+            assert_eq!(
+                store.accounts[0].quota.as_ref().unwrap().tiers[0].utilization,
+                Some(0.01)
+            );
+            assert_eq!(store.accounts[1].quota_percent, Some(100.0));
+            assert_eq!(
+                store.accounts[1].quota.as_ref().unwrap().tiers[0].utilization,
+                Some(1.0)
+            );
+            store.save(&dir).unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     fn quota_account(

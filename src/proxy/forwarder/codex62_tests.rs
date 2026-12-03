@@ -250,3 +250,78 @@ async fn codex62_capacity_http_and_sse_return_long_wait_without_replaying() {
         server.abort();
     }
 }
+
+#[tokio::test]
+async fn codex_websocket_failed_followup_does_not_inherit_the_previous_response_identity() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = listener.local_addr().unwrap();
+    let upstream = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        for turn in 0..2 {
+            assert_eq!(
+                codex_r4_next_json(&mut socket).await["type"],
+                "response.create"
+            );
+            let events = if turn == 0 {
+                vec![
+                    json!({"type":"response.created","response":{"id":"prior-id","model":"prior-model"}}),
+                    json!({"type":"response.output_text.delta","delta":"first"}),
+                    json!({"type":"response.completed","response":{"id":"prior-id","status":"completed","output":[]}}),
+                ]
+            } else {
+                vec![
+                    json!({"type":"response.output_item.added","item":{"id":"tool-only","type":"function_call","name":"lookup"}}),
+                    json!({"type":"response.output_text.delta","delta":"last"}),
+                ]
+            };
+            for event in events {
+                socket
+                    .send(TungsteniteMessage::Text(event.to_string()))
+                    .await
+                    .unwrap();
+            }
+        }
+        socket.close(None).await.unwrap();
+    });
+    let (state, execution) =
+        codex_bridge_test_context("ws-identity-two-turns", "http://127.0.0.1:9".into()).await;
+    let (address, bridge) = spawn_test_responses_bridge(
+        state,
+        execution,
+        format!("ws://{origin}"),
+        None,
+        "ws-identity-two-turns",
+    )
+    .await;
+    let (mut client, _) = tokio_tungstenite::connect_async(format!("ws://{address}/bridge"))
+        .await
+        .unwrap();
+    for (prompt, terminal) in [("one", "response.completed"), ("two", "response.failed")] {
+        client
+            .send(TungsteniteMessage::Text(
+                json!({"type":"response.create","model":"gpt-5.4","input":prompt}).to_string(),
+            ))
+            .await
+            .unwrap();
+        loop {
+            let event = codex_r4_next_json(&mut client).await;
+            if event["type"] != terminal {
+                continue;
+            }
+            if prompt == "two" {
+                assert_eq!(
+                    event["response"]["error"]["code"],
+                    "upstream_closed_before_terminal"
+                );
+                assert!(
+                    event["response"].get("id").is_none()
+                        && event["response"].get("model").is_none()
+                );
+            }
+            break;
+        }
+    }
+    upstream.await.unwrap();
+    bridge.abort();
+}

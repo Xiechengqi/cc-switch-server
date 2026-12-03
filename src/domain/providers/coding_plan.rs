@@ -586,8 +586,10 @@ impl CodingPlanQuotaView {
 #[serde(rename_all = "snake_case")]
 pub enum CodingPlanQuotaWindowKind {
     FiveHour,
+    Daily,
     Weekly,
     Monthly,
+    Other,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -688,127 +690,21 @@ fn duration_as_i64(value: u64) -> i64 {
     value.min(i64::MAX as u64) as i64
 }
 
+pub(crate) mod kimi;
+
 pub fn parse_kimi_quota(body: &Value, observed_at_ms: i64) -> anyhow::Result<CodingPlanQuotaView> {
-    let object = body
-        .as_object()
-        .context("Kimi quota response must be an object")?;
-    let mut windows = Vec::new();
-    if let Some(usage) = object.get("usage") {
-        insert_quota_window(
-            &mut windows,
-            parse_remaining_window(
-                CodingPlanQuotaWindowKind::Weekly,
-                usage,
-                observed_at_ms,
-                &["resetTime", "reset_at", "resetAt"],
-            )?,
-        )?;
-    }
-    if let Some(limits) = object.get("limits") {
-        let limits = limits.as_array().context("Kimi limits must be an array")?;
-        let mut candidates = Vec::new();
-        for item in limits {
-            let detail = item.get("detail").context("Kimi limit is missing detail")?;
-            candidates.push(parse_remaining_window(
-                CodingPlanQuotaWindowKind::FiveHour,
-                detail,
-                observed_at_ms,
-                &["resetTime", "reset_at", "resetAt"],
-            )?);
-        }
-        if let Some(window) = candidates.into_iter().max_by(|left, right| {
-            left.utilization
-                .partial_cmp(&right.utilization)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        }) {
-            insert_quota_window(&mut windows, window)?;
-        }
-    }
-
-    for (field, kind) in [
-        ("five_hour", CodingPlanQuotaWindowKind::FiveHour),
-        ("seven_day", CodingPlanQuotaWindowKind::Weekly),
-    ] {
-        if windows
-            .iter()
-            .any(|window| window.kind == kind && window.scope.is_none())
-        {
-            continue;
-        }
-        if let Some(value) = object.get(field) {
-            insert_quota_window(
-                &mut windows,
-                parse_utilization_window(kind, value, observed_at_ms, None)?,
-            )?;
-        }
-    }
-
-    for (field, value) in object {
-        let Some(scope) = field.strip_prefix("seven_day_") else {
-            continue;
-        };
-        if scope.is_empty() {
-            continue;
-        }
-        insert_quota_window(
-            &mut windows,
-            parse_utilization_window(
-                CodingPlanQuotaWindowKind::Weekly,
-                value,
-                observed_at_ms,
-                Some(normalize_quota_scope(scope)?),
-            )?,
-        )?;
-    }
-
-    if let Some(usages) = object.get("usages") {
-        for (field, kind, scope) in [
-            ("limit_5h", CodingPlanQuotaWindowKind::FiveHour, None),
-            ("limit_7d", CodingPlanQuotaWindowKind::Weekly, None),
-            (
-                "limit_month_total",
-                CodingPlanQuotaWindowKind::Monthly,
-                Some("total"),
-            ),
-            (
-                "limit_month_code",
-                CodingPlanQuotaWindowKind::Monthly,
-                Some("code"),
-            ),
-        ] {
-            let Some(entry) = usages.get(field) else {
-                continue;
-            };
-            if windows
-                .iter()
-                .any(|w| w.kind == kind && w.scope.as_deref() == scope)
-            {
-                continue;
-            }
-            let ratio = strict_number(
-                entry
-                    .get("used_ratio")
-                    .context("Kimi usage window is missing used_ratio")?,
-            )?;
-            if !(0.0..=1.0).contains(&ratio) {
-                bail!("Kimi used_ratio must be between zero and one");
-            }
-            windows.push(CodingPlanQuotaWindow {
-                kind,
-                scope: scope.map(str::to_owned),
-                utilization: ratio * 100.0,
-                resets_at_ms: optional_reset_ms(entry.get("reset_time"), observed_at_ms)?,
-                used: None,
-                limit: None,
-                unit: Some("percent".to_owned()),
-            });
-        }
-    }
-
+    let parsed = kimi::KimiUsage::parse(body, observed_at_ms);
+    let boundary = parsed.weekly_observation();
+    let reason = parsed.warning();
+    let windows = parsed
+        .windows
+        .into_values()
+        .map(|entry| entry.window)
+        .collect();
     let mut view = finish_quota_view(body, windows, observed_at_ms)?;
+    view.account_reset_window = boundary;
     view.plan = kimi_membership_plan(body);
-    view.account_reset_window =
-        crate::domain::sharing::quota_cycle_source::kimi_observation(body, observed_at_ms);
+    view.reason = reason;
     Ok(view)
 }
 
@@ -1111,45 +1007,6 @@ pub fn parse_volcengine_coding_quota(
     Ok(view)
 }
 
-fn parse_remaining_window(
-    kind: CodingPlanQuotaWindowKind,
-    value: &Value,
-    observed_at_ms: i64,
-    reset_fields: &[&str],
-) -> anyhow::Result<CodingPlanQuotaWindow> {
-    let limit = strict_positive(
-        value
-            .get("limit")
-            .context("quota window is missing limit")?,
-    )?;
-    let remaining = strict_non_negative(
-        value
-            .get("remaining")
-            .context("quota window is missing remaining")?,
-    )?;
-    if remaining > limit {
-        bail!("quota remaining value exceeds its limit");
-    }
-    let used = value
-        .get("used")
-        .map(strict_non_negative)
-        .transpose()?
-        .unwrap_or(limit - remaining);
-    if used > limit {
-        bail!("quota used value exceeds its limit");
-    }
-    let reset = reset_fields.iter().find_map(|field| value.get(*field));
-    Ok(CodingPlanQuotaWindow {
-        kind,
-        scope: None,
-        utilization: (limit - remaining) / limit * 100.0,
-        resets_at_ms: optional_reset_ms(reset, observed_at_ms)?,
-        used: Some(used),
-        limit: Some(limit),
-        unit: None,
-    })
-}
-
 #[allow(clippy::too_many_arguments)]
 fn parse_minimax_window(
     item: &Value,
@@ -1195,25 +1052,26 @@ fn parse_minimax_window(
     } else {
         bail!("MiniMax quota window has neither remaining percent nor validated counts");
     };
-    let resets_at_ms = if let Some(duration) = item
+    let duration = item
         .get(duration_snake)
         .or_else(|| item.get(duration_camel))
-    {
-        let duration = strict_i64(duration)?;
-        if duration <= 0 || duration > MAX_RESET_FUTURE_MS {
-            bail!("MiniMax quota reset duration is invalid");
-        }
-        Some(validate_reset_ms(
+        .map(strict_i64)
+        .transpose()?;
+    let end = item.get(end_snake).or_else(|| item.get(end_camel));
+    let resets_at_ms = match duration {
+        Some(0) => Some(
+            optional_reset_ms(end, observed_at_ms)?
+                .filter(|end| *end > observed_at_ms)
+                .context("MiniMax zero reset duration requires a future absolute end time")?,
+        ),
+        Some(duration @ 1..=MAX_RESET_FUTURE_MS) => Some(validate_reset_ms(
             observed_at_ms
                 .checked_add(duration)
                 .context("MiniMax quota reset duration overflow")?,
             observed_at_ms,
-        )?)
-    } else {
-        optional_reset_ms(
-            item.get(end_snake).or_else(|| item.get(end_camel)),
-            observed_at_ms,
-        )?
+        )?),
+        Some(_) => bail!("MiniMax quota reset duration is invalid"),
+        None => optional_reset_ms(end, observed_at_ms)?,
     };
     Ok(CodingPlanQuotaWindow {
         kind,
@@ -1263,45 +1121,6 @@ fn finish_quota_view(
         observed_at_ms: Some(observed_at_ms),
         stale_since_ms: None,
         reason: None,
-    })
-}
-
-fn insert_quota_window(
-    windows: &mut Vec<CodingPlanQuotaWindow>,
-    window: CodingPlanQuotaWindow,
-) -> anyhow::Result<()> {
-    if windows
-        .iter()
-        .any(|candidate| candidate.kind == window.kind && candidate.scope == window.scope)
-    {
-        bail!("coding-plan quota response repeats a window");
-    }
-    windows.push(window);
-    Ok(())
-}
-
-fn parse_utilization_window(
-    kind: CodingPlanQuotaWindowKind,
-    value: &Value,
-    observed_at_ms: i64,
-    scope: Option<String>,
-) -> anyhow::Result<CodingPlanQuotaWindow> {
-    let utilization = strict_percentage(
-        value
-            .get("utilization")
-            .context("quota utilization window is missing utilization")?,
-    )?;
-    let reset = ["resets_at", "reset_at", "resetAt", "resetTime"]
-        .iter()
-        .find_map(|field| value.get(*field));
-    Ok(CodingPlanQuotaWindow {
-        kind,
-        scope,
-        utilization,
-        resets_at_ms: optional_reset_ms(reset, observed_at_ms)?,
-        used: None,
-        limit: None,
-        unit: Some("percent".to_string()),
     })
 }
 
@@ -1807,6 +1626,65 @@ mod tests {
         .unwrap();
         assert_eq!(counts.windows.len(), 1);
         assert_eq!(counts.windows[0].utilization, 75.0);
+    }
+
+    #[test]
+    fn minimax_zero_countdown_uses_valid_future_end_for_both_windows_and_cache_refresh() {
+        let mut bucket = json!({
+            "model_name":"general", "currentIntervalRemainingPercent":75, "remainsTime":"0",
+            "endTime":NOW + 60_000, "currentWeeklyStatus":1, "currentWeeklyRemainingPercent":75,
+            "weekly_remains_time":0, "weekly_end_time":NOW + 600_000,
+        });
+        let parse =
+            |bucket: &Value, at| parse_minimax_quota(&json!({"model_remains":[bucket]}), at);
+        let initial = parse(&bucket, NOW).unwrap();
+        for (window, reset) in initial.windows.iter().zip([NOW + 60_000, NOW + 600_000]) {
+            assert_eq!(
+                (window.utilization, window.resets_at_ms),
+                (25.0, Some(reset))
+            );
+        }
+        assert_eq!(initial.windows.len(), 2);
+        let mut cache = CodingPlanQuotaCache::default();
+        let key = cache_key(1, 1, "minimax");
+        cache.insert_supported(key.clone(), initial).unwrap();
+        assert!(cache.fresh(&key, NOW + 60_001, 60_000).is_none());
+        assert!(cache
+            .stale(&key, NOW + 900_001, 60_000, 900_000, "expired")
+            .is_none());
+        assert!(parse(&bucket, NOW + 60_000).is_err());
+        bucket["endTime"] = json!(NOW + 150_000);
+        let refreshed = parse(&bucket, NOW + 60_001).unwrap();
+        cache.insert_supported(key.clone(), refreshed).unwrap();
+        assert_eq!(
+            cache.fresh(&key, NOW + 60_002, 60_000).unwrap().windows[0].resets_at_ms,
+            Some(NOW + 150_000)
+        );
+        for field in ["endTime", "weekly_end_time"] {
+            for invalid in [
+                Value::Null,
+                json!(NOW),
+                json!(NOW - 1),
+                json!(NOW + MAX_RESET_FUTURE_MS + 1),
+                json!("broken"),
+            ] {
+                let mut invalid_bucket = bucket.clone();
+                invalid_bucket[field] = invalid;
+                assert!(parse(&invalid_bucket, NOW).is_err());
+            }
+        }
+        bucket["remainsTime"] = json!(-1);
+        assert!(parse(&bucket, NOW).is_err());
+        bucket["remainsTime"] = json!(1);
+        assert_eq!(
+            parse(&bucket, NOW).unwrap().windows[0].resets_at_ms,
+            Some(NOW + 1)
+        );
+        bucket.as_object_mut().unwrap().remove("remainsTime");
+        bucket.as_object_mut().unwrap().remove("endTime");
+        assert!(parse(&bucket, NOW).unwrap().windows[0]
+            .resets_at_ms
+            .is_none());
     }
 
     #[test]

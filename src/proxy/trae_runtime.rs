@@ -84,6 +84,7 @@ impl TraeRuntimeScope {
 pub struct TraeModelCapability {
     pub id: String,
     pub display_name: String,
+    pub supports_images: Option<bool>,
     pub context_window: Option<u64>,
     pub context_window_max: Option<u64>,
     pub max_output_tokens: Option<u64>,
@@ -591,6 +592,7 @@ fn parse_model_capability(
     Ok(TraeModelCapability {
         id: id.to_string(),
         display_name: display_name.to_string(),
+        supports_images: Some(false),
         context_window,
         context_window_max,
         max_output_tokens,
@@ -927,6 +929,7 @@ pub(crate) fn raw_passthrough_capability(model: &str) -> Result<TraeModelCapabil
     Ok(TraeModelCapability {
         id: model.into(),
         display_name: model.into(),
+        supports_images: None,
         context_window: None,
         context_window_max: None,
         max_output_tokens: None,
@@ -981,6 +984,21 @@ pub(crate) fn parse_trae_raw_catalog(value: &Value) -> Result<FetchedTraeModelCa
             .and_then(Value::as_str)
             .unwrap_or(id)
             .into();
+        capability.supports_images =
+            if entry["disabledMultimodal"] == true || entry["disabled_multimodal"] == true {
+                Some(false)
+            } else {
+                let declarations = [
+                    "/multimodal",
+                    "/is_vl",
+                    "/supportsImages",
+                    "/features/multimodal/enable",
+                ];
+                declarations
+                    .iter()
+                    .filter_map(|path| entry.pointer(path).and_then(Value::as_bool))
+                    .reduce(|a, b| a || b)
+            };
         capability.max_output_tokens = positive_u64(entry.get("max_tokens"));
         capability.context_window = positive_u64(entry.get("context_window"));
         fetched.enabled_models.push(id.into());

@@ -13,7 +13,7 @@ export interface QuotaTier {
   usedValueUsd?: number | null;
   maxValueUsd?: number | null;
   planLabel?: string | null;
-  scope?: "account" | "model_family" | null;
+  scope?: "account" | "model_family" | "organization" | null;
   capacityPool?: string | null;
   modelFamily?: string | null;
   relativeWeeklyCapacity?: number | null;

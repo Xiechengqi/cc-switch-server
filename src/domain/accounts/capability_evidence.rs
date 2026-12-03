@@ -420,7 +420,7 @@ fn copilot_capability_projection(account: &Account, now_ms: i64) -> AccountCapab
     }
 }
 
-fn copilot_github_domain(account: &Account) -> &str {
+pub(crate) fn copilot_github_domain(account: &Account) -> &str {
     account
         .raw
         .as_ref()

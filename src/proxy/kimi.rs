@@ -112,31 +112,40 @@ pub fn supported_models() -> Vec<String> {
         .collect()
 }
 
-pub fn catalog_models(wire_models: &[String]) -> Vec<String> {
-    let has_default = wire_models.iter().any(|model| model == KIMI_DEFAULT_MODEL);
-    let has_highspeed = wire_models
-        .iter()
-        .any(|model| model == KIMI_HIGHSPEED_MODEL);
-    let has_k3 = wire_models.iter().any(|model| model == "k3");
-    KIMI_MODEL_ALIASES
-        .iter()
-        .copied()
-        .filter(|alias| match *alias {
-            "kimi-k3" | "k3" => has_k3,
-            KIMI_HIGHSPEED_MODEL => has_highspeed,
-            _ => has_default,
-        })
-        .map(str::to_string)
-        .collect()
+pub(crate) fn catalog_aliases<'a>(
+    models: &'a [super::kimi_runtime::KimiCatalogModel],
+    policy: &RuntimeModelPolicy,
+) -> impl Iterator<Item = (&'static str, &'a super::kimi_runtime::KimiCatalogModel)> {
+    let fixed = match policy {
+        RuntimeModelPolicy::Passthrough => None,
+        RuntimeModelPolicy::Single { upstream_model } => {
+            Some(wire_model(&upstream_model.trim().to_ascii_lowercase()))
+        }
+    };
+    KIMI_MODEL_ALIASES.iter().copied().filter_map(move |alias| {
+        let wire = wire_model(alias)?;
+        if fixed.is_some_and(|selected| selected != Some(wire)) {
+            return None;
+        }
+        Some((alias, models.iter().find(|row| row.id == wire)?))
+    })
+}
+
+pub(crate) const K3_DEFAULT_EFFORT: &str = "max";
+
+fn wire_model(alias: &str) -> Option<&'static str> {
+    match alias {
+        "kimi-k3" | "k3" => Some("k3"),
+        KIMI_HIGHSPEED_MODEL => Some(KIMI_HIGHSPEED_MODEL),
+        candidate if KIMI_MODEL_ALIASES.contains(&candidate) => Some(KIMI_DEFAULT_MODEL),
+        _ => None,
+    }
 }
 
 fn resolve_model(model: &str) -> Result<&'static str, ProxyError> {
     let model = model.trim().to_ascii_lowercase();
-    match model.as_str() {
-        "kimi-k3" | "k3" => return Ok("k3"),
-        KIMI_HIGHSPEED_MODEL => return Ok(KIMI_HIGHSPEED_MODEL),
-        candidate if KIMI_MODEL_ALIASES.contains(&candidate) => return Ok(KIMI_DEFAULT_MODEL),
-        _ => {}
+    if let Some(wire) = wire_model(&model) {
+        return Ok(wire);
     }
     Err(ProxyError::bad_request(format!(
         "unsupported Kimi Code model {model:?}; use kimi-for-coding or a registered alias"
@@ -217,7 +226,10 @@ fn canonical_effort(model: &str, effort: Option<&str>) -> Result<Option<String>,
     if model != "k3" {
         return Ok(effort.map(str::to_string));
     }
-    let effort = effort.unwrap_or("max").trim().to_ascii_lowercase();
+    let effort = effort
+        .unwrap_or(K3_DEFAULT_EFFORT)
+        .trim()
+        .to_ascii_lowercase();
     let canonical = match effort.as_str() {
         "minimal" | "low" => "low",
         "medium" | "high" => "high",
@@ -264,7 +276,7 @@ fn normalize_chat_request(body: &mut Map<String, Value>, model: &str) -> Result<
         RequestedThinking::Unspecified if model == "k3" => {
             let thinking = object_field(body, "thinking");
             thinking.insert("type".to_string(), json!("enabled"));
-            thinking.insert("effort".to_string(), json!("max"));
+            thinking.insert("effort".to_string(), json!(K3_DEFAULT_EFFORT));
             thinking.insert("keep".to_string(), json!("all"));
             backfill_chat_reasoning(body);
         }
@@ -319,7 +331,8 @@ fn normalize_anthropic_request(
         }
         RequestedThinking::Unspecified if model == "k3" => {
             object_field(body, "thinking").insert("type".to_string(), json!("enabled"));
-            object_field(body, "output_config").insert("effort".to_string(), json!("max"));
+            object_field(body, "output_config")
+                .insert("effort".to_string(), json!(K3_DEFAULT_EFFORT));
             add_clear_thinking_edit(body);
         }
         RequestedThinking::Unspecified => {
@@ -487,6 +500,36 @@ mod tests {
 
     fn plan(policy: RuntimeModelPolicy) -> ProviderRuntimePlan {
         plan_for(AppKind::Codex, policy)
+    }
+
+    #[test]
+    fn fixed_catalog_aliases_expose_only_the_selected_wire_model() {
+        let catalog = super::super::kimi_runtime::parse_kimi_models(&serde_json::json!({
+            "data": [{"id": "k3", "context_length": 1048576}, {"id": "kimi-for-coding"}]
+        }))
+        .unwrap();
+        for selector in ["Kimi-K3", "sonnet", "kimi-for-coding-highspeed", "unknown"] {
+            let policy = RuntimeModelPolicy::Single {
+                upstream_model: selector.into(),
+            };
+            let aliases: Vec<_> = catalog_aliases(&catalog.models, &policy).collect();
+            match selector {
+                "Kimi-K3" => {
+                    assert_eq!(
+                        aliases.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+                        ["kimi-k3", "k3"]
+                    );
+                    assert!(aliases
+                        .iter()
+                        .all(|(_, row)| row.raw["context_length"] == 1048576));
+                }
+                "sonnet" => {
+                    assert!(aliases.iter().any(|(name, _)| *name == "sonnet"));
+                    assert!(aliases.iter().all(|(_, row)| row.id == "kimi-for-coding"));
+                }
+                _ => assert!(aliases.is_empty()),
+            }
+        }
     }
 
     #[test]

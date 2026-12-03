@@ -1,6 +1,6 @@
 import React from "react";
 import type { ProviderMeta } from "@/types";
-import { useGrokOauthQuota } from "@/lib/query/subscription";
+import { useManagedOauthQuota } from "@/lib/query/subscription";
 import { subscriptionApi } from "@/lib/api/subscription";
 import { resolveManagedAccountIdentity } from "@/lib/authBinding";
 import { PROVIDER_TYPES } from "@/config/constants";
@@ -8,7 +8,8 @@ import type { AppId } from "@/lib/api";
 import { SubscriptionQuotaView } from "@/components/SubscriptionQuotaFooter";
 import { refreshOauthQuotaAndReload } from "@/lib/query/oauthQuotaSnapshot";
 
-interface GrokOauthQuotaFooterProps {
+interface ManagedOauthQuotaFooterProps {
+  authProvider: typeof PROVIDER_TYPES.GROK_OAUTH | typeof PROVIDER_TYPES.KIMI_CODE;
   meta?: ProviderMeta;
   appId?: AppId;
   providerId?: string;
@@ -16,18 +17,19 @@ interface GrokOauthQuotaFooterProps {
   isCurrent?: boolean;
 }
 
-const GrokOauthQuotaFooter: React.FC<GrokOauthQuotaFooterProps> = ({
+const ManagedOauthQuotaFooter: React.FC<ManagedOauthQuotaFooterProps> = ({
   meta,
+  authProvider,
   inline = false,
 }) => {
   const {
     data: quota,
     isFetching: loading,
     refetch,
-  } = useGrokOauthQuota(meta, { enabled: true });
+  } = useManagedOauthQuota(meta, authProvider);
   const identity = resolveManagedAccountIdentity(
     meta,
-    PROVIDER_TYPES.GROK_OAUTH,
+    authProvider,
   );
   const accountId = identity?.accountId ?? null;
   const handleRefresh = React.useCallback(
@@ -35,7 +37,7 @@ const GrokOauthQuotaFooter: React.FC<GrokOauthQuotaFooterProps> = ({
       refreshOauthQuotaAndReload(
         () =>
           subscriptionApi.refreshOauthQuota(
-            PROVIDER_TYPES.GROK_OAUTH,
+            authProvider,
             accountId,
             meta?.providerType,
             undefined,
@@ -47,6 +49,7 @@ const GrokOauthQuotaFooter: React.FC<GrokOauthQuotaFooterProps> = ({
       ),
     [
       accountId,
+      authProvider,
       identity?.authIdentityGeneration,
       meta?.providerType,
       refetch,
@@ -58,10 +61,10 @@ const GrokOauthQuotaFooter: React.FC<GrokOauthQuotaFooterProps> = ({
       quota={quota}
       loading={loading}
       refetch={handleRefresh}
-      appIdForExpiredHint={PROVIDER_TYPES.GROK_OAUTH}
+      appIdForExpiredHint={authProvider}
       inline={inline}
     />
   );
 };
 
-export default GrokOauthQuotaFooter;
+export default ManagedOauthQuotaFooter;

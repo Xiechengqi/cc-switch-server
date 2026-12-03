@@ -11165,6 +11165,88 @@ async fn external_web_provider_writes_require_matching_contract_version() {
 }
 
 #[tokio::test]
+async fn paginated_model_discovery_discards_the_old_catalog_after_key_rotation() {
+    use axum::extract::Query;
+    use tokio::sync::Notify;
+
+    let second_page = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let upstream = Router::new().route(
+        "/v1/models",
+        get({
+            let second_page = second_page.clone();
+            let release = release.clone();
+            move |headers: HeaderMap, Query(query): Query<BTreeMap<String, String>>| {
+                let second_page = second_page.clone();
+                let release = release.clone();
+                async move {
+                    let credential = headers["authorization"].to_str().unwrap();
+                    let cursor = query.get("after").map(String::as_str);
+                    let page = match (credential, cursor) {
+                        ("Bearer fixture-old", None) => json!({
+                            "data": [{"id": "old-first"}], "has_more": true, "last_id": "next"
+                        }),
+                        ("Bearer fixture-old", Some("next")) => {
+                            second_page.notify_one();
+                            release.notified().await;
+                            json!({"data": [{"id": "old-second"}]})
+                        }
+                        ("Bearer fixture-new", None) => json!({"data": [{"id": "current"}]}),
+                        _ => panic!("unexpected model discovery request"),
+                    };
+                    Json(page)
+                }
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
+
+    let app = app_router(committed_test_state());
+    let token = setup_and_login(&app).await;
+    let patch = |key: &str| json!({"/settingsConfig/apiKey": {"action": "replace", "value": key}});
+    let (status, created) = custom_share_api(&app, &token, Method::POST, "/api/providers", json!({
+        "app": "codex", "profileId": "codex.custom_http",
+        "customBinding": {"upstreamProtocol": "open_ai_chat", "authScheme": "bearer"},
+        "provider": {"id": "rotating", "name": "Custom", "settingsConfig": {"env": {"OPENAI_BASE_URL": endpoint}}},
+        "credentialPatches": patch("fixture-old")
+    })).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+
+    let path = "/api/providers/rotating/fetch-models";
+    let input = json!({"app": "codex", "timeoutMs": 10000});
+    let pending = tokio::spawn(app.clone().oneshot(json_request(
+        Method::POST,
+        path,
+        input.clone(),
+        Some(&token),
+    )));
+    tokio::time::timeout(Duration::from_secs(10), second_page.notified())
+        .await
+        .unwrap();
+    let (status, updated) = custom_share_api(&app, &token, Method::PATCH, "/api/providers/rotating?app=codex", json!({
+        "provider": created["stored"]["provider"], "expectedRevision": created["stored"]["revision"],
+        "credentialPatches": patch("fixture-new")
+    })).await;
+    release.notify_one();
+    assert_eq!(status, StatusCode::OK, "{updated}");
+    let superseded = pending.await.unwrap().unwrap();
+    assert_eq!(superseded.status(), StatusCode::CONFLICT);
+    assert!(json_body(superseded).await.get("models").is_none());
+
+    let (status, current) = custom_share_api(&app, &token, Method::POST, path, input).await;
+    assert_eq!(status, StatusCode::OK, "{current}");
+    assert_eq!(current["providerRevision"], updated["stored"]["revision"]);
+    let rows = current["models"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "current");
+    server.abort();
+}
+
+#[tokio::test]
 async fn provider_rest_resource_uses_redacted_views_and_shared_write_command() {
     let state = test_state();
     let app = app_router(state.clone());

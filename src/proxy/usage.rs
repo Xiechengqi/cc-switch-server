@@ -215,7 +215,11 @@ async fn update_stream_usage_with_parse_status(
         AuditRequestDetails {
             upstream_status: Some(status_code),
             first_token_ms: first_token_ms.map(|value| u64::try_from(value).unwrap_or(u64::MAX)),
-            streaming: Some(true),
+            streaming: persisted
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .map(|log| log.is_streaming),
             stream_status: stream_status.map(str::to_string),
             input_tokens: usage.input_tokens,
             output_tokens: usage.output_tokens,

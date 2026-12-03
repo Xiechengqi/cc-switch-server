@@ -7,6 +7,7 @@ pub mod web;
 pub(in crate::api) mod accounts;
 pub(in crate::api) mod backup;
 pub(crate) mod control;
+mod cursor_models;
 pub(in crate::api) mod debug;
 pub(crate) mod error;
 pub(in crate::api) mod events;
@@ -1604,6 +1605,15 @@ async fn proxy_models_for_selection(
     provider_id: Option<&str>,
 ) -> Result<Json<OpenAiModelsResponse>, ApiError> {
     let providers = state.providers.read().await.clone();
+    proxy_models_in_store(state, &providers, app, provider_id).await
+}
+
+async fn proxy_models_in_store(
+    state: &ServerState,
+    providers: &ProviderStore,
+    app: Option<AppKind>,
+    provider_id: Option<&str>,
+) -> Result<Json<OpenAiModelsResponse>, ApiError> {
     if app == Some(AppKind::Gemini)
         && !providers.providers.iter().any(|stored| {
             stored.app == AppKind::Gemini
@@ -1616,6 +1626,22 @@ async fn proxy_models_for_selection(
             "This Provider does not support the Gemini API",
         ));
     }
+    if let Some(provider) = providers.providers.iter().find(|p| {
+        app == Some(p.app)
+            && provider_id == Some(p.provider.id.as_str())
+            && (matches!(
+                p.provider_type,
+                ProviderType::GitHubCopilot
+                    | ProviderType::AntigravityOAuth
+                    | ProviderType::AgyOAuth
+            ) || p
+                .gemini_ingress()
+                .is_some_and(|binding| binding.driver_id == "http.gemini_native"))
+    }) {
+        return models::discovered_share_models(state, providers, provider)
+            .await
+            .map(Json);
+    }
     // Discovery and generation share the same exact managed-account catalog.
     // Never expose configured aliases when entitlement could not be verified.
     if let Some(provider) = providers.providers.iter().find(|provider| {
@@ -1624,60 +1650,25 @@ async fn proxy_models_for_selection(
             && provider_id == Some(provider.provider.id.as_str())
     }) {
         let execution = proxy::provider_ops::ProviderExecution::from_store_for_operation(
-            &providers,
+            providers,
             provider.clone(),
         )
         .map_err(ApiError::proxy)?;
-        let catalog = providers::fetch_codebuddy_provider_models(state, &execution, None).await?;
-        let data = catalog
-            .models
-            .into_iter()
-            .map(|model| {
-                let capability = &model.raw["capabilities"];
-                OpenAiModel {
-                    id: model.id,
-                    object: "model",
-                    owned_by: model_owner(provider),
-                    reasoning_efforts: capability["reasoningEfforts"].as_array().map(|values| {
-                        values
-                            .iter()
-                            .filter_map(|value| value.as_str().map(str::to_string))
-                            .collect()
-                    }),
-                    input_modalities: Some(if capability["images"].as_bool() == Some(true) {
-                        vec!["text".to_string(), "image".to_string()]
-                    } else {
-                        vec!["text".to_string()]
-                    }),
-                    context_window: capability["contextWindow"].as_u64(),
-                    max_output_tokens: capability["maxOutputTokens"].as_u64(),
-                    supports_tools: capability["tools"].as_bool(),
-                }
-            })
-            .collect();
-        return Ok(Json(OpenAiModelsResponse {
-            object: "list",
-            data,
-            source: catalog.source,
-            stale: catalog.stale,
-            fetched_at_ms: catalog.fetched_at_ms,
-            catalog_entries: None,
-            claude_code: None,
-            codex_cli: None,
-        }));
+        let runtime = providers::bound_buddy_runtime(state, &execution, None).await?;
+        return Ok(Json(models::buddy_share_models(&execution, &runtime)));
     }
     let mut data = openai_model_list(&providers.providers, app, provider_id);
-    let claude_catalog = resolve_claude_catalog_provider(&providers, app, provider_id)
+    let claude_catalog = resolve_claude_catalog_provider(providers, app, provider_id)
         .map(|_| crate::clients::oauth::claude_models::static_claude_model_catalog());
-    let kimi_catalog = append_kimi_models(state, &providers, app, provider_id, &mut data).await;
-    let trae_catalog = append_trae_models(state, &providers, app, provider_id, &mut data).await?;
-    let qoder_catalog = append_qoder_models(state, &providers, app, provider_id, &mut data).await?;
+    let kimi_catalog = append_kimi_models(state, providers, app, provider_id, &mut data).await;
+    let trae_catalog = append_trae_models(state, providers, app, provider_id, &mut data).await?;
+    let qoder_catalog = append_qoder_models(state, providers, app, provider_id, &mut data).await?;
     let cursor_catalog =
-        append_cursor_api_key_models(state, &providers, app, provider_id, &mut data).await;
-    let kiro_provider = resolve_kiro_catalog_provider(&providers, app, provider_id).cloned();
+        append_cursor_api_key_models(state, providers, app, provider_id, &mut data).await;
+    let kiro_provider = resolve_kiro_catalog_provider(providers, app, provider_id).cloned();
     let kiro_catalog = if let Some(provider) = kiro_provider.as_ref() {
         if let Some((account_id, expected_generation)) =
-            kiro_catalog_managed_account_binding(&providers, provider)
+            kiro_catalog_managed_account_binding(providers, provider)
         {
             let plan = providers
                 .runtime_plan(provider.app, &provider.provider.id)
@@ -1718,27 +1709,32 @@ async fn proxy_models_for_selection(
         // A live bound-account catalog replaces the static fallback for this exact Provider.
         data.clear();
         let owned_by = model_owner(provider);
-        for id in catalog.model_ids() {
-            if !data.iter().any(|model| model.id == id) {
-                data.push(OpenAiModel {
-                    id: id.to_string(),
-                    object: "model",
-                    owned_by: owned_by.clone(),
-                    reasoning_efforts: None,
-                    input_modalities: Some(vec!["text".to_string(), "image".to_string()]),
-                    context_window: None,
-                    supports_tools: None,
-                    max_output_tokens: None,
-                });
-            }
+        for descriptor in &catalog.descriptors {
+            data.push(OpenAiModel {
+                route_details: Default::default(),
+                gemini_methods: None,
+                id: descriptor.model_id.clone(),
+                object: "model",
+                owned_by: owned_by.clone(),
+                reasoning_efforts: None,
+                input_modalities: descriptor.supported_input_types.as_ref().map(|types| {
+                    types
+                        .iter()
+                        .filter(|v| matches!(v.as_str(), "text" | "image"))
+                        .cloned()
+                        .collect()
+                }),
+                context_window: descriptor.max_input_tokens,
+                supports_tools: None,
+                max_output_tokens: descriptor.max_output_tokens,
+            });
         }
         data.sort_by(|left, right| left.id.cmp(&right.id));
     }
-    let amazon_q_provider =
-        resolve_amazon_q_catalog_provider(&providers, app, provider_id).cloned();
+    let amazon_q_provider = resolve_amazon_q_catalog_provider(providers, app, provider_id).cloned();
     let amazon_q_catalog = if let Some(provider) = amazon_q_provider.as_ref() {
         if let Some((account_id, expected_generation)) =
-            amazon_q_catalog_managed_account_binding(&providers, provider)
+            amazon_q_catalog_managed_account_binding(providers, provider)
         {
             let plan = providers
                 .runtime_plan(provider.app, &provider.provider.id)
@@ -1782,6 +1778,8 @@ async fn proxy_models_for_selection(
         for descriptor in &catalog.descriptors {
             if !data.iter().any(|model| model.id == descriptor.model_id) {
                 data.push(OpenAiModel {
+                    route_details: Default::default(),
+                    gemini_methods: None,
                     id: descriptor.model_id.clone(),
                     object: "model",
                     owned_by: owned_by.clone(),
@@ -1793,16 +1791,16 @@ async fn proxy_models_for_selection(
                     }),
                     context_window: descriptor.max_input_tokens,
                     supports_tools: None,
-                    max_output_tokens: None,
+                    max_output_tokens: descriptor.max_output_tokens,
                 });
             }
         }
         data.sort_by(|left, right| left.id.cmp(&right.id));
     }
-    let grok_provider = resolve_grok_catalog_provider(&providers, app, provider_id).cloned();
+    let grok_provider = resolve_grok_catalog_provider(providers, app, provider_id).cloned();
     let grok_catalog = if let Some(provider) = grok_provider.as_ref() {
         let execution = proxy::provider_ops::ProviderExecution::from_store_for_operation(
-            &providers,
+            providers,
             provider.clone(),
         )
         .map_err(ApiError::proxy)?;
@@ -1812,7 +1810,7 @@ async fn proxy_models_for_selection(
         None
     };
     let opencode_zen_provider =
-        resolve_opencode_zen_catalog_provider(&providers, app, provider_id).cloned();
+        resolve_opencode_zen_catalog_provider(providers, app, provider_id).cloned();
     let opencode_zen_catalog = if opencode_zen_provider.is_some() {
         let client = state.http_client().await;
         Some(
@@ -1831,6 +1829,8 @@ async fn proxy_models_for_selection(
         let owned_by = model_owner(provider);
         for model in catalog.models.iter().filter(|model| model.selectable) {
             data.push(OpenAiModel {
+                route_details: Default::default(),
+                gemini_methods: None,
                 id: model.id.clone(),
                 object: "model",
                 owned_by: owned_by.clone(),
@@ -1853,6 +1853,8 @@ async fn proxy_models_for_selection(
         for id in &catalog.models {
             if !data.iter().any(|model| model.id == *id) {
                 data.push(OpenAiModel {
+                    route_details: Default::default(),
+                    gemini_methods: None,
                     id: id.clone(),
                     object: "model",
                     owned_by: owned_by.clone(),
@@ -1901,7 +1903,7 @@ async fn proxy_models_for_selection(
             .or_else(|| {
                 qoder_catalog
                     .as_ref()
-                    .map(|_| "qoder_live_model_catalog".to_string())
+                    .map(|_| QODER_CATALOG_SOURCE.to_string())
             })
             .or_else(|| {
                 kimi_catalog
@@ -1926,7 +1928,18 @@ async fn proxy_models_for_selection(
             .or_else(|| {
                 cursor_catalog
                     .as_ref()
-                    .map(|_| "cursor_public_api".to_string())
+                    .map(|_| cursor_models::SDK_SOURCE.to_string())
+            })
+            .or_else(|| {
+                providers
+                    .providers
+                    .iter()
+                    .any(|provider| {
+                        provider.provider_type == ProviderType::CursorOAuth
+                            && app == Some(provider.app)
+                            && provider_id == Some(provider.provider.id.as_str())
+                    })
+                    .then(|| cursor_models::LOCAL_SELECTORS.to_string())
             }),
         stale: opencode_zen_catalog
             .as_ref()
@@ -1998,24 +2011,29 @@ async fn append_trae_models(
                     .collect::<Vec<_>>()
             })
             .filter(|values| !values.is_empty());
-        let context_window = model
-            .raw
-            .pointer("/capabilities/contextWindowMax")
-            .or_else(|| model.raw.pointer("/capabilities/contextWindow"))
-            .and_then(Value::as_u64);
-        let supports_tools = model
-            .raw
-            .pointer("/capabilities/tools")
-            .and_then(Value::as_bool);
+        let caps = &model.raw["capabilities"];
+        let positive = |key: &str| caps[key].as_u64().filter(|value| *value > 0);
+        let max_mode = caps["maxMode"].as_bool() == Some(true);
+        let upper = positive("contextWindowMax");
+        let context_window = positive("contextWindow").or_else(|| upper.filter(|_| !max_mode));
+        let mut modalities = vec!["text".to_owned()];
+        if caps["channelAcceptsImages"] == true && caps["images"] == true {
+            modalities.push("image".to_owned());
+        }
         data.push(OpenAiModel {
-            max_output_tokens: None,
+            route_details: ModelRouteDetails {
+                max_mode_context_window: upper.filter(|_| max_mode),
+                ..Default::default()
+            },
+            gemini_methods: None,
+            max_output_tokens: positive("maxOutputTokens"),
             id: model.id,
             object: "model",
             owned_by: owner.clone(),
             reasoning_efforts,
-            input_modalities: Some(vec!["text".to_string()]),
+            input_modalities: Some(modalities),
             context_window,
-            supports_tools,
+            supports_tools: caps["tools"].as_bool(),
         });
     }
     data.sort_by(|left, right| left.id.cmp(&right.id));
@@ -2045,53 +2063,12 @@ async fn append_qoder_models(
         return Ok(None);
     };
     data.clear();
-    let plan = providers
-        .runtime_plan(provider.app, &provider.provider.id)
-        .ok_or_else(|| ApiError::conflict("Qoder model discovery runtime plan is unavailable"))?;
-    let (account_id, expected_generation) =
-        qoder_catalog_managed_account_binding(providers, provider).ok_or_else(|| {
-            ApiError::conflict("Qoder model discovery requires one exact managed Account binding")
-        })?;
-
-    let mut recovery_attempted = false;
-    let runtime = loop {
-        match state
-            .prepare_qoder_runtime(
-                provider.app,
-                &provider.provider.id,
-                provider.resource.revision,
-                &plan.runtime_fingerprint,
-                &account_id,
-                expected_generation,
-                Duration::from_millis(plan.transport_policy.timeout_ms.max(1)),
-            )
-            .await
-        {
-            Ok(runtime) => break runtime,
-            Err(error) if error.is_authentication_failure() && !recovery_attempted => {
-                recovery_attempted = true;
-                let account = state
-                    .find_account_for_provider(ProviderType::QoderCosy, &account_id)
-                    .await
-                    .ok_or_else(|| ApiError::not_found("Qoder managed Account not found"))?;
-                let profile =
-                    crate::domain::qoder::QoderAccountProfile::parse(account.profile.as_ref())
-                        .map_err(ApiError::bad_request)?;
-                if profile.credential_rail != crate::domain::qoder::QoderCredentialRail::PatJobToken
-                {
-                    state
-                        .refresh_managed_account_now_for_generation(
-                            ProviderType::QoderCosy,
-                            &account_id,
-                            expected_generation,
-                        )
-                        .await
-                        .map_err(qoder_refresh_api_error)?;
-                }
-            }
-            Err(error) => return Err(qoder_runtime_api_error(error)),
-        }
-    };
+    let execution = proxy::provider_ops::ProviderExecution::from_store_for_operation(
+        providers,
+        provider.clone(),
+    )
+    .map_err(ApiError::proxy)?;
+    let runtime = bound_qoder_catalog(state, &execution, execution.request_timeout()).await?;
 
     let owner = model_owner(provider);
     data.extend(
@@ -2100,6 +2077,8 @@ async fn append_qoder_models(
             .public_models(runtime.session.session.site)
             .into_iter()
             .map(|model| OpenAiModel {
+                route_details: Default::default(),
+                gemini_methods: None,
                 id: model.id,
                 object: "model",
                 owned_by: owner.clone(),
@@ -2116,6 +2095,79 @@ async fn append_qoder_models(
         fetched_at_ms: runtime.catalog.fetched_at_ms,
         entries: runtime.catalog.catalog_entries.clone(),
     }))
+}
+
+const QODER_CATALOG_SOURCE: &str = "qoder_live_model_catalog";
+
+async fn bound_qoder_catalog(
+    state: &ServerState,
+    execution: &proxy::provider_ops::ProviderExecution,
+    timeout: Duration,
+) -> Result<crate::proxy::qoder_runtime::PreparedQoderRuntime, ApiError> {
+    let provider = &execution.stored;
+    let invalid =
+        || ApiError::conflict("Qoder model discovery requires one exact managed Account binding");
+    let Some((ProviderType::QoderCosy, account_id, generation)) =
+        execution.managed_account_identity_target()
+    else {
+        return Err(invalid());
+    };
+    if provider.provider_type != ProviderType::QoderCosy
+        || !execution.driver_is("special.qoder_cosy")
+        || execution.plan.configuration_state == RuntimeConfigurationState::NeedsAttention
+        || account_id.trim().is_empty()
+    {
+        return Err(invalid());
+    }
+    let incarnation = state
+        .accounts
+        .read()
+        .await
+        .account_incarnation(account_id)
+        .ok_or_else(invalid)?;
+    let mut recovery_attempted = false;
+    loop {
+        match state
+            .prepare_qoder_runtime(
+                provider.app,
+                &provider.provider.id,
+                provider.resource.revision,
+                &execution.plan.runtime_fingerprint,
+                account_id,
+                generation,
+                timeout,
+            )
+            .await
+        {
+            Ok(runtime) if runtime.account_incarnation == incarnation => return Ok(runtime),
+            Ok(_) => return Err(invalid()),
+            Err(error) if error.is_authentication_failure() && !recovery_attempted => {
+                recovery_attempted = true;
+                let (account, _) = state
+                    .find_account_for_provider_with_incarnation(ProviderType::QoderCosy, account_id)
+                    .await
+                    .filter(|(account, current)| {
+                        *current == incarnation && account.auth_identity_generation == generation
+                    })
+                    .ok_or_else(invalid)?;
+                let profile =
+                    crate::domain::qoder::QoderAccountProfile::parse(account.profile.as_ref())
+                        .map_err(ApiError::bad_request)?;
+                if profile.credential_rail != crate::domain::qoder::QoderCredentialRail::PatJobToken
+                {
+                    state
+                        .refresh_managed_account_now_for_generation(
+                            ProviderType::QoderCosy,
+                            account_id,
+                            generation,
+                        )
+                        .await
+                        .map_err(qoder_refresh_api_error)?;
+                }
+            }
+            Err(error) => return Err(qoder_runtime_api_error(error)),
+        }
+    }
 }
 
 fn qoder_refresh_api_error(error: crate::state::ManagedAccountRefreshError) -> ApiError {
@@ -2193,11 +2245,6 @@ async fn append_kimi_models(
     let Some(plan) = providers.runtime_plan(provider.app, &provider.provider.id) else {
         return Some(crate::proxy::kimi_runtime::unavailable_catalog());
     };
-    let Some((account_id, expected_generation)) =
-        kimi_catalog_managed_account_binding(providers, provider)
-    else {
-        return Some(crate::proxy::kimi_runtime::unavailable_catalog());
-    };
     #[cfg(test)]
     let endpoint_override = provider
         .provider
@@ -2206,32 +2253,87 @@ async fn append_kimi_models(
         .and_then(Value::as_str);
     let catalog = state
         .kimi_model_catalog(
-            provider.app,
-            &provider.provider.id,
-            provider.resource.revision,
-            &plan.runtime_fingerprint,
-            &account_id,
-            expected_generation,
+            &plan,
             Duration::from_millis(plan.transport_policy.timeout_ms.max(1)),
+            false,
             #[cfg(test)]
             endpoint_override,
         )
         .await;
     let owner = model_owner(provider);
-    data.extend(
-        crate::proxy::kimi::catalog_models(&catalog.models)
-            .into_iter()
-            .map(|id| OpenAiModel {
-                id,
-                object: "model",
-                owned_by: owner.clone(),
-                reasoning_efforts: None,
-                input_modalities: None,
-                context_window: None,
-                supports_tools: None,
-                max_output_tokens: None,
-            }),
-    );
+    for (alias, row) in crate::proxy::kimi::catalog_aliases(&catalog.models, &plan.model_policy) {
+        let raw = &row.raw;
+        let k3 = row.id == crate::domain::kimi_cli::KIMI_K3_MODEL;
+        let declared = raw
+            .pointer("/think_efforts/valid_efforts")
+            .or_else(|| raw.pointer("/reasoning/effort/valid"))
+            .and_then(Value::as_array);
+        let efforts = declared
+            .filter(|_| {
+                raw["supports_reasoning"] != false
+                    && raw.pointer("/think_efforts/support") != Some(&Value::Bool(false))
+            })
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| {
+                        matches!(*s, "low" | "high" | "max")
+                            || (!k3 && matches!(*s, "minimal" | "medium" | "xhigh"))
+                    })
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+        let image = raw["supports_image_in"].as_bool();
+        let modalities = raw
+            .pointer("/modalities/input")
+            .and_then(Value::as_array)
+            .map(|values| {
+                values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|s| *s == "text" || (*s == "image" && image != Some(false)))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .or_else(|| {
+                image.map(|on| {
+                    if on {
+                        vec!["text".into(), "image".into()]
+                    } else {
+                        vec!["text".into()]
+                    }
+                })
+            });
+        data.push(OpenAiModel {
+            route_details: ModelRouteDetails {
+                upstream_default_reasoning_effort: raw
+                    .pointer("/think_efforts/default_effort")
+                    .or_else(|| raw.pointer("/reasoning/effort/default"))
+                    .and_then(Value::as_str)
+                    .filter(|v| !v.is_empty())
+                    .map(str::to_owned),
+                default_reasoning_effort: k3.then_some(crate::proxy::kimi::K3_DEFAULT_EFFORT),
+                ..Default::default()
+            },
+            gemini_methods: None,
+            id: alias.to_owned(),
+            object: "model",
+            owned_by: owner.clone(),
+            reasoning_efforts: efforts,
+            input_modalities: modalities,
+            context_window: raw["context_length"]
+                .as_u64()
+                .filter(|n| *n > 0)
+                .or_else(|| {
+                    raw.pointer("/limit/context")
+                        .and_then(Value::as_u64)
+                        .filter(|n| *n > 0)
+                }),
+            supports_tools: raw["supports_tools"].as_bool(),
+            max_output_tokens: None,
+        });
+    }
     data.sort_by(|left, right| left.id.cmp(&right.id));
     Some(catalog)
 }
@@ -2249,137 +2351,29 @@ async fn append_cursor_api_key_models(
     provider_id: Option<&str>,
     data: &mut Vec<OpenAiModel>,
 ) -> Option<CursorCatalogUse> {
-    const CURSOR_MODEL_CACHE_TTL_MS: i64 = 5 * 60 * 1000;
     let mut used_catalog: Option<CursorCatalogUse> = None;
     for provider in providers.providers.iter().filter(|provider| {
         provider.provider_type == ProviderType::CursorApiKey
             && app.is_none_or(|app| provider.app == app)
             && provider_id.is_none_or(|id| provider.provider.id == id)
     }) {
-        let Some(runtime_plan) = providers.runtime_plan(provider.app, &provider.provider.id) else {
-            tracing::warn!(
-                provider_id = %provider.provider.id,
-                "Cursor model discovery has no compiled runtime plan; failing closed"
-            );
-            continue;
-        };
-        if runtime_plan.provider_revision != provider.resource.revision
-            || runtime_plan.driver_id.as_str() != "special.cursor"
-            || runtime_plan.configuration_state == RuntimeConfigurationState::NeedsAttention
-            || !matches!(
-                runtime_plan.auth_ref,
-                RuntimeAuthRef::StaticCredential {
-                    credential_generation,
-                    ..
-                } if credential_generation == provider.resource.credential_generation
-            )
-        {
-            tracing::warn!(
-                provider_id = %provider.provider.id,
-                "Cursor model discovery runtime identity is stale or unsupported; failing closed"
-            );
-            continue;
-        }
-        let mut materialized = match providers.materialize_provider_record(provider) {
-            Ok(materialized) => materialized,
+        let execution = match proxy::provider_ops::ProviderExecution::from_store_for_operation(
+            providers,
+            provider.clone(),
+        ) {
+            Ok(execution) => execution,
             Err(error) => {
-                tracing::warn!(
-                    provider_id = %provider.provider.id,
-                    error = %error,
-                    "Cursor model discovery could not materialize the exact Provider credential; failing closed"
-                );
+                tracing::warn!(provider_id = %provider.provider.id, status = %error.status, "Cursor SDK model discovery runtime unavailable");
                 continue;
             }
         };
-        let api_key = cursor_provider_api_key(&materialized).map(Zeroizing::new);
-        crate::domain::providers::credentials::zeroize_materialized_provider(
-            &mut materialized.provider,
-        );
-        let Some(api_key) = api_key else {
-            tracing::warn!(
-                provider_id = %provider.provider.id,
-                "Cursor model discovery exact Provider credential is missing; failing closed"
-            );
-            continue;
+        let (catalog, stale) = match cursor_models::sdk_catalog(state, &execution, false).await {
+            Ok(result) => result,
+            Err(error) => {
+                tracing::warn!(provider_id = %provider.provider.id, status = %error.status, "Cursor SDK model discovery failed");
+                continue;
+            }
         };
-        let key_hash = hex::encode(sha2::Sha256::digest(api_key.as_bytes()));
-        let scope = crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-            provider.app.as_str(),
-            &provider.provider.id,
-            provider.resource.revision,
-            provider.resource.credential_generation,
-            &runtime_plan.runtime_fingerprint,
-            &key_hash,
-        );
-        let now = crate::infra::time::now_ms() as i64;
-        let (catalog, stale) =
-            if let Some(catalog) = state.cursor_model_catalogs.fresh(&scope, now).await {
-                (Some(catalog), false)
-            } else {
-                let Ok(_flight) = state.cursor_model_catalogs.lock(&scope).await else {
-                    // Local process capacity cannot authorize a stale model or
-                    // start an unaccounted discovery request.
-                    continue;
-                };
-                if let Some(catalog) = state.cursor_model_catalogs.fresh(&scope, now).await {
-                    (Some(catalog), false)
-                } else {
-                    match crate::clients::oauth::cursor::available_models(
-                        &state.http_client().await,
-                        api_key.as_str(),
-                    )
-                    .await
-                    {
-                        Ok(models) => (
-                            Some(
-                                state
-                                    .cursor_model_catalogs
-                                    .insert(scope.clone(), models, now, CURSOR_MODEL_CACHE_TTL_MS)
-                                    .await,
-                            ),
-                            false,
-                        ),
-                        Err(error) => {
-                            let transient = error.retryable;
-                            tracing::warn!(
-                                provider_id = %provider.provider.id,
-                                status_code = error.status_code,
-                                transient,
-                                error = %error,
-                                "Cursor model discovery failed"
-                            );
-                            if transient {
-                                (
-                                    state
-                                        .cursor_model_catalogs
-                                        .last_known_good(&scope, now)
-                                        .await,
-                                    true,
-                                )
-                            } else {
-                                state.cursor_model_catalogs.invalidate(&scope).await;
-                                (None, false)
-                            }
-                        }
-                    }
-                }
-            };
-        let Some(catalog) = catalog else {
-            continue;
-        };
-        if !cursor_api_key_catalog_binding_is_current(
-            state,
-            provider,
-            &runtime_plan.runtime_fingerprint,
-        )
-        .await
-        {
-            tracing::debug!(
-                provider_id = %provider.provider.id,
-                "Cursor model discovery result belongs to an old Provider credential scope"
-            );
-            continue;
-        }
         used_catalog = Some(match used_catalog {
             Some(existing) => CursorCatalogUse {
                 stale: existing.stale || stale,
@@ -2398,6 +2392,8 @@ async fn append_cursor_api_key_models(
         for model in catalog.models {
             for id in cursor_catalog_ids(&model, &mut occupied) {
                 data.push(OpenAiModel {
+                    route_details: Default::default(),
+                    gemini_methods: None,
                     id,
                     object: "model",
                     owned_by: owner.clone(),
@@ -2416,41 +2412,6 @@ async fn append_cursor_api_key_models(
             .then_with(|| left.owned_by.cmp(&right.owned_by))
     });
     used_catalog
-}
-
-async fn cursor_api_key_catalog_binding_is_current(
-    state: &ServerState,
-    snapshot: &StoredProvider,
-    runtime_fingerprint: &str,
-) -> bool {
-    let providers = state.providers.read().await;
-    let current = providers.providers.iter().find(|provider| {
-        provider.app == snapshot.app && provider.provider.id == snapshot.provider.id
-    });
-    let Some(current) = current else {
-        return false;
-    };
-    if current.provider_type != ProviderType::CursorApiKey
-        || current.resource.revision != snapshot.resource.revision
-        || current.resource.credential_generation != snapshot.resource.credential_generation
-    {
-        return false;
-    }
-    providers
-        .runtime_plan(snapshot.app, &snapshot.provider.id)
-        .is_some_and(|runtime| {
-            runtime.driver_id.as_str() == "special.cursor"
-                && runtime.provider_revision == snapshot.resource.revision
-                && runtime.runtime_fingerprint == runtime_fingerprint
-                && runtime.configuration_state != RuntimeConfigurationState::NeedsAttention
-                && matches!(
-                    runtime.auth_ref,
-                    RuntimeAuthRef::StaticCredential {
-                        credential_generation,
-                        ..
-                    } if credential_generation == snapshot.resource.credential_generation
-                )
-        })
 }
 
 fn cursor_catalog_ids(
@@ -2869,48 +2830,6 @@ fn resolve_trae_catalog_provider<'a>(
     matches.next().is_none().then_some(provider)
 }
 
-fn qoder_catalog_managed_account_binding(
-    providers: &crate::domain::providers::store::ProviderStore,
-    provider: &StoredProvider,
-) -> Option<(String, u64)> {
-    let plan = providers.runtime_plan(provider.app, &provider.provider.id)?;
-    if plan.provider_revision != provider.resource.revision
-        || plan.configuration_state == RuntimeConfigurationState::NeedsAttention
-        || plan.driver_id.as_str() != "special.qoder_cosy"
-    {
-        return None;
-    }
-    match &plan.auth_ref {
-        RuntimeAuthRef::ManagedAccount {
-            account_id,
-            expected_provider_type: ProviderType::QoderCosy,
-            auth_identity_generation,
-        } if !account_id.trim().is_empty() => Some((account_id.clone(), *auth_identity_generation)),
-        _ => None,
-    }
-}
-
-fn kimi_catalog_managed_account_binding(
-    providers: &crate::domain::providers::store::ProviderStore,
-    provider: &StoredProvider,
-) -> Option<(String, u64)> {
-    let plan = providers.runtime_plan(provider.app, &provider.provider.id)?;
-    if plan.provider_revision != provider.resource.revision
-        || plan.configuration_state == RuntimeConfigurationState::NeedsAttention
-        || plan.driver_id.as_str() != "oauth.kimi_code"
-    {
-        return None;
-    }
-    match &plan.auth_ref {
-        RuntimeAuthRef::ManagedAccount {
-            account_id,
-            expected_provider_type: ProviderType::KimiCode,
-            auth_identity_generation,
-        } if !account_id.trim().is_empty() => Some((account_id.clone(), *auth_identity_generation)),
-        _ => None,
-    }
-}
-
 fn resolve_claude_catalog_provider<'a>(
     providers: &'a crate::domain::providers::store::ProviderStore,
     app: Option<AppKind>,
@@ -3102,7 +3021,47 @@ mod grok_catalog_provider_tests {
         .unwrap()
     }
 
-    async fn configure_test_router(state: &ServerState) {
+    pub(super) async fn request_json(
+        state: &ServerState,
+        request: Request,
+        expected: StatusCode,
+    ) -> Value {
+        let response = app_router(state.clone()).oneshot(request).await.unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 128 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+        serde_json::from_slice(&body).unwrap()
+    }
+
+    pub(super) async fn signed_catalog_get(
+        state: &ServerState,
+        share: &str,
+        path: &str,
+        expected: StatusCode,
+    ) -> Value {
+        let req = Request::builder().uri(path).body(Body::empty()).unwrap();
+        let signed = router_ingress_request(req, "bound-catalog", Some(share)).await;
+        request_json(state, signed, expected).await
+    }
+
+    pub(super) async fn admin_catalog(
+        state: &ServerState,
+        provider: &str,
+        expected: StatusCode,
+    ) -> Value {
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(format!("/api/providers/{provider}/fetch-models"))
+            .header("authorization", "Bearer catalog-admin")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"app":"codex","timeoutMs":3000}"#))
+            .unwrap();
+        request_json(state, request, expected).await
+    }
+
+    pub(super) async fn configure_test_router(state: &ServerState) {
         let mut config = state.config_snapshot().await;
         config.router.domain = Some(TEST_ROUTER_DOMAIN.to_string());
         config.router.identity = Some(RouterIdentity {
@@ -3175,7 +3134,7 @@ mod grok_catalog_provider_tests {
         configure_test_share_binding(state, share_id, app, provider_id, provider_type).await;
     }
 
-    async fn configure_test_share_binding(
+    pub(super) async fn configure_test_share_binding(
         state: &ServerState,
         share_id: &str,
         app: AppKind,
@@ -3224,7 +3183,7 @@ mod grok_catalog_provider_tests {
             .unwrap();
     }
 
-    async fn router_ingress_request(
+    pub(super) async fn router_ingress_request(
         request: Request,
         request_id: &str,
         share_id: Option<&str>,
@@ -5260,7 +5219,7 @@ mod grok_catalog_provider_tests {
                         .and_then(|value| value.to_str().ok())
                         .unwrap_or_default()
                         .to_string();
-                    Json(json!({"models": [{"modelId": "kiro-runtime-only"}]}))
+                    Json(json!({"models": [{"modelId":"kiro-runtime-only","supportedInputTypes":["TEXT","IMAGE"],"tokenLimits":{"maxInputTokens":200000,"maxOutputTokens":64000}},{"modelId":"minimal"}]}))
                 }
             }),
         );
@@ -5340,8 +5299,17 @@ mod grok_catalog_provider_tests {
                 .iter()
                 .map(|model| model.id.as_str())
                 .collect::<Vec<_>>(),
-            ["kiro-runtime-only"]
+            ["kiro-runtime-only", "minimal"]
         );
+        assert_eq!(response.data[0].context_window, Some(200_000));
+        assert_eq!(response.data[0].max_output_tokens, Some(64_000));
+        assert_eq!(
+            response.data[0].input_modalities.as_ref().unwrap(),
+            &["image", "text"]
+        );
+        assert_eq!(response.data[1].context_window, None);
+        assert_eq!(response.data[1].max_output_tokens, None);
+        assert_eq!(response.data[1].input_modalities, None);
         assert_eq!(
             observed_authorization.lock().unwrap().as_str(),
             "Bearer kiro-runtime-bound-access"
@@ -5490,13 +5458,14 @@ mod grok_catalog_provider_tests {
         let bound_account_id = bound_account_id.to_string();
         state
             .mutate_providers_immediate(move |providers| {
-                providers.upsert(
+                providers.upsert_with_resource(
                     AppKind::Codex,
                     Provider {
                         id: provider_id_for_store.clone(),
                         name: "Kimi catalog fixture".to_string(),
                         settings_config: json!({
                             "testKimiModelsUrl": models_url,
+                            "modelMapping":{"mode":"passthrough"},
                             "models": ["configured-model-must-not-survive"],
                             "modelCatalog": [{"id": "configured-catalog-must-not-survive"}]
                         }),
@@ -5512,6 +5481,11 @@ mod grok_catalog_provider_tests {
                             ..Default::default()
                         }),
                         extra: Default::default(),
+                    },
+                    crate::domain::providers::store::ProviderResourceMetadata {
+                        profile_id: Some(ProfileId::parse("codex.kimi_code").unwrap()),
+                        profile_schema_revision: Some(1),
+                        ..Default::default()
                     },
                 );
             })
@@ -5539,18 +5513,16 @@ mod grok_catalog_provider_tests {
                 plan.runtime_fingerprint.clone(),
             )
         };
-        let account = state
-            .find_account_for_provider(ProviderType::KimiCode, account_id)
-            .await
-            .unwrap();
+        let accounts = state.accounts_snapshot().await;
+        let credential =
+            crate::proxy::kimi_runtime::KimiCredentialScope::from_store(&accounts, account_id)
+                .unwrap();
         let scope = crate::proxy::kimi_runtime::KimiModelCatalogScope::derive(
             app.as_str(),
             provider_id,
             provider_revision,
             &runtime_fingerprint,
-            account_id,
-            account.auth_identity_generation,
-            account.token_refresh_generation,
+            &credential,
         );
         let fetched_at_ms = (crate::infra::time::now_ms().min(i64::MAX as u128) as i64)
             .saturating_sub(crate::proxy::kimi_runtime::KIMI_MODEL_CATALOG_TTL_MS)
@@ -5566,14 +5538,26 @@ mod grok_catalog_provider_tests {
         scope
     }
 
+    fn qoder_test_site(
+        rail: crate::domain::qoder::QoderCredentialRail,
+    ) -> crate::domain::qoder::QoderSite {
+        match rail {
+            crate::domain::qoder::QoderCredentialRail::CnOauth => {
+                crate::domain::qoder::QoderSite::Cn
+            }
+            _ => crate::domain::qoder::QoderSite::Global,
+        }
+    }
+
     async fn configure_qoder_catalog_fixture(
         state: &ServerState,
         provider_id: &str,
         origin: &str,
-        site: crate::domain::qoder::QoderSite,
+        rail: crate::domain::qoder::QoderCredentialRail,
         accounts: &[(&str, &str)],
         bound_account_id: &str,
     ) {
+        let site = qoder_test_site(rail);
         let accounts = accounts
             .iter()
             .map(|(id, uid)| ((*id).to_string(), (*uid).to_string()))
@@ -5582,10 +5566,6 @@ mod grok_catalog_provider_tests {
         state
             .mutate_accounts_immediate(move |store| {
                 for (index, (id, uid)) in accounts.into_iter().enumerate() {
-                    let rail = match site {
-                        crate::domain::qoder::QoderSite::Global => "global_oauth",
-                        crate::domain::qoder::QoderSite::Cn => "cn_oauth",
-                    };
                     let refresh_mode = match site {
                         crate::domain::qoder::QoderSite::Global => "cosy",
                         crate::domain::qoder::QoderSite::Cn => "qodercn20",
@@ -5598,16 +5578,18 @@ mod grok_catalog_provider_tests {
                             format!("00000000-0000-4000-8000-{:012x}", index + 1)
                         }
                     };
+                    let pat = rail == crate::domain::qoder::QoderCredentialRail::PatJobToken;
                     store.upsert(
                         serde_json::from_value(json!({
                             "id": id,
                             "providerType": "qoder_cosy",
-                            "accessToken": format!("qoder-access-{uid}"),
-                            "refreshToken": format!("qoder-refresh-{uid}"),
+                            "accessToken": (!pat).then(|| format!("qoder-access-{uid}")),
+                            "refreshToken": (!pat).then(|| format!("qoder-refresh-{uid}")),
+                            "apiKey":pat.then(|| format!("pt-{uid}")),
                             "expiresAt": i64::MAX / 2,
                             "profile": {
                                 "site": site.as_str(),
-                                "credentialRail": rail,
+                                "credentialRail": rail.as_str(),
                                 "refreshMode": refresh_mode,
                                 "uid": uid,
                                 "aid": format!("aid-{uid}"),
@@ -5663,6 +5645,15 @@ mod grok_catalog_provider_tests {
 
     #[tokio::test]
     async fn kimi_catalog_uses_only_bound_account_and_filters_unreviewed_models() {
+        verify_kimi_share_catalog_and_generation(true).await;
+    }
+
+    #[tokio::test]
+    async fn kimi_share_shadow_authority_rejects_generation_before_upstream() {
+        verify_kimi_share_catalog_and_generation(false).await;
+    }
+
+    async fn verify_kimi_share_catalog_and_generation(committed: bool) {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -5674,7 +5665,8 @@ mod grok_catalog_provider_tests {
             get(move |headers: HeaderMap| {
                 let observed = std::sync::Arc::clone(&observed_for_route);
                 async move {
-                    observed.lock().unwrap().push((
+                    let mut observations = observed.lock().unwrap();
+                    observations.push((
                         headers
                             .get(header::AUTHORIZATION)
                             .and_then(|value| value.to_str().ok())
@@ -5686,13 +5678,40 @@ mod grok_catalog_provider_tests {
                             .unwrap_or_default()
                             .to_string(),
                     ));
+                    if observations.len() > 1 {
+                        return Json(json!({"data": []}));
+                    }
                     Json(json!({
                         "data": [
                             {"id": "kimi-for-coding"},
-                            {"id": "k3"},
+                            {"id": "k3", "display_name": "Kimi K3", "protocol": "anthropic", "context_length":1048576,
+                             "think_efforts":{"valid_efforts":["low","high","max","future"],"default_effort":"high"},"modalities":{"input":["text","image","video"]}},
                             {"id": "future-unreviewed-model"}
                         ]
                     }))
+                }
+            }),
+        );
+        let generations = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let captured = generations.clone();
+        let upstream = upstream.route(
+            "/coding/v1/chat/completions",
+            post(move |headers: HeaderMap, Json(body): Json<Value>| {
+                let captured = captured.clone();
+                async move {
+                    assert_eq!(
+                        headers.get(header::AUTHORIZATION).unwrap(),
+                        "Bearer bound-token"
+                    );
+                    assert_eq!(headers.get("x-msh-device-id").unwrap(), "bound-kimi-device");
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push(body["model"].as_str().unwrap().to_owned());
+                    (
+                        StatusCode::FORBIDDEN,
+                        Json(json!({"error":{"message":"model access withdrawn"}})),
+                    )
                 }
             }),
         );
@@ -5700,6 +5719,13 @@ mod grok_catalog_provider_tests {
             axum::serve(listener, upstream).await.unwrap();
         });
         let state = catalog_test_state("kimi-bound-account");
+        if committed {
+            crate::repository::server_sqlite::activate_authority(&state.config_dir).unwrap();
+        }
+        assert_eq!(
+            crate::repository::server_sqlite::is_committed(&state.config_dir).unwrap(),
+            committed
+        );
         configure_kimi_catalog_fixture(
             &state,
             "kimi-bound-provider",
@@ -5714,32 +5740,128 @@ mod grok_catalog_provider_tests {
         )
         .await;
 
-        let response =
-            proxy_models_for_selection(&state, Some(AppKind::Codex), Some("kimi-bound-provider"))
-                .await
+        state
+            .mutate_providers_immediate(move |providers| {
+                let mut stored = providers
+                    .providers
+                    .iter()
+                    .find(|p| p.provider.id == "kimi-bound-provider")
+                    .unwrap()
+                    .clone();
+                stored.provider.settings_config["testRuntimeEndpoint"] =
+                    json!(format!("http://{address}/coding/v1"));
+                providers.upsert_with_resource(stored.app, stored.provider, stored.resource);
+            })
+            .await
+            .unwrap();
+        let plan = state
+            .provider_runtime_plan(AppKind::Codex, "kimi-bound-provider")
+            .await
+            .unwrap();
+        assert!(matches!(
+            plan.model_policy,
+            crate::domain::providers::runtime::RuntimeModelPolicy::Passthrough
+        ));
+        state
+            .push_session(Session {
+                token: "catalog-admin".into(),
+            })
+            .await;
+        configure_test_router(&state).await;
+        configure_test_share_binding(
+            &state,
+            "kimi-share",
+            AppKind::Codex,
+            "kimi-bound-provider".into(),
+            ProviderType::KimiCode,
+        )
+        .await;
+        let admin = admin_catalog(&state, "kimi-bound-provider", StatusCode::OK).await;
+        assert_eq!(admin["source"], "coding_v1_models");
+        assert_eq!(admin["stale"], false);
+        assert_eq!(admin["models"].as_array().unwrap().len(), 2);
+        assert_eq!(admin["models"][0]["id"], "k3");
+        assert_eq!(admin["models"][0]["upstreamModel"], "k3");
+        assert_eq!(admin["models"][0]["displayName"], "Kimi K3");
+        assert_eq!(admin["models"][0]["raw"]["protocol"], "anthropic");
+        let share_request = || {
+            Request::builder()
+                .uri("/v1/models?app=codex")
+                .body(Body::empty())
                 .unwrap()
-                .0;
-
-        assert_eq!(response.source.as_deref(), Some("coding_v1_models"));
-        assert_eq!(response.stale, Some(false));
-        assert!(response
-            .data
+        };
+        let response = request_json(
+            &state,
+            router_ingress_request(share_request(), "kimi-catalog", Some("kimi-share")).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(response["fetchedAtMs"], admin["fetchedAtMs"]);
+        assert_eq!(response["source"], "coding_v1_models");
+        let public = response["data"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|model| model.id == "kimi-for-coding"));
-        assert!(response.data.iter().any(|model| model.id == "kimi-k3"));
-        assert!(!response
-            .data
+            .map(|m| m["id"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert!(public.contains(&"kimi-k3") && public.contains(&"sonnet"));
+        let k3 = response["data"]
+            .as_array()
+            .unwrap()
             .iter()
-            .any(|model| model.id.contains("future-unreviewed")
-                || model.id.contains("configured-model")
-                || model.id.contains("configured-catalog")));
+            .find(|r| r["id"] == "kimi-k3")
+            .unwrap();
+        assert_eq!(k3["contextWindow"], 1048576);
+        assert_eq!(k3["upstreamDefaultReasoningEffort"], "high");
+        assert_eq!(k3["defaultReasoningEffort"], "max");
+        assert_eq!(k3["reasoningEfforts"], json!(["low", "high", "max"]));
+        assert_eq!(k3["inputModalities"], json!(["text", "image"]));
+        assert!(!public.contains(&"kimi-for-coding-highspeed"));
+        assert!(!public
+            .iter()
+            .any(|id| id.contains("unreviewed") || id.contains("configured")));
         assert_eq!(
             observed.lock().unwrap().as_slice(),
-            &[(
-                "Bearer bound-token".to_string(),
-                "bound-kimi-device".to_string()
-            )]
+            &[("Bearer bound-token".into(), "bound-kimi-device".into())]
         );
+        let revoked = admin_catalog(&state, "kimi-bound-provider", StatusCode::OK).await;
+        assert_eq!(revoked["models"], json!([]));
+        assert_eq!(revoked["source"], "coding_v1_models");
+        let share = request_json(
+            &state,
+            router_ingress_request(share_request(), "kimi-empty", Some("kimi-share")).await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(share["data"], json!([]));
+        assert_eq!(share["fetchedAtMs"], revoked["fetchedAtMs"]);
+        assert_eq!(observed.lock().unwrap().len(), 2);
+        let generation_status = if committed {
+            StatusCode::FORBIDDEN
+        } else {
+            StatusCode::CONFLICT
+        };
+        for (model, status) in [
+            ("future-unreviewed-model", StatusCode::BAD_REQUEST),
+            ("kimi-k3", generation_status),
+        ] {
+            let body = json!({"model":model,"messages":[{"role":"user","content":"hello"}],"stream":false});
+            let request = Request::builder()
+                .method(Method::POST)
+                .uri("/v1/chat/completions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap();
+            let signed =
+                router_ingress_request(request, "kimi-after-catalog", Some("kimi-share")).await;
+            let error = request_json(&state, signed, status).await;
+            if status == StatusCode::CONFLICT {
+                assert_eq!(error["error"]["code"], "CAPABILITY_UPGRADE_REQUIRED");
+            }
+        }
+        let expected: &[&str] = if committed { &["k3"] } else { &[] };
+        assert_eq!(generations.lock().unwrap().as_slice(), expected);
+        assert_eq!(observed.lock().unwrap().len(), 2);
         server.abort();
     }
 
@@ -5978,6 +6100,8 @@ mod grok_catalog_provider_tests {
     async fn kimi_catalog_protocol_drift_invalidates_stale_instead_of_authorizing_it() {
         for (fixture, payload) in [
             ("malformed", json!({"data": {"id": "k3"}})),
+            ("missing-array", json!({"unexpected": []})),
+            ("missing-id", json!({"data": [{}]})),
             (
                 "unknown-only",
                 json!({"data": [{"id": "future-unreviewed-model"}]}),
@@ -6012,6 +6136,12 @@ mod grok_catalog_provider_tests {
             )
             .await;
             let scope = seed_kimi_stale_catalog(&state, &provider_id, &account_id, &["k3"]).await;
+            state
+                .push_session(Session {
+                    token: "catalog-admin".into(),
+                })
+                .await;
+            admin_catalog(&state, &provider_id, StatusCode::BAD_GATEWAY).await;
 
             let response =
                 proxy_models_for_selection(&state, Some(AppKind::Codex), Some(&provider_id))
@@ -6036,6 +6166,174 @@ mod grok_catalog_provider_tests {
                     .is_none(),
                 "fixture={fixture}"
             );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn kimi_partial_catalog_preserves_only_the_previous_complete_receipt() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/models", listener.local_addr().unwrap());
+        let router=Router::new().route("/models",get(||async{Json(json!({"data":[{"id":"kimi-for-coding"}],"has_more":true,"last_id":"kimi-for-coding"}))}));
+        let upstream = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let state = catalog_test_state("kimi-partial");
+        configure_kimi_catalog_fixture(
+            &state,
+            "partial",
+            url,
+            &[("bound", "fixture")],
+            "bound",
+            None,
+            None,
+        )
+        .await;
+        state
+            .push_session(Session {
+                token: "catalog-admin".into(),
+            })
+            .await;
+        let err = admin_catalog(&state, "partial", StatusCode::BAD_GATEWAY).await;
+        assert!(err.to_string().contains("incomplete Kimi model catalog"));
+        let cold = proxy_models_for_selection(&state, Some(AppKind::Codex), Some("partial"))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(cold.source.as_deref(), Some("kimi_models_incomplete"));
+        assert!(cold.data.is_empty() && cold.fetched_at_ms.is_none());
+        seed_kimi_stale_catalog(&state, "partial", "bound", &["k3"]).await;
+        let stale = proxy_models_for_selection(&state, Some(AppKind::Codex), Some("partial"))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(stale.source.as_deref(), Some("kimi_models_incomplete"));
+        assert_eq!(stale.stale, Some(true));
+        assert!(stale.data.iter().any(|row| row.id == "kimi-k3"));
+        assert!(!stale.data.iter().any(|row| row.id == "kimi-for-coding"));
+        upstream.abort();
+    }
+
+    #[tokio::test]
+    async fn kimi_catalog_drops_late_receipts_after_account_or_device_changes() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        use tokio::sync::Notify;
+
+        for (change, status) in [
+            ("recreate", StatusCode::OK),
+            ("rotate", StatusCode::SERVICE_UNAVAILABLE),
+            ("device", StatusCode::UNAUTHORIZED),
+        ] {
+            let entered = Arc::new(Notify::new());
+            let release = Arc::new(Notify::new());
+            let requests = Arc::new(AtomicUsize::new(0));
+            let token_requests = Arc::new(AtomicUsize::new(0));
+            let (started, resume, count, refreshes) = (
+                entered.clone(),
+                release.clone(),
+                requests.clone(),
+                token_requests.clone(),
+            );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let routes = Router::new()
+                .route(
+                    "/models",
+                    get(move || {
+                        let (started, resume, count) =
+                            (started.clone(), resume.clone(), count.clone());
+                        async move {
+                            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                                started.notify_one();
+                                resume.notified().await;
+                                (status, Json(json!({"data": [{"id":"k3"}]})))
+                            } else {
+                                (
+                                    StatusCode::OK,
+                                    Json(json!({"data": ["kimi-for-coding-highspeed"]})),
+                                )
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/token",
+                    post(move || {
+                        refreshes.fetch_add(1, Ordering::SeqCst);
+                        async { StatusCode::UNAUTHORIZED }
+                    }),
+                );
+            let server = tokio::spawn(async move { axum::serve(listener, routes).await.unwrap() });
+            let state = catalog_test_state(&format!("kimi-late-{change}"));
+            configure_kimi_catalog_fixture(
+                &state,
+                "provider",
+                format!("http://{address}/models"),
+                &[("bound", "old-token")],
+                "bound",
+                Some("refresh"),
+                Some(format!("http://{address}/token")),
+            )
+            .await;
+            seed_kimi_stale_catalog(&state, "provider", "bound", &["k3"]).await;
+            state
+                .push_session(Session {
+                    token: "catalog-admin".into(),
+                })
+                .await;
+            let pending = {
+                let state = state.clone();
+                tokio::spawn(async move {
+                    admin_catalog(&state, "provider", StatusCode::BAD_GATEWAY).await
+                })
+            };
+            tokio::time::timeout(Duration::from_secs(3), entered.notified())
+                .await
+                .unwrap();
+            state
+                .mutate_accounts_immediate(|accounts| {
+                    let old = accounts
+                        .find_for_provider(ProviderType::KimiCode, Some("bound"))
+                        .unwrap()
+                        .clone();
+                    let mut input = serde_json::to_value(&old).unwrap();
+                    if change == "recreate" {
+                        assert!(accounts.delete("bound"));
+                        input["accessToken"] = json!("replacement-token");
+                    } else if change == "rotate" {
+                        input["accessToken"] = json!("rotated-token");
+                    } else {
+                        input["profile"]["kimiDevice"]["deviceId"] = json!("replacement-device");
+                    }
+                    let new = accounts.upsert(serde_json::from_value(input).unwrap());
+                    assert_eq!(new.auth_identity_generation, old.auth_identity_generation);
+                    if change == "recreate" {
+                        assert_eq!(new.token_refresh_generation, old.token_refresh_generation);
+                    }
+                })
+                .await
+                .unwrap();
+            release.notify_one();
+            pending.await.unwrap();
+            let account = state
+                .find_account_for_provider(ProviderType::KimiCode, "bound")
+                .await
+                .unwrap();
+            assert!(account.capability_observations.is_empty(), "{change}");
+            let fresh = proxy_models_for_selection(&state, Some(AppKind::Codex), Some("provider"))
+                .await
+                .unwrap()
+                .0;
+            assert_eq!(
+                fresh.source.as_deref(),
+                Some("coding_v1_models"),
+                "{change}"
+            );
+            assert_eq!(fresh.data.len(), 1);
+            assert_eq!(fresh.data[0].id, "kimi-for-coding-highspeed");
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+            assert_eq!(token_requests.load(Ordering::SeqCst), 0);
             server.abort();
         }
     }
@@ -6191,16 +6489,21 @@ mod grok_catalog_provider_tests {
 
     #[tokio::test]
     async fn qoder_catalog_is_bound_account_authoritative_and_projects_site_capabilities() {
-        for site in [
-            crate::domain::qoder::QoderSite::Global,
-            crate::domain::qoder::QoderSite::Cn,
+        use crate::domain::qoder::QoderCredentialRail;
+        for rail in [
+            QoderCredentialRail::GlobalOauth,
+            QoderCredentialRail::PatJobToken,
+            QoderCredentialRail::CnOauth,
         ] {
+            let site = qoder_test_site(rail);
             let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
                 .await
                 .unwrap();
             let address = listener.local_addr().unwrap();
             let observed_users = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
             let observed_users_for_route = std::sync::Arc::clone(&observed_users);
+            let exchanges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let exchange_count = exchanges.clone();
             let upstream = Router::new().route(
                 crate::domain::qoder::QODER_MODEL_LIST_PATH,
                 get(move |headers: HeaderMap| {
@@ -6230,10 +6533,21 @@ mod grok_catalog_provider_tests {
                     }
                 }),
             );
+            let upstream = upstream.route(
+                crate::domain::qoder::QODER_PAT_EXCHANGE_PATH,
+                post(move |Json(body): Json<Value>| {
+                    let count = exchange_count.clone();
+                    async move {
+                        assert_eq!(body["personal_token"], "pt-bound-user");
+                        count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        Json(json!({"access_token":"job-credential","expires_in":3600}))
+                    }
+                }),
+            );
             let server = tokio::spawn(async move {
                 axum::serve(listener, upstream).await.unwrap();
             });
-            let suffix = site.as_str();
+            let suffix = rail.as_str();
             let state = catalog_test_state(&format!("qoder-{suffix}-catalog"));
             let provider_id = format!("qoder-{suffix}-provider");
             let bound_account_id = format!("qoder-{suffix}-bound");
@@ -6242,7 +6556,7 @@ mod grok_catalog_provider_tests {
                 &state,
                 &provider_id,
                 &format!("http://{address}"),
-                site,
+                rail,
                 &[
                     (&distractor_account_id, "distractor-user"),
                     (&bound_account_id, "bound-user"),
@@ -6251,6 +6565,29 @@ mod grok_catalog_provider_tests {
             )
             .await;
 
+            state
+                .push_session(Session {
+                    token: "catalog-admin".into(),
+                })
+                .await;
+            let admin = admin_catalog(&state, &provider_id, StatusCode::OK).await;
+            assert_eq!(admin["ok"], true);
+            assert_eq!(admin["source"], QODER_CATALOG_SOURCE);
+            assert_eq!(admin["stale"], false);
+            let rows = admin["models"].as_array().unwrap();
+            let admin_glm = rows.iter().find(|r| r["id"] == "glm-5.3").unwrap();
+            assert_eq!(admin_glm["upstreamModel"], "gmodel");
+            assert_eq!(
+                admin_glm["raw"]["capabilities"]["reasoningEfforts"],
+                json!(["none", "low", "high", "max"])
+            );
+            assert!(rows
+                .iter()
+                .any(|r| r["id"] == "future-route" && r["upstreamModel"] == "future-route"));
+            assert!(!rows
+                .iter()
+                .any(|r| r["id"] == "Future-App-Route" || r["upstreamModel"] == "qmodel"));
+            assert!(!admin.to_string().contains("machine-token"));
             let response =
                 proxy_models_for_selection(&state, Some(AppKind::Codex), Some(&provider_id))
                     .await
@@ -6258,7 +6595,21 @@ mod grok_catalog_provider_tests {
                     .0;
             assert_eq!(response.source.as_deref(), Some("qoder_live_model_catalog"));
             assert_eq!(response.stale, Some(false));
-            assert!(response.fetched_at_ms.is_some());
+            assert_eq!(response.fetched_at_ms, admin["fetchedAtMs"].as_i64());
+            assert_eq!(
+                rows.iter()
+                    .map(|row| row["id"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                response
+                    .data
+                    .iter()
+                    .map(|row| row.id.as_str())
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(
+                exchanges.load(std::sync::atomic::Ordering::SeqCst),
+                usize::from(rail == QoderCredentialRail::PatJobToken)
+            );
             assert!(!response
                 .data
                 .iter()
@@ -6310,6 +6661,25 @@ mod grok_catalog_provider_tests {
                 .iter()
                 .any(|model| model.id == "Future-App-Route"));
             let projected = serde_json::to_value(&response).unwrap();
+            configure_test_router(&state).await;
+            configure_test_share_binding(
+                &state,
+                "qoder-bound-share",
+                AppKind::Codex,
+                provider_id.clone(),
+                ProviderType::QoderCosy,
+            )
+            .await;
+            let request = Request::builder()
+                .uri("/v1/models?app=codex")
+                .body(Body::empty())
+                .unwrap();
+            let signed =
+                router_ingress_request(request, "qoder-models", Some("qoder-bound-share")).await;
+            assert_eq!(
+                request_json(&state, signed, StatusCode::OK).await,
+                projected
+            );
             let entries = projected["catalogEntries"]
                 .as_array()
                 .expect("Qoder discovery must retain scene observations");
@@ -6360,12 +6730,20 @@ mod grok_catalog_provider_tests {
             &state,
             "qoder-empty-provider",
             &format!("http://{address}"),
-            crate::domain::qoder::QoderSite::Global,
+            crate::domain::qoder::QoderCredentialRail::GlobalOauth,
             &[("qoder-empty-account", "empty-user")],
             "qoder-empty-account",
         )
         .await;
 
+        state
+            .push_session(Session {
+                token: "catalog-admin".into(),
+            })
+            .await;
+        let admin = admin_catalog(&state, "qoder-empty-provider", StatusCode::OK).await;
+        assert_eq!(admin["models"], json!([]));
+        assert_eq!(admin["source"], QODER_CATALOG_SOURCE);
         let response =
             proxy_models_for_selection(&state, Some(AppKind::Codex), Some("qoder-empty-provider"))
                 .await
@@ -6442,7 +6820,7 @@ mod grok_catalog_provider_tests {
             &state,
             "qoder-second-401-provider",
             &format!("http://{address}"),
-            crate::domain::qoder::QoderSite::Global,
+            crate::domain::qoder::QoderCredentialRail::GlobalOauth,
             &[
                 ("qoder-second-401-distractor", "distractor-user"),
                 ("qoder-second-401-bound", "bound-user"),
@@ -6490,6 +6868,7 @@ mod grok_catalog_provider_tests {
         server.abort();
     }
     include!("buddy_catalog_tests.rs");
+    include!("gemini_bound_catalog_tests.rs");
     include!("zen_catalog_tests.rs");
     include!("client_recovery_tests.rs");
 }
@@ -6795,6 +7174,7 @@ async fn proxy_grok_video_status(
 async fn proxy_gemini_model_action(
     state: State<ServerState>,
     Path(path): Path<String>,
+    query: RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, InferenceApiError> {
@@ -6802,6 +7182,7 @@ async fn proxy_gemini_model_action(
         Method::POST,
         state,
         Path(format!("models/{path}")),
+        query,
         headers,
         body,
     )
@@ -6811,7 +7192,8 @@ async fn proxy_gemini_model_action(
 async fn proxy_gemini(
     method: Method,
     State(state): State<ServerState>,
-    Path(path): Path<String>,
+    Path(mut path): Path<String>,
+    RawQuery(query): RawQuery,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, InferenceApiError> {
@@ -6835,6 +7217,24 @@ async fn proxy_gemini(
                 message: "Gemini inference requires POST".into(),
             },
         ));
+    }
+    // Axum has decoded the path. Reject embedded delimiters before adding a wire query.
+    if path.contains(['?', '#']) {
+        return Err(InferenceApiError::proxy(
+            InferenceSurface::Gemini,
+            request_id,
+            proxy::ProxyError {
+                status: StatusCode::BAD_REQUEST,
+                message: "invalid Gemini action path".into(),
+            },
+        ));
+    }
+    if path.ends_with(":streamGenerateContent")
+        && query.as_deref().is_some_and(|s| {
+            url::form_urlencoded::parse(s.as_bytes()).any(|(k, v)| k == "alt" && v == "sse")
+        })
+    {
+        path.push_str("?alt=sse");
     }
     proxy::forward(state, ProxyRoute::Gemini, Some(path), headers, body)
         .await

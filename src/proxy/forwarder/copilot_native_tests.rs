@@ -192,6 +192,42 @@ async fn spawn_copilot_native_upstream(
         };
         let fault = *probe.stream_fault.lock().unwrap();
         match fault {
+            Some("changing_ids") if n == 0 => {
+                frames.clear();
+                let mut terminal = output.clone();
+                let mut items = Vec::new();
+                for (index, (kind, delta)) in [
+                    ("message", "response.output_text.delta"),
+                    ("reasoning", "response.reasoning_summary_text.delta"),
+                    ("web_search_call", "response.web_search_call.searching"),
+                    ("function_call", "response.function_call_arguments.delta"),
+                    ("function_call", "response.function_call_arguments.delta"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let mut item = json!({"type":kind,"id":format!("start-{index}")});
+                    if kind == "function_call" {
+                        item["call_id"] = json!(format!("tool-{index}"));
+                        item["name"] = json!("lookup");
+                        item["arguments"] = json!("{}");
+                    }
+                    frames.push(("response.output_item.added", json!({"type":"response.output_item.added","output_index":index,"item":item})));
+                    items.push((item, delta));
+                }
+                terminal["output"] = json!([]);
+                for (index, (mut item, delta)) in items.into_iter().enumerate().rev() {
+                    frames.push((delta,json!({"type":delta,"item_id":"changed-delta","output_index":index,"delta":"x"})));
+                    item["id"] = json!("changed-done");
+                    frames.push(("response.output_item.done",json!({"type":"response.output_item.done","output_index":index,"item":item})));
+                    item["id"] = json!("changed-final");
+                    terminal["output"].as_array_mut().unwrap().insert(0, item);
+                }
+                frames.push((
+                    "response.completed",
+                    json!({"type":"response.completed","response":terminal}),
+                ));
+            }
             Some("truncated" | "pending") => {
                 frames.retain(|(event, _)| {
                     !matches!(
@@ -1441,4 +1477,87 @@ async fn copilot_restricted_models_use_one_bound_entitlement_for_discovery_and_g
         }
         server.abort();
     }
+}
+
+#[tokio::test]
+async fn copilot_native_response_stream_keeps_item_ids_and_both_tool_results() {
+    use crate::domain::accounts::copilot::CopilotEndpoint;
+    let (addr, probe, server) =
+        spawn_copilot_native_upstream(CopilotEndpoint::Responses, true, false, false, false).await;
+    *probe.stream_fault.lock().unwrap() = Some("changing_ids");
+    let state = forwarder_test_state("copilot-item-ids");
+    let (id, _) = install_copilot_test_provider(
+        &state,
+        "copilot-items",
+        AppKind::Codex,
+        format!("http://{addr}"),
+        format!("http://{addr}/token"),
+    )
+    .await;
+    let mut request = json!({"model":"opaque-model","input":"hello","stream":true});
+    for round in 0..2 {
+        let response = forward_for_test_surface(
+            state.clone(),
+            ProxyRoute::CodexResponses,
+            id.clone(),
+            None,
+            HeaderMap::new(),
+            Bytes::from(request.to_string()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = collect_response_body(response).await;
+        let events = std::str::from_utf8(&bytes)
+            .unwrap()
+            .lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+            .collect::<Vec<_>>();
+        let terminal = events
+            .iter()
+            .find(|v| v["type"] == "response.completed")
+            .unwrap();
+        assert_eq!(terminal["response"]["id"], "resp_native");
+        assert_eq!(terminal["response"]["usage"]["total_tokens"], 6);
+        if round == 0 {
+            for event in &events {
+                if let Some(index) = event["output_index"].as_u64() {
+                    let expected = format!("start-{index}");
+                    assert_eq!(
+                        event
+                            .pointer("/item/id")
+                            .or_else(|| event.get("item_id"))
+                            .unwrap(),
+                        &json!(expected)
+                    );
+                }
+            }
+            let output = terminal["response"]["output"].as_array().unwrap();
+            assert_eq!(output.len(), 5);
+            let mut input = Vec::new();
+            for (index, item) in output.iter().enumerate() {
+                assert_eq!(item["id"], format!("start-{index}"));
+                if item["type"] == "function_call" {
+                    assert_eq!(item["call_id"], format!("tool-{index}"));
+                    input.push(json!({"type":"function_call_output","call_id":item["call_id"],"output":"ok"}));
+                }
+            }
+            assert_eq!(input.len(), 2);
+            request["input"] = json!(input);
+            request["previous_response_id"] = terminal["response"]["id"].clone();
+        }
+        assert_eq!(probe.requests.load(Ordering::SeqCst), round + 1);
+    }
+    assert_eq!(
+        probe.observations.lock().unwrap()[1].2["input"],
+        request["input"]
+    );
+    assert!(state
+        .usage_snapshot()
+        .await
+        .logs
+        .iter()
+        .all(|log| log.status_code == 200));
+    server.abort();
 }

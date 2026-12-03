@@ -435,6 +435,8 @@
     "codeBuddyUsageSummary": "Official usage (account): today {{today}} · this month {{month}} credits",
     "codeBuddyUsageUnavailable": "Official usage is temporarily unavailable",
     "codingPlanQuota": {
+      "daily": "24h",
+      "other": "Rate limit",
       "fiveHour": "5h",
       "loading": "Loading quota",
       "monthly": "Monthly",
@@ -527,6 +529,12 @@
       "keepEditing": "Keep editing",
       "title": "Discard unsaved changes?"
     }
+  },
+  "savedModels": {
+    "saveBinding": "Save the account or credential binding to read its models.",
+    "source": "Catalog source: {{source}}",
+    "route": "Upstream model: {{model}}",
+    "empty": "The saved binding returned an empty catalog."
   },
   "buddyModels": {
     "auto": "Automatic selection",
@@ -1746,6 +1754,13 @@
     "buddyNextKnownExpiry": "Next known expiry {{time}}",
     "buddyExpiryPending": "Expiry status awaiting refresh",
     "awaitingObservation": "awaiting observation",
+    "copilotState": {
+      "usage_unknown": "Premium usage unknown",
+      "no_allowance": "No premium allowance",
+      "unlimited": "Unlimited premium requests",
+      "organization_available": "Organization pool available",
+      "organization_exhausted": "Organization pool exhausted"
+    },
     "copilotPremium": "Premium",
     "credentialParseFailed": "Credential data could not be parsed",
     "cursorCredits": "Usage",

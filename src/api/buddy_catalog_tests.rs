@@ -132,9 +132,9 @@ async fn install_buddy_catalog_fixture(
         .await
         .unwrap();
     state.mutate_providers_immediate(move |providers| {
-        providers.upsert(app, Provider {
+        providers.upsert_with_resource(app, Provider {
             id: "buddy-provider".to_string(), name: "Buddy fixture".to_string(),
-            settings_config: json!({"modelMapping":{"mode":"single","upstreamModel":"configured-decoy"}}),
+            settings_config: json!({"modelMapping":{"mode":"passthrough"},"models":["configured-decoy"]}),
             category: None,
             meta: Some(ProviderMeta {
                 provider_type: Some(product.as_str().to_string()),
@@ -145,6 +145,10 @@ async fn install_buddy_catalog_fixture(
                     auth_identity_generation: Some(1),
                 }), ..Default::default()
             }), extra: Default::default(),
+        }, crate::domain::providers::store::ProviderResourceMetadata {
+            profile_id: Some(ProfileId::parse(format!("{}.{}", app.as_str(), product.as_str())).unwrap()),
+            profile_schema_revision: Some(1),
+            ..Default::default()
         })
     }).await.unwrap();
     configure_test_share_binding(
@@ -174,7 +178,7 @@ async fn codebuddy_workbuddy_signed_models_use_live_catalog_and_real_gemini_limi
                     let upstream = Router::new().route("/v3/config", get(move || async move {
                         Json(json!({"code":0,"data":{"models": if empty { vec![] } else { vec![json!({
                             "id":model,"supportsToolCall":true,"supportsReasoning":true,"supportsImages":app_kind != AppKind::Codex,
-                            "reasoning":{"supportedEfforts":["low","high"]},
+                            "reasoning":{"supportedEfforts":["low","high"],"defaultEffort":"high"},
                             "contextWindow":{"defaultLength":64000,"supportedLengths":[64000,128000]},
                             "maxInputTokens":128000,"maxOutputTokens":8192
                         })] }}}))

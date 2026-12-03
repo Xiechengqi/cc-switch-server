@@ -6,7 +6,6 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, USER_AGE
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::clients::oauth::claude_models::CLAUDE_FABLE_MODEL_FAMILY;
 use crate::clients::oauth::codex_reset_credits::{
     codex_authenticated_get, fetch_reset_credit_details, merge_reset_credit_snapshot,
     normalize_imported_snapshot, parse_usage_available_count,
@@ -16,20 +15,21 @@ use crate::clients::oauth::kiro_device::{
     quota_from_usage_limits,
 };
 use crate::cursor_client_contract::cursor_membership_label;
+use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
 use crate::domain::accounts::capability_evidence::{
     AccountCapabilityObservationDraft, AccountCapabilityObservationState,
-    CLAUDE_QUOTA_FAMILY_DIMENSION, GEMINI_QUOTA_FAMILY_DIMENSION, MEDIA_ENTITLEMENT_DIMENSION,
-    MODEL_CAPACITY_DIMENSION, MODEL_ENTITLEMENT_DIMENSION, PRIVACY_DIMENSION,
+    MEDIA_ENTITLEMENT_DIMENSION, MODEL_ENTITLEMENT_DIMENSION, PRIVACY_DIMENSION,
     PROJECT_BOOTSTRAP_DIMENSION, TIER_ENTITLEMENT_DIMENSION,
 };
+use crate::domain::accounts::claude_quota::apply_claude_usage_windows;
 use crate::domain::accounts::claude_subscription::{
     parse_claude_subscription_plan, resolve_claude_subscription, ClaudeFableEligibility,
     ClaudeSubscriptionCandidate, ClaudeSubscriptionResolution, ClaudeSubscriptionSource,
 };
 use crate::domain::accounts::grok_subscription::canonical_grok_subscription_level;
 use crate::domain::accounts::store::{
-    gemini_v1internal_project_id, Account, AccountQuota, AccountQuotaTier, AccountRefreshUpdate,
-    CLAUDE_FABLE_CAPACITY_POOL, CLAUDE_FABLE_QUOTA_TIER, CLAUDE_FABLE_RELATIVE_WEEKLY_CAPACITY,
+    gemini_v1internal_project_id, quota_percent_from_tiers, Account, AccountQuota,
+    AccountQuotaTier, AccountRefreshUpdate,
 };
 use crate::domain::claude_cli::{
     claude_axios_user_agent, claude_cli_user_agent, claude_code_user_agent,
@@ -1944,41 +1944,7 @@ async fn refresh_kimi_quota(
 }
 
 fn parse_kimi_usage_quota(body: &Value, now_ms: i64) -> Result<AccountQuota, QuotaRefreshFailure> {
-    let mut tiers = Vec::new();
-    if let Some(usage) = body.get("usage") {
-        push_kimi_count_tier(&mut tiers, "weekly", "Weekly", usage);
-    }
-    if let Some(limits) = body.get("limits").and_then(Value::as_array) {
-        for (index, limit) in limits.iter().enumerate() {
-            let detail = limit.get("detail").unwrap_or(limit);
-            let label = string_at(limit, &["/window/name", "/window/type", "/name", "/type"])
-                .unwrap_or_else(|| format!("Rate limit {}", index.saturating_add(1)));
-            push_kimi_count_tier(
-                &mut tiers,
-                &format!("rate_limit_{}", index.saturating_add(1)),
-                &label,
-                detail,
-            );
-        }
-    }
-    for (name, label) in [("five_hour", "Session (5h)"), ("seven_day", "Weekly (7d)")] {
-        if let Some(window) = body.get(name) {
-            push_kimi_utilization_tier(&mut tiers, name, label, window);
-        }
-    }
-    if let Some(object) = body.as_object() {
-        for (name, value) in object {
-            let Some(model) = name.strip_prefix("seven_day_") else {
-                continue;
-            };
-            if model.is_empty() {
-                continue;
-            }
-            push_kimi_utilization_tier(&mut tiers, name, &format!("Weekly {model} (7d)"), value);
-        }
-    }
-    tiers.sort_by(|left, right| left.name.cmp(&right.name));
-    tiers.dedup_by(|left, right| left.name == right.name);
+    let parsed = crate::domain::providers::coding_plan::kimi::KimiUsage::parse(body, now_ms);
     let membership = string_at(
         body,
         &["/user/membership/level", "/membership/level", "/plan"],
@@ -1988,96 +1954,19 @@ fn parse_kimi_usage_quota(body: &Value, now_ms: i64) -> Result<AccountQuota, Quo
         .map(kimi_plan_name)
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "Kimi Coding".to_string());
-    Ok(AccountQuota {
+    let mut quota = AccountQuota {
         success: true,
         credential_message: Some(plan.clone()),
-        tiers,
+        tiers: Vec::new(),
         extra_usage: Some(json!({
             "source": "coding_v1_usages",
             "raw": body,
             "plan": plan,
             "queriedAt": now_ms,
         })),
-    })
-}
-
-fn push_kimi_count_tier(tiers: &mut Vec<AccountQuotaTier>, name: &str, label: &str, value: &Value) {
-    let Some(limit) = number_at(value, &["/limit", "/Limit"]).filter(|value| *value > 0.0) else {
-        return;
     };
-    let Some(used) = number_at(value, &["/used", "/Used"])
-        .or_else(|| {
-            number_at(value, &["/remaining", "/Remaining"]).map(|remaining| limit - remaining)
-        })
-        .filter(|used| (0.0..=limit).contains(used))
-    else {
-        return;
-    };
-    tiers.push(AccountQuotaTier {
-        name: name.to_string(),
-        label: Some(label.to_string()),
-        utilization: Some((used / limit).clamp(0.0, 1.0)),
-        used: Some(used),
-        limit: Some(limit),
-        unit: Some("requests".to_string()),
-        resets_at: kimi_reset_at(value),
-        ..Default::default()
-    });
-}
-
-fn push_kimi_utilization_tier(
-    tiers: &mut Vec<AccountQuotaTier>,
-    name: &str,
-    label: &str,
-    value: &Value,
-) {
-    let Some(raw) = number_at(value, &["/utilization"]).filter(|raw| (0.0..=100.0).contains(raw))
-    else {
-        return;
-    };
-    let utilization = if raw > 1.0 {
-        percent_to_fraction(raw)
-    } else {
-        raw.clamp(0.0, 1.0)
-    };
-    tiers.push(AccountQuotaTier {
-        name: name.to_string(),
-        label: Some(label.to_string()),
-        utilization: Some(utilization),
-        used: None,
-        limit: None,
-        unit: Some("percent".to_string()),
-        resets_at: kimi_reset_at(value),
-        ..Default::default()
-    });
-}
-
-fn kimi_reset_at(value: &Value) -> Option<i64> {
-    string_at(
-        value,
-        &[
-            "/resetTime",
-            "/ResetTime",
-            "/reset_at",
-            "/resetAt",
-            "/resets_at",
-        ],
-    )
-    .as_deref()
-    .and_then(rfc3339_to_unix_ms)
-    .or_else(|| {
-        number_at(
-            value,
-            &[
-                "/resetTime",
-                "/ResetTime",
-                "/reset_at",
-                "/resetAt",
-                "/resets_at",
-            ],
-        )
-        .and_then(timestamp_number_to_unix_ms)
-    })
+    parsed.apply_to_account(&mut quota);
+    Ok(quota)
 }
 
 fn kimi_plan_name(level: &str) -> String {
@@ -2317,8 +2206,8 @@ async fn refresh_codex_quota(
         })
     });
 
-    let mut tiers = codex_tiers_from_rate_limit(usage.rate_limit);
-    tiers.extend(codex_review_tiers_from_usage(&body));
+    let mut tiers = codex_tiers_from_rate_limit(usage.rate_limit, now_ms);
+    tiers.extend(codex_review_tiers_from_usage(&body, now_ms));
 
     let quota = AccountQuota {
         success: true,
@@ -2784,26 +2673,21 @@ async fn refresh_gemini_v1internal_quota(
     let body = request_json(account.provider_type, quota_request, now_ms)
         .await
         .map_err(|error| error.with_partial_update(partial_update.clone()))?;
-    let quota_response: GeminiQuotaResponse =
-        serde_json::from_value(body.clone()).map_err(|error| {
-            QuotaRefreshFailure::parse(account.provider_type, error, now_ms)
-                .with_partial_update(partial_update.clone())
-        })?;
-    let has_model_entitlement = quota_response.buckets.as_ref().is_some_and(|buckets| {
-        buckets.iter().any(|bucket| {
-            bucket
-                .model_id
-                .as_deref()
-                .is_some_and(|model| !model.trim().is_empty())
-        })
-    });
-    let quota = parse_gemini_quota(
-        &quota_response,
-        loaded.subscription_level.clone(),
-        loaded.body,
-        body,
-        now_ms,
-    );
+    let quota_response = IdeQuotaResponse::deserialize(&body).map_err(|error| {
+        QuotaRefreshFailure::parse(account.provider_type, error, now_ms)
+            .with_partial_update(partial_update.clone())
+    })?;
+    let mut quota = AccountQuota {
+        success: true,
+        credential_message: loaded.subscription_level.clone(),
+        tiers: Vec::new(),
+        extra_usage: Some(json!({
+            "loadCodeAssist": loaded.body,
+            "retrieveUserQuota": body,
+            "queriedAt": now_ms,
+        })),
+    };
+    quota_response.apply(&mut quota);
     let mut update = update_from_quota(
         quota,
         loaded.subscription_level,
@@ -2816,7 +2700,7 @@ async fn refresh_gemini_v1internal_quota(
         .extend(partial_update.capability_observations);
     update.capability_observations.push(
         crate::domain::accounts::capability_evidence::AccountCapabilityObservationDraft::gemini_model_entitlement(
-            has_model_entitlement,
+            quota_response.has_models(),
             now_ms,
             now_ms.saturating_add(success_cooldown_ms.saturating_mul(2).max(60_000)),
         ),
@@ -2824,8 +2708,7 @@ async fn refresh_gemini_v1internal_quota(
     if is_antigravity_provider_type(account.provider_type) {
         update
             .capability_observations
-            .extend(antigravity_quota_observations(
-                &quota_response,
+            .extend(quota_response.observations(
                 now_ms,
                 now_ms.saturating_add(success_cooldown_ms.saturating_mul(2).max(60_000)),
             ));
@@ -2850,74 +2733,6 @@ fn is_antigravity_provider_type(provider_type: ProviderType) -> bool {
         provider_type,
         ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
     )
-}
-
-fn antigravity_quota_observations(
-    quota: &GeminiQuotaResponse,
-    observed_at_ms: i64,
-    expires_at_ms: i64,
-) -> Vec<AccountCapabilityObservationDraft> {
-    let buckets = quota.buckets.as_deref().unwrap_or_default();
-    let explicit_buckets = buckets
-        .iter()
-        .filter(|bucket| {
-            bucket
-                .model_id
-                .as_deref()
-                .is_some_and(|model| !model.trim().is_empty())
-        })
-        .collect::<Vec<_>>();
-    let family_observation = |dimension, family: &str| {
-        let supported = explicit_buckets.iter().any(|bucket| {
-            bucket
-                .model_id
-                .as_deref()
-                .is_some_and(|model| model.trim().to_ascii_lowercase().starts_with(family))
-        });
-        AccountCapabilityObservationDraft::antigravity_feature(
-            dimension,
-            if supported {
-                AccountCapabilityObservationState::Supported
-            } else {
-                AccountCapabilityObservationState::Unknown
-            },
-            "retrieve_user_quota",
-            (!supported).then_some("quota_has_no_explicit_family_bucket"),
-            observed_at_ms,
-            Some(expires_at_ms),
-        )
-    };
-    let remaining = explicit_buckets
-        .iter()
-        .filter_map(|bucket| bucket.remaining_fraction)
-        .filter(|remaining| remaining.is_finite())
-        .collect::<Vec<_>>();
-    let (capacity_state, capacity_reason) = if remaining.iter().any(|remaining| *remaining > 0.0) {
-        (AccountCapabilityObservationState::Supported, None)
-    } else if !explicit_buckets.is_empty() && remaining.len() == explicit_buckets.len() {
-        (
-            AccountCapabilityObservationState::Unsupported,
-            Some("all_explicit_model_buckets_exhausted"),
-        )
-    } else {
-        (
-            AccountCapabilityObservationState::Unknown,
-            Some("quota_has_no_explicit_capacity"),
-        )
-    };
-
-    vec![
-        family_observation(GEMINI_QUOTA_FAMILY_DIMENSION, "gemini"),
-        family_observation(CLAUDE_QUOTA_FAMILY_DIMENSION, "claude"),
-        AccountCapabilityObservationDraft::antigravity_feature(
-            MODEL_CAPACITY_DIMENSION,
-            capacity_state,
-            "retrieve_user_quota",
-            capacity_reason,
-            observed_at_ms,
-            Some(expires_at_ms),
-        ),
-    ]
 }
 
 async fn observe_antigravity_privacy(
@@ -5078,17 +4893,10 @@ fn update_from_claude_quota(
     update
 }
 
-fn quota_percent_from_tiers(tiers: &[AccountQuotaTier]) -> Option<f64> {
-    tiers
-        .iter()
-        .filter(|tier| !tier.name.starts_with("review_"))
-        .filter_map(|tier| tier.utilization)
-        .filter(|value| value.is_finite())
-        .map(|value| (value * 100.0).clamp(0.0, 10_000.0))
-        .max_by(|left, right| left.total_cmp(right))
-}
-
-fn codex_tiers_from_rate_limit(rate_limit: Option<CodexRateLimit>) -> Vec<AccountQuotaTier> {
+fn codex_tiers_from_rate_limit(
+    rate_limit: Option<CodexRateLimit>,
+    observed_at_ms: i64,
+) -> Vec<AccountQuotaTier> {
     let mut tiers = Vec::new();
     if let Some(rate_limit) = rate_limit {
         for window in
@@ -5107,7 +4915,7 @@ fn codex_tiers_from_rate_limit(rate_limit: Option<CodexRateLimit>) -> Vec<Accoun
                 used: None,
                 limit: None,
                 unit: Some("percent".to_string()),
-                resets_at: window.reset_at.and_then(codex_reset_at_ms),
+                resets_at: window.resets_at_ms(observed_at_ms),
                 ..Default::default()
             });
         }
@@ -5116,7 +4924,7 @@ fn codex_tiers_from_rate_limit(rate_limit: Option<CodexRateLimit>) -> Vec<Accoun
     tiers
 }
 
-fn codex_review_tiers_from_usage(body: &Value) -> Vec<AccountQuotaTier> {
+fn codex_review_tiers_from_usage(body: &Value, observed_at_ms: i64) -> Vec<AccountQuotaTier> {
     let Some(rate_limit) = explicit_codex_review_rate_limit(body) else {
         return Vec::new();
     };
@@ -5139,7 +4947,7 @@ fn codex_review_tiers_from_usage(body: &Value) -> Vec<AccountQuotaTier> {
                 used: None,
                 limit: None,
                 unit: Some("percent".to_string()),
-                resets_at: window.reset_at.and_then(codex_reset_at_ms),
+                resets_at: window.resets_at_ms(observed_at_ms),
                 ..Default::default()
             })
         })
@@ -5262,35 +5070,20 @@ fn sort_codex_quota_tiers(tiers: &mut [AccountQuotaTier]) {
     });
 }
 
-/// `/wham/usage` reports consumed quota on a 0..100 percent scale. Keep the raw
-/// value; treating `(0, 1]` as a 0..1 fraction would turn `1.0` into 100%.
+// WHAM reports consumption in percentage points independently of the window deadline.
 fn codex_window_used_fraction(window: &CodexRateLimitWindow) -> Option<f64> {
-    let used_percent = window.used_percent?;
-    if !used_percent.is_finite() {
-        return Some(0.0);
-    }
+    crate::domain::accounts::codex_quota::used_fraction(window.used_percent?)
+}
 
-    let mut normalized = used_percent.clamp(0.0, 100.0);
-    // TokenRouter uses upstream used_percent directly for weekly windows. Only the
-    // short session (5h) window can report consumed quota as remaining after reset.
-    if codex_window_role(window.limit_window_seconds) == CodexWindowRole::Session {
-        if let (Some(reset_after), Some(limit_secs)) =
-            (window.reset_after_seconds, window.limit_window_seconds)
-        {
-            if limit_secs > 0 && reset_after >= 0 {
-                let remaining_ratio = (reset_after as f64 / limit_secs as f64).clamp(0.0, 1.0);
-                let remaining_percent = remaining_ratio * 100.0;
-                if remaining_ratio > 0.85
-                    && normalized > 50.0
-                    && (remaining_percent - normalized).abs() < 25.0
-                {
-                    normalized = (100.0 - normalized).clamp(0.0, 100.0);
-                }
-            }
-        }
+impl CodexRateLimitWindow {
+    fn resets_at_ms(&self, observed_at_ms: i64) -> Option<i64> {
+        self.reset_at.and_then(codex_reset_at_ms).or_else(|| {
+            let seconds = self.reset_after_seconds?;
+            let duration = self.limit_window_seconds.unwrap_or(604_800);
+            (0..=duration).contains(&seconds).then_some(())?;
+            observed_at_ms.checked_add(seconds.checked_mul(1000)?)
+        })
     }
-
-    Some((normalized / 100.0).clamp(0.0, 1.0))
 }
 
 #[derive(Debug, Clone)]
@@ -5530,31 +5323,8 @@ fn parse_claude_quota(
     subscription: Option<&ClaudeQuotaSubscriptionResolution>,
     now_ms: i64,
 ) -> AccountQuota {
-    const KNOWN_TIERS: &[&str] = &[
-        "five_hour",
-        "seven_day",
-        "seven_day_overage_included",
-        "seven_day_opus",
-        "seven_day_omelette",
-        "seven_day_sonnet",
-    ];
-    let mut tiers = Vec::new();
-    for tier_name in KNOWN_TIERS {
-        push_claude_tier(&mut tiers, tier_name, body.get(*tier_name));
-    }
-    if let Some(object) = body.as_object() {
-        for (name, value) in object {
-            if name == "extra_usage" || KNOWN_TIERS.contains(&name.as_str()) {
-                continue;
-            }
-            push_claude_tier(&mut tiers, name, Some(value));
-        }
-    }
-    if subscription.map(|value| value.resolution.fable_eligibility())
-        != Some(ClaudeFableEligibility::Eligible)
-    {
-        tiers.retain(|tier| tier.name != CLAUDE_FABLE_QUOTA_TIER);
-    }
+    let fable_eligible = subscription.map(|value| value.resolution.fable_eligibility())
+        == Some(ClaudeFableEligibility::Eligible);
     let plan_label =
         subscription.map(|subscription| subscription.resolution.plan.label().to_string());
     let subscription_json = subscription.map(|subscription| {
@@ -5596,10 +5366,10 @@ fn parse_claude_quota(
             vec!["Conflicting Claude subscription plan evidence was returned; the highest-authority source was used."]
         })
         .unwrap_or_default();
-    AccountQuota {
+    let mut quota = AccountQuota {
         success: true,
         credential_message: plan_label,
-        tiers,
+        tiers: Vec::new(),
         extra_usage: Some(json!({
             "raw": body,
             "extraUsage": body.get("extra_usage"),
@@ -5609,84 +5379,9 @@ fn parse_claude_quota(
             "warnings": warnings,
             "queriedAt": now_ms,
         })),
-    }
-}
-
-fn push_claude_tier(tiers: &mut Vec<AccountQuotaTier>, name: &str, value: Option<&Value>) {
-    let Some(value) = value else {
-        return;
     };
-    let Ok(window) = serde_json::from_value::<ClaudeUsageWindow>(value.clone()) else {
-        return;
-    };
-    let Some(utilization) = window.utilization else {
-        return;
-    };
-    let normalized_name = normalize_claude_tier_name(name);
-    let is_fable = normalized_name == CLAUDE_FABLE_QUOTA_TIER;
-    tiers.push(AccountQuotaTier {
-        name: normalized_name.to_string(),
-        label: None,
-        utilization: Some(percent_to_fraction(utilization)),
-        used: None,
-        limit: None,
-        unit: Some("percent".to_string()),
-        resets_at: window.resets_at.as_deref().and_then(rfc3339_to_unix_ms),
-        scope: is_fable.then(|| "model_family".to_string()),
-        capacity_pool: is_fable.then(|| CLAUDE_FABLE_CAPACITY_POOL.to_string()),
-        model_family: is_fable.then(|| CLAUDE_FABLE_MODEL_FAMILY.to_string()),
-        relative_weekly_capacity: is_fable.then_some(CLAUDE_FABLE_RELATIVE_WEEKLY_CAPACITY),
-        source: is_fable.then(|| "anthropic_usage_7d_oi".to_string()),
-    });
-}
-
-fn parse_gemini_quota(
-    quota_response: &GeminiQuotaResponse,
-    plan_label: Option<String>,
-    load_body: Value,
-    quota_body: Value,
-    now_ms: i64,
-) -> AccountQuota {
-    let mut buckets: Vec<(String, f64, Option<String>)> = Vec::new();
-    if let Some(items) = quota_response.buckets.as_ref() {
-        for bucket in items {
-            let model_id = bucket.model_id.as_deref().unwrap_or("unknown");
-            let category = classify_gemini_model(model_id).to_string();
-            let remaining = bucket.remaining_fraction.unwrap_or(1.0).clamp(0.0, 1.0);
-            if let Some(existing) = buckets.iter_mut().find(|item| item.0 == category) {
-                if remaining < existing.1 {
-                    existing.1 = remaining;
-                    existing.2 = bucket.reset_time.clone();
-                }
-            } else {
-                buckets.push((category, remaining, bucket.reset_time.clone()));
-            }
-        }
-    }
-    buckets.sort_by_key(|item| gemini_sort_order(&item.0));
-    let tiers = buckets
-        .into_iter()
-        .map(|(name, remaining, reset_time)| AccountQuotaTier {
-            name,
-            label: None,
-            utilization: Some((1.0 - remaining).clamp(0.0, 1.0)),
-            used: None,
-            limit: None,
-            unit: Some("percent".to_string()),
-            resets_at: reset_time.as_deref().and_then(rfc3339_to_unix_ms),
-            ..Default::default()
-        })
-        .collect();
-    AccountQuota {
-        success: true,
-        credential_message: plan_label,
-        tiers,
-        extra_usage: Some(json!({
-            "loadCodeAssist": load_body,
-            "retrieveUserQuota": quota_body,
-            "queriedAt": now_ms,
-        })),
-    }
+    apply_claude_usage_windows(&mut quota, fable_eligible, now_ms);
+    quota
 }
 
 fn parse_ollama_me_update(
@@ -5839,6 +5534,11 @@ async fn refresh_copilot_quota(
             }))
         }
     };
+    let entitlement = if quota.tiers.iter().any(|tier| tier.limit == Some(0.0)) {
+        AccountCapabilityObservationState::Unsupported
+    } else {
+        AccountCapabilityObservationState::Supported
+    };
     let subscription_level = quota.credential_message.clone();
     let mut update =
         update_from_quota(quota, subscription_level, None, now_ms, success_cooldown_ms);
@@ -5847,7 +5547,7 @@ async fn refresh_copilot_quota(
         .capability_observations
         .push(AccountCapabilityObservationDraft::copilot_feature(
             crate::domain::accounts::capability_evidence::PREMIUM_INTERACTIONS_DIMENSION,
-            AccountCapabilityObservationState::Supported,
+            entitlement,
             "copilot_internal_user",
             None,
             now_ms,
@@ -5880,188 +5580,13 @@ fn parse_copilot_usage_quota(
     snapshot: &Value,
     now_ms: i64,
 ) -> Result<AccountQuota, QuotaRefreshFailure> {
-    let usage = serde_json::from_value::<CopilotImportedUsage>(snapshot.clone()).ok();
-    let plan = usage
-        .as_ref()
-        .and_then(|usage| usage.copilot_plan.clone())
-        .or_else(|| string_at(snapshot, &["/copilotPlan", "/copilot_plan", "/plan"]));
-    let paid_reset = usage
-        .as_ref()
-        .and_then(|usage| usage.quota_reset_date.clone())
-        .or_else(|| {
-            string_at(
-                snapshot,
-                &["/quotaResetDate", "/quota_reset_date", "/resetAt"],
+    crate::domain::accounts::copilot::quota::PremiumReceipt::parse(snapshot, now_ms)
+        .map(|receipt| receipt.into_quota(snapshot, now_ms))
+        .ok_or_else(|| {
+            QuotaRefreshFailure::bad_request(
+                "github_copilot usage response is missing premium_interactions quota",
             )
-        });
-    let limited_reset = string_at(
-        snapshot,
-        &[
-            "/limited_user_reset_date",
-            "/limitedUserResetDate",
-            "/monthly_reset_date",
-            "/monthlyResetDate",
-        ],
-    );
-    let paid = usage
-        .as_ref()
-        .and_then(|usage| usage.quota_snapshots.as_ref())
-        .and_then(|snapshots| snapshots.premium_interactions.clone())
-        .or_else(|| {
-            value_at(
-                snapshot,
-                &[
-                    "/quota_snapshots/premium_interactions",
-                    "/quotaSnapshots/premiumInteractions",
-                    "/premium_interactions",
-                    "/premiumInteractions",
-                ],
-            )
-            .and_then(|value| serde_json::from_value::<CopilotQuotaDetail>(value).ok())
         })
-        .filter(CopilotQuotaDetail::has_evidence);
-    let limited_total = number_at(
-        snapshot,
-        &[
-            "/monthly_quotas/premium_interactions",
-            "/monthlyQuotas/premiumInteractions",
-        ],
-    );
-    let limited_remaining = number_at(
-        snapshot,
-        &[
-            "/limited_user_quotas/premium_interactions",
-            "/limitedUserQuotas/premiumInteractions",
-        ],
-    );
-
-    let (tier, reset, source_shape) = if let Some(premium) = paid {
-        (
-            copilot_tier_from_detail(&premium, paid_reset.as_deref()),
-            paid_reset,
-            "quota_snapshots",
-        )
-    } else if let Some(total) = limited_total.filter(|value| *value > 0.0) {
-        let remaining = limited_remaining.unwrap_or(0.0).clamp(0.0, total);
-        (
-            AccountQuotaTier {
-                name: "premium".to_string(),
-                label: None,
-                utilization: Some(((total - remaining) / total).clamp(0.0, 1.0)),
-                used: Some((total - remaining).max(0.0)),
-                limit: Some(total),
-                unit: Some("premium_interactions".to_string()),
-                resets_at: limited_reset.as_deref().and_then(dateish_to_unix_ms),
-                ..Default::default()
-            },
-            limited_reset,
-            "monthly_quotas",
-        )
-    } else {
-        return Err(QuotaRefreshFailure::bad_request(
-            "github_copilot usage response is missing premium_interactions quota",
-        ));
-    };
-    Ok(AccountQuota {
-        success: true,
-        credential_message: Some(copilot_plan_label(
-            snapshot,
-            plan.as_deref(),
-            tier.limit,
-            source_shape,
-        )),
-        tiers: vec![tier],
-        extra_usage: Some(json!({
-            "raw": snapshot,
-            "source": "copilot_internal_user",
-            "shape": source_shape,
-            "resetAt": reset,
-            "queriedAt": now_ms,
-        })),
-    })
-}
-
-fn copilot_tier_from_detail(premium: &CopilotQuotaDetail, reset: Option<&str>) -> AccountQuotaTier {
-    let unlimited = premium.unlimited.unwrap_or(false);
-    let limit = premium
-        .entitlement
-        .or(premium.total)
-        .map(|value| value.max(0.0));
-    let remaining = premium.remaining.map(|value| {
-        let value = value.max(0.0);
-        limit.map_or(value, |limit| value.min(limit))
-    });
-    let used = premium
-        .used
-        .map(|value| {
-            let value = value.max(0.0);
-            limit.map_or(value, |limit| value.min(limit))
-        })
-        .or_else(|| {
-            limit
-                .zip(remaining)
-                .map(|(limit, remaining)| (limit - remaining).max(0.0))
-        });
-    let utilization = if unlimited {
-        0.0
-    } else if let Some(percent_remaining) = premium.percent_remaining {
-        percent_to_fraction(100.0 - percent_remaining.clamp(0.0, 100.0))
-    } else if let Some((limit, remaining)) = limit.zip(remaining).filter(|(limit, _)| *limit > 0.0)
-    {
-        ((limit - remaining) / limit).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    AccountQuotaTier {
-        name: "premium".to_string(),
-        label: unlimited.then(|| "Unlimited".to_string()),
-        utilization: Some(utilization),
-        used: unlimited.then_some(0.0).or(used),
-        limit: if unlimited { None } else { limit },
-        unit: Some("premium_interactions".to_string()),
-        resets_at: reset.and_then(dateish_to_unix_ms),
-        ..Default::default()
-    }
-}
-
-impl CopilotQuotaDetail {
-    fn has_evidence(&self) -> bool {
-        self.unlimited == Some(true)
-            || self.entitlement.is_some()
-            || self.total.is_some()
-            || self.remaining.is_some()
-            || self.used.is_some()
-            || self.percent_remaining.is_some()
-    }
-}
-
-fn copilot_plan_label(
-    snapshot: &Value,
-    plan: Option<&str>,
-    premium_limit: Option<f64>,
-    source_shape: &str,
-) -> String {
-    let sku = string_at(snapshot, &["/access_type_sku", "/accessTypeSku"]).unwrap_or_default();
-    let combined = format!("{} {}", sku, plan.unwrap_or_default()).to_ascii_uppercase();
-    if combined.contains("PRO+") || combined.contains("PRO_PLUS") || combined.contains("PROPLUS") {
-        "Copilot Pro+".to_string()
-    } else if combined.contains("ENTERPRISE") {
-        "Copilot Enterprise".to_string()
-    } else if combined.contains("BUSINESS") {
-        "Copilot Business".to_string()
-    } else if combined.contains("STUDENT") {
-        "Copilot Student".to_string()
-    } else if combined.contains("FREE") || source_shape == "monthly_quotas" {
-        "Copilot Free".to_string()
-    } else if combined.contains("PRO") {
-        "Copilot Pro".to_string()
-    } else if premium_limit.is_some_and(|limit| limit >= 1_400.0) {
-        "Copilot Pro+".to_string()
-    } else if let Some(plan) = plan {
-        format_copilot_plan_label(plan)
-    } else {
-        "GitHub Copilot".to_string()
-    }
 }
 
 fn parse_kiro_imported_quota(
@@ -7462,12 +6987,6 @@ struct CodexRateLimitWindow {
 }
 
 #[derive(Debug, Deserialize)]
-struct ClaudeUsageWindow {
-    utilization: Option<f64>,
-    resets_at: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
 struct GeminiLoadCodeAssistResponse {
     #[serde(rename = "cloudaicompanionProject")]
     cloudaicompanion_project: Option<Value>,
@@ -7475,61 +6994,6 @@ struct GeminiLoadCodeAssistResponse {
     paid_tier: Option<Value>,
     #[serde(rename = "currentTier")]
     current_tier: Option<Value>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GeminiQuotaResponse {
-    buckets: Option<Vec<GeminiBucketInfo>>,
-}
-
-#[derive(Debug, Deserialize)]
-struct GeminiBucketInfo {
-    #[serde(rename = "remainingFraction")]
-    remaining_fraction: Option<f64>,
-    #[serde(rename = "resetTime")]
-    reset_time: Option<String>,
-    #[serde(rename = "modelId")]
-    model_id: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CopilotImportedUsage {
-    #[serde(default, alias = "copilotPlan")]
-    copilot_plan: Option<String>,
-    #[serde(default, alias = "quotaResetDate")]
-    quota_reset_date: Option<String>,
-    #[serde(default, alias = "quotaSnapshots")]
-    quota_snapshots: Option<CopilotQuotaSnapshots>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CopilotQuotaSnapshots {
-    #[serde(default, alias = "premiumInteractions")]
-    premium_interactions: Option<CopilotQuotaDetail>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct CopilotQuotaDetail {
-    #[serde(default)]
-    entitlement: Option<f64>,
-    #[serde(default)]
-    total: Option<f64>,
-    #[serde(default)]
-    remaining: Option<f64>,
-    #[serde(default)]
-    used: Option<f64>,
-    #[serde(default, alias = "percentRemaining")]
-    percent_remaining: Option<f64>,
-    #[serde(default)]
-    unlimited: Option<bool>,
-}
-
-fn normalize_claude_tier_name(name: &str) -> &str {
-    match name {
-        "seven_day_omelette" => "seven_day_opus",
-        "seven_day_overage_included" | "seven_day_oi" | "7d_oi" => CLAUDE_FABLE_QUOTA_TIER,
-        _ => name,
-    }
 }
 
 fn normalize_chatgpt_plan_type(plan: &str) -> String {
@@ -7582,27 +7046,6 @@ fn extract_project_id(value: &Value) -> Option<String> {
             .filter(|value| !value.is_empty())
             .map(str::to_string),
         _ => None,
-    }
-}
-
-fn classify_gemini_model(model_id: &str) -> &str {
-    if model_id.contains("flash-lite") {
-        "gemini_flash_lite"
-    } else if model_id.contains("flash") {
-        "gemini_flash"
-    } else if model_id.contains("pro") {
-        "gemini_pro"
-    } else {
-        model_id
-    }
-}
-
-fn gemini_sort_order(name: &str) -> usize {
-    match name {
-        "gemini_pro" => 0,
-        "gemini_flash" => 1,
-        "gemini_flash_lite" => 2,
-        _ => 3,
     }
 }
 
@@ -7769,17 +7212,6 @@ fn timestamp_number_to_unix_ms(value: f64) -> Option<i64> {
     }
 }
 
-fn format_copilot_plan_label(plan: &str) -> String {
-    match plan.trim().to_ascii_lowercase().as_str() {
-        "individual" => "Copilot Individual".to_string(),
-        "business" => "Copilot Business".to_string(),
-        "enterprise" => "Copilot Enterprise".to_string(),
-        "free" => "Copilot Free".to_string(),
-        other if !other.is_empty() => format!("Copilot {other}"),
-        _ => "GitHub Copilot".to_string(),
-    }
-}
-
 fn percent_to_fraction(value: f64) -> f64 {
     if !value.is_finite() {
         return 0.0;
@@ -7810,6 +7242,13 @@ fn truncate(value: &str, max_chars: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::accounts::capability_evidence::{
+        CLAUDE_QUOTA_FAMILY_DIMENSION, GEMINI_QUOTA_FAMILY_DIMENSION, MODEL_CAPACITY_DIMENSION,
+    };
+    use crate::domain::accounts::claude_subscription::CLAUDE_FABLE_MODEL_FAMILY;
+    use crate::domain::accounts::store::{
+        CLAUDE_FABLE_CAPACITY_POOL, CLAUDE_FABLE_QUOTA_TIER, CLAUDE_FABLE_RELATIVE_WEEKLY_CAPACITY,
+    };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     include!("quota/gemini_onboarding_tests.rs");
 
@@ -9296,6 +8735,77 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn antigravity_ide_observed_capacity_and_quota_follow_the_same_receipt() {
+        use crate::domain::accounts::store::AccountStore;
+        use AccountCapabilityObservationState::{Supported, Unknown, Unsupported};
+        for (fractions, percent, expected, partial) in [
+            (vec![Value::Null], None, Unknown, true),
+            (vec![json!(-0.25)], None, Unknown, true),
+            (vec![json!(1.25)], None, Unknown, true),
+            (vec![json!("bad")], None, Unknown, true),
+            (vec![json!(0)], Some(100.0), Unsupported, false),
+            (vec![json!(0.25)], Some(75.0), Supported, false),
+            (vec![json!(1)], Some(0.0), Supported, false),
+            (vec![json!(0), Value::Null], Some(100.0), Unknown, true),
+            (vec![json!(0.25), Value::Null], Some(75.0), Supported, true),
+        ] {
+            let buckets: Vec<_> = fractions.into_iter().enumerate().map(|(i, value)| {
+                let mut bucket = json!({"modelId": format!("gemini-pro-{i}"), "resetTime":"2026-12-04T01:00:00Z"});
+                if !value.is_null() { bucket["remainingFraction"] = value; }
+                bucket
+            }).collect();
+            let (url, _, server) = serve_antigravity_code_assist(
+                json!({"buckets":buckets}),
+                axum::http::StatusCode::OK,
+                json!({"userSettings": {}}),
+            )
+            .await;
+            let mut account = gemini_code_assist_account(
+                ProviderType::AntigravityOAuth,
+                json!({"testGeminiCodeAssistBaseUrl":url}),
+                None,
+            );
+            account.quota_percent = Some(42.0);
+            let update = refresh_antigravity_quota(
+                &reqwest::Client::new(),
+                &account,
+                1000,
+                30_000,
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+            let capacity = update
+                .capability_observations
+                .iter()
+                .find(|o| o.dimension == MODEL_CAPACITY_DIMENSION)
+                .unwrap();
+            assert_eq!(capacity.state, expected);
+            let id = account.id.clone();
+            let mut store = AccountStore {
+                accounts: vec![account],
+                ..Default::default()
+            };
+            let refreshed = store.mark_refresh_success(&id, update).unwrap();
+            assert_eq!(refreshed.quota_percent, percent);
+            let quota = refreshed.quota.unwrap();
+            assert_eq!(
+                quota.extra_usage.unwrap()["quotaStatus"],
+                if partial { "partial" } else { "valid_numeric" }
+            );
+            assert_eq!(
+                quota
+                    .tiers
+                    .iter()
+                    .filter(|t| t.utilization.is_some())
+                    .count(),
+                usize::from(percent.is_some())
+            );
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
     async fn antigravity_privacy_negative_and_probe_failure_are_observations_not_mutations() {
         for (status, body, expected_state, expected_reason) in [
             (
@@ -9498,17 +9008,20 @@ mod tests {
 
     #[test]
     fn codex_usage_maps_one_percent_window_without_scaling_bug() {
-        let tiers = codex_tiers_from_rate_limit(Some(CodexRateLimit {
-            allowed: None,
-            limit_reached: None,
-            primary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(1.0),
-                limit_window_seconds: Some(18_000),
-                reset_after_seconds: Some(9_000),
-                reset_at: Some(1),
+        let tiers = codex_tiers_from_rate_limit(
+            Some(CodexRateLimit {
+                allowed: None,
+                limit_reached: None,
+                primary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(1.0),
+                    limit_window_seconds: Some(18_000),
+                    reset_after_seconds: Some(9_000),
+                    reset_at: Some(1),
+                }),
+                secondary_window: None,
             }),
-            secondary_window: None,
-        }));
+            10_000,
+        );
 
         assert_eq!(tiers[0].name, "five_hour");
         assert_eq!(tiers[0].utilization, Some(0.01));
@@ -9516,17 +9029,20 @@ mod tests {
 
     #[test]
     fn codex_usage_parse_keeps_percent_as_account_percent() {
-        let tiers = codex_tiers_from_rate_limit(Some(CodexRateLimit {
-            allowed: None,
-            limit_reached: None,
-            primary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(42.0),
-                limit_window_seconds: Some(18_000),
-                reset_after_seconds: Some(9_000),
-                reset_at: Some(1),
+        let tiers = codex_tiers_from_rate_limit(
+            Some(CodexRateLimit {
+                allowed: None,
+                limit_reached: None,
+                primary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(42.0),
+                    limit_window_seconds: Some(18_000),
+                    reset_after_seconds: Some(9_000),
+                    reset_at: Some(1),
+                }),
+                secondary_window: None,
             }),
-            secondary_window: None,
-        }));
+            10_000,
+        );
         assert_eq!(tiers[0].name, "five_hour");
         assert_eq!(tiers[0].utilization, Some(0.42));
         assert_eq!(tiers[0].resets_at, Some(1_000));
@@ -9556,22 +9072,25 @@ mod tests {
 
     #[test]
     fn codex_usage_keeps_seven_day_exhaustion_at_full_utilization() {
-        let tiers = codex_tiers_from_rate_limit(Some(CodexRateLimit {
-            allowed: None,
-            limit_reached: None,
-            primary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(4.0),
-                limit_window_seconds: Some(18_000),
-                reset_after_seconds: Some(8_657),
-                reset_at: Some(1_700_000_000),
+        let tiers = codex_tiers_from_rate_limit(
+            Some(CodexRateLimit {
+                allowed: None,
+                limit_reached: None,
+                primary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(4.0),
+                    limit_window_seconds: Some(18_000),
+                    reset_after_seconds: Some(8_657),
+                    reset_at: Some(1_700_000_000),
+                }),
+                secondary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(100.0),
+                    limit_window_seconds: Some(604_800),
+                    reset_after_seconds: Some(518_400),
+                    reset_at: Some(1_700_500_000),
+                }),
             }),
-            secondary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(100.0),
-                limit_window_seconds: Some(604_800),
-                reset_after_seconds: Some(518_400),
-                reset_at: Some(1_700_500_000),
-            }),
-        }));
+            10_000,
+        );
 
         assert_eq!(
             tiers
@@ -9583,58 +9102,51 @@ mod tests {
     }
 
     #[test]
-    fn codex_usage_corrects_remaining_percent_when_window_was_just_reset() {
-        let tiers = codex_tiers_from_rate_limit(Some(CodexRateLimit {
-            allowed: None,
-            limit_reached: None,
-            primary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(100.0),
-                limit_window_seconds: Some(18_000),
-                reset_after_seconds: Some(17_940),
-                reset_at: Some(1_700_000_000),
-            }),
-            secondary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(36.0),
-                limit_window_seconds: Some(604_800),
-                reset_after_seconds: Some(518_400),
-                reset_at: Some(1_700_500_000),
-            }),
-        }));
-
-        assert_eq!(
-            tiers
-                .iter()
-                .find(|tier| tier.name == "five_hour")
-                .and_then(|tier| tier.utilization),
-            Some(0.0)
-        );
-        assert_eq!(
-            tiers
-                .iter()
-                .find(|tier| tier.name == "seven_day")
-                .and_then(|tier| tier.utilization),
-            Some(0.36)
-        );
+    fn codex_wham_and_passive_events_keep_consumption_independent_of_reset_countdown() {
+        let now = 1_800_000_000_000;
+        for used in [0.0, 1.0, 90.0, 100.0] {
+            for remaining in [0, 15_300, 15_301, 17_940] {
+                let body = json!({"primary_window":{"used_percent":used,"limit_window_seconds":18_000,
+                    "reset_after_seconds":remaining},"allowed":used < 100.0,"limit_reached":used == 100.0});
+                let limit: CodexRateLimit = serde_json::from_value(body.clone()).unwrap();
+                let tiers = codex_tiers_from_rate_limit(Some(limit), now);
+                let passive = crate::domain::accounts::codex_quota::frame_snapshot(
+                    &json!({"type":"rate_limits.updated", "rate_limit":body}),
+                    now,
+                )
+                .unwrap();
+                assert_eq!(tiers[0].utilization, Some(used / 100.0));
+                assert_eq!(passive.primary.used_percent.unwrap().value, used);
+                assert_eq!(tiers[0].resets_at, Some(now + remaining * 1000));
+                assert_eq!(
+                    passive.primary.resets_at_ms.unwrap().value,
+                    now + remaining * 1000
+                );
+            }
+        }
     }
 
     #[test]
     fn codex_usage_swaps_reversed_weekly_primary_window() {
-        let tiers = codex_tiers_from_rate_limit(Some(CodexRateLimit {
-            allowed: None,
-            limit_reached: None,
-            primary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(36.0),
-                limit_window_seconds: Some(604_800),
-                reset_after_seconds: Some(518_400),
-                reset_at: Some(1_700_500_000),
+        let tiers = codex_tiers_from_rate_limit(
+            Some(CodexRateLimit {
+                allowed: None,
+                limit_reached: None,
+                primary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(36.0),
+                    limit_window_seconds: Some(604_800),
+                    reset_after_seconds: Some(518_400),
+                    reset_at: Some(1_700_500_000),
+                }),
+                secondary_window: Some(CodexRateLimitWindow {
+                    used_percent: Some(4.0),
+                    limit_window_seconds: Some(18_000),
+                    reset_after_seconds: Some(8_657),
+                    reset_at: Some(1_700_000_000),
+                }),
             }),
-            secondary_window: Some(CodexRateLimitWindow {
-                used_percent: Some(4.0),
-                limit_window_seconds: Some(18_000),
-                reset_after_seconds: Some(8_657),
-                reset_at: Some(1_700_000_000),
-            }),
-        }));
+            10_000,
+        );
 
         assert_eq!(tiers[0].name, "five_hour");
         assert_eq!(tiers[0].utilization, Some(0.04));
@@ -9658,7 +9170,7 @@ mod tests {
                 }
             }
         });
-        let tiers = codex_review_tiers_from_usage(&direct);
+        let tiers = codex_review_tiers_from_usage(&direct, 10_000);
         assert_eq!(tiers.len(), 2);
         assert_eq!(tiers[0].name, "review_session");
         assert_eq!(tiers[0].utilization, Some(0.25));
@@ -9675,7 +9187,7 @@ mod tests {
             }
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&by_id)[0].utilization,
+            codex_review_tiers_from_usage(&by_id, 10_000)[0].utilization,
             Some(0.4)
         );
     }
@@ -9688,7 +9200,7 @@ mod tests {
                 "primary_window": {"used_percent": 90.0}
             }]
         });
-        assert!(codex_review_tiers_from_usage(&fuzzy).is_empty());
+        assert!(codex_review_tiers_from_usage(&fuzzy, 10_000).is_empty());
 
         let exact = json!({
             "additional_rate_limits": [{
@@ -9697,7 +9209,7 @@ mod tests {
             }]
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&exact)[0].name,
+            codex_review_tiers_from_usage(&exact, 10_000)[0].name,
             "review_session"
         );
 
@@ -9709,7 +9221,7 @@ mod tests {
             }]
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&exact_in_later_field)[0].utilization,
+            codex_review_tiers_from_usage(&exact_in_later_field, 10_000)[0].utilization,
             Some(0.15)
         );
 
@@ -9722,7 +9234,8 @@ mod tests {
             }
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&malformed_direct_with_valid_fallback)[0].utilization,
+            codex_review_tiers_from_usage(&malformed_direct_with_valid_fallback, 10_000)[0]
+                .utilization,
             Some(0.2)
         );
 
@@ -9735,7 +9248,7 @@ mod tests {
             }
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&empty_direct_with_valid_fallback)[0].utilization,
+            codex_review_tiers_from_usage(&empty_direct_with_valid_fallback, 10_000)[0].utilization,
             Some(0.22)
         );
 
@@ -9750,7 +9263,7 @@ mod tests {
                 }
             }
         });
-        let tiers = codex_review_tiers_from_usage(&malformed_first_id_with_valid_later_id);
+        let tiers = codex_review_tiers_from_usage(&malformed_first_id_with_valid_later_id, 10_000);
         assert_eq!(tiers[0].utilization, Some(0.3));
         assert_eq!(tiers[0].resets_at, Some(3_000));
 
@@ -9769,8 +9282,10 @@ mod tests {
                 }
             ]
         });
-        let tiers =
-            codex_review_tiers_from_usage(&malformed_first_additional_with_valid_later_entry);
+        let tiers = codex_review_tiers_from_usage(
+            &malformed_first_additional_with_valid_later_entry,
+            10_000,
+        );
         assert_eq!(tiers[0].name, "review_weekly");
         assert_eq!(tiers[0].utilization, Some(0.35));
         assert_eq!(tiers[0].resets_at, Some(4_000));
@@ -9784,7 +9299,7 @@ mod tests {
             }
         });
         assert_eq!(
-            codex_review_tiers_from_usage(&millisecond_reset)[0].resets_at,
+            codex_review_tiers_from_usage(&millisecond_reset, 10_000)[0].resets_at,
             Some(1_800_000_000_000)
         );
     }
@@ -10461,12 +9976,81 @@ mod tests {
         assert_eq!(quota.tiers[0].name, "five_hour");
         assert_eq!(quota.tiers[0].utilization, Some(0.25));
         assert_eq!(quota.tiers[1].name, "seven_day_opus");
-        assert_eq!(quota.tiers[1].utilization, Some(0.5));
+        assert_eq!(quota.tiers[1].utilization, Some(0.005));
         assert!(quota.tiers.iter().any(|tier| tier.name == "new_window"));
         assert_eq!(
             quota.extra_usage.unwrap()["subscription"]["planType"],
             "claude_pro"
         );
+    }
+
+    #[test]
+    fn claude_active_usage_percent_boundaries_and_scoped_weeks() {
+        for percent in [0.0, 0.5, 1.0, 1.01, 25.0, 100.0] {
+            let quota =
+                parse_claude_quota(&json!({"five_hour":{"utilization":percent}}), None, 1000);
+            assert_eq!(quota.tiers[0].utilization, Some(percent / 100.0));
+            assert!(
+                (update_from_claude_quota(quota, None, 1000, 60000)
+                    .quota_percent
+                    .unwrap()
+                    - percent)
+                    .abs()
+                    < 1e-12
+            );
+        }
+        let row = |family: &str, percent: f64| {
+            json!({
+                "kind":"weekly_scoped", "group":"weekly", "scope":{"model":{"display_name":family}},
+                "percent":percent, "resets_at": null, "is_active":false
+            })
+        };
+        let mut expired = row("Opus", 90.0);
+        expired["resets_at"] = json!("1970-01-01T00:00:01Z");
+        let mut scoped_surface = row("Sonnet", 99.0);
+        scoped_surface["scope"]["surface"] = json!("cli");
+        let mut zero = row("Sonnet", 0.0);
+        zero["scope"]["surface"] = json!("");
+        let raw = json!({"plan":"claude_max_20x",
+            "seven_day":{"utilization":1,"resets_at":"2027-01-02T00:00:00Z"},
+            "seven_day_sonnet":{"utilization":98},"seven_day_omelette":{"utilization":0.5},
+            "limits":[expired, scoped_surface, zero, row("Sonnet",0.0), row("Fable",37.5),
+                row("Opus",10.0), row("Opus",20.0), row("other",100.0), row("Fable",101.0)]});
+        let mut account = imported_account(ProviderType::ClaudeOAuth, json!({}));
+        let subscription =
+            resolve_claude_quota_subscription(&account, &raw, None, None, 1000).unwrap();
+        let quota = parse_claude_quota(&raw, Some(&subscription), 1000);
+        let used = |name: &str| {
+            quota
+                .tiers
+                .iter()
+                .find(|t| t.name == name)
+                .unwrap()
+                .utilization
+        };
+        assert_eq!(quota.tiers.len(), 4);
+        assert_eq!(used("seven_day"), Some(0.01));
+        assert_eq!(used("seven_day_sonnet"), Some(0.0));
+        assert_eq!(used("seven_day_opus"), Some(0.005));
+        assert_eq!(used(CLAUDE_FABLE_QUOTA_TIER), Some(0.375));
+        assert_eq!(
+            quota.extra_usage.as_ref().unwrap()["warningCodes"],
+            json!(["claude_scoped_window_conflict"])
+        );
+        let legacy = parse_claude_quota(&json!({"seven_day":raw["seven_day"]}), None, 1000);
+        account.quota_refreshed_at = Some(1000);
+        account.quota = Some(legacy);
+        let before =
+            crate::domain::sharing::quota_cycle_source::account_observation(&account).unwrap();
+        account.quota = Some(quota);
+        assert_eq!(
+            Some(before),
+            crate::domain::sharing::quota_cycle_source::account_observation(&account)
+        );
+        assert!(parse_claude_quota(&raw, None, 1000)
+            .tiers
+            .iter()
+            .all(|t| t.name != CLAUDE_FABLE_QUOTA_TIER));
     }
 
     #[test]
@@ -10761,22 +10345,12 @@ mod tests {
 
     #[test]
     fn gemini_quota_groups_by_lowest_remaining_fraction() {
-        let response = GeminiQuotaResponse {
-            buckets: Some(vec![
-                GeminiBucketInfo {
-                    remaining_fraction: Some(0.75),
-                    reset_time: Some("2026-07-02T00:00:00Z".to_string()),
-                    model_id: Some("gemini-2.5-pro".to_string()),
-                },
-                GeminiBucketInfo {
-                    remaining_fraction: Some(0.25),
-                    reset_time: Some("2026-07-03T00:00:00Z".to_string()),
-                    model_id: Some("gemini-2.5-pro".to_string()),
-                },
-            ]),
-        };
-
-        let quota = parse_gemini_quota(&response, None, json!({}), json!({}), 1_000);
+        let response: IdeQuotaResponse = serde_json::from_value(json!({"buckets":[
+            {"modelId":"gemini-2.5-pro","remainingFraction":0.75,"resetTime":"2026-07-02T00:00:00Z"},
+            {"modelId":"gemini-2.5-pro","remainingFraction":0.25,"resetTime":"2026-07-03T00:00:00Z"}
+        ]})).unwrap();
+        let mut quota = AccountQuota::default();
+        response.apply(&mut quota);
         assert_eq!(quota.tiers.len(), 1);
         assert_eq!(quota.tiers[0].name, "gemini_pro");
         assert_eq!(quota.tiers[0].utilization, Some(0.75));
@@ -10802,10 +10376,7 @@ mod tests {
 
         let quota = parse_copilot_usage_quota(account.raw.as_ref().unwrap(), 1_000).unwrap();
 
-        assert_eq!(
-            quota.credential_message.as_deref(),
-            Some("Copilot Individual")
-        );
+        assert_eq!(quota.credential_message.as_deref(), Some("Copilot Pro"));
         assert_eq!(quota.tiers[0].name, "premium");
         assert_eq!(quota.tiers[0].utilization, Some(0.75));
         assert_eq!(quota.tiers[0].used, Some(75.0));
@@ -10814,6 +10385,95 @@ mod tests {
             quota.tiers[0].resets_at,
             dateish_to_unix_ms("2026-07-31T00:00:00Z")
         );
+    }
+
+    #[test]
+    fn copilot_premium_receipts_preserve_precision_units_and_seat() {
+        let now = dateish_to_unix_ms("2026-10-01").unwrap();
+        let parse = |row, plan, sku| {
+            parse_copilot_usage_quota(
+                &json!({"copilot_plan":plan,"access_type_sku":sku,
+                "quota_reset_date":"2026-10-30","quota_reset_date_utc":"2026-11-01T01:23:00Z",
+                "quota_snapshots":{"premium_interactions":row}}),
+                now,
+            )
+            .unwrap()
+        };
+        let one = parse(
+            json!({"entitlement":100,"remaining":99,"percent_remaining":99}),
+            "individual",
+            "",
+        );
+        assert_eq!(quota_percent_from_tiers(&one.tiers), Some(1.0));
+        let max = parse(
+            json!({"entitlement":"20000","remaining":19999,"quota_remaining":"19999.9",
+            "percent_remaining":99.9,"quota_reset_at":"1793491200"}),
+            "individual_max",
+            "free_github_star_quota",
+        );
+        let tier = &max.tiers[0];
+        assert!((tier.used.unwrap() - 0.1).abs() < 1e-9);
+        assert!((quota_percent_from_tiers(&max.tiers).unwrap() - 0.0005).abs() < 1e-9);
+        assert_eq!(max.credential_message.as_deref(), Some("Copilot Max"));
+        assert_eq!(tier.resets_at, Some(1_793_491_200_000));
+        let business = parse(
+            json!({"entitlement":"1000","remaining":"bad","percent_remaining":"5.5","has_quota":false,
+            "quota_reset_at":0,"overage_permitted":true}),
+            "business",
+            "",
+        );
+        assert_eq!(business.tiers[0].used, None);
+        assert_eq!(business.tiers[0].utilization, Some(0.945));
+        assert_eq!(
+            business.tiers[0].resets_at,
+            dateish_to_unix_ms("2026-11-01T01:23:00Z")
+        );
+        let expired = parse(
+            json!({"entitlement":100,"remaining":0,"quota_reset_at":1}),
+            "individual",
+            "free_educational_quota",
+        );
+        assert_eq!(expired.tiers[0].resets_at, None);
+        assert_eq!(
+            expired.credential_message.as_deref(),
+            Some("Copilot Education")
+        );
+        for (row, state, usage) in [
+            (json!({"entitlement":100}), "usage_unknown", None),
+            (
+                json!({"entitlement":0,"percent_remaining":0}),
+                "no_allowance",
+                None,
+            ),
+            (json!({"unlimited":true}), "unlimited", None),
+            (
+                json!({"unlimited":true,"has_quota":false}),
+                "organization_exhausted",
+                Some(1.0),
+            ),
+            (
+                json!({"unlimited":true,"has_quota":true}),
+                "organization_available",
+                None,
+            ),
+            (
+                json!({"entitlement":"300","quota_remaining":"0","overage_permitted":true}),
+                "finite",
+                Some(1.0),
+            ),
+        ] {
+            let quota = parse(row, "enterprise", "");
+            assert_eq!(quota.extra_usage.as_ref().unwrap()["premiumState"], state);
+            assert_eq!(quota.tiers[0].utilization, usage);
+        }
+        let free = parse_copilot_usage_quota(
+            &json!({"copilot_plan":"free","monthly_quotas":{"premium_interactions":"50"}}),
+            now,
+        )
+        .unwrap();
+        assert_eq!(free.tiers[0].limit, Some(50.0));
+        assert_eq!(free.tiers[0].used, None);
+        assert_eq!(free.tiers[0].utilization, None);
     }
 
     #[test]
@@ -10841,8 +10501,8 @@ mod tests {
             Some("Copilot Business")
         );
         assert_eq!(tier.label.as_deref(), Some("Unlimited"));
-        assert_eq!(tier.utilization, Some(0.0));
-        assert_eq!(tier.used, Some(0.0));
+        assert_eq!(tier.utilization, None);
+        assert_eq!(tier.used, None);
         assert_eq!(tier.limit, None);
         assert_eq!(tier.resets_at, dateish_to_unix_ms("2026-08-01"));
     }

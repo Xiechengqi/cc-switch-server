@@ -1,3 +1,6 @@
+pub(in crate::api) mod gemini_catalog;
+pub(in crate::api) mod http_catalog;
+
 use super::*;
 use crate::domain::providers::registry::ProviderKey;
 use crate::domain::providers::runtime::{build_provider_model_probe, PROVIDER_MODEL_PROBE_PROMPT};
@@ -2951,6 +2954,7 @@ async fn test_deepseek_provider_inner(
     let collected = crate::proxy::deepseek::collect_deepseek_response(
         futures_util::stream::iter(vec![Ok::<_, reqwest::Error>(response_body)]),
         prepared.thinking_enabled,
+        Default::default(),
     )
     .await;
     let network_error = collected
@@ -3582,6 +3586,30 @@ pub(in crate::api) async fn fetch_provider_models_inner(
     execution
         .ensure_operation_supported(proxy::provider_ops::ProviderOperation::Discovery)
         .map_err(ApiError::proxy)?;
+    if execution.driver_is("special.cursor")
+        || matches!(
+            stored.provider_type,
+            ProviderType::CursorOAuth | ProviderType::CursorApiKey
+        )
+    {
+        if !execution.driver_is("special.cursor") {
+            return Err(ApiError::conflict(
+                "Cursor model discovery ProviderType and driver do not match",
+            ));
+        }
+        let timeout = timeout_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| execution.request_timeout());
+        return tokio::time::timeout(timeout, cursor_models::fetch(state, execution, timeout))
+            .await
+            .map_err(|_| {
+                ApiError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Cursor model discovery timed out",
+                )
+            })?;
+    }
     if stored.provider_type.is_buddy_oauth()
         || (execution.driver_is("special.codebuddy_oauth")
             || execution.driver_is("special.workbuddy_oauth"))
@@ -4109,6 +4137,131 @@ pub(in crate::api) async fn fetch_provider_models_inner(
         };
         return Ok(amazon_q_provider_models_fetch_result(catalog, &result_url));
     }
+    if stored.provider_type == ProviderType::KimiCode || execution.driver_is("oauth.kimi_code") {
+        if stored.provider_type != ProviderType::KimiCode || !execution.driver_is("oauth.kimi_code")
+        {
+            return Err(ApiError::conflict(
+                "Kimi model discovery ProviderType and driver do not match",
+            ));
+        }
+        let timeout = timeout_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| execution.request_timeout());
+        let url = crate::domain::kimi_cli::KIMI_MODELS_URL;
+        #[cfg(test)]
+        let url = execution
+            .stored
+            .provider
+            .settings_config
+            .get("testKimiModelsUrl")
+            .and_then(Value::as_str)
+            .unwrap_or(url);
+        let catalog = tokio::time::timeout(
+            timeout,
+            state.kimi_model_catalog(
+                &execution.plan,
+                timeout,
+                true,
+                #[cfg(test)]
+                Some(url),
+            ),
+        )
+        .await
+        .map_err(|_| {
+            ApiError::new(
+                StatusCode::GATEWAY_TIMEOUT,
+                "Kimi model discovery timed out",
+            )
+        })?;
+        if catalog.source == "kimi_models_incomplete" {
+            return Err(ApiError::bad_gateway(
+                "incomplete Kimi model catalog: upstream continuation is unverified",
+            ));
+        }
+        if catalog.source == "kimi_models_capacity_rejected" {
+            return Err(ApiError::service_unavailable_code(
+                "tokenswitch_request_memory_exhausted",
+                "Kimi model discovery capacity is exhausted",
+            ));
+        }
+        if catalog.fetched_at_ms == 0 {
+            return Err(ApiError::bad_gateway(
+                "Kimi model discovery is unavailable for the bound account",
+            ));
+        }
+        return Ok(ProviderModelsFetchResult {
+            url: url.to_owned(),
+            models: catalog
+                .models
+                .iter()
+                .map(|m| FetchedProviderModel {
+                    id: m.id.clone(),
+                    upstream_model: m.id.clone(),
+                    display_name: m
+                        .raw
+                        .get("displayName")
+                        .or_else(|| m.raw.get("display_name"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    raw: m.raw.clone(),
+                })
+                .collect(),
+            source: Some(catalog.source.to_owned()),
+            stale: Some(catalog.stale),
+            fetched_at_ms: Some(catalog.fetched_at_ms),
+        });
+    }
+    if stored.provider_type == ProviderType::QoderCosy || execution.driver_is("special.qoder_cosy")
+    {
+        let timeout = timeout_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| execution.request_timeout());
+        let runtime = tokio::time::timeout(timeout, bound_qoder_catalog(state, execution, timeout))
+            .await
+            .map_err(|_| {
+                ApiError::new(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "Qoder model discovery timed out",
+                )
+            })??;
+        let models = runtime
+            .catalog
+            .public_models(runtime.session.session.site)
+            .into_iter()
+            .map(|model| {
+                let route = model.route;
+                FetchedProviderModel {
+                    raw: json!({
+                        "id": model.id,
+                        "source": QODER_CATALOG_SOURCE,
+                        "capabilities": {
+                            "reasoningEfforts": route.reasoning_efforts,
+                            "inputModalities": route.input_modalities,
+                            "contextWindow": route.max_input_tokens,
+                            "maxOutputTokens": route.max_output_tokens,
+                            "tools": route.supports_tools
+                        }
+                    }),
+                    id: model.id,
+                    upstream_model: route.model_key,
+                    display_name: route.display_name,
+                }
+            })
+            .collect();
+        return Ok(ProviderModelsFetchResult {
+            url: format!(
+                "{}{}",
+                runtime.session.gateway_base_url.trim_end_matches('/'),
+                crate::domain::qoder::QODER_MODEL_LIST_PATH
+            ),
+            models,
+            source: Some(QODER_CATALOG_SOURCE.to_string()),
+            stale: Some(false),
+            fetched_at_ms: Some(runtime.catalog.fetched_at_ms),
+        });
+    }
     if stored.provider_type == ProviderType::GrokOAuth {
         let timeout = timeout_ms
             .filter(|value| *value > 0)
@@ -4139,39 +4292,32 @@ pub(in crate::api) async fn fetch_provider_models_inner(
     let mut headers = HeaderMap::new();
     proxy::outbound_request::insert_target_headers(&mut headers, &target_headers)
         .map_err(ApiError::proxy)?;
-    let request = http_client.get(&url).headers(headers);
     let timeout = timeout_ms
         .filter(|value| *value > 0)
         .map(std::time::Duration::from_millis)
         .unwrap_or_else(|| execution.request_timeout());
-    let mut response = request.timeout(timeout).send().await.map_err(|error| {
-        ApiError::bad_gateway(format!(
-            "fetch provider models failed: {}",
-            redact_provider_test_error(&error.to_string())
-        ))
-    })?;
-    let status = response.status();
-    let body = read_provider_control_response_body(
-        &mut response,
-        PROVIDER_MODELS_RESPONSE_BODY_LIMIT_BYTES,
-    )
-    .await
-    .map_err(|error| ApiError::bad_gateway(format!("fetch provider models failed: {error}")))?;
-    if !status.is_success() {
-        return Err(ApiError::bad_gateway(format!(
-            "fetch provider models failed: {status}: {}",
-            redact_provider_test_error(&String::from_utf8_lossy(&body))
-        )));
+    use crate::domain::providers::registry::UpstreamProtocol;
+    use http_catalog::CatalogWire;
+    let wire = match execution.plan.upstream_protocol {
+        UpstreamProtocol::GeminiNative => CatalogWire::Gemini,
+        UpstreamProtocol::AnthropicMessages => CatalogWire::Messages,
+        UpstreamProtocol::OpenAiChat | UpstreamProtocol::OpenAiResponses => CatalogWire::OpenAi,
+        _ => CatalogWire::Compatible,
+    };
+    let fetched = http_catalog::fetch(&http_client, url, headers, timeout, wire).await?;
+    if !state
+        .provider_runtime_plan(stored.app, &stored.provider.id)
+        .await
+        .is_some_and(|current| {
+            current.provider_revision == execution.plan.provider_revision
+                && current.runtime_fingerprint == execution.plan.runtime_fingerprint
+        })
+    {
+        return Err(ApiError::conflict(
+            "Provider binding changed during model discovery",
+        ));
     }
-    let raw = serde_json::from_slice::<Value>(&body)
-        .map_err(|error| ApiError::bad_gateway(format!("parse provider models failed: {error}")))?;
-    Ok(ProviderModelsFetchResult {
-        url,
-        models: parse_provider_models(&raw),
-        source: Some("upstream".to_string()),
-        stale: Some(false),
-        fetched_at_ms: Some(chrono::Utc::now().timestamp_millis()),
-    })
+    Ok(fetched)
 }
 
 pub(super) async fn fetch_codebuddy_provider_models(
@@ -4179,51 +4325,8 @@ pub(super) async fn fetch_codebuddy_provider_models(
     execution: &proxy::provider_ops::ProviderExecution,
     timeout_ms: Option<u64>,
 ) -> Result<ProviderModelsFetchResult, ApiError> {
-    ensure_provider_outbound_allowed(state, execution).await?;
-    let (provider_type, account_id, expected_generation) =
-        execution.managed_account_identity_target().ok_or_else(|| {
-            ApiError::bad_request(
-                "CodeBuddy model discovery requires one explicit managed Account binding",
-            )
-        })?;
-    if !provider_type.is_buddy_oauth() || provider_type != execution.stored.provider_type {
-        return Err(ApiError::bad_request(
-            "CodeBuddy model discovery managed Account has the wrong ProviderType",
-        ));
-    };
-    let timeout = timeout_ms
-        .filter(|value| *value > 0)
-        .map(std::time::Duration::from_millis)
-        .unwrap_or_else(|| execution.request_timeout());
-    let mut recovery_attempted = false;
-    let runtime = loop {
-        match state
-            .prepare_codebuddy_runtime(
-                execution.stored.app,
-                &execution.stored.provider.id,
-                execution.plan.provider_revision,
-                &execution.plan.runtime_fingerprint,
-                account_id,
-                expected_generation,
-                timeout,
-            )
-            .await
-        {
-            Ok(runtime) => break runtime,
-            Err(error) if error.is_authentication_failure() && !recovery_attempted => {
-                recovery_attempted = true;
-                state
-                    .refresh_managed_account_now_for_generation(
-                        provider_type,
-                        account_id,
-                        expected_generation,
-                    )
-                    .await
-                    .map_err(map_managed_account_refresh_error)?;
-            }
-            Err(error) => return Err(codebuddy_runtime_api_error(error, provider_type)),
-        }
-    };
+    let runtime = bound_buddy_runtime(state, execution, timeout_ms).await?;
+    let provider_type = runtime.provider_type;
     let models = buddy_catalog_models(provider_type, &runtime.catalog);
     Ok(ProviderModelsFetchResult {
         url: format!(
@@ -4243,6 +4346,58 @@ pub(super) async fn fetch_codebuddy_provider_models(
         stale: Some(runtime.catalog.stale),
         fetched_at_ms: Some(runtime.catalog.fetched_at_ms),
     })
+}
+
+pub(super) async fn bound_buddy_runtime(
+    state: &ServerState,
+    execution: &proxy::provider_ops::ProviderExecution,
+    timeout_ms: Option<u64>,
+) -> Result<crate::proxy::codebuddy_runtime::PreparedCodeBuddyRuntime, ApiError> {
+    ensure_provider_outbound_allowed(state, execution).await?;
+    let (provider_type, account_id, expected_generation) =
+        execution.managed_account_identity_target().ok_or_else(|| {
+            ApiError::bad_request(
+                "CodeBuddy model discovery requires one explicit managed Account binding",
+            )
+        })?;
+    if !provider_type.is_buddy_oauth() || provider_type != execution.stored.provider_type {
+        return Err(ApiError::bad_request(
+            "CodeBuddy model discovery managed Account has the wrong ProviderType",
+        ));
+    };
+    let timeout = timeout_ms
+        .filter(|value| *value > 0)
+        .map(std::time::Duration::from_millis)
+        .unwrap_or_else(|| execution.request_timeout());
+    let mut recovery_attempted = false;
+    loop {
+        match state
+            .prepare_codebuddy_runtime(
+                execution.stored.app,
+                &execution.stored.provider.id,
+                execution.plan.provider_revision,
+                &execution.plan.runtime_fingerprint,
+                account_id,
+                expected_generation,
+                timeout,
+            )
+            .await
+        {
+            Ok(runtime) => return Ok(runtime),
+            Err(error) if error.is_authentication_failure() && !recovery_attempted => {
+                recovery_attempted = true;
+                state
+                    .refresh_managed_account_now_for_generation(
+                        provider_type,
+                        account_id,
+                        expected_generation,
+                    )
+                    .await
+                    .map_err(map_managed_account_refresh_error)?;
+            }
+            Err(error) => return Err(codebuddy_runtime_api_error(error, provider_type)),
+        }
+    }
 }
 
 pub(in crate::api) fn buddy_catalog_models(
@@ -4415,7 +4570,8 @@ async fn fetch_trae_provider_models(
                             "capabilities": {
                                 "stream": true,
                                 "tools": capability.supports_tools,
-                                "images": provider_type != ProviderType::TraeSolo,
+                                "channelAcceptsImages": provider_type != ProviderType::TraeSolo,
+                                "images": capability.supports_images,
                                 "toolMode": if provider_type == ProviderType::TraeSolo { "native" } else { "prompt_emulation_opt_in" },
                                 "structuredOutput": false,
                                 "previousResponseId": true,
@@ -4982,6 +5138,9 @@ fn antigravity_provider_models_fetch_result(
                     "supportsThinking": descriptor.supports_thinking,
                     "supportsWebSearch": descriptor.supports_web_search,
                     "thinkingBudget": descriptor.thinking_budget,
+                    "thinkingLevel": descriptor.thinking_level.level(),
+                    "thinkingLevelFields": descriptor.thinking_level,
+                    "thinkingLevelConflict": descriptor.thinking_level.conflicts(),
                     "recommended": descriptor.recommended,
                     "maxTokens": descriptor.max_tokens,
                     "maxOutputTokens": descriptor.max_output_tokens,
@@ -5015,6 +5174,8 @@ fn kiro_provider_models_fetch_result(
                 "id": descriptor.model_id,
                 "object": "model",
                 "description": descriptor.description,
+                "supported_input_types": descriptor.supported_input_types,
+                "driver_input_types": ["text", "image"],
                 "token_limits": {
                     "max_input_tokens": descriptor.max_input_tokens,
                     "max_output_tokens": descriptor.max_output_tokens,
@@ -5091,44 +5252,6 @@ fn claude_provider_models_fetch_result(
         stale: Some(catalog.stale),
         fetched_at_ms: Some(catalog.fetched_at_ms),
     }
-}
-
-pub(in crate::api) fn parse_provider_models(raw: &Value) -> Vec<FetchedProviderModel> {
-    let models = raw
-        .get("data")
-        .and_then(Value::as_array)
-        .or_else(|| raw.get("models").and_then(Value::as_array))
-        .cloned()
-        .unwrap_or_default();
-    models
-        .into_iter()
-        .filter_map(|model| {
-            let upstream_model = model
-                .get("id")
-                .and_then(Value::as_str)
-                .or_else(|| model.get("name").and_then(Value::as_str))?
-                .trim()
-                .to_string();
-            if upstream_model.is_empty() {
-                return None;
-            }
-            let id = upstream_model
-                .strip_prefix("models/")
-                .unwrap_or(&upstream_model)
-                .to_string();
-            let display_name = model
-                .get("displayName")
-                .or_else(|| model.get("display_name"))
-                .and_then(Value::as_str)
-                .map(str::to_string);
-            Some(FetchedProviderModel {
-                id,
-                upstream_model,
-                display_name,
-                raw: model,
-            })
-        })
-        .collect()
 }
 
 pub(in crate::api) async fn create_provider_from_preset(
@@ -5877,6 +6000,7 @@ pub(in crate::api) fn map_managed_account_refresh_error(
 #[cfg(test)]
 mod tests {
     include!("providers/opencode_zen_tests.rs");
+    include!("providers/cursor_catalog_tests.rs");
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -6753,6 +6877,7 @@ mod tests {
     }
 
     include!("providers/trae_enhancement_tests.rs");
+    include!("providers/buddy_share_tests.rs");
 
     async fn install_trae_discovery_execution(
         state: &ServerState,
@@ -7479,6 +7604,7 @@ mod tests {
         state: &ServerState,
         provider_type: ProviderType,
         rail_enabled: bool,
+        catalog_test_origin: Option<&str>,
     ) -> proxy::provider_ops::ProviderExecution {
         let account_id = "cursor-provider-test-account";
         if provider_type == ProviderType::CursorOAuth {
@@ -7499,7 +7625,7 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let (profile_id, settings_config) = match provider_type {
+        let (profile_id, mut settings_config) = match provider_type {
             ProviderType::CursorOAuth => (
                 "codex.cursor_oauth",
                 json!({
@@ -7520,6 +7646,14 @@ mod tests {
             ),
             _ => unreachable!("Cursor Provider test helper requires a Cursor type"),
         };
+        if let Some(origin) = catalog_test_origin {
+            if provider_type == ProviderType::CursorOAuth {
+                settings_config["testCursorModelsUrl"] =
+                    json!(format!("{origin}/aiserver.v1.AiService/AvailableModels"));
+            } else {
+                settings_config["testCursorSdkModelsOrigin"] = json!(origin);
+            }
+        }
         let stored = StoredProvider {
             app: AppKind::Codex,
             provider: Provider {
@@ -8017,7 +8151,7 @@ mod tests {
             let state = provider_api_test_state(provider_type.as_str());
             let config_dir = state.config_dir.clone();
             let execution =
-                install_cursor_provider_test_execution(&state, provider_type, true).await;
+                install_cursor_provider_test_execution(&state, provider_type, true, None).await;
 
             let response = test_provider_inner(
                 &state,
@@ -8054,7 +8188,8 @@ mod tests {
         let state = provider_api_test_state("cursor-disabled-rail");
         let config_dir = state.config_dir.clone();
         let execution =
-            install_cursor_provider_test_execution(&state, ProviderType::CursorApiKey, false).await;
+            install_cursor_provider_test_execution(&state, ProviderType::CursorApiKey, false, None)
+                .await;
 
         let response = test_provider_inner(
             &state,
@@ -9813,6 +9948,9 @@ mod tests {
                                 model_status.load(std::sync::atomic::Ordering::SeqCst),
                             )
                             .unwrap();
+                            if status == StatusCode::NO_CONTENT {
+                                return (StatusCode::OK, axum::Json(json!({"models":{"gemini-3.1-pro":{"disabled":true,"supportsWebSearch":true}}})));
+                            }
                             if status != StatusCode::OK {
                                 return (status, axum::Json(json!({"error": "catalog failure"})));
                             }
@@ -9827,6 +9965,7 @@ mod tests {
                                             "supportsThinking": true,
                                             "supportsWebSearch": true,
                                             "thinkingBudget": 32768,
+                                            "thinking_level": 100,
                                             "maxTokens": 1048576,
                                             "maxOutputTokens": 65536,
                                             "supportedMimeTypes": {"image/png": true}
@@ -9901,7 +10040,7 @@ mod tests {
                         Provider {
                             id: id.to_string(),
                             name: name.to_string(),
-                            settings_config: json!({"testAntigravityModelsUrl": models_url}),
+                            settings_config: json!({"testAntigravityModelsUrl": models_url,"modelMapping":{"mode":"passthrough"}}),
                             category: None,
                             meta: Some(ProviderMeta {
                                 provider_type: Some(provider_type.to_string()),
@@ -9973,6 +10112,13 @@ mod tests {
         assert_eq!(gemini.raw["capabilities"]["supportsWebSearch"], true);
         assert_eq!(gemini.raw["deprecatedAliases"], json!(["gemini-old"]));
 
+        assert_eq!(gemini.raw["capabilities"]["thinkingLevel"], "xhigh");
+        assert_eq!(
+            gemini.raw["capabilities"]["thinkingLevelFields"],
+            json!({"thinking_level":100})
+        );
+        assert_eq!(gemini.raw["capabilities"]["thinkingLevelConflict"], false);
+
         model_status.store(503, std::sync::atomic::Ordering::SeqCst);
         let stale = fetch_provider_models_inner(&state, &execution, Some(2_000))
             .await
@@ -10001,6 +10147,10 @@ mod tests {
         };
         assert_eq!(auth_error.status, StatusCode::BAD_GATEWAY);
 
+        model_status.store(503, std::sync::atomic::Ordering::SeqCst);
+        assert!(fetch_provider_models_inner(&state, &execution, Some(2000))
+            .await
+            .is_err());
         let account = state
             .find_account_for_provider(
                 ProviderType::AntigravityOAuth,
@@ -10058,6 +10208,62 @@ mod tests {
             authorization == "Bearer antigravity-bound-access"
                 || authorization == "Bearer agy-bound-access"
         }));
+        use crate::api::grok_catalog_provider_tests::{
+            configure_test_router, configure_test_share_binding, signed_catalog_get,
+        };
+        configure_test_router(&state).await;
+        model_status.store(200, std::sync::atomic::Ordering::SeqCst);
+        for (provider, rail) in [
+            (
+                "antigravity-bound-model-provider",
+                ProviderType::AntigravityOAuth,
+            ),
+            ("agy-bound-model-provider", ProviderType::AgyOAuth),
+        ] {
+            configure_test_share_binding(&state, provider, AppKind::Gemini, provider.into(), rail)
+                .await;
+            let list = signed_catalog_get(&state, provider, "/v1beta/models", StatusCode::OK).await;
+            assert_eq!(list["models"].as_array().unwrap().len(), 3);
+            let model = signed_catalog_get(
+                &state,
+                provider,
+                "/v1beta/models/gemini-3.1-pro",
+                StatusCode::OK,
+            )
+            .await;
+            assert_eq!(model["inputTokenLimit"], 1048576);
+            assert_eq!(model["outputTokenLimit"], 65536);
+            assert_eq!(
+                model["supportedGenerationMethods"],
+                json!(["generateContent", "streamGenerateContent", "countTokens"])
+            );
+        }
+        model_status.store(204, std::sync::atomic::Ordering::SeqCst);
+        let revoked = signed_catalog_get(
+            &state,
+            "antigravity-bound-model-provider",
+            "/v1/models?app=gemini",
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(revoked["data"], json!([]));
+        assert_eq!(revoked["source"], "authenticated_fetch_available_models");
+        let revoked_account = state
+            .find_account_for_provider(
+                ProviderType::AntigravityOAuth,
+                "antigravity-bound-model-account",
+            )
+            .await
+            .unwrap();
+        assert!(!revoked_account
+            .capability_observations
+            .values()
+            .any(|o| o.dimension.starts_with("model_search:")));
+        // The separate generation-drift fixture below is an unshared account.
+        state
+            .mutate_shares_immediate(|shares| shares.delete("antigravity-bound-model-provider"))
+            .await
+            .unwrap();
         let requests_before_generation_drift = observed.lock().unwrap().len();
         state
             .mutate_accounts_immediate(|accounts| {
@@ -10195,7 +10401,7 @@ mod tests {
                     Provider {
                         id: "copilot-model-provider".to_string(),
                         name: "Copilot model provider".to_string(),
-                        settings_config: json!({"testCopilotModelsUrl": models_url}),
+                        settings_config: json!({"testCopilotModelsUrl": models_url,"modelMapping":{"mode":"single","upstreamModel":"claude-sonnet-5"},"modelCatalog":{"models":[{"model":"client-alias","upstreamModel":"claude-sonnet-5"}]}}),
                         category: None,
                         meta: Some(ProviderMeta {
                             provider_type: Some("github_copilot".to_string()),
@@ -10278,6 +10484,38 @@ mod tests {
             claude.raw.pointer("/apiOrigin").and_then(Value::as_str),
             Some("https://api.githubcopilot.com")
         );
+        use crate::api::grok_catalog_provider_tests::{
+            configure_test_router, configure_test_share_binding, signed_catalog_get,
+        };
+        configure_test_router(&state).await;
+        configure_test_share_binding(
+            &state,
+            "copilot-catalog-share",
+            AppKind::Claude,
+            "copilot-model-provider".into(),
+            ProviderType::GitHubCopilot,
+        )
+        .await;
+        let share = signed_catalog_get(
+            &state,
+            "copilot-catalog-share",
+            "/v1/models?app=claude",
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(share["source"], "copilot_account_cache");
+        assert_eq!(share["stale"], false);
+        assert_eq!(share["fetchedAtMs"].as_i64(), fetched.fetched_at_ms);
+        assert_eq!(
+            share["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| row["id"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            ["claude-sonnet-5", "client-alias"]
+        );
+        assert_eq!(share["data"][1]["contextWindow"], 200_000);
         let observation = observation.lock().unwrap();
         assert_eq!(observation.authorization, "Bearer copilot-model-sub-token");
         assert_eq!(

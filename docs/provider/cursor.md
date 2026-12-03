@@ -5,6 +5,16 @@ Cursor OAuth and API Key expose Anthropic Messages, OpenAI Chat and Responses. G
 
 Cursor Provider profiles remain `experimental` until OAuth and API-key credentials pass separate real-account runs. Public model discovery, forward, and Provider test are `fixture_verified`; local tests never set `live_verified`.
 
+## Model discovery
+
+| Caller and credential | Upstream or local source | Response and scope |
+| --- | --- | --- |
+| Admin `POST /api/providers/:id/fetch-models`, Cursor OAuth | The bound OAuth account calls `AiService/AvailableModels` with unary Connect JSON. | `source=cursor_available_models`, fetch time and exact model IDs. An explicit empty list yields zero rows. Disabled rows are omitted. A response that overlaps account replacement or token rotation is discarded. |
+| Signed Share `GET /v1/models`, Cursor OAuth | Configured model names and local Cursor selectors | `source=cursor_local_selectors` for the selected Provider. This list has no upstream fetch time. The admin observation is independent of OAuth model selection during inference. |
+| Admin or signed Share, Cursor SDK key | `GET https://api.cursor.com/v1/models` with the bound Provider key | `source=cursor_public_api`. Admin refresh returns upstream IDs and replaces the exact credential's cached snapshot. Share adds namespaced selectors. A successful empty list clears visible IDs and a 401/403 invalidates that scope. Only Share may display a bounded stale snapshot on a transient fetch failure. |
+
+OmniRoute's JSON normalizer also adds four local router aliases, including for an empty upstream list. The admin result preserves the upstream list. Protobuf, ambiguous lists and error envelopes need distinct handling. The current OAuth reader returns 502 for those inputs. Real-account acceptance requires a catalog and generation for the same model and binding, plus an empty or withdrawn model observation. [Reference normalizer](https://github.com/diegosouzapw/OmniRoute/blob/443d66996d69d7ecf887fd61158404a3cca1b192/src/lib/providerModels/cursorAvailableModels.ts) · [Server dispatch](../../src/api/cursor_models.rs) · [Loopback cases](../../src/api/providers/cursor_catalog_tests.rs)
+
 ## Evidence and public discovery
 
 - Registry driver contract revision 4 marks forward, test, discovery, and connectivity as supported. Public selection returns static OAuth aliases and exact-scope API-key `/v1/models` results; a successful empty catalog is authoritative, while transient stale data is presentation-only and never authorizes a wire model.

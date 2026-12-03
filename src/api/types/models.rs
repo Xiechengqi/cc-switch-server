@@ -33,12 +33,30 @@ pub(in crate::api) struct OpenAiModelsResponse {
     pub(in crate::api) catalog_entries: Option<Vec<crate::proxy::qoder_runtime::QoderCatalogEntry>>,
 }
 
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(in crate::api) struct ModelRouteDetails {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::api) upstream_default_reasoning_effort: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::api) default_reasoning_effort: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::api) max_mode_context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(in crate::api) selection: Option<&'static str>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::api) struct OpenAiModel {
+    #[serde(flatten)]
+    pub(in crate::api) route_details: ModelRouteDetails,
     pub(in crate::api) id: String,
     pub(in crate::api) object: &'static str,
     pub(in crate::api) owned_by: String,
+    /// Present for a native Gemini descriptor, including one with no declared methods.
+    #[serde(skip)]
+    pub(in crate::api) gemini_methods: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(in crate::api) reasoning_efforts: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

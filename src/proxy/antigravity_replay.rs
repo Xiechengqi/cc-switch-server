@@ -647,17 +647,22 @@ fn canonical_history_content(content: &Value) -> Value {
         object.remove("cache_control");
         if let Some(parts) = object.get_mut("parts").and_then(Value::as_array_mut) {
             for part in parts {
+                let consistent = native_signature(part).is_ok();
                 let Some(part) = part.as_object_mut() else {
                     continue;
                 };
                 // Ignore replay metadata only at Gemini part positions. Tool
                 // arguments and results may contain identical business keys.
+                part.remove("cache_control");
+                if !consistent {
+                    continue;
+                }
                 part.remove("thoughtSignature");
                 part.remove("thought_signature");
-                part.remove("cache_control");
                 if let Some(extra) = part.get_mut("extra_content").and_then(Value::as_object_mut) {
                     if let Some(google) = extra.get_mut("google").and_then(Value::as_object_mut) {
                         google.remove("thought_signature");
+                        google.remove("thoughtSignature");
                         if google.is_empty() {
                             extra.remove("google");
                         }
@@ -686,17 +691,24 @@ fn canonical_history_value(value: &Value) -> Value {
     }
 }
 
-fn native_signature(part: &Value) -> Option<&str> {
-    [
+// Two different, valid vendor signatures cannot authorize the same part.
+fn native_signature(part: &Value) -> Result<Option<&str>, ()> {
+    let mut values = [
         part.get("thoughtSignature"),
         part.get("thought_signature"),
+        part.pointer("/extra_content/google/thoughtSignature"),
         part.pointer("/extra_content/google/thought_signature"),
     ]
     .into_iter()
     .flatten()
     .filter_map(Value::as_str)
     .map(str::trim)
-    .find(|signature| signature.len() >= 16 && signature.len() <= MAX_SIGNATURE_BYTES)
+    .filter(|signature| (16..=MAX_SIGNATURE_BYTES).contains(&signature.len()));
+    let first = values.next();
+    if values.any(|value| Some(value) != first) {
+        return Err(());
+    }
+    Ok(first)
 }
 
 fn part_target(part: &Value) -> Option<(String, String)> {
@@ -731,8 +743,12 @@ fn capture_turn(
     let mut function_occurrences = HashMap::<String, usize>::new();
     let mut target_occurrences = HashMap::<(String, String), usize>::new();
     let mut seen_ids = HashSet::<String>::new();
+    // Keep the candidate's tool identities for disambiguation even if it cannot sign a replay.
+    let publishable = publishable && parts.iter().all(|part| native_signature(part).is_ok());
     for part in parts {
         let signature = native_signature(part)
+            .ok()
+            .flatten()
             .filter(|_| publishable)
             .map(str::to_string);
         if let Some(call) = part.get("functionCall").and_then(Value::as_object) {
@@ -862,6 +878,9 @@ fn function_call_items(items: &[ReplayItem]) -> Vec<&ReplayItem> {
 fn patch_model_content(content: &Value, items: &[ReplayItem]) -> Option<Value> {
     let mut patched = content.clone();
     let parts = patched.get_mut("parts")?.as_array_mut()?;
+    if parts.iter().any(|part| native_signature(part).is_err()) {
+        return None;
+    }
     let mut matched_functions = 0usize;
     let mut preceding_signature = None;
     let mut signed_call_seen = false;
@@ -918,14 +937,15 @@ fn patch_model_content(content: &Value, items: &[ReplayItem]) -> Option<Value> {
                         .then_some(preceding_signature.as_ref())
                         .flatten()
                 });
-                if let Some(existing) = native_signature(part) {
+                if let Some(existing) = native_signature(part).ok()? {
                     if replay_signature.is_some_and(|cached| cached != existing) {
                         return None;
                     }
                 } else if let Some(signature) = replay_signature {
                     part["thoughtSignature"] = Value::String(signature.clone());
                 }
-                signed_call_seen |= native_signature(part).is_some();
+                signed_call_seen |=
+                    replay_signature.is_some() || native_signature(part).ok()?.is_some();
                 preceding_signature = None;
                 if let Some(id) = id {
                     let call = part.get_mut("functionCall")?.as_object_mut()?;
@@ -958,7 +978,7 @@ fn patch_model_content(content: &Value, items: &[ReplayItem]) -> Option<Value> {
                         seen = seen.saturating_add(1);
                         continue;
                     }
-                    match native_signature(part) {
+                    match native_signature(part).ok()? {
                         Some(existing) if existing != thought_signature => return None,
                         None => {
                             part["thoughtSignature"] = Value::String(thought_signature.clone());
@@ -1529,7 +1549,9 @@ fn merge_stream_content(target: &mut Value, source: &Value) {
     for part in source_parts {
         // A signature closes a non-empty segment; only an unsigned prefix may
         // absorb a later signed fragment without changing signature ownership.
-        let merge_text = part.get("functionCall").is_none()
+        let signature = native_signature(part);
+        let merge_text = signature.is_ok()
+            && part.get("functionCall").is_none()
             && part.get("text").and_then(Value::as_str).is_some()
             && target_parts.last().is_some_and(|last| {
                 last.get("functionCall").is_none()
@@ -1537,10 +1559,11 @@ fn merge_stream_content(target: &mut Value, source: &Value) {
                         .get("text")
                         .and_then(Value::as_str)
                         .is_some_and(|text| {
-                            native_signature(last).is_none_or(|signature| {
-                                text.is_empty()
-                                    && native_signature(part)
-                                        .is_none_or(|next_signature| next_signature == signature)
+                            native_signature(last).is_ok_and(|previous| {
+                                previous.is_none()
+                                    || (text.is_empty()
+                                        && signature
+                                            .is_ok_and(|next| next.is_none() || next == previous))
                             })
                         })
                     && last.get("thought").and_then(Value::as_bool)
@@ -1555,7 +1578,7 @@ fn merge_stream_content(target: &mut Value, source: &Value) {
                 text
             );
             last["text"] = Value::String(combined);
-            if let Some(signature) = native_signature(part) {
+            if let Ok(Some(signature)) = signature {
                 last["thoughtSignature"] = Value::String(signature.to_string());
             }
         } else {
@@ -1613,7 +1636,7 @@ mod tests {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .any(|part| native_signature(part) == Some(SIG_A)),
+                    .any(|part| native_signature(part) == Ok(Some(SIG_A))),
                 "the caller may retain calls while omitting private thought content"
             );
             assert_eq!(
@@ -2483,8 +2506,14 @@ mod tests {
         continuation_history[1]["parts"][0]["cache_control"] = json!({"type":"ephemeral"});
         continuation_history[1]["parts"][0]["extra_content"]["google"]["thought_signature"] =
             json!(SIG_B);
+        continuation_history[1]["parts"][0]["extra_content"]["google"]["thoughtSignature"] =
+            json!(SIG_B);
         let metadata_only = request(Value::Array(continuation_history.clone()));
         assert!(apply_replay(&metadata_only, &chain).applied);
+
+        let mut conflicting = continuation_history.clone();
+        conflicting[1]["parts"][0]["extra_content"]["google"]["thoughtSignature"] = json!(SIG_A);
+        assert!(!apply_replay(&request(Value::Array(conflicting)), &chain).applied);
 
         for (field, value) in [
             ("thoughtSignature", "business-two"),

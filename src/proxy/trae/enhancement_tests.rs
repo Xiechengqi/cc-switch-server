@@ -253,3 +253,23 @@ fn trae_usage_details_and_memory_exhaustion_remain_explicit() {
             .is_err());
     }
 }
+
+#[test]
+fn raw_model_output_boundary_and_explicit_image_denial_match_catalog() {
+    let mut caps = capability();
+    caps.max_output_tokens = Some(32000);
+    let image = json!({"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}],"max_tokens":32000});
+    for vision in [None, Some(true), Some(false)] {
+        caps.supports_images = vision;
+        let result = build_raw_payload(&image, &caps.id, &caps, false);
+        if vision == Some(false) {
+            assert!(result.unwrap_err().contains("does not support image"));
+        } else {
+            assert_eq!(result.unwrap().0["parameters"]["max_tokens"], 32000);
+        }
+    }
+    let text = json!({"messages":[{"role":"user","content":"hi"}],"max_tokens":32001});
+    assert!(build_raw_payload(&text, &caps.id, &caps, false)
+        .unwrap_err()
+        .contains("exceeds"));
+}

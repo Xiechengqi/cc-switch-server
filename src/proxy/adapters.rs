@@ -453,7 +453,9 @@ impl GenericForwardingAdapter {
             if let Some(upstream_format) =
                 upstream_format_for_route(stored, Some(route), &request.body)
             {
-                request.body = ensure_stream_enabled(request.body.clone(), upstream_format)?;
+                if upstream_format != UpstreamFormat::GeminiNative {
+                    request.body = ensure_stream_enabled(request.body.clone(), upstream_format)?;
+                }
             }
         }
         if is_gemini_v1internal_provider_type(stored.provider_type) {
@@ -571,7 +573,25 @@ pub(super) fn resolve_runtime_endpoint_for_request(
             plan.driver_id
         ))
     })?;
-    let path = if plan.profile_id.as_str() == "claude.deepseek_api" {
+    let path = if route == ProxyRoute::Gemini && upstream_format == UpstreamFormat::GeminiNative {
+        let path = gemini_path.as_deref().unwrap_or_default();
+        let action = gemini_action(path)
+            .ok_or_else(|| ProxyError::bad_request("invalid Gemini model action"))?;
+        let model = request
+            .actual_model
+            .as_deref()
+            .and_then(crate::domain::providers::gemini_ingress::native_model_id)
+            .ok_or_else(|| ProxyError::bad_request("invalid Gemini model resource"))?;
+        let query = if action == "streamGenerateContent" && path.ends_with("?alt=sse") {
+            "?alt=sse"
+        } else {
+            ""
+        };
+        format!(
+            "/v1beta/models/{}:{action}{query}",
+            percent_encode_path_segment(model)
+        )
+    } else if plan.profile_id.as_str() == "claude.deepseek_api" {
         format!(
             "/anthropic{}",
             upstream_path(upstream_format, route, gemini_path, request)
@@ -708,6 +728,63 @@ fn maybe_inject_gemini_cross_protocol_route_model(
         return Ok(body);
     }
     maybe_inject_gemini_route_model(body, route, gemini_path)
+}
+
+pub(super) fn gemini_action(path: &str) -> Option<&str> {
+    path.split('?')
+        .next()?
+        .rsplit_once(':')
+        .map(|(_, action)| action)
+}
+
+pub(super) fn apply_fixed_gemini_resource(
+    body: &Bytes,
+    action: &str,
+    id: &str,
+) -> Result<Bytes, ProxyError> {
+    let mut value: Value = serde_json::from_slice(body)
+        .map_err(|_| ProxyError::bad_request("Gemini request must be a JSON object"))?;
+    let object = value
+        .as_object_mut()
+        .ok_or_else(|| ProxyError::bad_request("Gemini request must be a JSON object"))?;
+    let resource = Value::String(format!("models/{id}"));
+    if let Some(model) = object.get_mut("model") {
+        *model = resource.clone();
+    }
+    match action {
+        "batchEmbedContents" => {
+            let rows = object
+                .get_mut("requests")
+                .and_then(Value::as_array_mut)
+                .ok_or_else(|| {
+                    ProxyError::bad_request("Gemini batch embedding requires a requests array")
+                })?;
+            for row in rows {
+                row.as_object_mut()
+                    .ok_or_else(|| {
+                        ProxyError::bad_request("invalid Gemini batch embedding request")
+                    })?
+                    .insert("model".into(), resource.clone());
+            }
+        }
+        "countTokens" => {
+            for key in ["generateContentRequest", "generate_content_request"] {
+                if let Some(nested) = object.get_mut(key) {
+                    nested
+                        .as_object_mut()
+                        .ok_or_else(|| {
+                            ProxyError::bad_request("invalid Gemini generateContentRequest")
+                        })?
+                        .insert("model".into(), resource.clone());
+                }
+            }
+        }
+        _ if !object.contains_key("model") => return Ok(body.clone()),
+        _ => {}
+    }
+    Ok(Bytes::from(serde_json::to_vec(&value).map_err(|_| {
+        ProxyError::bad_request("invalid Gemini model resource")
+    })?))
 }
 
 fn gemini_model_from_path(gemini_path: Option<&str>) -> Option<String> {
@@ -4518,6 +4595,15 @@ fn apply_model_mapping(
         .filter(|model| !model.is_empty())
         .map(str::to_string);
 
+    if requested_model.is_none()
+        && context.route == Some(ProxyRoute::Gemini)
+        && context.provider_type == ProviderType::Gemini
+    {
+        // Native actions select the top-level model in the URL. A fixed policy
+        // must not synthesize a JSON field which the client omitted.
+        return (body, ModelSelection::default());
+    }
+
     if let Some(decision) = resolve_model_mapping(settings, requested_model.as_deref(), context) {
         value["model"] = Value::String(decision.actual_model.clone());
         if let Ok(bytes) = serde_json::to_vec(&value) {
@@ -4612,6 +4698,9 @@ fn direct_model_mapping(mapping: &Value, requested_model: &str) -> Option<ModelM
 
 fn direct_model_mapping_value(value: Option<&Value>) -> Option<String> {
     let value = value?;
+    if value.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
     if let Some(actual_model) = value
         .as_str()
         .map(str::trim)
@@ -4619,7 +4708,11 @@ fn direct_model_mapping_value(value: Option<&Value>) -> Option<String> {
     {
         return Some(actual_model.to_string());
     }
-    let actual_model = string_field(
+    mapping_target(value)
+}
+
+fn mapping_target(value: &Value) -> Option<String> {
+    string_field(
         value,
         &[
             "upstreamModel",
@@ -4631,8 +4724,113 @@ fn direct_model_mapping_value(value: Option<&Value>) -> Option<String> {
             "target",
             "to",
         ],
-    )?;
-    Some(actual_model)
+    )
+}
+
+/// Finite client aliases usable in a model list. Wildcard/default rules can
+/// route a request, but cannot name a specific model for discovery.
+pub(crate) fn configured_model_aliases(
+    settings: &Value,
+    app: AppKind,
+    provider_type: ProviderType,
+) -> Vec<(String, String)> {
+    let routes: &[ProxyRoute] = match app {
+        AppKind::Claude => &[ProxyRoute::ClaudeMessages, ProxyRoute::ClaudeCountTokens],
+        AppKind::Codex => &[
+            ProxyRoute::CodexChatCompletions,
+            ProxyRoute::CodexResponses,
+            ProxyRoute::CodexResponsesCompact,
+        ],
+        AppKind::Gemini => &[ProxyRoute::Gemini],
+    };
+    let applies = |row: &Value| {
+        routes.iter().any(|route| {
+            context_matches(
+                row,
+                ModelMappingContext {
+                    app,
+                    provider_type,
+                    route: Some(*route),
+                },
+            )
+        })
+    };
+    let mut aliases = Vec::new();
+    let mapping = settings
+        .get("modelMapping")
+        .or_else(|| settings.get("model_mapping"));
+    if let Some(map) = mapping.and_then(Value::as_object) {
+        let reserved = [
+            "mode",
+            "upstreamModel",
+            "upstream_model",
+            "mappings",
+            "rules",
+            "modelRules",
+            "model_rules",
+        ];
+        let legacy = map.iter().filter(|(name, _)| {
+            !reserved.contains(&name.as_str())
+                && (name.as_str() != "model" || !map.contains_key("mode"))
+        });
+        let nested = map
+            .get("mappings")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten();
+        for (name, value) in legacy.chain(nested) {
+            if let Some(target) = direct_model_mapping_value(Some(value)) {
+                aliases.push((name.trim().to_owned(), target));
+            }
+        }
+        if let Some(rules) = map
+            .get("rules")
+            .or_else(|| map.get("modelRules"))
+            .or_else(|| map.get("model_rules"))
+            .and_then(Value::as_array)
+        {
+            for rule in rules {
+                if rule["enabled"].as_bool() == Some(false) || !applies(rule) {
+                    continue;
+                }
+                let (Some(target), Some(selector)) =
+                    (mapping_target(rule), rule_model_selector(rule))
+                else {
+                    continue;
+                };
+                let selectors = selector
+                    .as_array()
+                    .map(Vec::as_slice)
+                    .unwrap_or_else(|| std::slice::from_ref(selector));
+                for name in selectors.iter().filter_map(Value::as_str).map(str::trim) {
+                    if !name.is_empty() && !name.contains('*') {
+                        aliases.push((name.to_owned(), target.clone()));
+                    }
+                }
+            }
+        }
+    }
+    let catalog = settings
+        .get("modelCatalog")
+        .or_else(|| settings.get("model_catalog"));
+    for row in catalog
+        .and_then(|v| v.get("models"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        if row["enabled"] == false || !applies(row) {
+            continue;
+        }
+        if let (Some(alias), Some(target)) = (
+            string_field(row, &["model", "id", "name"]),
+            string_field(row, &["upstreamModel", "upstream_model"]),
+        ) {
+            aliases.push((alias, target));
+        }
+    }
+    aliases.retain(|(alias, _)| !alias.is_empty());
+    aliases
 }
 
 fn catalog_model_mapping(
@@ -4646,7 +4844,7 @@ fn catalog_model_mapping(
         .and_then(|catalog| catalog.get("models"))
         .and_then(Value::as_array)?;
     models.iter().find_map(|model| {
-        if !context_matches(model, context) {
+        if model["enabled"] == false || !context_matches(model, context) {
             return None;
         }
         let route_model = string_field(model, &["model", "id", "name"])?;
@@ -4678,19 +4876,7 @@ fn rule_model_mapping(
         if !context_matches(rule, context) || !rule_matches_model(rule, requested_model) {
             return None;
         }
-        let actual_model = string_field(
-            rule,
-            &[
-                "upstreamModel",
-                "upstream_model",
-                "actualModel",
-                "actual_model",
-                "targetModel",
-                "target_model",
-                "target",
-                "to",
-            ],
-        )?;
+        let actual_model = mapping_target(rule)?;
         Some(ModelMappingDecision {
             actual_model,
             source: "model_mapping_rule",
@@ -4799,8 +4985,8 @@ fn has_any_key(value: &Value, keys: &[&str]) -> bool {
     keys.iter().any(|key| value.get(*key).is_some())
 }
 
-fn rule_matches_model(rule: &Value, requested_model: &str) -> bool {
-    let model_selectors = [
+fn rule_model_selector(rule: &Value) -> Option<&Value> {
+    [
         "match",
         "pattern",
         "from",
@@ -4808,11 +4994,15 @@ fn rule_matches_model(rule: &Value, requested_model: &str) -> bool {
         "source_model",
         "requestedModel",
         "requested_model",
-    ];
-    if let Some(value) = model_selectors.iter().find_map(|key| rule.get(*key)) {
-        return model_selector_matches(value, requested_model);
-    }
-    if let Some(value) = rule.get("models").or_else(|| rule.get("requestModels")) {
+        "models",
+        "requestModels",
+    ]
+    .iter()
+    .find_map(|key| rule.get(*key))
+}
+
+fn rule_matches_model(rule: &Value, requested_model: &str) -> bool {
+    if let Some(value) = rule_model_selector(rule) {
         return model_selector_matches(value, requested_model);
     }
     rule.get("default").and_then(Value::as_bool) == Some(true)

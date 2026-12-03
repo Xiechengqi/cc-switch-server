@@ -56,7 +56,7 @@ pub fn build_trae_payload(
         .cloned()
         .ok_or_else(|| "Trae canonical Chat request must be an object".to_string())?;
 
-    reject_images(&payload)?;
+    reject_images(&payload, "Trae Solo")?;
     normalize_messages(&mut payload)?;
     normalize_tool_choice(&mut payload)?;
     normalize_tools(&mut payload)?;
@@ -78,7 +78,7 @@ pub fn build_trae_payload(
     Ok(Value::Object(payload))
 }
 
-fn reject_images(payload: &Map<String, Value>) -> Result<(), String> {
+fn reject_images(payload: &Map<String, Value>, target: &str) -> Result<(), String> {
     let Some(messages) = payload.get("messages").and_then(Value::as_array) else {
         return Ok(());
     };
@@ -105,7 +105,7 @@ fn reject_images(payload: &Map<String, Value>) -> Result<(), String> {
                 || part.contains_key("inlineData")
             {
                 return Err(format!(
-                    "Trae Solo does not support image input (message {message_index}, part {part_index})"
+                    "{target} does not support image input (message {message_index}, part {part_index})"
                 ));
             }
         }
@@ -1657,6 +1657,7 @@ mod tests {
             id: "DeepSeek-V4-Pro-Official".to_string(),
             display_name: "DeepSeek V4".to_string(),
             context_window: Some(200_000),
+            supports_images: None,
             context_window_max: Some(1_000_000),
             max_output_tokens: Some(16_384),
             prompt_max_tokens: None,

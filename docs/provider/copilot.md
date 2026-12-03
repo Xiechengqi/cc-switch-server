@@ -26,6 +26,10 @@ Request plan 保留模型描述、目录有效期以及完整 auth scope，发�
 
 Native Messages 加固定 `anthropic-version: 2023-06-01`，不经 Chat 透传签名 thinking、工具历史和 cache 正文。Native Responses 不经 Chat 透传 encrypted reasoning、previous_response_id 与原生 input。终态检测、错误和流/非流聚合按实际选中的协议运行；不以 EOF 伪造完成。
 
+## Premium 用量与 Share 月界
+
+账号卡按官方席位的 plan/SKU 显示套餐。有限额度优先读取精确剩余量，并区分数字、数字字符串、显式零与缺少消费信息。组织池可用、组织池耗尽及无限分别展示。Share 采纳月界时核对当前账号、GitHub 域名、身份和短票代次、原始用量回执的有效期，以及回执与缓存档位的有限额度和重置时间。具备匹配原回执的历史账号快照可在加载时重算展示，同时保留采样时间。[额度回执](../../src/domain/accounts/copilot/quota.rs) · [Share 周期](../../src/domain/sharing/quota_cycle_source.rs)
+
 ## 默认请求语义
 
 Copilot optimizer 默认保留身份、分类与 request-id Header。以下正文改变默认关闭，需要各自显式 opt-in：

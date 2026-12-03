@@ -1955,9 +1955,17 @@ fn account_context_for_share(
             }),
         subscription_expires_at: account.and_then(account_subscription_expires_at),
         subscription_remaining_ms: account.and_then(account_subscription_remaining_ms),
-        quota_percent: account
-            .and_then(|account| account.quota_percent)
-            .or(share.quota_percent),
+        quota_percent: match account {
+            Some(account)
+                if account.provider_type == ProviderType::GitHubCopilot
+                    && account.quota.as_ref().is_some_and(|q| q.success) =>
+            {
+                account.quota_percent
+            }
+            _ => account
+                .and_then(|account| account.quota_percent)
+                .or(share.quota_percent),
+        },
     }
 }
 
@@ -2112,6 +2120,11 @@ fn upstream_quota_from_account(account: &Account, share: &Share) -> Option<Share
             .iter()
             .map(|tier| {
                 let mut projected = share_upstream_quota_tier_from_account(tier);
+                if account.provider_type == ProviderType::GitHubCopilot {
+                    if let Some(label) = &tier.label {
+                        projected.label = label.clone();
+                    }
+                }
                 if let Some(label) = buddy_package_label(account, tier) {
                     projected.label = label;
                 }
@@ -3476,6 +3489,45 @@ mod tests {
         assert_eq!(fable.relative_weekly_capacity, Some(0.5));
         assert_eq!(fable.source.as_deref(), Some("anthropic_ratelimit_7d_oi"));
         assert!(quota.unobserved_tiers.is_empty());
+    }
+
+    #[test]
+    fn antigravity_ide_share_quota_retains_unknown_models_beside_measured_groups() {
+        use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
+        let share = test_share(ProviderType::AntigravityOAuth, None);
+        let mut account = test_account(ProviderType::AntigravityOAuth);
+        let mut quota = AccountQuota {
+            success: true,
+            extra_usage: Some(json!({})),
+            ..Default::default()
+        };
+        let response: IdeQuotaResponse = serde_json::from_value(json!({"buckets":[
+            {"modelId":"gemini-flash", "remainingFraction":1},
+            {"modelId":"gemini-pro-a", "remainingFraction":0},
+            {"modelId":"gemini-pro-b", "remainingFraction":1.25}
+        ]}))
+        .unwrap();
+        response.apply(&mut quota);
+        account.quota = Some(quota);
+        let exported = upstream_quota_from_account(&account, &share).unwrap();
+        assert_eq!(
+            exported
+                .tiers
+                .iter()
+                .map(|t| t.utilization)
+                .collect::<Vec<_>>(),
+            [100.0, 0.0]
+        );
+        assert_eq!(exported.unobserved_tiers.len(), 1);
+        let hint = &exported.unobserved_tiers[0];
+        assert_eq!(
+            (&*hint.name, &*hint.source),
+            ("gemini-pro-b", "retrieve_user_quota")
+        );
+        assert!(serde_json::to_value(hint)
+            .unwrap()
+            .get("utilization")
+            .is_none());
     }
 
     #[test]
