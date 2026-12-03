@@ -7,7 +7,6 @@ pub mod web;
 pub(in crate::api) mod accounts;
 pub(in crate::api) mod backup;
 pub(crate) mod control;
-mod cursor_models;
 pub(in crate::api) mod debug;
 pub(crate) mod error;
 pub(in crate::api) mod events;
@@ -92,11 +91,9 @@ use axum::{Json, Router};
 use futures_util::Stream;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sha2::Digest;
 use tower_http::cors::CorsLayer;
 use tower_http::services::ServeDir;
 use tower_http::trace::TraceLayer;
-use zeroize::Zeroizing;
 
 use request_audit::{
     audit_inference_request, is_inference_path, new_transport_request_id, record_ingress_rejection,
@@ -112,10 +109,6 @@ use crate::clients::oauth::refresh::{
     AccountRefreshFailure,
 };
 
-use crate::domain::accounts::cursor_import::{
-    cursor_workos_user_id_from_access_token, import_from_local_cursor,
-    upsert_input_from_cursor_local_import,
-};
 use crate::domain::accounts::login::{
     OAuthLoginError, OAuthLoginFinish, OAuthLoginFinishAttempt, OAuthLoginStart, OAuthLoginStatus,
     OAuthSessionPollState,
@@ -125,9 +118,8 @@ use crate::domain::accounts::managers::{
     AccountRefreshFlightStage,
 };
 use crate::domain::accounts::oauth::{
-    build_cursor_profile_request, build_profile_request, build_refresh_request,
-    oauth_provider_spec, token_expires_soon, upsert_input_from_login_response,
-    upsert_input_from_verified_grok_login_response,
+    build_profile_request, build_refresh_request, oauth_provider_spec, token_expires_soon,
+    upsert_input_from_login_response, upsert_input_from_verified_grok_login_response,
     upsert_input_from_verified_openai_login_response, OAuthAuthorizeFlow, OAuthHttpRequest,
 };
 use crate::domain::accounts::store::{Account, UpsertAccountInput};
@@ -456,10 +448,6 @@ pub fn app_router(state: ServerState) -> Router {
             get(get_provider_account_usage).post(refresh_provider_account_usage),
         )
         .route(
-            "/api/providers/:id/cursor-account",
-            get(get_cursor_account).post(refresh_cursor_account),
-        )
-        .route(
             "/api/providers/:id/fetch-models",
             post(fetch_provider_models),
         )
@@ -517,10 +505,6 @@ pub fn app_router(state: ServerState) -> Router {
         .route(
             "/api/accounts/kiro/api-key/import",
             post(import_kiro_api_key),
-        )
-        .route(
-            "/api/accounts/cursor/local/import",
-            post(import_cursor_local_auth),
         )
         .route("/api/accounts/login/start", post(start_account_login))
         .route("/api/accounts/login/callback", get(account_login_callback))
@@ -1567,11 +1551,16 @@ pub(super) async fn validate_router_share_surface(
         .and_then(|share| share.bindings.iter().find(|binding| binding.app == app))
         .map(|binding| binding.provider_id.clone())
         .ok_or_else(|| proxy::ProxyError::conflict("Share binding changed during validation"))?;
-    let provider_enabled = state.providers.read().await.providers.iter().any(|stored| {
-        stored.app == app
-            && stored.supports_client_app()
-            && stored.provider.id == provider_id
-            && crate::domain::providers::bundle::surface_enabled(&stored.provider)
+    let providers = state.providers.read().await;
+    let stored = providers
+        .providers
+        .iter()
+        .find(|p| p.app == app && p.provider.id == provider_id);
+    if let Some(error) = stored.and_then(|p| proxy::ProxyError::retired_cursor(p.provider_type)) {
+        return Err(error);
+    }
+    let provider_enabled = stored.is_some_and(|p| {
+        p.supports_client_app() && crate::domain::providers::bundle::surface_enabled(&p.provider)
     });
     if !provider_enabled {
         return Err(proxy::ProxyError::not_found(format!(
@@ -1663,8 +1652,6 @@ async fn proxy_models_in_store(
     let kimi_catalog = append_kimi_models(state, providers, app, provider_id, &mut data).await;
     let trae_catalog = append_trae_models(state, providers, app, provider_id, &mut data).await?;
     let qoder_catalog = append_qoder_models(state, providers, app, provider_id, &mut data).await?;
-    let cursor_catalog =
-        append_cursor_api_key_models(state, providers, app, provider_id, &mut data).await;
     let kiro_provider = resolve_kiro_catalog_provider(providers, app, provider_id).cloned();
     let kiro_catalog = if let Some(provider) = kiro_provider.as_ref() {
         if let Some((account_id, expected_generation)) =
@@ -1847,24 +1834,45 @@ async fn proxy_models_in_store(
         data.sort_by(|left, right| left.id.cmp(&right.id));
     }
     if let (Some(provider), Some(catalog)) = (grok_provider.as_ref(), grok_catalog.as_ref()) {
-        // A successful bound-account response is authoritative, including an empty catalog.
         data.clear();
         let owned_by = model_owner(provider);
-        for id in &catalog.models {
-            if !data.iter().any(|model| model.id == *id) {
-                data.push(OpenAiModel {
-                    route_details: Default::default(),
-                    gemini_methods: None,
-                    id: id.clone(),
-                    object: "model",
-                    owned_by: owned_by.clone(),
-                    reasoning_efforts: None,
-                    input_modalities: None,
-                    context_window: None,
-                    supports_tools: None,
-                    max_output_tokens: None,
-                });
+        let plan = providers
+            .runtime_plan(provider.app, &provider.provider.id)
+            .ok_or_else(|| ApiError::conflict("Grok model discovery binding changed"))?;
+        let fixed = match &plan.model_policy {
+            crate::domain::providers::runtime::RuntimeModelPolicy::Single { upstream_model } => {
+                Some(crate::domain::providers::model_routing::normalize_grok_model(upstream_model))
             }
+            crate::domain::providers::runtime::RuntimeModelPolicy::Passthrough => None,
+        };
+        for id in &catalog.models {
+            if fixed.as_ref().is_some_and(|model| model != id)
+                || crate::domain::providers::model_routing::grok_requires_explicit_model_selection(
+                    id,
+                )
+            {
+                continue;
+            }
+            let capability = catalog.capabilities.get(id).filter(|_| !catalog.stale);
+            let reasoning = capability.filter(|cap| cap.supports_reasoning_effort != Some(false));
+            data.push(OpenAiModel {
+                route_details: ModelRouteDetails {
+                    upstream_default_reasoning_effort: reasoning
+                        .and_then(|cap| cap.default_reasoning_effort.clone()),
+                    ..Default::default()
+                },
+                gemini_methods: None,
+                id: id.clone(),
+                object: "model",
+                owned_by: owned_by.clone(),
+                reasoning_efforts: reasoning
+                    .filter(|cap| !cap.reasoning_efforts.is_empty())
+                    .map(|cap| cap.reasoning_efforts.clone()),
+                input_modalities: None,
+                context_window: capability.and_then(|cap| cap.context_window),
+                supports_tools: None,
+                max_output_tokens: capability.and_then(|cap| cap.max_completion_tokens),
+            });
         }
         data.sort_by(|left, right| left.id.cmp(&right.id));
     }
@@ -1924,22 +1932,6 @@ async fn proxy_models_in_store(
                 claude_catalog
                     .as_ref()
                     .map(|catalog| catalog.source.to_string())
-            })
-            .or_else(|| {
-                cursor_catalog
-                    .as_ref()
-                    .map(|_| cursor_models::SDK_SOURCE.to_string())
-            })
-            .or_else(|| {
-                providers
-                    .providers
-                    .iter()
-                    .any(|provider| {
-                        provider.provider_type == ProviderType::CursorOAuth
-                            && app == Some(provider.app)
-                            && provider_id == Some(provider.provider.id.as_str())
-                    })
-                    .then(|| cursor_models::LOCAL_SELECTORS.to_string())
             }),
         stale: opencode_zen_catalog
             .as_ref()
@@ -1950,8 +1942,7 @@ async fn proxy_models_in_store(
             .or_else(|| kimi_catalog.as_ref().map(|catalog| catalog.stale))
             .or_else(|| kiro_catalog.as_ref().map(|catalog| catalog.stale))
             .or_else(|| amazon_q_catalog.as_ref().map(|catalog| catalog.stale))
-            .or_else(|| claude_catalog.as_ref().map(|catalog| catalog.stale))
-            .or_else(|| cursor_catalog.as_ref().map(|catalog| catalog.stale)),
+            .or_else(|| claude_catalog.as_ref().map(|catalog| catalog.stale)),
         fetched_at_ms: opencode_zen_catalog
             .as_ref()
             .map(|catalog| catalog.fetched_at_ms)
@@ -1965,8 +1956,7 @@ async fn proxy_models_in_store(
             })
             .or_else(|| kiro_catalog.and_then(|catalog| catalog.fetched_at_ms))
             .or_else(|| amazon_q_catalog.and_then(|catalog| catalog.fetched_at_ms))
-            .or_else(|| claude_catalog.map(|catalog| catalog.fetched_at_ms))
-            .or_else(|| cursor_catalog.map(|catalog| catalog.fetched_at_ms)),
+            .or_else(|| claude_catalog.map(|catalog| catalog.fetched_at_ms)),
     }))
 }
 
@@ -2338,223 +2328,6 @@ async fn append_kimi_models(
     Some(catalog)
 }
 
-#[derive(Debug, Clone, Copy)]
-struct CursorCatalogUse {
-    stale: bool,
-    fetched_at_ms: i64,
-}
-
-async fn append_cursor_api_key_models(
-    state: &ServerState,
-    providers: &ProviderStore,
-    app: Option<AppKind>,
-    provider_id: Option<&str>,
-    data: &mut Vec<OpenAiModel>,
-) -> Option<CursorCatalogUse> {
-    let mut used_catalog: Option<CursorCatalogUse> = None;
-    for provider in providers.providers.iter().filter(|provider| {
-        provider.provider_type == ProviderType::CursorApiKey
-            && app.is_none_or(|app| provider.app == app)
-            && provider_id.is_none_or(|id| provider.provider.id == id)
-    }) {
-        let execution = match proxy::provider_ops::ProviderExecution::from_store_for_operation(
-            providers,
-            provider.clone(),
-        ) {
-            Ok(execution) => execution,
-            Err(error) => {
-                tracing::warn!(provider_id = %provider.provider.id, status = %error.status, "Cursor SDK model discovery runtime unavailable");
-                continue;
-            }
-        };
-        let (catalog, stale) = match cursor_models::sdk_catalog(state, &execution, false).await {
-            Ok(result) => result,
-            Err(error) => {
-                tracing::warn!(provider_id = %provider.provider.id, status = %error.status, "Cursor SDK model discovery failed");
-                continue;
-            }
-        };
-        used_catalog = Some(match used_catalog {
-            Some(existing) => CursorCatalogUse {
-                stale: existing.stale || stale,
-                fetched_at_ms: existing.fetched_at_ms.min(catalog.fetched_at_ms),
-            },
-            None => CursorCatalogUse {
-                stale,
-                fetched_at_ms: catalog.fetched_at_ms,
-            },
-        });
-        let owner = model_owner(provider);
-        let mut occupied = data
-            .iter()
-            .map(|model| model.id.clone())
-            .collect::<std::collections::BTreeSet<_>>();
-        for model in catalog.models {
-            for id in cursor_catalog_ids(&model, &mut occupied) {
-                data.push(OpenAiModel {
-                    route_details: Default::default(),
-                    gemini_methods: None,
-                    id,
-                    object: "model",
-                    owned_by: owner.clone(),
-                    reasoning_efforts: None,
-                    input_modalities: None,
-                    context_window: None,
-                    supports_tools: None,
-                    max_output_tokens: None,
-                });
-            }
-        }
-    }
-    data.sort_by(|left, right| {
-        left.id
-            .cmp(&right.id)
-            .then_with(|| left.owned_by.cmp(&right.owned_by))
-    });
-    used_catalog
-}
-
-fn cursor_catalog_ids(
-    model: &str,
-    occupied: &mut std::collections::BTreeSet<String>,
-) -> Vec<String> {
-    let model = model.trim();
-    if model.is_empty() {
-        return Vec::new();
-    }
-    std::iter::once(model.to_string())
-        .chain(crate::proxy::cursor::model::cursor_namespaced_model_ids(
-            model,
-        ))
-        .filter(|id| occupied.insert(id.clone()))
-        .collect()
-}
-
-fn cursor_provider_api_key(provider: &StoredProvider) -> Option<String> {
-    provider
-        .provider
-        .settings_config
-        .get("apiKey")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| {
-            [
-                "CURSOR_API_KEY",
-                "ANTHROPIC_AUTH_TOKEN",
-                "ANTHROPIC_API_KEY",
-                "OPENAI_API_KEY",
-                "API_KEY",
-            ]
-            .iter()
-            .find_map(|key| {
-                provider
-                    .provider
-                    .settings_config
-                    .pointer(&format!("/env/{key}"))
-                    .or_else(|| provider.provider.settings_config.get(*key))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_string)
-            })
-        })
-}
-
-#[cfg(test)]
-mod cursor_provider_api_key_tests {
-    use super::*;
-    use crate::domain::providers::model::{AuthBinding, ProviderMeta};
-    use crate::domain::providers::store::ProviderResourceMetadata;
-
-    #[test]
-    fn model_catalog_scope_matches_signed_share_and_selected_provider() {
-        assert!(ensure_models_expected_binding(
-            Some("share-a"),
-            Some("provider-a"),
-            Some("share-a"),
-            "provider-a",
-        )
-        .is_ok());
-        for (share, provider) in [
-            (Some("share-b"), "provider-a"),
-            (Some("share-a"), "provider-b"),
-            (None, "provider-a"),
-        ] {
-            assert!(ensure_models_expected_binding(
-                Some("share-a"),
-                Some("provider-a"),
-                share,
-                provider,
-            )
-            .is_err());
-        }
-        assert!(ensure_models_expected_binding(None, None, Some("share-a"), "provider-a").is_ok());
-    }
-
-    fn cursor_provider(settings_config: Value) -> StoredProvider {
-        StoredProvider {
-            app: AppKind::Codex,
-            provider: Provider {
-                id: "cursor-static".to_string(),
-                name: "Cursor API Key".to_string(),
-                settings_config,
-                category: None,
-                meta: Some(ProviderMeta {
-                    provider_type: Some(ProviderType::CursorApiKey.as_str().to_string()),
-                    auth_binding: Some(AuthBinding {
-                        source: Some("account".to_string()),
-                        auth_provider: Some(ProviderType::CursorApiKey.as_str().to_string()),
-                        account_id: Some("stale-metadata-account".to_string()),
-                        auth_identity_generation: Some(8),
-                    }),
-                    ..Default::default()
-                }),
-                extra: Default::default(),
-            },
-            provider_type: ProviderType::CursorApiKey,
-            provider_type_id: ProviderType::CursorApiKey.as_str().to_string(),
-            resource: ProviderResourceMetadata::default(),
-        }
-    }
-
-    #[test]
-    fn cursor_catalog_keeps_non_conflicting_ids_and_namespaces_every_wire_model() {
-        let mut occupied = ["cursor".to_string(), "shared-model".to_string()]
-            .into_iter()
-            .collect();
-
-        let ids = cursor_catalog_ids("shared-model", &mut occupied);
-
-        assert!(!ids.iter().any(|id| id == "shared-model"));
-        assert!(ids.iter().any(|id| id == "cursor:shared-model"));
-        assert!(ids.iter().any(|id| id == "cursor-agent:shared-model"));
-        assert!(ids.iter().any(|id| id == "cursor-plan:shared-model"));
-        assert!(ids.iter().any(|id| id == "cursor-ask:shared-model"));
-        assert_eq!(ids.len(), 4);
-    }
-
-    #[test]
-    fn stale_metadata_binding_does_not_supply_cursor_api_key() {
-        let provider = cursor_provider(json!({}));
-
-        assert_eq!(cursor_provider_api_key(&provider), None);
-    }
-
-    #[test]
-    fn cursor_api_key_comes_from_provider_configuration() {
-        let provider = cursor_provider(json!({
-            "env": {"CURSOR_API_KEY": " provider-secret "}
-        }));
-
-        assert_eq!(
-            cursor_provider_api_key(&provider).as_deref(),
-            Some("provider-secret")
-        );
-    }
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelsDispatchQuery {
@@ -2672,9 +2445,8 @@ fn responses_input_tokens_response(
         .map_err(ApiError::proxy)?;
     let request = serde_json::from_slice::<Value>(&body)
         .map_err(|error| ApiError::bad_request(format!("invalid token count JSON: {error}")))?;
-    let input_tokens =
-        crate::proxy::cursor::request_builder::estimate_responses_input_tokens(&request)
-            .map_err(ApiError::bad_request)?;
+    let input_tokens = crate::proxy::responses_estimate::estimate_responses_input_tokens(&request)
+        .map_err(ApiError::bad_request)?;
     let mut response = Json(json!({
         "object": "response.input_tokens",
         "input_tokens": input_tokens,
@@ -2921,9 +2693,6 @@ fn amazon_q_catalog_managed_account_binding(
 #[allow(clippy::items_after_test_module)]
 mod grok_catalog_provider_tests {
     use super::*;
-    use crate::clients::oauth::cursor::{
-        CursorApiKeyVerifier, CursorPublicApiError, VerifiedCursorApiKey,
-    };
     use crate::domain::providers::credentials::CredentialPatch;
     use crate::domain::providers::model::{AuthBinding, Provider, ProviderMeta};
     use crate::domain::providers::registry::ProfileId;
@@ -2940,30 +2709,6 @@ mod grok_catalog_provider_tests {
     const TEST_CONTROL_SECRET: &str = "api-test-control-secret-0123456789";
     static TEST_INGRESS_REQUEST_SEQUENCE: std::sync::atomic::AtomicU64 =
         std::sync::atomic::AtomicU64::new(1);
-
-    #[derive(Debug)]
-    struct AcceptCursorApiKeyVerifier;
-
-    #[async_trait::async_trait]
-    impl CursorApiKeyVerifier for AcceptCursorApiKeyVerifier {
-        async fn verify(
-            &self,
-            _client: &reqwest::Client,
-            _api_key: &str,
-        ) -> Result<VerifiedCursorApiKey, CursorPublicApiError> {
-            Ok(VerifiedCursorApiKey {
-                account_id: "cursor-catalog-fixture".to_string(),
-                principal_source: "user_id".to_string(),
-                email: Some("cursor-catalog@example.com".to_string()),
-                display_name: Some("Cursor Catalog Fixture".to_string()),
-                credential_name: Some("Fixture key".to_string()),
-                subscription_level: Some("Cursor Pro".to_string()),
-                quota: None,
-                dashboard_errors: Vec::new(),
-                profile: json!({"source": "cursor_catalog_fixture"}),
-            })
-        }
-    }
 
     fn unique_test_ingress_request_id(prefix: &str) -> String {
         format!(
@@ -2992,31 +2737,6 @@ mod grok_catalog_provider_tests {
             std::sync::Arc::new(crate::logging::LogCapture::new(
                 crate::logging::RING_BUFFER_CAPACITY,
             )),
-        )
-        .unwrap()
-    }
-
-    fn cursor_catalog_test_state(name: &str) -> ServerState {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        crate::state::ServerStateInner::load_with_cursor_api_key_verifier(
-            crate::cli::Cli {
-                host: std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
-                port: 0,
-                config_dir: Some(
-                    std::env::temp_dir()
-                        .join(format!("tokenswitch-client-cursor-catalog-{name}-{nanos}")),
-                ),
-                web_dist_dir: None,
-                log_level: "warn".to_string(),
-                command: None,
-            },
-            std::sync::Arc::new(crate::logging::LogCapture::new(
-                crate::logging::RING_BUFFER_CAPACITY,
-            )),
-            std::sync::Arc::new(AcceptCursorApiKeyVerifier),
         )
         .unwrap()
     }
@@ -3741,6 +3461,46 @@ mod grok_catalog_provider_tests {
     }
 
     #[tokio::test]
+    async fn signed_cursor_shares_preserve_the_binding_but_cannot_list_count_or_generate() {
+        let state = catalog_test_state("retired-cursor-ingress");
+        configure_test_router(&state).await;
+        for kind in [ProviderType::CursorOAuth, ProviderType::CursorApiKey] {
+            let id = kind.as_str();
+            configure_test_share_with_provider_type(&state, id, AppKind::Codex, kind).await;
+            assert!(state
+                .provider_runtime_plan(AppKind::Codex, &format!("{id}-provider"))
+                .await
+                .is_none());
+            let app = app_router(state.clone());
+            for (method, path) in [
+                (Method::GET, "/v1/models?app=codex"),
+                (Method::GET, "/v1/models?client_version=1.0"),
+                (Method::POST, "/v1/responses/input_tokens"),
+                (Method::POST, "/v1/responses"),
+            ] {
+                let req = router_ingress_request(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"model":"composer-2.5","input":"ping"}"#))
+                        .unwrap(),
+                    "retired-cursor-client",
+                    Some(id),
+                )
+                .await;
+                assert_eq!(
+                    app.clone().oneshot(req).await.unwrap().status(),
+                    StatusCode::GONE,
+                    "{id} {path}"
+                );
+            }
+            let shares = state.shares.read().await;
+            assert_eq!(shares.get(id).unwrap().bindings[0].provider_type, kind);
+        }
+    }
+
+    #[tokio::test]
     async fn signed_share_cannot_discover_or_invoke_retired_gemini() {
         const SHARE: &str = "retired-gemini";
         let state = catalog_test_state(SHARE);
@@ -3787,376 +3547,6 @@ mod grok_catalog_provider_tests {
                 response.status()
             );
         }
-    }
-
-    #[tokio::test]
-    async fn claude_cursor_api_key_models_use_only_the_exact_encrypted_provider_scope() {
-        const PROVIDER_ID: &str = "claude-cursor-api-key-catalog";
-        const SHARE_ID: &str = "share-claude-cursor-catalog";
-        const API_KEY: &str = "cursor-catalog-plaintext-secret";
-
-        let state = cursor_catalog_test_state("claude-exact-scope");
-        configure_test_router(&state).await;
-        let stored = state
-            .upsert_provider_command(
-                AppKind::Claude,
-                Provider {
-                    id: PROVIDER_ID.to_string(),
-                    name: "Claude Cursor API Key catalog".to_string(),
-                    settings_config: json!({}),
-                    category: None,
-                    meta: Some(ProviderMeta {
-                        provider_type: Some(ProviderType::CursorApiKey.as_str().to_string()),
-                        ..Default::default()
-                    }),
-                    extra: Default::default(),
-                },
-                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
-                None,
-                Some("claude-cursor-api-key-catalog-create".to_string()),
-                std::collections::BTreeMap::from([(
-                    "/settingsConfig/apiKey".to_string(),
-                    CredentialPatch::Replace {
-                        value: API_KEY.to_string(),
-                    },
-                )]),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(stored.provider_type, ProviderType::CursorApiKey);
-        let committed = state.providers_snapshot().await;
-        let committed_provider = committed
-            .providers
-            .iter()
-            .find(|provider| provider.app == AppKind::Claude && provider.provider.id == PROVIDER_ID)
-            .unwrap();
-        assert_eq!(
-            committed_provider.resource.revision,
-            stored.resource.revision
-        );
-        assert_eq!(
-            committed_provider.resource.credential_generation,
-            stored.resource.credential_generation
-        );
-        assert_eq!(
-            committed_provider.provider.settings_config["apiKey"],
-            crate::domain::providers::credentials::SECRET_KEEP_SENTINEL
-        );
-        let persisted = std::fs::read_to_string(crate::domain::providers::store::providers_path(
-            &state.config_dir,
-        ))
-        .unwrap();
-        assert!(persisted.contains("s2-encrypted-typed-records"));
-        assert!(!persisted.contains(API_KEY));
-
-        let account_count_before = state.accounts_snapshot().await.accounts.len();
-        let account_snapshot = state
-            .cursor_account_snapshot(
-                crate::domain::providers::registry::ProviderKey::new(AppKind::Claude, PROVIDER_ID)
-                    .unwrap(),
-                true,
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            account_snapshot
-                .account
-                .data
-                .as_ref()
-                .and_then(|account| account.email.as_deref()),
-            Some("cursor-catalog@example.com")
-        );
-        assert_eq!(
-            account_snapshot
-                .account
-                .data
-                .as_ref()
-                .and_then(|account| account.subscription_level.as_deref()),
-            Some("Cursor Pro")
-        );
-        assert_eq!(
-            state.accounts_snapshot().await.accounts.len(),
-            account_count_before,
-            "Cursor API-key snapshots must remain Provider-owned"
-        );
-
-        configure_test_share_binding(
-            &state,
-            SHARE_ID,
-            AppKind::Claude,
-            PROVIDER_ID.to_string(),
-            ProviderType::CursorApiKey,
-        )
-        .await;
-
-        let runtime_plan = state
-            .provider_runtime_plan(AppKind::Claude, PROVIDER_ID)
-            .await
-            .unwrap();
-        assert_eq!(runtime_plan.driver_id.as_str(), "special.cursor");
-        assert_ne!(
-            runtime_plan.configuration_state,
-            RuntimeConfigurationState::NeedsAttention,
-            "{:?}",
-            runtime_plan.warnings
-        );
-        assert!(matches!(
-            runtime_plan.auth_ref,
-            RuntimeAuthRef::StaticCredential {
-                credential_generation,
-                ..
-            } if credential_generation == stored.resource.credential_generation
-        ));
-        let key_hash = hex::encode(sha2::Sha256::digest(API_KEY.as_bytes()));
-        let exact_scope = crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-            AppKind::Claude.as_str(),
-            PROVIDER_ID,
-            stored.resource.revision,
-            stored.resource.credential_generation,
-            &runtime_plan.runtime_fingerprint,
-            &key_hash,
-        );
-        let materialized = committed
-            .materialize_provider_record(committed_provider)
-            .unwrap();
-        let materialized_api_key = cursor_provider_api_key(&materialized).unwrap();
-        assert_eq!(materialized_api_key, API_KEY);
-        let committed_scope =
-            crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-                committed_provider.app.as_str(),
-                &committed_provider.provider.id,
-                committed_provider.resource.revision,
-                committed_provider.resource.credential_generation,
-                &runtime_plan.runtime_fingerprint,
-                &hex::encode(sha2::Sha256::digest(materialized_api_key.as_bytes())),
-            );
-        assert_eq!(exact_scope, committed_scope);
-        let distractor_scope =
-            crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-                AppKind::Codex.as_str(),
-                PROVIDER_ID,
-                stored.resource.revision,
-                stored.resource.credential_generation,
-                &runtime_plan.runtime_fingerprint,
-                &key_hash,
-            );
-        let now = crate::infra::time::now_ms() as i64;
-        state
-            .cursor_model_catalogs
-            .insert(
-                exact_scope.clone(),
-                vec!["cursor-exact-model".to_string()],
-                now,
-                60_000,
-            )
-            .await;
-        assert_eq!(
-            state
-                .cursor_model_catalogs
-                .fresh(&exact_scope, now)
-                .await
-                .unwrap()
-                .models,
-            ["cursor-exact-model"]
-        );
-        state
-            .cursor_model_catalogs
-            .insert(
-                distractor_scope,
-                vec!["cursor-cross-scope-model".to_string()],
-                now,
-                60_000,
-            )
-            .await;
-
-        let upstream_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let requests_for_proxy = std::sync::Arc::clone(&upstream_requests);
-        let proxy_listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let proxy_address = proxy_listener.local_addr().unwrap();
-        let proxy_server = tokio::spawn(async move {
-            axum::serve(
-                proxy_listener,
-                Router::new().fallback(any(move || {
-                    let requests = std::sync::Arc::clone(&requests_for_proxy);
-                    async move {
-                        requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        StatusCode::BAD_GATEWAY
-                    }
-                })),
-            )
-            .await
-            .unwrap();
-        });
-        *state.http_client.write().await =
-            crate::infra::http::test_outbound_client_builder_with_proxy(&format!(
-                "http://{proxy_address}"
-            ))
-            .unwrap()
-            .build()
-            .unwrap();
-
-        let app = app_router(state.clone());
-        let response = app
-            .clone()
-            .oneshot(
-                router_ingress_request(
-                    Request::builder()
-                        .method(Method::GET)
-                        .uri("/v1/models?app=claude")
-                        .body(Body::empty())
-                        .unwrap(),
-                    "claude-cursor-models",
-                    Some(SHARE_ID),
-                )
-                .await,
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &axum::body::to_bytes(response.into_body(), 64 * 1024)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        let names = body["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|model| model["id"].as_str().unwrap())
-            .collect::<Vec<_>>();
-        assert!(names.contains(&"cursor-exact-model"));
-        assert!(!names
-            .iter()
-            .any(|name| name.contains("cursor-cross-scope-model")));
-        assert_eq!(
-            upstream_requests.load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
-
-        state
-            .cursor_model_catalogs
-            .insert(exact_scope, Vec::new(), now.saturating_add(1), 60_000)
-            .await;
-        let response = app
-            .oneshot(
-                router_ingress_request(
-                    Request::builder()
-                        .method(Method::GET)
-                        .uri("/v1/models?app=claude")
-                        .body(Body::empty())
-                        .unwrap(),
-                    "claude-cursor-models-empty",
-                    Some(SHARE_ID),
-                )
-                .await,
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body: Value = serde_json::from_slice(
-            &axum::body::to_bytes(response.into_body(), 64 * 1024)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(body["data"], json!([]));
-        assert_eq!(
-            upstream_requests.load(std::sync::atomic::Ordering::SeqCst),
-            0
-        );
-        proxy_server.abort();
-    }
-
-    #[tokio::test]
-    async fn cursor_api_key_catalog_does_not_publish_after_provider_credential_rotation() {
-        const PROVIDER_ID: &str = "cursor-catalog-rotation";
-        let state = cursor_catalog_test_state("cursor-catalog-rotation");
-        let provider = || Provider {
-            id: PROVIDER_ID.to_string(),
-            name: "Cursor catalog rotation".to_string(),
-            settings_config: json!({}),
-            category: None,
-            meta: Some(ProviderMeta {
-                provider_type: Some(ProviderType::CursorApiKey.as_str().to_string()),
-                ..Default::default()
-            }),
-            extra: Default::default(),
-        };
-        state
-            .upsert_provider_command(
-                AppKind::Claude,
-                provider(),
-                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
-                None,
-                Some("cursor-catalog-rotation-initial".to_string()),
-                std::collections::BTreeMap::from([(
-                    "/settingsConfig/apiKey".to_string(),
-                    CredentialPatch::Replace {
-                        value: "cursor-old-api-key".to_string(),
-                    },
-                )]),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let old = state.providers_snapshot().await;
-        let stored = old
-            .providers
-            .iter()
-            .find(|stored| stored.app == AppKind::Claude && stored.provider.id == PROVIDER_ID)
-            .unwrap();
-        let runtime = old.runtime_plan(AppKind::Claude, PROVIDER_ID).unwrap();
-        let key_hash = hex::encode(sha2::Sha256::digest(b"cursor-old-api-key"));
-        let old_scope = crate::proxy::cursor::credential_cache::CursorModelCatalogScope::derive(
-            AppKind::Claude.as_str(),
-            PROVIDER_ID,
-            stored.resource.revision,
-            stored.resource.credential_generation,
-            &runtime.runtime_fingerprint,
-            &key_hash,
-        );
-        state
-            .cursor_model_catalogs
-            .insert(
-                old_scope,
-                vec!["old-credential-model".to_string()],
-                crate::infra::time::now_ms() as i64,
-                60_000,
-            )
-            .await;
-        state
-            .upsert_provider_command(
-                AppKind::Claude,
-                provider(),
-                Some(ProfileId::parse("claude.cursor_api_key").unwrap()),
-                None,
-                Some("cursor-catalog-rotation-new".to_string()),
-                std::collections::BTreeMap::from([(
-                    "/settingsConfig/apiKey".to_string(),
-                    CredentialPatch::Replace {
-                        value: "cursor-new-api-key".to_string(),
-                    },
-                )]),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-        let mut data = Vec::new();
-        let used = append_cursor_api_key_models(
-            &state,
-            &old,
-            Some(AppKind::Claude),
-            Some(PROVIDER_ID),
-            &mut data,
-        )
-        .await;
-        assert!(used.is_none());
-        assert!(data.is_empty());
     }
 
     #[tokio::test]
@@ -5122,7 +4512,7 @@ mod grok_catalog_provider_tests {
                         .and_then(|value| value.to_str().ok())
                         .unwrap_or_default()
                         .to_string();
-                    Json(json!({"data": [{"id": "grok-runtime-bound"}]}))
+                    Json(json!({"data": [{"id": "grok-runtime-bound", "context_window": 12000, "reasoning_efforts": ["high"]}, {"id": "cursor-composer-fast"}, {"id":"composer-2.5"}, {"id":"cursor-agent"}]}))
                 }
             }),
         );
@@ -5156,12 +4546,12 @@ mod grok_catalog_provider_tests {
         let models_url = format!("http://{address}/models");
         state
             .mutate_providers_immediate(move |providers| {
-                providers.upsert(
+                let mut passthrough = providers.upsert(
                     AppKind::Codex,
                     Provider {
                         id: "grok-runtime-bound-provider".to_string(),
                         name: "Grok runtime-bound provider".to_string(),
-                        settings_config: json!({"testGrokModelsUrl": models_url}),
+                        settings_config: json!({"testGrokModelsUrl": models_url, "modelMapping":{"mode":"single","upstreamModel":"grok-runtime-bound"}}),
                         category: None,
                         meta: Some(ProviderMeta {
                             provider_type: Some("grok_oauth".to_string()),
@@ -5176,6 +4566,12 @@ mod grok_catalog_provider_tests {
                         extra: Default::default(),
                     },
                 );
+                passthrough.provider.id = "grok-passthrough-provider".into();
+                passthrough.provider.settings_config["modelMapping"] = json!({"mode":"passthrough"});
+                let profile = crate::domain::providers::registry::profile_by_id("codex.grok_oauth").unwrap();
+                passthrough.resource.profile_id = Some(profile.profile_id.clone());
+                passthrough.resource.profile_schema_revision = Some(profile.profile_schema_revision);
+                providers.upsert_with_resource(AppKind::Codex, passthrough.provider, passthrough.resource);
             })
             .await
             .unwrap();
@@ -5190,14 +4586,31 @@ mod grok_catalog_provider_tests {
         .0;
 
         assert_eq!(response.source.as_deref(), Some("upstream"));
-        assert!(response
-            .data
-            .iter()
-            .any(|model| model.id == "grok-runtime-bound"));
+        assert_eq!(response.data.len(), 1);
+        assert_eq!(response.data[0].id, "grok-runtime-bound");
+        assert_eq!(response.data[0].context_window, Some(12000));
+        assert_eq!(
+            response.data[0].reasoning_efforts.as_ref().unwrap(),
+            &["high"]
+        );
         assert_eq!(
             observed_authorization.lock().unwrap().as_str(),
             "Bearer runtime-bound-access"
         );
+        let passthrough = proxy_models_for_selection(
+            &state,
+            Some(AppKind::Codex),
+            Some("grok-passthrough-provider"),
+        )
+        .await
+        .unwrap()
+        .0;
+        let ids = passthrough
+            .data
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["grok-composer-2.5-fast", "grok-runtime-bound"]);
         server.abort();
     }
 

@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn bound_surface_cursor_provider_respects_account_cooldown() {
+    fn retired_cursor_oauth_is_unavailable_regardless_of_account_cooldown() {
         let now = now_ms() as i64;
         let store = runtime_store(vec![
             cursor_oauth_provider("p1", "cursor-acct-1"),
@@ -864,11 +864,11 @@ mod tests {
         accounts.upsert(cursor_oauth_account("cursor-acct-2", None));
         let error =
             select_test_provider(&store, &accounts, AppKind::Codex, "p1", None).unwrap_err();
-        assert_eq!(error.status, axum::http::StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(error.status, axum::http::StatusCode::GONE);
     }
 
     #[test]
-    fn provider_owned_cursor_key_ignores_stale_account_state() {
+    fn retired_cursor_key_is_unavailable_even_with_stale_account_metadata() {
         let now = now_ms() as i64;
         let store = runtime_store(vec![cursor_api_key_provider_with_stale_binding(
             "cursor-static",
@@ -885,22 +885,15 @@ mod tests {
             .try_acquire(ProviderType::CursorApiKey, "legacy-cursor-account", 1)
             .unwrap();
 
-        let selected = select_test_provider(
+        let error = select_test_provider(
             &store,
             &accounts,
             AppKind::Codex,
             "cursor-static",
             Some(&tracker.snapshot()),
         )
-        .unwrap();
-
-        assert_eq!(selected.execution.stored.provider.id, "cursor-static");
-        assert!(account_concurrency_for_provider(
-            &selected.execution.stored,
-            &accounts,
-            &tracker.snapshot()
-        )
-        .is_none());
+        .unwrap_err();
+        assert_eq!(error.status, axum::http::StatusCode::GONE);
     }
 
     #[test]

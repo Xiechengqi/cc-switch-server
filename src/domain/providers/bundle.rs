@@ -351,6 +351,9 @@ impl ProviderBundleWriteDraft {
             }
             let profile = profile_by_id(surface.profile_id.as_str())
                 .with_context(|| format!("unknown Provider profile {}", surface.profile_id))?;
+            if let Some(provider_type) = profile.compatibility_provider_type {
+                provider_type.ensure_active()?;
+            }
             self.validate_surface_configuration(surface, profile)?;
             let mut provider = self.provider_for_surface(surface)?;
             normalize_and_validate_provider_model_routing(
@@ -1038,6 +1041,18 @@ impl ProviderBundleView {
         let id = bundle_id(&first.provider)
             .context("Provider Bundle Surface has no explicit Bundle identity")?
             .to_string();
+        let retired_cursor = first.provider_type.is_retired_cursor();
+        // The retained Gemini row can predate edits to the other interfaces.
+        let first = if retired_cursor {
+            surface_views
+                .iter()
+                .find(|view| view.app != AppKind::Gemini)
+                .unwrap_or(first)
+        } else {
+            first
+        };
+        let primary_app = first.app;
+        let primary_type = first.provider_type;
         let family_id = family_id_for_view(first)?;
         let buddy_login_site = bundle_buddy_login_site(&first.provider)?;
         if buddy_login_site.is_some() && !is_buddy_family(&family_id) {
@@ -1057,11 +1072,13 @@ impl ProviderBundleView {
         for view in surface_views {
             if bundle_id(&view.provider) != Some(id.as_str())
                 || family_id_for_view(&view)? != family_id
-                || view.provider.name != name
-                || bundle_model_policy_scope(&view.provider)? != Some(model_policy_scope)
-                || bundle_test_model_override(&view.provider) != test_model.as_deref()
-                || provider_transport_override(&view.provider)? != transport
-                || bundle_buddy_login_site(&view.provider)? != buddy_login_site
+                || (retired_cursor && view.provider_type != primary_type)
+                || (!retired_cursor
+                    && (view.provider.name != name
+                        || bundle_model_policy_scope(&view.provider)? != Some(model_policy_scope)
+                        || bundle_test_model_override(&view.provider) != test_model.as_deref()
+                        || provider_transport_override(&view.provider)? != transport
+                        || bundle_buddy_login_site(&view.provider)? != buddy_login_site))
             {
                 bail!("Provider Bundle Surface metadata is inconsistent");
             }
@@ -1083,7 +1100,7 @@ impl ProviderBundleView {
             .iter()
             .map(|surface| surface.app)
             .collect::<BTreeSet<_>>();
-        if actual_apps != expected_apps {
+        if !retired_cursor && actual_apps != expected_apps {
             bail!("Provider Bundle does not contain its complete Surface set");
         }
         let test_app = automatic_probe_app(|app| {
@@ -1099,11 +1116,16 @@ impl ProviderBundleView {
             })
         })
         .or_else(|| automatic_probe_app(|app| enabled_apps.contains(&app)))
+        .or_else(|| retired_cursor.then_some(primary_app))
         .context("Provider Bundle has no enabled Surface")?;
         let test_model = (legacy_test_app == Some(test_app))
             .then_some(test_model)
             .flatten();
-        let supported_apps = family.surfaces.iter().map(|surface| surface.app).collect();
+        let supported_apps = if retired_cursor {
+            Vec::new()
+        } else {
+            family.surfaces.iter().map(|surface| surface.app).collect()
+        };
         let credential_profile = profile_by_id(family.credential_profile_id.as_str())
             .with_context(|| {
                 format!(
@@ -1130,11 +1152,12 @@ impl ProviderBundleView {
                         .all(|configured| configured)
             }
         };
-        let provider = &surfaces
-            .values()
-            .next()
-            .expect("surfaces is non-empty")
-            .provider;
+        let primary = if retired_cursor {
+            &surfaces[&primary_app]
+        } else {
+            surfaces.values().next().expect("surfaces is non-empty")
+        };
+        let provider = &primary.provider;
         let surface_test_models = surfaces
             .iter()
             .filter_map(|(app, view)| {

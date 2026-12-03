@@ -47,7 +47,8 @@ describe("familyCatalog", () => {
   });
 
   it("places every visible Family into exactly one category", () => {
-    const groups = groupFamilies(providerRegistry.families);
+    const visible = filterFamilies(providerRegistry.families, "");
+    const groups = groupFamilies(visible);
     const groupedIds = groups.flatMap((group) =>
       group.families.map((family) => family.familyId),
     );
@@ -58,13 +59,13 @@ describe("familyCatalog", () => {
     ]);
     expect(new Set(groupedIds).size).toBe(groupedIds.length);
     expect([...groupedIds].sort()).toEqual(
-      [...providerRegistry.families.map((family) => family.familyId)].sort(),
+      visible.map((family) => family.familyId).sort(),
     );
     expect(
       groups
         .find((group) => group.groupId === "subscription")
         ?.families.map((family) => family.familyId),
-    ).toEqual([...SUBSCRIPTION_FAMILY_IDS]);
+    ).toEqual(SUBSCRIPTION_FAMILY_IDS.filter((id) => visible.some((family) => family.familyId === id)));
     expect(
       groups
         .find((group) => group.groupId === "api_key")
@@ -103,14 +104,15 @@ describe("familyCatalog", () => {
     expect(familyAuthKind(familyById("family.custom_http")!)).toBe("custom");
     expect(familyAuthKind(familyById("family.opencode_zen")!)).toBe("public");
     expect(familyCategoryId("family.opencode_zen")).toBe("subscription");
-    expect(familyCategoryId("family.cursor_api_key")).toBe("subscription");
+    expect(familyCategoryId("family.grok_oauth")).toBe("subscription");
     expect(familyCategoryId("family.ollama_cloud")).toBe("subscription");
     expect(familyCategoryId("family.kimi_coding_api_key")).toBe("subscription");
     expect(familyCategoryId("family.bailian_coding_plan_cn")).toBe(
       "subscription",
     );
     expect(familyCategoryId("family.deepseek_account")).toBe("api_key");
-    expect(familyIsExperimental(familyById("family.cursor_oauth")!)).toBe(true);
+    expect(familyIsExperimental(familyById("family.kiro_oauth")!)).toBe(true);
+    expect(filterFamilies(providerRegistry.families, "cursor")).toEqual([]);
     expect(familySupportedApps(familyById("family.openai_oauth")!)).toEqual([
       "codex",
       "claude",

@@ -3,6 +3,10 @@ import type { ProviderBundleView, ProviderResource } from "@/lib/api/providers";
 import { managedAuthAccountLabel, managedAuthProvidersMatch } from "@/lib/authBinding";
 import { familyById, profileById } from "@/server/providerRegistry";
 
+export function isRetiredCursorBundle(bundle: ProviderBundleView): boolean {
+  return bundle.familyId === "family.cursor_oauth" || bundle.familyId === "family.cursor_api_key";
+}
+
 const DEFAULT_API_URLS: Partial<Record<string, string>> = {
   "codex.openai_api_key": "https://api.openai.com",
   "gemini.google_api_key": "https://generativelanguage.googleapis.com",

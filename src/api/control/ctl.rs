@@ -808,6 +808,23 @@ pub(crate) async fn refresh_share_usage_item(
 ) -> ControlRefreshShareUsageItem {
     let provider_id = provider.provider.id.clone();
     let provider_name = Some(provider.provider.name.clone());
+    if let Some((_, reason)) = provider.provider_type.retirement() {
+        return ControlRefreshShareUsageItem {
+            app: app.as_str().to_string(),
+            provider_id: Some(provider_id),
+            provider_name,
+            auth_provider: Some(provider.provider_type.as_str().to_string()),
+            account_id: provider
+                .provider
+                .meta
+                .as_ref()
+                .and_then(|m| m.auth_binding.as_ref())
+                .and_then(|b| b.account_id.clone()),
+            refreshed: false,
+            error: Some("provider_retired".to_owned()),
+            message: Some(reason.to_owned()),
+        };
+    }
     let Some(account_provider_type) = managed_account_provider_type(provider) else {
         return ControlRefreshShareUsageItem {
             app: app.as_str().to_string(),

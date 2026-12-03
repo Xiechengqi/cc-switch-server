@@ -49,7 +49,7 @@ Claude / Codex / Gemini client
 
 - **管理面**：setup、password / API token 登录和 router 邮箱验证码登录；Web UI 覆盖 provider、account、share、usage、router、backup、diagnostics。
 - **多协议反代**：Claude Messages、Codex Chat Completions / Responses（双向互转）、Gemini `/v1beta/*`、OpenAI-compatible `/v1/models`；已接入 OpenRouter、Ollama、Nvidia、DeepSeek、SubRouter、OpenCode Go 等 preset。
-- **Server-native OAuth**：Claude / Codex（Device + CLI PKCE）/ Gemini / Antigravity / Cursor / Copilot / Kiro / Grok / Kimi / Qoder 的登录、刷新、profile 与 quota，全部在 Server 侧完成，无桌面依赖。
+- **Server-native OAuth**：Claude / Codex（Device + CLI PKCE）/ Gemini / Antigravity / Copilot / Kiro / Grok / Kimi / Qoder 的登录、刷新、profile 与 quota，全部在 Server 侧完成，无桌面依赖。
 - **显式绑定，不做故障转移**：Managed OAuth Provider Bundle 必须显式绑定账号；请求不按占用、quota、cooldown、并发或错误切换账号，首个 401 只在原账号强刷并重放一次。
 - **Router 集成**：installation register、client tunnel、share tunnel、share batch sync、Router Share request log sync、pending share edit pull/ack/事件监听；ingress 新鲜度采用非对称窗口（≤30s 前签发、≤5s 未来）。
 - **用量计量**：记录完整 request lifecycle、Provider Bundle/Surface、Share/用户、实际上游模型、重试、延迟与 Token 观测状态，通过 Server-native REST 提供聚合、筛选、明细和 cursor 分页。不计算 Provider 账单或操作钱包。显式协商 Share v10 后，可用 Router 冻结价目执行纯 USD 等值配额；必须使用已提交的 SQLite 权威库，缺价／缺用量拒绝金额模式。详见 [金额额度边界](docs/share/value-quotas.md)。
@@ -67,7 +67,7 @@ Claude / Codex / Gemini client
 | **Gemini 格式 API** | `POST /v1beta/*` | ✅ Native | Gemini Generative API 与 `GET /v1beta/models`；Agy CLI 客户端的真实接受性仍待独立验收 |
 | **OpenAI-compatible** | `GET /v1/models`、`GET /models` | ✅ Native | 模型列表与 OpenAI-compatible 探测 |
 | **Antigravity IDE** | 经 provider 预设映射到 Claude/Gemini 接口 | 🧪 Experimental | OAuth、模型、tier/search contract 已接入；无独立 `/antigravity/v1*` 路由组，待真实验收 |
-| **Cursor** | 作为 Claude/Codex/Gemini 上游桥（非 IDE MITM） | 🧪 Experimental | OAuth CLI / API Key SDK 双 rail；固定单凭据、官方 endpoint discovery，待分轨真实验收 |
+| **Grok Build** | Claude / Codex | ✅ Native | Grok OAuth 账号目录、固定模型或透传、Composer Fast 工具续轮 |
 | **GitHub Copilot** | 作为 Claude/Codex/Gemini 上游桥 | 🧪 Experimental | token exchange、model/quota 与三 Surface bridge 已 fixture-verified，github.com/GHES 待真实验收 |
 | **Kiro** | 作为 Claude/Codex 上游桥 | 🧪 Experimental | CodeWhisperer、profile/region、model/quota、EventStream 已 fixture-verified，待真实验收 |
 | **DeepSeek Account** | 作为 Claude 上游桥 | ⚠️ Planned | 账密协议桥与 PoW 已接线；Codex/Gemini 路径仍为 skeleton |
@@ -87,7 +87,7 @@ Claude / Codex / Gemini client
 | Gemini API Key | ✅ | ✅ | ✅ | Native |
 | OpenRouter / Ollama / Nvidia / DeepSeek API | ✅ | ✅ | ✅ | Native |
 | Antigravity / Agy OAuth | 🧪 | — | 🧪 | Experimental（经预设映射，live-unverified） |
-| Cursor OAuth / API Key | 🧪 | 🧪 | 🧪 | Experimental（CLI/SDK 分轨、官方 endpoint discovery，live-unverified） |
+| Grok OAuth / Grok Build | ✅ | ✅ | — | 旧 Cursor OAuth / SDK Key 可在供应商列表查看迁移预览 |
 | AWS Bedrock | ⚠️ | ⚠️ | ⚠️ | Planned（SigV4 合同已生成） |
 | GitHub Copilot | 🧪 | 🧪 | 🧪 | Experimental（三 Surface fixture-verified，live-unverified） |
 | Kiro OAuth | 🧪 | 🧪 | — | Experimental（Claude/Codex fixture-verified，live-unverified） |

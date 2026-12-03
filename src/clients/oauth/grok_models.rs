@@ -35,6 +35,7 @@ pub struct GrokModelCatalogScope {
 
 #[derive(Debug, Clone)]
 pub struct GrokModelCatalog {
+    pub websocket_enabled: bool,
     pub models: Vec<String>,
     pub capabilities: BTreeMap<String, GrokModelCapability>,
     pub source: &'static str,
@@ -476,6 +477,7 @@ async fn fetch_catalog(
     }
     crate::metrics::record_grok_model_catalog("upstream");
     Ok(GrokModelCatalog {
+        websocket_enabled: false,
         models,
         capabilities,
         source: "upstream",
@@ -511,6 +513,7 @@ fn catalog_from_cache(
     stale: bool,
 ) -> GrokModelCatalog {
     GrokModelCatalog {
+        websocket_enabled: false,
         models: cached.models.as_ref().clone(),
         capabilities: cached.capabilities.as_ref().clone(),
         source,
@@ -528,6 +531,41 @@ struct ParsedCatalog {
 }
 
 fn parse_catalog(raw: &Value) -> Result<ParsedCatalog, String> {
+    if !raw["error"].is_null()
+        || raw["type"] == "error"
+        || raw["object"] == "error"
+        || raw["success"] == false
+    {
+        return Err("Grok model catalog returned an error envelope".into());
+    }
+    // Build has no verified continuation request contract. Never publish a partial
+    // page as the entire account's catalog or send its credential to a supplied URL.
+    for page in [Some(raw), raw.get("pagination"), raw.get("links")]
+        .into_iter()
+        .flatten()
+    {
+        if ["has_more", "hasMore"]
+            .iter()
+            .any(|key| page.get(*key).is_some_and(|v| v != false))
+            || [
+                "next",
+                "next_page",
+                "nextPage",
+                "next_cursor",
+                "nextCursor",
+                "next_page_token",
+                "nextPageToken",
+            ]
+            .iter()
+            .any(|key| {
+                page.get(*key).is_some_and(|v| {
+                    !v.is_null() && v.as_str() != Some("") && v.as_bool() != Some(false)
+                })
+            })
+        {
+            return Err("Grok model catalog contains an unverified continuation".into());
+        }
+    }
     let values = raw
         .get("data")
         .and_then(Value::as_array)
@@ -549,10 +587,13 @@ fn parse_catalog(raw: &Value) -> Result<ParsedCatalog, String> {
             .or_else(|| value.pointer("/_meta/model").and_then(Value::as_str))
             .or_else(|| value.pointer("/_meta/modelId").and_then(Value::as_str))
             .and_then(normalize_model_id);
-        if let Some(id) = id {
-            capabilities
-                .entry(id)
-                .or_insert_with(|| parse_model_capability(value));
+        let id = id.ok_or_else(|| "Grok model catalog contains an invalid model ID".to_string())?;
+        let capability = parse_model_capability(value);
+        if capabilities
+            .insert(id, capability.clone())
+            .is_some_and(|previous| previous != capability)
+        {
+            return Err("Grok model catalog contains conflicting entries for one model".into());
         }
     }
     Ok(ParsedCatalog {
@@ -666,7 +707,7 @@ fn normalize_model_id(value: &str) -> Option<String> {
     {
         return None;
     }
-    Some(value.to_string())
+    Some(crate::domain::providers::model_routing::normalize_grok_model(value))
 }
 
 fn cache_ttl() -> Duration {
@@ -930,8 +971,7 @@ mod tests {
                     {"_meta": {"modelId": "models/grok-f"}},
                     {"id": "hidden-top", "hidden": true},
                     {"id": "hidden-meta", "_meta": {"hidden": true}},
-                    "grok-b",
-                    {"id": "bad model"}
+                    "grok-b"
                 ]
             }))
             .unwrap(),
@@ -941,6 +981,26 @@ mod tests {
             .unwrap()
             .is_empty());
         assert!(parse_models(&serde_json::json!({"object": "list"})).is_err());
+    }
+
+    #[test]
+    fn incomplete_and_ambiguous_catalogs_never_replace_the_bound_snapshot() {
+        for raw in [
+            serde_json::json!({"data":[],"error":{"message":"failed"}}),
+            serde_json::json!({"data":["grok-a"],"has_more":true,"last_id":"grok-a"}),
+            serde_json::json!({"data":["grok-a"],"pagination":{"nextCursor":"opaque"}}),
+            serde_json::json!({"data":[{}]}),
+            serde_json::json!({"data":[{"id":"bad model"}]}),
+            serde_json::json!({"data":[{"id":"grok-a","context_window":100},{"id":"grok-a","context_window":200}]}),
+        ] {
+            assert!(parse_catalog(&raw).is_err(), "{raw}");
+        }
+        assert!(
+            parse_catalog(&serde_json::json!({"data":[],"has_more":false}))
+                .unwrap()
+                .models
+                .is_empty()
+        );
     }
 
     #[test]

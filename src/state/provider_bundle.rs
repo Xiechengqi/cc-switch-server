@@ -37,14 +37,12 @@ impl ServerStateInner {
                 .unwrap_or_default();
             let requires_rebind = !binding_changes(&existing, &drafts).is_empty();
             let mut candidate = current.clone();
-            let identities = vec![None; drafts.len()];
             apply_bundle_candidate(
                 &mut candidate,
                 draft,
                 drafts,
                 &accounts,
                 &shares,
-                &identities,
                 if requires_rebind {
                     ProviderBindingWriteMode::CustomBundleRebind
                 } else {
@@ -236,7 +234,6 @@ fn apply_bundle_candidate(
     mut provider_drafts: Vec<ProviderWriteDraft>,
     accounts: &AccountStore,
     shares: &ShareStore,
-    cursor_verified_identities: &[Option<CursorVerifiedIdentity>],
     binding_mode: ProviderBindingWriteMode,
 ) -> Result<(ProviderBundleView, bool), ProviderCommandError> {
     let family = draft.validate().map_err(bundle_invalid)?;
@@ -386,12 +383,6 @@ fn apply_bundle_candidate(
         accounts,
         binding_mode,
     )?;
-    result.1 |= apply_cursor_verified_identities(
-        store,
-        &mut result.0,
-        &current,
-        cursor_verified_identities,
-    );
     if result.1 {
         let bundle_revision = actual_revision.saturating_add(1);
         for surface in &mut result.0 {
@@ -456,7 +447,6 @@ fn rebind_preview(
         drafts,
         accounts,
         shares,
-        &[],
         ProviderBindingWriteMode::CustomBundleRebind,
     )?;
     let share_ids = existing
@@ -527,30 +517,6 @@ impl ServerStateInner {
             Ok(drafts) => drafts,
             Err(error) => return Ok(Err(error)),
         };
-        // Bundle drafts always carry authoritative Profile identities. Only
-        // Cursor API-key Profiles need pre-commit network verification; running
-        // the ordinary Provider preflight for Custom Bundles would bypass the
-        // Bundle-level conflict diagnostics before its shared candidate checks.
-        let requires_cursor_verification = drafts.iter().any(|draft| {
-            draft
-                .profile_id
-                .as_ref()
-                .and_then(|id| profile_by_id(id.as_str()))
-                .is_some_and(|profile| {
-                    profile.compatibility_provider_type == Some(ProviderType::CursorApiKey)
-                })
-        });
-        let identities = if requires_cursor_verification {
-            match self
-                .validate_cursor_api_key_provider_drafts(&drafts, true)
-                .await
-            {
-                Ok(identities) => identities,
-                Err(error) => return Ok(Err(error)),
-            }
-        } else {
-            vec![None; drafts.len()]
-        };
         let guard = self.reference_mutations.clone().lock_owned().await;
         let accounts = self.accounts.read().await.clone();
         let shares = self.shares.read().await.clone();
@@ -561,7 +527,6 @@ impl ServerStateInner {
                 drafts,
                 &accounts,
                 &shares,
-                &identities,
                 ProviderBindingWriteMode::Ordinary,
             )
         })

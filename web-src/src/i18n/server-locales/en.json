@@ -1,4 +1,16 @@
 {
+  "cursorRetirement": {
+    "status": "Cursor is retired",
+    "preview": "Migration preview",
+    "instructions": "Create a Grok Build OAuth provider, authorize the account and select a model. Pause the old Share before rebinding it. For a multi-protocol Share, you can create a new Grok Share with all interfaces on the same account.",
+    "fast": "Check grok-composer-2.5-fast in the account catalog",
+    "selectModel": "Select a model from the Grok account catalog",
+    "shares": "Affected Shares",
+    "readError": "Could not load references. Reopen the preview.",
+    "none": "None",
+    "ledger": "Historical usage and quota cycles stay with the original account. Grok uses its own quota. Start a new tool session.",
+    "create": "Create Grok Build provider"
+  },
   "lease": {
     "locked": "This action is locked during the Client rental.",
     "unlistFirst": "Unlist this Client before changing this setting.",

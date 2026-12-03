@@ -607,6 +607,9 @@ pub fn compile_runtime_plan_with_defaults(
     accounts: &AccountStore,
     defaults: &ProviderRuntimeDefaults,
 ) -> anyhow::Result<ProviderRuntimePlan> {
+    if stored.provider_type.is_retired_cursor() {
+        stored.provider_type.ensure_active()?;
+    }
     anyhow::ensure!(
         stored.has_current_client_profile(),
         "This Provider does not support the Gemini API"
@@ -650,9 +653,9 @@ pub fn compile_runtime_plan_with_defaults(
         )
     };
 
-    if stored.provider_type.is_retired() {
+    if let Some((_, reason)) = stored.provider_type.retirement() {
         configuration_state = RuntimeConfigurationState::NeedsAttention;
-        warnings.push("gemini_cli is retired; bind a new agy_oauth account explicitly".to_string());
+        warnings.push(reason.to_owned());
     }
     let driver = provider_registry()
         .drivers
@@ -1585,8 +1588,7 @@ fn default_base_url(provider_type: ProviderType) -> Option<&'static str> {
         ProviderType::WorkBuddyOAuth => Some("https://www.workbuddy.ai"),
         ProviderType::TraeSolo | ProviderType::TraeRaw => Some("https://trae-api-cn.mchost.guru"),
         ProviderType::TraeIntl => Some("https://core-normal.traeapi.us"),
-        ProviderType::CursorOAuth => Some("https://api2.cursor.sh"),
-        ProviderType::CursorApiKey => Some("https://api.cursor.com"),
+        ProviderType::CursorOAuth | ProviderType::CursorApiKey => None,
         ProviderType::OllamaCloud => Some("https://ollama.com"),
         ProviderType::AwsBedrock => Some("https://bedrock-runtime.${AWS_REGION}.amazonaws.com"),
         ProviderType::Nvidia => Some("https://integrate.api.nvidia.com"),
@@ -1609,8 +1611,6 @@ fn managed_oauth_endpoint_is_fixed(provider_type: ProviderType) -> bool {
             | ProviderType::TraeSolo
             | ProviderType::TraeRaw
             | ProviderType::TraeIntl
-            | ProviderType::CursorOAuth
-            | ProviderType::CursorApiKey
     )
 }
 
@@ -2051,8 +2051,8 @@ mod tests {
 
     #[test]
     fn logical_static_secret_slot_accepts_a_canonical_provider_credential() {
-        let mut stored = provider("codex.cursor_api_key", ProviderType::CursorApiKey);
-        stored.provider.settings_config["apiKey"] = json!("cursor-secret");
+        let mut stored = provider("codex.openai_api_key", ProviderType::Codex);
+        stored.provider.settings_config["apiKey"] = json!("test-secret");
 
         let plan = compile_runtime_plan(&stored, &AccountStore::default()).unwrap();
 
@@ -2533,12 +2533,15 @@ mod tests {
                     .iter()
                     .find(|stored| stored.app == profile.app && stored.provider.id == provider_id)
                     .unwrap();
-                assert_eq!(
-                    compile_runtime_plan(stored, &accounts)
-                        .unwrap()
-                        .configuration_state,
-                    RuntimeConfigurationState::NeedsAttention
-                );
+                let plan = compile_runtime_plan(stored, &accounts);
+                if stored.provider_type.is_retired_cursor() {
+                    assert!(plan.unwrap_err().to_string().contains("Cursor is retired"));
+                } else {
+                    assert_eq!(
+                        plan.unwrap().configuration_state,
+                        RuntimeConfigurationState::NeedsAttention
+                    );
+                }
                 continue;
             }
             let plan = index.get(profile.app, &provider_id).unwrap();
@@ -2580,7 +2583,7 @@ mod tests {
             let mut stored = provider_for_profile(profile, index, &mut accounts);
             stored.provider.settings_config["modelMapping"] = json!({"mode": "passthrough"});
 
-            if !stored.has_current_client_profile() {
+            if !stored.supports_client_app() {
                 continue;
             }
             let plan = compile_runtime_plan(&stored, &accounts).unwrap();
@@ -2847,16 +2850,6 @@ mod tests {
                 AppKind::Codex,
                 ProviderType::GrokOAuth,
                 "https://api.x.ai/v1",
-            ),
-            (
-                AppKind::Codex,
-                ProviderType::CursorOAuth,
-                "https://api2.cursor.sh",
-            ),
-            (
-                AppKind::Codex,
-                ProviderType::CursorApiKey,
-                "https://api.cursor.com",
             ),
         ] {
             let mut stored = provider("codex.openai_oauth", provider_type);

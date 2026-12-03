@@ -111,11 +111,6 @@ use crate::domain::providers::credentials::{
     ProviderImportPreview, ProviderReferencePreview, ProviderRuntimeTransitionPreview,
     ProviderView, ProviderWriteDraft,
 };
-use crate::domain::providers::cursor_account::{
-    snapshot_status as cursor_account_snapshot_status, CursorAccountCache, CursorAccountCacheKey,
-    CursorAccountErrorKind, CursorAccountSection, CursorAccountSectionState, CursorAccountSnapshot,
-    CursorAccountSnapshotSource, CursorAccountView,
-};
 use crate::domain::providers::model::{
     AppKind, AuthBinding, Provider, ProviderMeta, ProviderType, MANAGED_ACCOUNT_AUTH_BINDING_SOURCE,
 };
@@ -133,9 +128,7 @@ use crate::domain::providers::runtime::{
     compile_runtime_plan_with_defaults, managed_account_binding, managed_account_provider_type,
     ProviderHealthCheckConfig, ProviderRequestDefaults, ProviderRuntimeDefaults,
 };
-use crate::domain::providers::store::{
-    CursorVerifiedIdentity, ProviderResourceMetadata, ProviderStore, StoredProvider,
-};
+use crate::domain::providers::store::{ProviderResourceMetadata, ProviderStore, StoredProvider};
 use crate::domain::router::{ClientSubdomain, PROTOCOL_EPOCH};
 use crate::domain::settings::config::{
     ClientSubdomainAdoption, ClientSubdomainAdoptionStatus, ClientTunnelClaimIntent,
@@ -165,7 +158,6 @@ use crate::logging::{
     AuditRequestDetails, AuditUploadCursor, AuditWriteError, LogTailAccessError, LogTailResponse,
     SharedAuditLog, SharedLogCapture,
 };
-use crate::proxy::cursor::session::CursorSessionManager;
 
 mod account_checkin;
 mod antigravity_access;
@@ -190,8 +182,8 @@ pub(crate) use share_value_quota::{ValueAttemptGuard, ValueGenerationAdmission};
 
 pub use background::{
     report_installation_upgrade_status, spawn_account_quota_refresh, spawn_audit_log_uploader,
-    spawn_auto_upgrade_scheduler, spawn_codex_cli_version_sync, spawn_cursor_account_refresh,
-    spawn_installation_heartbeat, spawn_installation_upgrade_task_reporter, spawn_periodic_backups,
+    spawn_auto_upgrade_scheduler, spawn_codex_cli_version_sync, spawn_installation_heartbeat,
+    spawn_installation_upgrade_task_reporter, spawn_periodic_backups,
     spawn_periodic_installation_status_report, spawn_periodic_share_sync_retry,
     spawn_public_ip_discovery, spawn_share_edit_event_listener, spawn_value_quota_sweeper,
 };
@@ -1105,9 +1097,6 @@ pub struct ServerStateInner {
     ollama_cloud_cache: Mutex<OllamaCloudCache>,
     ollama_cloud_refreshes: Mutex<BTreeMap<OllamaCloudCacheKey, Weak<OllamaCloudRefreshFlight>>>,
     ollama_cloud_client: RwLock<OllamaCloudClient>,
-    cursor_account_cache: Mutex<CursorAccountCache>,
-    cursor_account_refreshes:
-        Mutex<BTreeMap<CursorAccountCacheKey, Weak<CursorAccountRefreshFlight>>>,
     #[cfg(test)]
     ollama_cloud_post_commit_refresh_enabled: std::sync::atomic::AtomicBool,
     grok_media_tasks: Mutex<Arc<GrokMediaResidentSnapshot>>,
@@ -1122,12 +1111,6 @@ pub struct ServerStateInner {
     trae_login_flows: RwLock<TraeLoginFlowStore>,
     codex_device_flows: RwLock<CodexDeviceFlowStore>,
     device_flow_principals: RwLock<DeviceFlowPrincipalStore>,
-    pub cursor_sessions: CursorSessionManager,
-    pub cursor_completed_responses:
-        crate::proxy::cursor::response_state::CursorCompletedResponseStore,
-    pub cursor_agent_endpoints: crate::proxy::cursor::agent_endpoint::CursorAgentEndpointCache,
-    pub cursor_api_key_tokens: crate::proxy::cursor::credential_cache::CursorApiKeyTokenCache,
-    pub cursor_model_catalogs: crate::proxy::cursor::credential_cache::CursorModelCatalogCache,
     pub(crate) kimi_model_catalogs: crate::proxy::kimi_runtime::KimiModelCatalogCache,
     pub(crate) kimi_thinking_replays: crate::proxy::kimi_runtime::KimiThinkingReplayCache,
     pub(crate) antigravity_reasoning_replays:
@@ -1141,7 +1124,6 @@ pub struct ServerStateInner {
     pub(crate) deepseek_runtime: crate::proxy::deepseek_runtime::DeepSeekRuntimeCache,
     web_session_runtime: RwLock<crate::proxy::web_session_runtime::WebSessionRuntime>,
     web_session_http_client: RwLock<reqwest::Client>,
-    cursor_api_key_verifier: Arc<dyn crate::clients::oauth::cursor::CursorApiKeyVerifier>,
     managed_account_refreshes: ManagedAccountRefreshCoordinator,
     pub account_refresh_locks: AccountRefreshLocks,
     gemini_project_locks: AccountRefreshLocks,
@@ -2207,58 +2189,6 @@ struct OllamaCloudTarget {
     cache_key: OllamaCloudCacheKey,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct CursorAccountTarget {
-    provider_key: ProviderKey,
-    provider_revision: u64,
-    cache_key: CursorAccountCacheKey,
-}
-
-#[derive(Debug, Clone)]
-struct CursorAccountRefreshResult {
-    source: CursorAccountSnapshotSource,
-    account: CursorAccountSection<CursorAccountView>,
-    quota: CursorAccountSection<crate::domain::accounts::store::AccountQuota>,
-}
-
-#[derive(Debug, Default)]
-struct CursorAccountRefreshFlight {
-    gate: Arc<AsyncMutex<()>>,
-    result: Mutex<Option<CursorAccountRefreshResult>>,
-}
-
-impl CursorAccountRefreshFlight {
-    fn clear_result(&self) {
-        *self
-            .result
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
-    }
-
-    fn complete(
-        &self,
-        source: CursorAccountSnapshotSource,
-        account: CursorAccountSection<CursorAccountView>,
-        quota: CursorAccountSection<crate::domain::accounts::store::AccountQuota>,
-    ) {
-        *self
-            .result
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(CursorAccountRefreshResult {
-            source,
-            account,
-            quota,
-        });
-    }
-
-    fn completed_result(&self) -> Option<CursorAccountRefreshResult> {
-        self.result
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-    }
-}
-
 #[derive(Debug, Clone)]
 struct OllamaCloudShareProjection {
     account_email: Option<String>,
@@ -2639,120 +2569,6 @@ fn ollama_cloud_cache_keys_from_store(providers: &ProviderStore) -> BTreeSet<Oll
                 .map(|target| target.cache_key)
         })
         .collect()
-}
-
-fn cursor_account_target_from_store(
-    providers: &ProviderStore,
-    key: &ProviderKey,
-) -> Result<CursorAccountTarget, ProviderCommandError> {
-    let stored = providers
-        .providers
-        .iter()
-        .find(|stored| stored.app == key.app && stored.provider.id == key.provider_id)
-        .ok_or(ProviderCommandError::NotFound)?;
-    if stored.provider_type != ProviderType::CursorApiKey {
-        return Err(ProviderCommandError::Invalid(
-            "Provider is not a Cursor API-key Provider".to_string(),
-        ));
-    }
-    Ok(CursorAccountTarget {
-        provider_key: key.clone(),
-        provider_revision: stored.resource.revision,
-        cache_key: CursorAccountCacheKey {
-            provider_key: key.clone(),
-            credential_generation: stored.resource.credential_generation,
-        },
-    })
-}
-
-fn cursor_account_credential_from_store(
-    providers: &ProviderStore,
-    target: &CursorAccountTarget,
-) -> anyhow::Result<Result<zeroize::Zeroizing<String>, String>> {
-    let stored = providers
-        .providers
-        .iter()
-        .find(|stored| {
-            stored.app == target.provider_key.app
-                && stored.provider.id == target.provider_key.provider_id
-        })
-        .ok_or_else(|| anyhow::anyhow!("Cursor Provider disappeared"))?;
-    let mut materialized = providers.materialize_provider_record(stored)?;
-    let result = [
-        "/settingsConfig/apiKey",
-        "/settingsConfig/auth/CURSOR_API_KEY",
-        "/settingsConfig/auth/ANTHROPIC_AUTH_TOKEN",
-        "/settingsConfig/auth/ANTHROPIC_API_KEY",
-        "/settingsConfig/auth/OPENAI_API_KEY",
-        "/settingsConfig/env/CURSOR_API_KEY",
-        "/settingsConfig/env/ANTHROPIC_AUTH_TOKEN",
-        "/settingsConfig/env/ANTHROPIC_API_KEY",
-        "/settingsConfig/env/OPENAI_API_KEY",
-        "/settingsConfig/env/API_KEY",
-    ]
-    .iter()
-    .find_map(|slot| reveal_provider_credential(&materialized.provider, slot).ok())
-    .map(|value| zeroize::Zeroizing::new(value.trim().to_string()))
-    .filter(|value| !value.is_empty())
-    .ok_or_else(|| "Cursor API key is not configured".to_string());
-    crate::domain::providers::credentials::zeroize_materialized_provider(
-        &mut materialized.provider,
-    );
-    Ok(result)
-}
-
-fn cursor_account_snapshot(
-    target: &CursorAccountTarget,
-    source: CursorAccountSnapshotSource,
-    account: CursorAccountSection<CursorAccountView>,
-    quota: CursorAccountSection<crate::domain::accounts::store::AccountQuota>,
-) -> CursorAccountSnapshot {
-    let mut status = cursor_account_snapshot_status(&account, &quota);
-    if status == crate::domain::providers::cursor_account::CursorAccountSnapshotStatus::Complete
-        && quota
-            .data
-            .as_ref()
-            .and_then(|quota| quota.extra_usage.as_ref())
-            .and_then(|extra| extra.get("partial"))
-            .and_then(Value::as_bool)
-            == Some(true)
-    {
-        status = crate::domain::providers::cursor_account::CursorAccountSnapshotStatus::Partial;
-    }
-    CursorAccountSnapshot {
-        provider_key: target.provider_key.clone(),
-        provider_revision: target.provider_revision,
-        credential_generation: target.cache_key.credential_generation,
-        source,
-        status,
-        account,
-        quota,
-    }
-}
-
-fn cursor_account_cache_keys_from_store(
-    providers: &ProviderStore,
-) -> BTreeSet<CursorAccountCacheKey> {
-    providers
-        .providers
-        .iter()
-        .filter(|stored| stored.provider_type == ProviderType::CursorApiKey)
-        .filter_map(|stored| {
-            let key = ProviderKey::new(stored.app, stored.provider.id.clone()).ok()?;
-            cursor_account_target_from_store(providers, &key)
-                .ok()
-                .map(|target| target.cache_key)
-        })
-        .collect()
-}
-
-fn cursor_account_error_kind(status_code: u16, retryable: bool) -> CursorAccountErrorKind {
-    match status_code {
-        401 | 403 => CursorAccountErrorKind::Authentication,
-        429 => CursorAccountErrorKind::RateLimited,
-        _ if retryable => CursorAccountErrorKind::Transient,
-        _ => CursorAccountErrorKind::InvalidResponse,
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -4385,7 +4201,11 @@ fn provider_bundle_views_from_store(
 ) -> anyhow::Result<Vec<ProviderBundleView>> {
     let mut grouped = BTreeMap::<String, Vec<ProviderView>>::new();
     for stored in store.list(None) {
-        if !is_explicit_bundle_surface(&stored.provider) || !stored.has_current_client_profile() {
+        // A retired Cursor preview includes every stored interface, including
+        // a Gemini sibling that was removed from the active family earlier.
+        if !is_explicit_bundle_surface(&stored.provider)
+            || (!stored.has_current_client_profile() && !stored.provider_type.is_retired_cursor())
+        {
             continue;
         }
         grouped
@@ -4624,6 +4444,9 @@ fn apply_provider_write_drafts_with_binding_mode(
                 });
             }
         }
+        if let Some((_, reason)) = existing.as_ref().and_then(|s| s.provider_type.retirement()) {
+            return Err(ProviderCommandError::Invalid(reason.to_string()));
+        }
         merge_provider_credentials(
             existing.as_ref().map(|item| &item.provider),
             &mut provider,
@@ -4671,6 +4494,9 @@ fn apply_provider_write_drafts_with_binding_mode(
             provider_type_id: provider_type.as_str().to_string(),
             resource: resource.clone(),
         };
+        if let Some((_, reason)) = candidate.provider_type.retirement() {
+            return Err(ProviderCommandError::Invalid(reason.to_string()));
+        }
         if !candidate.supports_client_app() {
             return Err(ProviderCommandError::Invalid(
                 "This Provider does not support the Gemini API".into(),
@@ -5182,36 +5008,6 @@ fn provider_resource_content_eq(left: &StoredProvider, right: &StoredProvider) -
         && left.resource.custom_binding == right.resource.custom_binding
         && left.resource.create_request_id == right.resource.create_request_id
         && left.resource.cursor_verified_identity == right.resource.cursor_verified_identity
-}
-
-fn apply_cursor_verified_identities(
-    store: &mut ProviderStore,
-    stored: &mut [StoredProvider],
-    original: &ProviderStore,
-    identities: &[Option<CursorVerifiedIdentity>],
-) -> bool {
-    let mut changed = false;
-    for (item, identity) in stored.iter_mut().zip(identities.iter()) {
-        let Some(identity) = identity.as_ref() else {
-            continue;
-        };
-        if item.resource.cursor_verified_identity.as_ref() == Some(identity) {
-            continue;
-        }
-        if let Some(previous) = original
-            .providers
-            .iter()
-            .find(|previous| previous.app == item.app && previous.provider.id == item.provider.id)
-        {
-            if item.resource.revision <= previous.resource.revision {
-                item.resource.revision = previous.resource.revision.saturating_add(1);
-            }
-        }
-        item.resource.cursor_verified_identity = Some(identity.clone());
-        *item = store.upsert_with_resource(item.app, item.provider.clone(), item.resource.clone());
-        changed = true;
-    }
-    changed
 }
 
 fn prepare_provider_import(
@@ -7273,19 +7069,6 @@ impl ServerStateInner {
     }
 
     pub fn load(cli: Cli, log_capture: SharedLogCapture) -> anyhow::Result<ServerState> {
-        Self::load_with_cursor_api_key_verifier(
-            cli,
-            log_capture,
-            Arc::new(crate::clients::oauth::cursor::OfficialCursorApiKeyVerifier),
-        )
-    }
-
-    #[doc(hidden)]
-    pub fn load_with_cursor_api_key_verifier(
-        cli: Cli,
-        log_capture: SharedLogCapture,
-        cursor_api_key_verifier: Arc<dyn crate::clients::oauth::cursor::CursorApiKeyVerifier>,
-    ) -> anyhow::Result<ServerState> {
         let config_dir = cli.resolved_config_dir()?;
 
         std::fs::create_dir_all(&config_dir)
@@ -7723,8 +7506,6 @@ impl ServerStateInner {
             ollama_cloud_cache: Mutex::new(OllamaCloudCache::default()),
             ollama_cloud_refreshes: Mutex::new(BTreeMap::new()),
             ollama_cloud_client: RwLock::new(ollama_cloud_client),
-            cursor_account_cache: Mutex::new(CursorAccountCache::default()),
-            cursor_account_refreshes: Mutex::new(BTreeMap::new()),
             #[cfg(test)]
             ollama_cloud_post_commit_refresh_enabled: std::sync::atomic::AtomicBool::new(false),
             grok_media_tasks: Mutex::new(grok_media_tasks),
@@ -7739,15 +7520,6 @@ impl ServerStateInner {
             trae_login_flows: RwLock::new(TraeLoginFlowStore::default()),
             codex_device_flows: RwLock::new(CodexDeviceFlowStore::default()),
             device_flow_principals: RwLock::new(DeviceFlowPrincipalStore::default()),
-            cursor_sessions: CursorSessionManager::default(),
-            cursor_completed_responses:
-                crate::proxy::cursor::response_state::CursorCompletedResponseStore::default(),
-            cursor_agent_endpoints:
-                crate::proxy::cursor::agent_endpoint::CursorAgentEndpointCache::default(),
-            cursor_api_key_tokens:
-                crate::proxy::cursor::credential_cache::CursorApiKeyTokenCache::default(),
-            cursor_model_catalogs:
-                crate::proxy::cursor::credential_cache::CursorModelCatalogCache::default(),
             kimi_model_catalogs: crate::proxy::kimi_runtime::KimiModelCatalogCache::default(),
             kimi_thinking_replays: crate::proxy::kimi_runtime::KimiThinkingReplayCache::default(),
             antigravity_reasoning_replays:
@@ -7763,7 +7535,6 @@ impl ServerStateInner {
                 crate::proxy::web_session_runtime::WebSessionRuntime::default(),
             ),
             web_session_http_client: RwLock::new(web_session_http_client),
-            cursor_api_key_verifier,
             managed_account_refreshes: ManagedAccountRefreshCoordinator::default(),
             account_refresh_locks: AccountRefreshLocks::default(),
             gemini_project_locks: AccountRefreshLocks::default(),
@@ -10125,374 +9896,6 @@ impl ServerStateInner {
         });
     }
 
-    pub async fn cursor_account_snapshot(
-        self: &Arc<Self>,
-        provider_key: ProviderKey,
-        force_refresh: bool,
-    ) -> anyhow::Result<Result<CursorAccountSnapshot, ProviderCommandError>> {
-        for _ in 0..3 {
-            let target = {
-                let providers = self.providers.read().await;
-                match cursor_account_target_from_store(&providers, &provider_key) {
-                    Ok(target) => target,
-                    Err(error) => return Ok(Err(error)),
-                }
-            };
-            self.cursor_account_cache
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .retain_current(&target.cache_key);
-
-            if !force_refresh {
-                if let Some((account, quota)) = self
-                    .cursor_account_cache
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .fresh(&target.cache_key, now_ms_i64())
-                {
-                    return Ok(Ok(cursor_account_snapshot(
-                        &target,
-                        CursorAccountSnapshotSource::FreshCache,
-                        CursorAccountSection::available(account.data, account.observed_at_ms),
-                        CursorAccountSection::available(quota.data, quota.observed_at_ms),
-                    )));
-                }
-            }
-
-            let refresh_flight = self.cursor_account_refresh_flight(&target.cache_key);
-            let (refresh_guard, waited) = match Arc::clone(&refresh_flight.gate).try_lock_owned() {
-                Ok(guard) => (guard, false),
-                Err(_) => (Arc::clone(&refresh_flight.gate).lock_owned().await, true),
-            };
-            if waited {
-                let current = {
-                    let providers = self.providers.read().await;
-                    match cursor_account_target_from_store(&providers, &provider_key) {
-                        Ok(target) => target,
-                        Err(error) => return Ok(Err(error)),
-                    }
-                };
-                if current.cache_key != target.cache_key {
-                    drop(refresh_guard);
-                    continue;
-                }
-                if let Some(result) = refresh_flight.completed_result() {
-                    return Ok(Ok(cursor_account_snapshot(
-                        &current,
-                        result.source,
-                        result.account,
-                        result.quota,
-                    )));
-                }
-            } else {
-                refresh_flight.clear_result();
-            }
-
-            let api_key = {
-                let providers = self.providers.read().await;
-                let current = match cursor_account_target_from_store(&providers, &provider_key) {
-                    Ok(target) => target,
-                    Err(error) => return Ok(Err(error)),
-                };
-                if current.cache_key != target.cache_key {
-                    drop(refresh_guard);
-                    continue;
-                }
-                match cursor_account_credential_from_store(&providers, &current)? {
-                    Ok(api_key) => api_key,
-                    Err(reason) => {
-                        self.cursor_account_cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .clear(&target.cache_key);
-                        let account = CursorAccountSection::unconfigured(reason.clone());
-                        let quota = CursorAccountSection::unconfigured(reason);
-                        refresh_flight.complete(
-                            CursorAccountSnapshotSource::Configuration,
-                            account.clone(),
-                            quota.clone(),
-                        );
-                        return Ok(Ok(cursor_account_snapshot(
-                            &current,
-                            CursorAccountSnapshotSource::Configuration,
-                            account,
-                            quota,
-                        )));
-                    }
-                }
-            };
-
-            let verified = self
-                .cursor_api_key_verifier
-                .verify(&self.http_client().await, api_key.as_str())
-                .await;
-            let current = {
-                let providers = self.providers.read().await;
-                match cursor_account_target_from_store(&providers, &provider_key) {
-                    Ok(target) => target,
-                    Err(error) => return Ok(Err(error)),
-                }
-            };
-            if current.cache_key != target.cache_key {
-                drop(refresh_guard);
-                continue;
-            }
-            let observed_at_ms = now_ms_i64();
-            let (source, account, quota) = match verified {
-                Ok(verified) => {
-                    let account_view = CursorAccountView {
-                        account_id: verified.account_id.clone(),
-                        email: verified.email.clone(),
-                        display_name: verified.display_name.clone(),
-                        credential_name: verified.credential_name.clone(),
-                        subscription_level: verified.subscription_level.clone(),
-                    };
-                    self.cursor_account_cache
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .insert_account(
-                            target.cache_key.clone(),
-                            account_view.clone(),
-                            observed_at_ms,
-                        );
-                    let account = CursorAccountSection::available(account_view, observed_at_ms);
-                    let quota = if let Some(quota) = verified.quota.clone() {
-                        self.cursor_account_cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .insert_quota(target.cache_key.clone(), quota.clone(), observed_at_ms);
-                        CursorAccountSection::available(quota, observed_at_ms)
-                    } else {
-                        let error = verified.dashboard_errors.first();
-                        let kind = error
-                            .map(|error| {
-                                cursor_account_error_kind(
-                                    error.status_code.unwrap_or(502),
-                                    error.retryable,
-                                )
-                            })
-                            .unwrap_or(CursorAccountErrorKind::InvalidResponse);
-                        let reason =
-                            error.map(|error| error.message.clone()).unwrap_or_else(|| {
-                                "Cursor subscription and usage information is unavailable"
-                                    .to_string()
-                            });
-                        let stale = !matches!(kind, CursorAccountErrorKind::Authentication)
-                            && error.is_some_and(|error| error.retryable)
-                            && self
-                                .cursor_account_cache
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .stale_quota(&target.cache_key, observed_at_ms)
-                                .is_some();
-                        if stale {
-                            let stale = self
-                                .cursor_account_cache
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .stale_quota(&target.cache_key, observed_at_ms)
-                                .expect("stale quota was checked");
-                            CursorAccountSection::stale(
-                                stale.data,
-                                stale.observed_at_ms,
-                                kind,
-                                reason,
-                                error.and_then(|error| error.retry_after_ms),
-                            )
-                        } else {
-                            let mut section = CursorAccountSection::error(kind, reason);
-                            section.retry_after_ms = error.and_then(|error| error.retry_after_ms);
-                            section
-                        }
-                    };
-                    let identity = CursorVerifiedIdentity {
-                        schema_version: 2,
-                        account_id: verified.account_id,
-                        principal_source: verified.principal_source,
-                        verified_at_ms: observed_at_ms,
-                        email: verified.email,
-                        display_name: verified.display_name,
-                        credential_name: verified.credential_name,
-                        subscription_level: verified.subscription_level,
-                    };
-                    self.persist_cursor_account_identity(
-                        &target.provider_key,
-                        target.cache_key.credential_generation,
-                        identity,
-                    )
-                    .await?;
-                    let source = if quota.state == CursorAccountSectionState::Stale {
-                        CursorAccountSnapshotSource::StaleCache
-                    } else {
-                        CursorAccountSnapshotSource::Live
-                    };
-                    (source, account, quota)
-                }
-                Err(error) => {
-                    let kind = cursor_account_error_kind(error.status_code, error.retryable);
-                    if matches!(kind, CursorAccountErrorKind::Authentication) {
-                        self.cursor_account_cache
-                            .lock()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .clear(&target.cache_key);
-                    }
-                    let cache = self
-                        .cursor_account_cache
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let stale_account = error
-                        .retryable
-                        .then(|| cache.stale_account(&target.cache_key, observed_at_ms))
-                        .flatten();
-                    let stale_quota = error
-                        .retryable
-                        .then(|| cache.stale_quota(&target.cache_key, observed_at_ms))
-                        .flatten();
-                    drop(cache);
-                    let source = if stale_account.is_some() || stale_quota.is_some() {
-                        CursorAccountSnapshotSource::StaleCache
-                    } else {
-                        CursorAccountSnapshotSource::Live
-                    };
-                    let account = stale_account.map_or_else(
-                        || CursorAccountSection::error(kind, error.message.clone()),
-                        |stale| {
-                            CursorAccountSection::stale(
-                                stale.data,
-                                stale.observed_at_ms,
-                                kind,
-                                error.message.clone(),
-                                None,
-                            )
-                        },
-                    );
-                    let quota = stale_quota.map_or_else(
-                        || CursorAccountSection::error(kind, error.message.clone()),
-                        |stale| {
-                            CursorAccountSection::stale(
-                                stale.data,
-                                stale.observed_at_ms,
-                                kind,
-                                error.message.clone(),
-                                None,
-                            )
-                        },
-                    );
-                    (source, account, quota)
-                }
-            };
-            let current = {
-                let providers = self.providers.read().await;
-                match cursor_account_target_from_store(&providers, &provider_key) {
-                    Ok(target) => target,
-                    Err(error) => return Ok(Err(error)),
-                }
-            };
-            if current.cache_key != target.cache_key {
-                drop(refresh_guard);
-                continue;
-            }
-            refresh_flight.complete(source, account.clone(), quota.clone());
-            return Ok(Ok(cursor_account_snapshot(
-                &current, source, account, quota,
-            )));
-        }
-
-        Ok(Err(ProviderCommandError::Conflict {
-            code: "provider_credential_changed",
-            message:
-                "Provider credential changed repeatedly while refreshing Cursor account information"
-                    .to_string(),
-        }))
-    }
-
-    fn cursor_account_refresh_flight(
-        &self,
-        key: &CursorAccountCacheKey,
-    ) -> Arc<CursorAccountRefreshFlight> {
-        let mut refreshes = self
-            .cursor_account_refreshes
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        refreshes.retain(|_, refresh| refresh.strong_count() > 0);
-        if let Some(refresh) = refreshes.get(key).and_then(Weak::upgrade) {
-            return refresh;
-        }
-        let refresh = Arc::new(CursorAccountRefreshFlight::default());
-        refreshes.insert(key.clone(), Arc::downgrade(&refresh));
-        refresh
-    }
-
-    async fn persist_cursor_account_identity(
-        self: &Arc<Self>,
-        provider_key: &ProviderKey,
-        credential_generation: u64,
-        observed: CursorVerifiedIdentity,
-    ) -> anyhow::Result<()> {
-        let provider_key = provider_key.clone();
-        let result = self
-            .commit_provider_change_with_reference_guard(None, move |store| {
-                let Some(existing) = store.providers.iter().find(|stored| {
-                    stored.app == provider_key.app
-                        && stored.provider.id == provider_key.provider_id
-                }) else {
-                    return Err(ProviderCommandError::NotFound);
-                };
-                if existing.resource.credential_generation != credential_generation {
-                    return Err(ProviderCommandError::Conflict {
-                        code: "provider_credential_changed",
-                        message: "Cursor Provider credential changed while account information was loading"
-                            .to_string(),
-                    });
-                }
-                if existing.provider_type != ProviderType::CursorApiKey {
-                    return Err(ProviderCommandError::Invalid(
-                        "Provider is no longer a Cursor API-key Provider".to_string(),
-                    ));
-                }
-                let mut identity = observed;
-                if let Some(current) = existing.resource.cursor_verified_identity.as_ref() {
-                    if current.account_id != identity.account_id {
-                        return Err(ProviderCommandError::Conflict {
-                            code: "tokenswitch_cursor_identity_conflict",
-                            message: "Cursor API key account identity changed; delete and recreate the Provider to rebind it"
-                                .to_string(),
-                        });
-                    }
-                    if current.principal_source == identity.principal_source {
-                        identity.verified_at_ms = current.verified_at_ms;
-                    }
-                    identity.email = identity.email.or_else(|| current.email.clone());
-                    identity.display_name =
-                        identity.display_name.or_else(|| current.display_name.clone());
-                    identity.credential_name = identity
-                        .credential_name
-                        .or_else(|| current.credential_name.clone());
-                    identity.subscription_level = identity
-                        .subscription_level
-                        .or_else(|| current.subscription_level.clone());
-                    if current == &identity {
-                        return Ok(((), false));
-                    }
-                }
-                let mut updated = existing.clone();
-                updated.resource.revision = updated.resource.revision.saturating_add(1);
-                updated.resource.cursor_verified_identity = Some(identity);
-                store.upsert_with_resource(
-                    updated.app,
-                    updated.provider.clone(),
-                    updated.resource,
-                );
-                Ok(((), true))
-            })
-            .await?;
-        match result {
-            Ok(()) => Ok(()),
-            Err(ProviderCommandError::NotFound) => Ok(()),
-            Err(error) => Err(anyhow::anyhow!(error.to_string())),
-        }
-    }
-
     pub async fn ollama_cloud_snapshot(
         self: &Arc<Self>,
         provider_key: ProviderKey,
@@ -11094,90 +10497,6 @@ impl ServerStateInner {
             .collect()
     }
 
-    async fn validate_cursor_api_key_provider_drafts(
-        &self,
-        drafts: &[ProviderWriteDraft],
-        allow_bundle_managed: bool,
-    ) -> Result<Vec<Option<CursorVerifiedIdentity>>, ProviderCommandError> {
-        let mut candidate_store =
-            self.providers
-                .read()
-                .await
-                .materialized_clone()
-                .map_err(|_| {
-                    ProviderCommandError::Invalid(
-                        "could not materialize Provider credentials for validation".to_string(),
-                    )
-                })?;
-        if !allow_bundle_managed {
-            validate_ordinary_provider_write_drafts(&candidate_store, drafts)?;
-        }
-        let accounts = self.accounts.read().await.clone();
-        let (candidates, _) =
-            apply_provider_write_drafts(&mut candidate_store, drafts.to_vec(), &accounts)?;
-        let mut verified_identities = vec![None; candidates.len()];
-        for (index, candidate) in candidates.iter().enumerate() {
-            if candidate.provider_type != ProviderType::CursorApiKey {
-                continue;
-            }
-            let api_key = [
-                "apiKey",
-                "CURSOR_API_KEY",
-                "ANTHROPIC_AUTH_TOKEN",
-                "ANTHROPIC_API_KEY",
-                "OPENAI_API_KEY",
-                "API_KEY",
-            ]
-            .iter()
-            .find_map(|key| provider_setting(&candidate.provider, key))
-            .ok_or_else(|| {
-                ProviderCommandError::Invalid(
-                    "Cursor API-key Provider requires one API key".to_string(),
-                )
-            })?;
-            let verified = self
-                .cursor_api_key_verifier
-                .verify(&self.http_client().await, &api_key)
-                .await
-                .map_err(|error| {
-                    ProviderCommandError::Invalid(format!(
-                        "Cursor API-key Provider validation failed: {}",
-                        error.message
-                    ))
-                })?;
-            if let Some(existing) = candidate.resource.cursor_verified_identity.as_ref() {
-                if existing.account_id != verified.account_id {
-                    return Err(ProviderCommandError::Conflict {
-                        code: "tokenswitch_cursor_identity_conflict",
-                        message: "Cursor API key belongs to a different verified account; delete and recreate the Provider to rebind it".to_string(),
-                    });
-                }
-            }
-            let verified_at_ms = candidate
-                .resource
-                .cursor_verified_identity
-                .as_ref()
-                .filter(|existing| {
-                    existing.account_id == verified.account_id
-                        && existing.principal_source == verified.principal_source
-                })
-                .map(|existing| existing.verified_at_ms)
-                .unwrap_or_else(now_ms_i64);
-            let identity = CursorVerifiedIdentity {
-                schema_version: 2,
-                account_id: verified.account_id,
-                principal_source: verified.principal_source,
-                verified_at_ms,
-                email: verified.email,
-                display_name: verified.display_name,
-                credential_name: verified.credential_name,
-                subscription_level: verified.subscription_level,
-            };
-            verified_identities[index] = Some(identity);
-        }
-        Ok(verified_identities)
-    }
-
     pub async fn upsert_provider_command(
         self: &Arc<Self>,
         app: AppKind,
@@ -11219,26 +10538,13 @@ impl ServerStateInner {
         self: &Arc<Self>,
         drafts: Vec<ProviderWriteDraft>,
     ) -> anyhow::Result<Result<Vec<StoredProvider>, ProviderCommandError>> {
-        let cursor_verified_identities = match self
-            .validate_cursor_api_key_provider_drafts(&drafts, false)
-            .await
-        {
-            Ok(identities) => identities,
-            Err(error) => return Ok(Err(error)),
-        };
         let reference_guard = self.reference_mutations.clone().lock_owned().await;
         let accounts = self.accounts.read().await.clone();
         let shares = self.shares.read().await.clone();
         self.commit_provider_change_under_reference_guard(reference_guard, move |store| {
             validate_ordinary_provider_write_drafts(store, &drafts)?;
             let current = store.clone();
-            let mut result = apply_provider_write_drafts(store, drafts, &accounts)?;
-            result.1 |= apply_cursor_verified_identities(
-                store,
-                &mut result.0,
-                &current,
-                &cursor_verified_identities,
-            );
+            let result = apply_provider_write_drafts(store, drafts, &accounts)?;
             if result.1 {
                 validate_ordinary_provider_subscription_change(
                     &current, store, &accounts, &shares,
@@ -11269,31 +10575,12 @@ impl ServerStateInner {
         drafts: Vec<ProviderWriteDraft>,
         expected_preview_token: String,
     ) -> anyhow::Result<Result<ProviderImportPreview, ProviderCommandError>> {
-        let cursor_verified_identities = match self
-            .validate_cursor_api_key_provider_drafts(&drafts, false)
-            .await
-        {
-            Ok(identities) => identities,
-            Err(error) => return Ok(Err(error)),
-        };
-        let cursor_identity_selectors = drafts
-            .iter()
-            .map(|draft| {
-                (
-                    draft.app,
-                    draft.provider.id.clone(),
-                    draft.client_request_id.clone(),
-                    draft.profile_id.clone(),
-                    draft.provider.name.clone(),
-                )
-            })
-            .collect::<Vec<_>>();
         let reference_guard = self.reference_mutations.clone().lock_owned().await;
         let accounts = self.accounts.read().await.clone();
         let shares = self.shares.read().await.clone();
         let preview_key = self.provider_import_preview_key;
         self.commit_provider_change_under_reference_guard(reference_guard, move |store| {
-            let mut prepared = prepare_provider_import(store, drafts, &preview_key, &accounts)?;
+            let prepared = prepare_provider_import(store, drafts, &preview_key, &accounts)?;
             if expected_preview_token.trim().is_empty()
                 || prepared.preview.preview_token != expected_preview_token
             {
@@ -11303,48 +10590,7 @@ impl ServerStateInner {
                         .to_string(),
                 });
             }
-            let mut changed = prepared.preview.create_count + prepared.preview.update_count > 0;
-            let mut cursor_candidates = Vec::new();
-            let mut selected_identities = Vec::new();
-            for (selector, identity) in cursor_identity_selectors
-                .iter()
-                .zip(cursor_verified_identities.iter())
-            {
-                let Some(identity) = identity else {
-                    continue;
-                };
-                let (app, provider_id, request_id, profile_id, provider_name) = selector;
-                let candidate = prepared
-                    .candidate
-                    .providers
-                    .iter()
-                    .find(|candidate| {
-                        candidate.app == *app
-                            && if !provider_id.trim().is_empty() {
-                                candidate.provider.id == *provider_id
-                            } else if let Some(request_id) = request_id.as_deref() {
-                                candidate.resource.create_request_id.as_deref() == Some(request_id)
-                            } else {
-                                candidate.resource.profile_id.as_ref() == profile_id.as_ref()
-                                    && candidate.provider.name == *provider_name
-                            }
-                    })
-                    .cloned()
-                    .ok_or_else(|| {
-                        ProviderCommandError::Invalid(
-                            "Cursor verified identity could not be associated with the imported Provider"
-                                .to_string(),
-                        )
-                    })?;
-                cursor_candidates.push(candidate);
-                selected_identities.push(Some(identity.clone()));
-            }
-            changed |= apply_cursor_verified_identities(
-                &mut prepared.candidate,
-                &mut cursor_candidates,
-                store,
-                &selected_identities,
-            );
+            let changed = prepared.preview.create_count + prepared.preview.update_count > 0;
             if changed {
                 validate_ordinary_provider_subscription_change(
                     store,
@@ -11887,7 +11133,6 @@ impl ServerStateInner {
             .context("compile sealed Provider runtime index before commit")?;
         let previous_ollama_cloud_cache_keys = ollama_cloud_cache_keys_from_store(&current);
         let ollama_cloud_cache_keys = ollama_cloud_cache_keys_from_store(&candidate);
-        let cursor_account_cache_keys = cursor_account_cache_keys_from_store(&candidate);
         let web_session_scopes = web_session_scopes_from_store(&candidate);
         let ollama_cloud_refresh_keys = ollama_cloud_cache_keys
             .difference(&previous_ollama_cloud_cache_keys)
@@ -11971,10 +11216,6 @@ impl ServerStateInner {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .retain_keys(&ollama_cloud_cache_keys);
-        self.cursor_account_cache
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .retain_keys(&cursor_account_cache_keys);
         if self.ollama_cloud_post_commit_refresh_is_enabled() {
             for provider_key in ollama_cloud_refresh_keys {
                 self.refresh_ollama_cloud_after_provider_commit(provider_key);
@@ -31275,6 +30516,48 @@ mod tests {
             provider_resource("gemini.google_api_key", 7),
         );
         store
+    }
+
+    #[test]
+    fn retired_cursor_bundle_preview_includes_historical_gemini_and_has_no_executable_app() {
+        for (family, profile) in [
+            ("family.cursor_oauth", "cursor_oauth"),
+            ("family.cursor_api_key", "cursor_api_key"),
+        ] {
+            let mut store = ProviderStore::default();
+            for app in [AppKind::Gemini, AppKind::Codex, AppKind::Claude] {
+                let legacy = app == AppKind::Gemini;
+                store.upsert_with_resource(app, Provider {
+                    id: "old-cursor".into(),
+                    name: if legacy { "Name before Gemini retirement" } else { "Old Cursor" }.into(),
+                    settings_config: json!({"modelMapping":{"mode":"single","upstreamModel": if legacy {"cursor-ask"} else {"cursor-composer-fast"}}}),
+                    category: None,
+                    meta: None,
+                    extra: BTreeMap::from([
+                        ("bundleId".into(), json!("old-cursor")),
+                        ("familyId".into(), json!(family)),
+                        ("surfaceEnabled".into(), json!(legacy)),
+                        ("modelPolicyScope".into(), json!(if legacy {"global"} else {"per_app"})),
+                    ]),
+                }, provider_resource(&format!("{}.{profile}", app.as_str()), if legacy {1} else {2}));
+            }
+            let bundles =
+                provider_bundle_views_from_store(&store, &AccountStore::default()).unwrap();
+            let view = &bundles[0];
+            assert_eq!(view.name, "Old Cursor");
+            assert_eq!(view.revision, 2);
+            assert!(view.supported_apps.is_empty());
+            assert_eq!(view.surfaces.len(), 3);
+            assert_eq!(
+                view.surfaces[&AppKind::Gemini].provider.settings_config["modelMapping"]
+                    ["upstreamModel"],
+                "cursor-ask"
+            );
+            assert!(view
+                .surfaces
+                .values()
+                .all(|surface| surface.runtime.is_none()));
+        }
     }
 
     #[test]

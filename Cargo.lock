@@ -3347,7 +3347,6 @@ dependencies = [
  "httparse",
  "httpdate",
  "hyper",
- "hyper-rustls",
  "hyper-util",
  "image",
  "imagesize",

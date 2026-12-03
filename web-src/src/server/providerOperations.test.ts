@@ -39,16 +39,16 @@ describe("providerResourceSupportsOperation", () => {
     expect(providerResourceSupportsOperation(kiro, "connectivity")).toBe(true);
   });
 
-  it("enables native model tests for Cursor OAuth and API key profiles", () => {
+  it("disables retired model tests for Cursor OAuth and API key profiles", () => {
     expect(
       providerResourceSupportsOperation(resource("claude.cursor_oauth"), "test"),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       providerResourceSupportsOperation(
         resource("claude.cursor_api_key"),
         "test",
       ),
-    ).toBe(true);
+    ).toBe(false);
   });
 
   it("resolves Custom HTTP operations from its protocol and auth binding", () => {

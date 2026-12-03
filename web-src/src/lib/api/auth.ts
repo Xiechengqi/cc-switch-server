@@ -153,14 +153,6 @@ export interface ImportGrokAuthJsonResponse {
   account: ManagedAuthAccount;
 }
 
-export interface ImportCursorLocalAuthResponse {
-  ok: boolean;
-  account: ManagedAuthAccount;
-  source: "ide_state_vscdb" | "cursor_agent_auth_json" | string;
-  path?: string | null;
-  profileError?: string | null;
-}
-
 export interface ImportKiroCredentialsResponse {
   ok: boolean;
   account: ManagedAuthAccount;
@@ -320,7 +312,7 @@ export function shouldBlockLocalCallbackAuthInClientWeb(
 }
 
 export function localCallbackAuthBlockedMessage(): string {
-  return "当前通过 Client URL 访问，无法添加需要 localhost 回调的 OAuth 账号。请通过 Server 的本地管理地址完成该账号登录，再回到 Client URL 使用。Codex、Copilot、Kiro、Cursor 等非 localhost 回调登录不受影响。";
+  return "当前通过 Client URL 访问，无法添加需要 localhost 回调的 OAuth 账号。请通过 Server 的本地管理地址完成该账号登录，再回到 Client URL 使用。Codex、Copilot、Kiro 等非 localhost 回调登录不受影响。";
 }
 
 export async function authStartLogin(
@@ -498,12 +490,6 @@ export async function importGrokAuthJson(
   });
 }
 
-export async function importCursorLocalAuth(): Promise<ImportCursorLocalAuthResponse> {
-  return invokeCommand<ImportCursorLocalAuthResponse>(
-    "cursor_import_local_auth",
-  );
-}
-
 export async function importKiroCredentials(
   credentials: unknown,
 ): Promise<ImportKiroCredentialsResponse> {
@@ -596,7 +582,6 @@ export const authApi = {
   authSetWorkspace,
   authLogout,
   importGrokAuthJson,
-  importCursorLocalAuth,
   importKiroCredentials,
   importKiroLocalCredentials,
   importKiroApiKey,

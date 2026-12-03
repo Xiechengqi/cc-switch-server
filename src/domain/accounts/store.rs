@@ -2316,7 +2316,7 @@ fn managed_refresh_profile_identity_replaced<T: PartialEq>(
 fn strongest_account_principal(account: &Account) -> Option<AccountPrincipal> {
     if account.provider_type == ProviderType::CursorOAuth {
         if let Some(value) =
-            crate::domain::accounts::cursor_import::cursor_subject_from_account(account)
+            crate::domain::accounts::cursor_legacy::cursor_subject_from_account(account)
         {
             return Some(AccountPrincipal {
                 kind: "cursor_subject",

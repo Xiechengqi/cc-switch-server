@@ -1219,11 +1219,11 @@ pub fn descriptor_for_share_with_accounts_and_usage(
     }
 
     bindings.retain(|app, id| {
-        *app != AppKind::Gemini
-            || providers
-                .providers
-                .iter()
-                .any(|p| p.app == *app && &p.provider.id == id && p.supports_client_app())
+        providers
+            .providers
+            .iter()
+            .find(|p| p.app == *app && &p.provider.id == id)
+            .map_or(*app != AppKind::Gemini, |p| p.supports_client_app())
     });
     let primary_app = if bindings.contains_key(&share.app) {
         share.app
@@ -2568,7 +2568,7 @@ mod tests {
     }
 
     #[test]
-    fn cursor_api_key_descriptor_exposes_safe_verified_account_presentation() {
+    fn retired_cursor_identity_is_retained_locally_and_excluded_from_router_discovery() {
         let provider_type = ProviderType::CursorApiKey;
         let mut provider = test_provider(provider_type);
         provider.resource.cursor_verified_identity =
@@ -2589,33 +2589,13 @@ mod tests {
         let share = test_share(provider_type, None);
 
         let descriptor = descriptor_for_share_with_usage(&share, &providers, None);
-        let app_provider = descriptor.app_providers.codex.first().unwrap();
-        let upstream_provider = descriptor.upstream_provider.as_ref().unwrap();
-
-        assert_eq!(
-            app_provider.account_label.as_deref(),
-            Some("owner@example.com")
-        );
-        assert_eq!(
-            app_provider.account_email.as_deref(),
-            Some("owner@example.com")
-        );
-        assert_eq!(
-            app_provider.subscription_level.as_deref(),
-            Some("Cursor Pro+")
-        );
-        assert_eq!(
-            upstream_provider.account_label.as_deref(),
-            Some("owner@example.com")
-        );
-        assert_eq!(
-            upstream_provider.account_email.as_deref(),
-            Some("owner@example.com")
-        );
-        assert_eq!(
-            upstream_provider.subscription_level.as_deref(),
-            Some("Cursor Pro+")
-        );
+        assert!(descriptor.app_providers.codex.is_empty());
+        assert!(descriptor.upstream_provider.is_none());
+        assert!(!descriptor.support.codex);
+        assert!(providers.providers[0]
+            .resource
+            .cursor_verified_identity
+            .is_some());
     }
 
     #[test]

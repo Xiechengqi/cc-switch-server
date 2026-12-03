@@ -109,7 +109,7 @@ use super::providers::claude::{
     RateLimitScope as ClaudeRateLimitScope,
 };
 use super::providers::{
-    antigravity, claude, codebuddy as codebuddy_provider, codex, cursor, grok as grok_provider,
+    antigravity, claude, codebuddy as codebuddy_provider, codex, grok as grok_provider,
     kiro as kiro_provider, qoder as qoder_provider,
 };
 use super::request_governance::{
@@ -2846,52 +2846,6 @@ async fn forward_with_attempt_inner(
         )?;
         state.ensure_codex_model_capabilities(&execution).await;
         let started = Instant::now();
-        if execution.driver_is("special.cursor") && cursor::agentservice_driver_requested(&stored) {
-            let mut prepared = cursor::prepare_agentservice_request(
-                &execution,
-                &stored,
-                route,
-                gemini_path.as_deref(),
-                body,
-            )?;
-            if let Some(request_memory) = attempt_context.request_memory() {
-                prepared.adapter_request.body = request_memory
-                    .retain_bytes(
-                        RequestMemoryComponent::NormalizedBody,
-                        prepared.adapter_request.body,
-                    )
-                    .map_err(|error| error.into_proxy_error())?;
-            }
-            ensure_share_model_available(
-                &state,
-                &execution,
-                request_context.share_id.as_deref(),
-                Some(&prepared.model_id),
-            )
-            .await?;
-            refresh_execution_managed_account_if_needed(&state, &execution).await?;
-            let accounts = accounts_snapshot_for_execution_auth(&state, &execution).await?;
-            execution.materialize_auth(&accounts)?;
-            return cursor::forward_agentservice(cursor::AgentServiceForwardOptions {
-                state,
-                route,
-                stored,
-                adapter_request: prepared.adapter_request,
-                request_context,
-                account_in_flight_guard,
-                share_invocation_guard,
-                runtime_fingerprint: execution.plan.runtime_fingerprint.clone(),
-                request_timeout: execution.request_timeout(),
-                first_frame_timeout: execution.stream_first_byte_timeout(),
-                inter_frame_timeout: execution.stream_idle_timeout(),
-                request_memory: attempt_context.request_memory().cloned(),
-                timing: attempt_context.timing.clone(),
-            })
-            .await;
-        }
-        if execution.driver_is("special.cursor") {
-            return Err(cursor::agentservice_not_ready_error(route, &stored, &body));
-        }
         if matches!(app, AppKind::Claude | AppKind::Codex)
             && (execution.driver_is("special.kiro") || execution.driver_is("special.amazon_q"))
         {
@@ -3105,6 +3059,10 @@ async fn forward_with_attempt_inner(
                         request_context.requested_reasoning_effort =
                             super::claude_oauth::reasoning_effort_for_diagnostics(input)
                                 .map(str::to_owned);
+                    } else if execution.driver_is("oauth.grok_responses") {
+                        request_context.requested_reasoning_effort =
+                            super::codex_request_policy::extract_intent(input)
+                                .requested_reasoning_effort;
                     }
                 },
             )?
@@ -3328,6 +3286,8 @@ async fn forward_with_attempt_inner(
                 }
                 Err(error) => return Err(error),
             };
+            request_context.effective_reasoning_effort =
+                contract.effective_reasoning_effort.clone();
             attempt_context.grok_session_id = contract.session_id.clone();
             request_context.session_id = contract.session_id.clone();
             if adapter_request.actual_model.as_deref() != Some(contract.actual_model.as_str()) {
@@ -3687,6 +3647,7 @@ async fn forward_with_attempt_inner(
         .await?;
 
         let grok_reasoning_replay = grok_provider::prepare_http_replay(
+            adapter_request.actual_model.as_deref(),
             &state,
             &execution,
             &request_context,
@@ -14671,6 +14632,10 @@ async fn bridge_responses_websocket_inner(
                             active_grok_reasoning_recovery_attempted = false;
                             active_response_started_at = Some(Instant::now());
                             let mut turn_context = request_context.clone();
+                            if matches!(mode, ResponsesWebsocketMode::Grok) {
+                                turn_context.requested_reasoning_effort = intent.requested_reasoning_effort.clone();
+                                turn_context.effective_reasoning_effort = super::grok::wire_effort(&effective_response_body);
+                            }
                             if let Some(metadata) = policy_metadata {
                                 apply_codex_policy_metadata(&mut turn_context, metadata);
                             }
@@ -17011,6 +16976,7 @@ struct PreparedCodexHttpFallbackTarget {
     url: String,
     headers: Vec<(String, String)>,
     body: Bytes,
+    grok_effective_effort: Option<String>,
 }
 
 fn reserve_codex_http_fallback_memory(
@@ -17146,7 +17112,16 @@ fn run_codex_websocket_http_fallback<'a>(
                     })
                     .transpose()?;
                 let body_len = target.body.len();
-                build_codex_http_fallback_request(target).map(|request| (request, memory, body_len))
+                let effective_effort = target.grok_effective_effort.clone();
+                let request = build_codex_http_fallback_request(target)?;
+                if execution.driver_is("oauth.grok_responses") {
+                    if let Some(turn) = active_usage_turn.as_mut() {
+                        turn.request_context.requested_reasoning_effort =
+                            intent.requested_reasoning_effort.clone();
+                        turn.request_context.effective_reasoning_effort = effective_effort;
+                    }
+                }
+                Ok((request, memory, body_len))
             });
             let ((request, rejected_access_token), _fallback_request_memory, fallback_body_len) =
                 match prepared_request {
@@ -18225,7 +18200,7 @@ async fn prepare_codex_http_fallback_target_with_client_headers(
     adapter_request.stream_requested = true;
     adapter_request.upstream_stream_requested = true;
     execution.enforce_model_policy(&mut adapter_request)?;
-    let grok_contract = if grok {
+    let mut grok_contract = if grok {
         refresh_execution_managed_account_if_needed(state, execution).await?;
         let normalized_model = super::grok::normalized_request_model(&adapter_request.body);
         let reasoning_capability =
@@ -18298,6 +18273,9 @@ async fn prepare_codex_http_fallback_target_with_client_headers(
     let accounts = accounts_snapshot_for_execution_auth(state, execution).await?;
     let mut headers = adapter.build_headers(AppKind::Codex, &stored, &accounts)?;
     headers.extend(adapter_request.upstream_headers.iter().cloned());
+    let grok_effective_effort = grok_contract
+        .as_mut()
+        .and_then(|contract| contract.effective_reasoning_effort.take());
     if let Some(contract) = grok_contract {
         for (name, value) in contract.headers {
             replace_or_push_header(&mut headers, name, value);
@@ -18344,6 +18322,7 @@ async fn prepare_codex_http_fallback_target_with_client_headers(
         url,
         headers,
         body: adapter_request.body,
+        grok_effective_effort,
     })
 }
 
@@ -34108,6 +34087,9 @@ fn select_share_provider<'a>(
         .ok_or_else(|| {
             ProxyError::not_found(format!("enabled Share provider not found: {provider_id}"))
         })?;
+    if let Some(error) = ProxyError::retired_cursor(stored.provider_type) {
+        return Err(error);
+    }
     Ok((
         stored,
         share
@@ -34806,6 +34788,7 @@ mod tests {
                 ("content-type".to_string(), "application/json".to_string()),
             ],
             body: Bytes::from_static(br#"{"model":"grok-4"}"#),
+            grok_effective_effort: None,
         };
 
         let request = build_codex_http_fallback_request(target)
@@ -37475,10 +37458,7 @@ mod tests {
             br#"{"model":"composer-2.5","max_tokens":16,"messages":[{"role":"user","content":"reject before Cursor AgentService"}]}"#,
         );
 
-        let mut share_state = forwarder_test_state("cursor-share-request-memory");
-        share_state = crate::state::ServerStateInner::configure_test_state(share_state, |state| {
-            state.request_body_limits.memory_budget_bytes = body.len() + 1;
-        });
+        let share_state = forwarder_test_state("retired-cursor-share");
         let share_provider_id = install_cursor_api_key_forwarder_test_provider(
             &share_state,
             "cursor-share-request-memory",
@@ -37510,21 +37490,10 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(
-            share_error.status,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{share_error:?}"
-        );
-        assert_eq!(
-            share_error.error_code(),
-            "tokenswitch_request_memory_exhausted"
-        );
+        assert_eq!(share_error.status, StatusCode::GONE, "{share_error:?}");
+        assert!(share_error.message.contains("retired"));
 
-        let mut pinned_state = forwarder_test_state("cursor-pinned-request-memory");
-        pinned_state =
-            crate::state::ServerStateInner::configure_test_state(pinned_state, |state| {
-                state.request_body_limits.memory_budget_bytes = body.len() + 1;
-            });
+        let pinned_state = forwarder_test_state("retired-cursor-pinned");
         let pinned_provider_id = install_cursor_api_key_forwarder_test_provider(
             &pinned_state,
             "cursor-pinned-request-memory",
@@ -37543,15 +37512,8 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert_eq!(
-            pinned_error.status,
-            StatusCode::SERVICE_UNAVAILABLE,
-            "{pinned_error:?}"
-        );
-        assert_eq!(
-            pinned_error.error_code(),
-            "tokenswitch_request_memory_exhausted"
-        );
+        assert_eq!(pinned_error.status, StatusCode::GONE, "{pinned_error:?}");
+        assert!(pinned_error.message.contains("retired"));
     }
 
     #[tokio::test]
@@ -59901,6 +59863,11 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
 
     #[tokio::test]
     async fn grok_http_reasoning_replay_captures_parallel_calls_and_recovers_once() {
+        check_http_reasoning_recovery(false).await;
+        check_http_reasoning_recovery(true).await;
+    }
+
+    async fn check_http_reasoning_recovery(composer: bool) {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -59954,6 +59921,15 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             &[],
         )
         .await;
+        if composer {
+            let mut providers = state.providers_snapshot().await;
+            let mut plan = (*execution.plan).clone();
+            plan.model_policy = crate::domain::providers::runtime::RuntimeModelPolicy::Single {
+                upstream_model: "cursor-composer-fast".into(),
+            };
+            Arc::make_mut(&mut providers.runtime_index).insert_plan_for_test(plan);
+            state.replace_provider_store_for_test(providers).await;
+        }
         let share_id = "grok-http-reasoning-replay-share";
         install_antigravity_test_share(
             &state,
@@ -59970,11 +59946,28 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             execution.stored.provider.id.clone(),
             None,
             grok_reasoning_replay_headers(share_id, "grok-http-replay-session", 0),
-            Bytes::from_static(br#"{"model":"grok-4.6","stream":false,"input":"seed"}"#),
+            Bytes::from_static(br#"{"model":"grok-4.6","stream":false,"input":"seed","reasoning":{"effort":"high","summary":"auto"}}"#),
         )
         .await
         .unwrap();
         assert_eq!(seed.status(), StatusCode::OK);
+        let usage = state.usage_snapshot().await;
+        let seed_log = usage
+            .logs
+            .iter()
+            .find(|entry| entry.provider_id == execution.stored.provider.id)
+            .unwrap();
+        assert_eq!(seed_log.requested_reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            seed_log.effective_reasoning_effort.as_deref(),
+            (!composer).then_some("high")
+        );
+        if composer {
+            assert_eq!(
+                observations.lock().unwrap()[0]["reasoning"],
+                json!({"summary":"auto"})
+            );
+        }
 
         let recovered = forward_for_test_surface(
             state,
@@ -59989,6 +59982,14 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         assert_eq!(recovered.status(), StatusCode::OK);
         assert_eq!(requests.load(Ordering::SeqCst), 3);
         let observations = observations.lock().unwrap();
+        if composer {
+            assert_eq!(observations[1]["model"], "grok-composer-2.5-fast");
+            assert!(observations[0]["prompt_cache_key"].as_str().is_some());
+            assert_ne!(
+                observations[0]["prompt_cache_key"],
+                observations[1]["prompt_cache_key"]
+            );
+        }
         assert_eq!(count_grok_reasoning_items(&observations[0]), 0);
         assert_eq!(count_grok_reasoning_items(&observations[1]), 1);
         assert_eq!(count_grok_reasoning_items(&observations[2]), 0);

@@ -47,10 +47,11 @@ export function isGoogleGeminiOfficialWithManagedAuth(
   );
 }
 
-export function isCursorOauthWithManagedAuth(
+function isRetiredCursor(
   provider: Pick<Provider, "meta">,
 ): boolean {
   return (
+    provider.meta?.providerType === PROVIDER_TYPES.CURSOR_APIKEY ||
     provider.meta?.providerType === PROVIDER_TYPES.CURSOR_OAUTH ||
     hasManagedAuthBinding(provider.meta, PROVIDER_TYPES.CURSOR_OAUTH)
   );
@@ -78,7 +79,6 @@ export function isManagedOauthProvider(
     provider.meta?.providerType === PROVIDER_TYPES.CLAUDE_OAUTH ||
     isGoogleGeminiOauthProviderType(provider.meta?.providerType) ||
     isAntigravityFamily ||
-    isCursorOauthWithManagedAuth(provider) ||
     provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.CODEBUDDY_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.KIMI_CODE ||
@@ -92,6 +92,7 @@ export function canTestModelProvider(
   provider: Pick<Provider, "category" | "meta">,
   appId: AppId,
 ): boolean {
+  if (isRetiredCursor(provider)) return false;
   const isAntigravityFamily =
     provider.meta?.providerType === PROVIDER_TYPES.ANTIGRAVITY_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH;
@@ -111,9 +112,7 @@ export function canTestModelProvider(
   if (
     provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
     isOpenAIOAuthProviderType(provider.meta?.providerType) ||
-    provider.meta?.providerType === PROVIDER_TYPES.CURSOR_APIKEY ||
     isAntigravityFamily ||
-    isCursorOauthWithManagedAuth(provider) ||
     provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.KIMI_CODE
   ) {
@@ -149,7 +148,7 @@ export function canTestLinkProvider(
   provider: Pick<Provider, "category" | "meta">,
   _appId: AppId,
 ): boolean {
-  return provider.category !== "official";
+  return !isRetiredCursor(provider) && provider.category !== "official";
 }
 
 /** @deprecated Use [`canTestModelProvider`] for model tests or [`canTestLinkProvider`] for link tests. */
@@ -169,8 +168,6 @@ export type ProviderQuotaSource =
   | "google_gemini_oauth"
   | "antigravity_oauth"
   | "agy_oauth"
-  | "cursor_oauth"
-  | "cursor_apikey"
   | "kiro_oauth"
   | "codebuddy_oauth"
   | "workbuddy_oauth"
@@ -182,6 +179,7 @@ export function getProviderQuotaSource(
   provider: Pick<Provider, "category" | "meta">,
   appId: AppId,
 ): ProviderQuotaSource {
+  if (isRetiredCursor(provider)) return "none";
   if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
     return "copilot";
   }
@@ -215,14 +213,6 @@ export function getProviderQuotaSource(
 
   if (provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH) {
     return "agy_oauth";
-  }
-
-  if (isCursorOauthWithManagedAuth(provider)) {
-    return "cursor_oauth";
-  }
-
-  if (provider.meta?.providerType === PROVIDER_TYPES.CURSOR_APIKEY) {
-    return "cursor_apikey";
   }
 
   if (provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH) {

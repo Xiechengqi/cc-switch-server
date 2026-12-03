@@ -38,9 +38,6 @@ use tokenswitch_client::api::{
     control_signature, control_signature_for_method, refresh_share_usage_items,
 };
 use tokenswitch_client::cli::Cli;
-use tokenswitch_client::clients::oauth::cursor::{
-    CursorApiKeyVerifier, CursorPublicApiError, VerifiedCursorApiKey,
-};
 use tokenswitch_client::domain::accounts::store::{
     AccountQuota, AccountRefreshUpdate, UpsertAccountInput,
 };
@@ -201,30 +198,6 @@ fn unique_test_ingress_request_id(prefix: &str) -> String {
         "{prefix}-{}",
         TEST_INGRESS_REQUEST_SEQUENCE.fetch_add(1, Ordering::Relaxed)
     )
-}
-
-#[derive(Debug)]
-struct AcceptCursorApiKeyVerifier;
-
-#[async_trait::async_trait]
-impl CursorApiKeyVerifier for AcceptCursorApiKeyVerifier {
-    async fn verify(
-        &self,
-        _client: &reqwest::Client,
-        _api_key: &str,
-    ) -> Result<VerifiedCursorApiKey, CursorPublicApiError> {
-        Ok(VerifiedCursorApiKey {
-            account_id: "cursor_apikey_contract_fixture".to_string(),
-            principal_source: "user_id".to_string(),
-            email: Some("fixture@example.com".to_string()),
-            display_name: Some("Cursor Fixture".to_string()),
-            credential_name: Some("Contract key".to_string()),
-            subscription_level: Some("Cursor Pro".to_string()),
-            quota: None,
-            dashboard_errors: Vec::new(),
-            profile: json!({"source": "api_contract_fixture"}),
-        })
-    }
 }
 
 struct StreamDropCounter(Arc<AtomicUsize>);
@@ -1559,7 +1532,7 @@ async fn ordinary_share_settings_entrypoint_rejects_managed_grants() {
 }
 
 #[tokio::test]
-async fn control_refresh_share_usage_reports_bound_account_snapshot() {
+async fn control_refresh_skips_retired_cursor_and_preserves_historical_usage() {
     let state = test_state();
     upsert_test_provider(
         &state,
@@ -1612,7 +1585,7 @@ async fn control_refresh_share_usage_reports_bound_account_snapshot() {
                 })),
                 subscription_level: None,
                 entitlement_status: None,
-                quota_percent: None,
+                quota_percent: Some(25.0),
                 quota: None,
                 quota_refreshed_at: None,
                 quota_next_refresh_at: None,
@@ -1643,8 +1616,8 @@ async fn control_refresh_share_usage_reports_bound_account_snapshot() {
 
     assert_eq!(refreshed.len(), 1);
     assert_eq!(refreshed[0].account_id.as_deref(), Some("acct-cursor"));
-    assert!(refreshed[0].refreshed);
-    assert!(refreshed[0].error.is_none());
+    assert!(!refreshed[0].refreshed);
+    assert_eq!(refreshed[0].error.as_deref(), Some("provider_retired"));
     let account = state
         .find_account_for_provider(ProviderType::CursorOAuth, "acct-cursor")
         .await
@@ -8016,7 +7989,11 @@ async fn provider_registry_and_resource_views_publish_stable_identity() {
     assert_eq!(presets.status(), StatusCode::OK);
     let presets = json_body(presets).await;
     let presets = presets["presets"].as_array().unwrap();
-    assert_eq!(presets.len(), 31);
+    assert_eq!(presets.len(), 29);
+    assert!(presets.iter().all(|p| !matches!(
+        p["profileId"].as_str(),
+        Some("codex.cursor_oauth" | "codex.cursor_api_key")
+    )));
     assert!(presets
         .iter()
         .all(|preset| preset["profileId"].as_str().is_some()));
@@ -10874,7 +10851,7 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
         provider_registry, CreationPolicy, CredentialPolicy,
     };
 
-    let state = test_state_with_cursor_api_key_verifier();
+    let state = test_state();
     let mut managed_types = provider_registry()
         .profiles
         .iter()
@@ -10982,68 +10959,6 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
         );
         assert_eq!(body["stored"]["profileId"], profile.profile_id.as_str());
         assert_eq!(body["stored"]["app"], profile.app.as_str());
-        if profile.compatibility_provider_type == Some(ProviderType::CursorApiKey) {
-            let provider_id = body["stored"]["provider"]["id"].as_str().unwrap();
-            let snapshot = state.providers_snapshot().await;
-            let identity = snapshot
-                .providers
-                .iter()
-                .find(|stored| stored.app == profile.app && stored.provider.id == provider_id)
-                .and_then(|stored| stored.resource.cursor_verified_identity.as_ref())
-                .expect("Cursor API-key Provider must persist verified identity");
-            assert_eq!(identity.account_id, "cursor_apikey_contract_fixture");
-            assert_eq!(identity.principal_source, "user_id");
-            assert_eq!(identity.schema_version, 2);
-            assert_eq!(identity.email.as_deref(), Some("fixture@example.com"));
-            assert_eq!(identity.display_name.as_deref(), Some("Cursor Fixture"));
-            assert_eq!(identity.credential_name.as_deref(), Some("Contract key"));
-            assert_eq!(identity.subscription_level.as_deref(), Some("Cursor Pro"));
-
-            let account_count = state.accounts_snapshot().await.accounts.len();
-            let response = app
-                .clone()
-                .oneshot(json_request(
-                    Method::GET,
-                    &format!(
-                        "/api/providers/{provider_id}/cursor-account?app={}",
-                        profile.app.as_str()
-                    ),
-                    json!({}),
-                    Some(&token),
-                ))
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            let snapshot = json_body(response).await;
-            assert_eq!(
-                snapshot["snapshot"]["account"]["data"]["email"],
-                "fixture@example.com"
-            );
-
-            let response = app
-                .clone()
-                .oneshot(json_request(
-                    Method::POST,
-                    "/web-api/invoke/refresh_oauth_quota",
-                    json!({
-                        "authProvider": "cursor_apikey",
-                        "appType": profile.app.as_str(),
-                        "providerId": provider_id,
-                    }),
-                    Some(&token),
-                ))
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            let quota = json_body(response).await;
-            assert_eq!(quota["accountId"], "cursor_apikey_contract_fixture");
-            assert_eq!(quota["quota"]["credentialMessage"], "Cursor Pro");
-            assert_eq!(
-                state.accounts_snapshot().await.accounts.len(),
-                account_count,
-                "Cursor API-key presentation must not create a managed Account"
-            );
-        }
     }
 }
 
@@ -12638,30 +12553,6 @@ fn unique_test_state_suffix() -> String {
     format!("{}-{nanos}-{sequence}", std::process::id())
 }
 
-fn test_state_with_cursor_api_key_verifier() -> ServerState {
-    let suffix = unique_test_state_suffix();
-    let config_dir =
-        std::env::temp_dir().join(format!("tokenswitch-client-http-cursor-test-{suffix}"));
-    let config = tokenswitch_client::domain::settings::config::ServerConfig::empty();
-    config.save(&config_dir).unwrap();
-    let log_capture = Arc::new(tokenswitch_client::logging::LogCapture::new(
-        tokenswitch_client::logging::RING_BUFFER_CAPACITY,
-    ));
-    ServerStateInner::load_with_cursor_api_key_verifier(
-        Cli {
-            host: IpAddr::V4(Ipv4Addr::LOCALHOST),
-            port: 0,
-            config_dir: Some(config_dir),
-            web_dist_dir: None,
-            log_level: "warn".to_string(),
-            command: None,
-        },
-        log_capture,
-        Arc::new(AcceptCursorApiKeyVerifier),
-    )
-    .unwrap()
-}
-
 fn test_state_with_host(host: IpAddr) -> ServerState {
     test_state_with_store_authority(host, false)
 }
@@ -13519,7 +13410,7 @@ async fn managed_oauth_quota_rejects_stale_auth_identity_generation() {
 }
 
 #[tokio::test]
-async fn managed_oauth_manual_refresh_defaults_to_forcing_the_upstream_strategy() {
+async fn cursor_quota_is_readable_but_manual_refresh_is_retired() {
     let state = test_state();
     let app = app_router(state.clone());
     let token = setup_and_login(&app).await;
@@ -13557,7 +13448,7 @@ async fn managed_oauth_manual_refresh_defaults_to_forcing_the_upstream_strategy(
         .clone()
         .oneshot(json_request(
             Method::POST,
-            "/web-api/invoke/refresh_oauth_quota",
+            "/web-api/invoke/get_cached_oauth_quota",
             json!({
                 "authProvider": "cursor_oauth",
                 "accountId": "acct-cursor-manual-refresh",
@@ -13583,14 +13474,11 @@ async fn managed_oauth_manual_refresh_defaults_to_forcing_the_upstream_strategy(
         ))
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let refreshed = json_body(response).await;
-    assert_eq!(refreshed["source"], "refresh");
-    assert!(refreshed["refreshedAt"]
-        .as_i64()
-        .is_some_and(|value| value > previous_refresh_at));
-    assert_eq!(refreshed["quota"]["credentialMessage"], "Cursor Pro+");
-    assert_eq!(refreshed["quota"]["tiers"][0]["utilization"], 25.0);
+    assert_eq!(response.status(), StatusCode::GONE);
+    assert!(json_body(response).await["error"]
+        .as_str()
+        .unwrap()
+        .contains("retired"));
 }
 
 #[tokio::test]

@@ -8,9 +8,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::domain::accounts::oauth::{
-    build_authorize_url, build_cursor_poll_request, oauth_provider_spec,
-    provider_login_request_shape_available, provider_token_exchange_available, OAuthAuthorizeFlow,
-    OAuthHttpRequest, OAuthSupportStage,
+    build_authorize_url, oauth_provider_spec, provider_login_request_shape_available,
+    provider_token_exchange_available, OAuthAuthorizeFlow, OAuthHttpRequest, OAuthSupportStage,
 };
 use crate::domain::providers::model::ProviderType;
 
@@ -202,10 +201,7 @@ impl OAuthLoginStore {
         let state = generate_base64url_token();
         let code_verifier = generate_pkce_verifier(provider_type);
         let code_challenge = generate_code_challenge(&code_verifier);
-        let effective_redirect_uri = match spec.authorize_flow {
-            OAuthAuthorizeFlow::CursorDeepControl => None,
-            _ => redirect_uri.filter(|value| !value.trim().is_empty()),
-        };
+        let effective_redirect_uri = redirect_uri.filter(|value| !value.trim().is_empty());
         let authorize_url = build_authorize_url(
             provider_type,
             effective_redirect_uri.as_deref(),
@@ -450,10 +446,6 @@ impl OAuthLoginStore {
                     .map_err(|error| OAuthLoginError::RequestShape(error.message))?,
                 )
             }
-            OAuthAuthorizeFlow::CursorDeepControl => Some(
-                build_cursor_poll_request(&session.state, &session.code_verifier)
-                    .map_err(|error| OAuthLoginError::RequestShape(error.message))?,
-            ),
             OAuthAuthorizeFlow::Unsupported => return Err(OAuthLoginError::NotFound),
         };
         session.status = if execute_token_exchange {
@@ -760,16 +752,6 @@ impl OAuthLoginStore {
             return Err(OAuthLoginError::Expired);
         }
         match session.flow {
-            OAuthAuthorizeFlow::CursorDeepControl => {
-                if matches!(
-                    session.status,
-                    OAuthLoginStatus::Pending | OAuthLoginStatus::TokenRequestPreviewed
-                ) {
-                    Ok(OAuthSessionPollState::Ready)
-                } else {
-                    Ok(OAuthSessionPollState::Pending)
-                }
-            }
             OAuthAuthorizeFlow::AuthorizationCode | OAuthAuthorizeFlow::AuthorizationCodePkce => {
                 if session.status == OAuthLoginStatus::TokenRequestPreviewed
                     && session.authorization_code.is_some()
@@ -1176,29 +1158,6 @@ mod tests {
             second_preview.status,
             OAuthLoginStatus::TokenRequestPreviewed
         );
-    }
-
-    #[test]
-    fn cursor_finish_returns_poll_request_shape_without_code() {
-        let mut store = OAuthLoginStore::default();
-        let login = store
-            .start(ProviderType::CursorOAuth, None, 1_000)
-            .expect("cursor login");
-        let finish = store
-            .finish(
-                Some(&login.session_id),
-                Some(&login.state),
-                None,
-                false,
-                2_000,
-            )
-            .expect("finish");
-        let request = finish.token_request.expect("poll request");
-
-        assert_eq!(request.method, "GET");
-        assert!(request.url.contains("https://api2.cursor.sh/auth/poll?"));
-        assert!(request.url.contains("uuid="));
-        assert!(request.url.contains("verifier="));
     }
 
     #[test]
@@ -1651,7 +1610,6 @@ mod tests {
         for provider_type in [
             ProviderType::CodexOAuth,
             ProviderType::ClaudeOAuth,
-            ProviderType::CursorOAuth,
             ProviderType::AntigravityOAuth,
             ProviderType::AgyOAuth,
         ] {

@@ -185,11 +185,6 @@ credential.
 | `TOKENSWITCH_GROK_<OP>_MODEL` | 当前 fresh catalog 中的精确模型 | 可完整记录 |
 | `TOKENSWITCH_GROK_SIGNED_USER` / `TOKENSWITCH_GROK_SESSION_ID` / `TOKENSWITCH_GROK_TURN_INDEX` | 固定签名用户、session 与 canonical u64 turn scope | receipt 只记录用户/session digest 和 turn |
 | `GROK_INFERENCE_REAL_RECEIPT_FILE` / `GROK_MEDIA_REAL_RECEIPT_FILE` / `GROK_REMOTE_COMPACTION_REAL_RECEIPT_FILE` | 对应 operation 的私有 receipt 仓库外绝对路径，真实模式权限必须为 `0600` | 只记录路径类别，不提交文件 |
-| `CURSOR_OAUTH_TEST_ACCOUNT` | Cursor OAuth 测试账号 | 记录脱敏 email |
-| `TOKENSWITCH_CURSOR_REAL_RAIL` | 单次 Cursor 验收 rail：`oauth` 或 `api_key` | 可完整记录 |
-| `TOKENSWITCH_CURSOR_<RAIL>_{PROVIDER,SHARE}_ID` | 当前 Cursor rail 的显式固定 Provider/Share 绑定；`<RAIL>` 为 `OAUTH` 或 `API_KEY` | receipt 只记录 binding/scope digest |
-| `TOKENSWITCH_CURSOR_<RAIL>_MODEL` | 当前 rail fresh catalog 中的精确完整 `*-fast` 模型 ID | 可完整记录 |
-| `CURSOR_OAUTH_REAL_RECEIPT_FILE` / `CURSOR_API_KEY_REAL_RECEIPT_FILE` | 对应 rail 的私有 schema-v2 receipt 仓库外绝对路径，真实模式权限必须为 `0600` | 只记录路径类别，不提交文件 |
 | `TOKENSWITCH_ANTIGRAVITY_REAL_RAIL` | 单次 Antigravity 验收 rail：`antigravity_oauth` 或 `agy_oauth` | 可完整记录 |
 | `ANTIGRAVITY_OAUTH_TEST_ACCOUNT` | `antigravity_oauth` 测试账号 selector | receipt 只记录绑定摘要 |
 | `AGY_OAUTH_TEST_ACCOUNT` | `agy_oauth` 测试账号 selector；不得复用 Antigravity Account | receipt 只记录绑定摘要 |
@@ -213,9 +208,7 @@ credential.
 | `GROK_OAUTH_CALLBACK_URL` | Grok 固定 loopback callback，默认 `http://127.0.0.1:56121/callback` | 可完整记录 |
 | `TOKENSWITCH_GROK_MODEL` | Grok normal-path probe 模型，默认 `grok-4.6` | 可完整记录；不能关闭 live gate |
 | `TOKENSWITCH_GROK_MEDIA_SMOKE` | `1` 时在 probe 中额外运行短图片生成 | 可完整记录；不能替代 media receipt |
-| `CURSOR_OAUTH_REFRESH_TOKEN_FIXTURE` | Cursor OAuth 手动导入 refresh token fixture | 不记录明文 |
 | `ANTIGRAVITY_OAUTH_REFRESH_TOKEN_FIXTURE` | Antigravity/Agy OAuth 手动导入 refresh token fixture | 不记录明文 |
-| `CURSOR_API_KEY_FIXTURE` | Cursor API Key 真实验收 fixture | 不记录明文 |
 | `GITHUB_COPILOT_TEST_ACCOUNT` | GitHub Copilot device flow 测试账号 | 记录脱敏 email/账号名 |
 | `GITHUB_COPILOT_GITHUB_DOMAIN` | GitHub 或 GHES 域名，默认 `github.com` | 可完整记录 |
 | `GITHUB_COPILOT_TOKEN_FIXTURE` | Copilot/GitHub 已导入 token fixture | 不记录明文 |
@@ -461,7 +454,7 @@ Claude OAuth 专项补充：
 26. `max_5x_plan` 与 `max_20x_plan` 都强制调用 `quota?refresh=true&force=true`，要求分别得到 `claude_max_5x` / `claude_max_20x`、`stale=false`、`conflict=false` 且 observedAt 在 freshness window 内。`fable_5_1` / `fable_5_2` 分别要求对应的精确模型及独立 receipt，使用 fresh Max 20x projection 的明确测试账号；这不是对其他套餐 entitlement 的否定。上述计划项和 `oauth_inference` 只接受明确为 `refreshable_oauth` 且有 refresh token 的账号；`opus_5_5` 不无条件套用这道门槛。20x 本地 fixture 与 5x 同形解析规则都不能代替厂商证据；实时证据冲突、缓存计划、通用 Max 或模型 fallback 一律失败关闭。
 27. receipt 只允许保存 operation、当前提交、harness revision、UTC 时间、精确 model、检查结果、脱敏 body hash、generation/revision、canonical plan projection、恢复决策、decoy 请求计数和 secret scan 结果。不得保存 Account/email、Authorization/Cookie/token、CAQS/opaque reasoning、prompt、原始 header、完整 profile/bootstrap/roles/usage/body 或错误正文。fixture harness 只能得到 `contract_verified/live_pending`；缺少任一输入时 readiness 必须为 `blocked_inputs`，不得写 `live_verified`。
 
-Grok 的 inference/media/remote-compaction 三个 receipt 和 normal-path probe、Kiro 的八个 auth-kind/region receipt、Amazon Q 的真实输入都作为彼此独立的 external gate 接入环境检查：缺失时不阻断本地 release readiness，也绝不能宣称真实通过。Cursor/Copilot/Kiro/Bedrock 的真实验收变量继续由 AB7 gate 管理；Amazon Q 虽也在 AB7 展示，但其 gate、Account、token、Provider 与 Kiro 完全独立。所有变量齐备都只代表可以开始真实验收；non-stream、stream、usage、错误路径全绿前，不得提升 native capability。Router 内建 Share Market entitlement 的真实验收属于 Router/Share 集成边界，server 只验证 pending share edit 的签名、幂等应用、只读 managed grant 和 ack；详见 [`router-market-acceptance.md`](router-share-acceptance.md)。
+Grok 的 inference/media/remote-compaction 三个 receipt 和 normal-path probe、Kiro 的八个 auth-kind/region receipt、Amazon Q 的真实输入都作为彼此独立的 external gate 接入环境检查：缺失时不阻断本地 release readiness，也绝不能宣称真实通过。Copilot/Kiro/Bedrock 的真实验收变量继续由 AB7 gate 管理；Amazon Q 虽也在 AB7 展示，但其 gate、Account、token、Provider 与 Kiro 完全独立。所有变量齐备都只代表可以开始真实验收；non-stream、stream、usage、错误路径全绿前，不得提升 native capability。Router 内建 Share Market entitlement 的真实验收属于 Router/Share 集成边界，server 只验证 pending share edit 的签名、幂等应用、只读 managed grant 和 ack；详见 [`router-market-acceptance.md`](router-share-acceptance.md)。
 
 ## 脱敏 Evidence
 

@@ -354,6 +354,9 @@ fn validate_share_provider_reference(
         .iter()
         .find(|stored| stored.app == app && stored.provider.id == provider_id)
         .ok_or_else(|| ApiError::not_found("share Provider not found"))?;
+    if let Some((_, reason)) = stored.provider_type.retirement() {
+        return Err(ApiError::new(StatusCode::GONE, reason));
+    }
     if !stored.supports_client_app() {
         return Err(ApiError::bad_request(
             "This Provider does not support the Gemini API",

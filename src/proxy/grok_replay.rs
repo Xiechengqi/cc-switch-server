@@ -109,11 +109,16 @@ pub(crate) fn user_namespace(value: &str) -> Option<String> {
 }
 
 pub(crate) fn model_family(value: &str) -> Option<String> {
-    let value = value.trim().to_ascii_lowercase();
-    if value.is_empty() || value.len() > 160 || !value.starts_with("grok") {
+    let value = value.trim();
+    if value.len() > 160
+        || !value
+            .get(..4)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("grok"))
+    {
         return None;
     }
-    Some(value.split('@').next().unwrap_or(&value).to_string())
+    // Keep the exact wire ID: different model revisions can use different ciphertext.
+    Some(value.to_owned())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -852,6 +857,20 @@ mod tests {
             .unwrap(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn replay_model_scope_preserves_the_exact_wire_id_and_revision() {
+        let id = "grok-composer-2.5-fast@R1";
+        assert_eq!(model_family(id).as_deref(), Some(id));
+        for other in [
+            "grok-composer-2.5-fast",
+            "grok-composer-2.5-fast@r1",
+            "grok-composer-2.5-fast@R2",
+        ] {
+            assert_ne!(model_family(id), model_family(other));
+        }
+        assert!(model_family("cursor-composer-fast").is_none());
     }
 
     #[test]

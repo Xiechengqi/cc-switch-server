@@ -4,7 +4,7 @@
     "legacyCompatibility": "assets/contract/provider-legacy-compatibility.json",
     "serverProviderTypes": {
       "path": "src/domain/providers/model.rs",
-      "sha256": "08cea0a5257b28aea16bf708f79ca44d9d220f9fbc0ea50cec4063bb4b2a1acd"
+      "sha256": "bb65b10440d49c6345c338020d1ae598a857611f19c6029816b1376ac9337a9a"
     },
     "qoderOracle": "assets/contract/qoder-cli-oracle.json"
   },
@@ -270,26 +270,20 @@
     {
       "variant": "CursorOAuth",
       "id": "cursor_oauth",
-      "label": "Cursor OAuth",
-      "apps": [
-        "claude",
-        "codex"
-      ],
-      "required": true,
-      "coverageClass": "core",
+      "label": "Retired Cursor OAuth (legacy reader only)",
+      "apps": [],
+      "required": false,
+      "coverageClass": "legacy_reader",
       "presentInSource": true,
       "presentInServer": true
     },
     {
       "variant": "CursorApiKey",
       "id": "cursor_apikey",
-      "label": "Cursor API key",
-      "apps": [
-        "claude",
-        "codex"
-      ],
-      "required": true,
-      "coverageClass": "core",
+      "label": "Retired Cursor API key (legacy reader only)",
+      "apps": [],
+      "required": false,
+      "coverageClass": "legacy_reader",
       "presentInSource": true,
       "presentInServer": true
     },

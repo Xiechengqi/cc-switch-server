@@ -543,6 +543,10 @@ pub async fn validate_native_account_refresh_receipt(
     account: &Account,
     mut update: AccountRefreshUpdate,
 ) -> Result<AccountRefreshUpdate, AccountRefreshFailure> {
+    account
+        .provider_type
+        .ensure_active()
+        .map_err(|e| AccountRefreshFailure::bad_request(e.to_string()))?;
     let raw = update.raw.clone().unwrap_or(serde_json::Value::Null);
     if account.provider_type == ProviderType::CodexOAuth {
         let access_token = update
@@ -587,24 +591,6 @@ pub async fn validate_native_account_refresh_receipt(
             );
         } else {
             require_existing_verified_grok_subject(account)?;
-        }
-    } else if account.provider_type == ProviderType::CursorOAuth {
-        let existing_subject =
-            crate::domain::accounts::cursor_import::cursor_subject_from_account(account);
-        let refreshed_subject =
-            crate::domain::accounts::cursor_import::cursor_subject_from_refresh_update(&update);
-        match (existing_subject.as_deref(), refreshed_subject.as_deref()) {
-            (Some(existing), Some(refreshed)) if existing != refreshed => {
-                return Err(cursor_refresh_identity_failure(
-                    "Cursor OAuth refresh subject does not match the existing account",
-                ));
-            }
-            (Some(_), None) => {
-                return Err(cursor_refresh_identity_failure(
-                    "Cursor OAuth refresh did not produce a stable subject",
-                ));
-            }
-            _ => {}
         }
     } else if account.provider_type == ProviderType::KimiCode {
         let access_token = update
@@ -730,20 +716,6 @@ pub async fn validate_native_account_refresh_receipt(
         });
     }
     Ok(update)
-}
-
-fn cursor_refresh_identity_failure(message: &str) -> AccountRefreshFailure {
-    AccountRefreshFailure {
-        status_code: 409,
-        upstream_status: None,
-        message: message.to_string(),
-        kind: OAuthErrorKind::InvalidGrant,
-        retryable: false,
-        retry_after_ms: None,
-        immediate_relogin: true,
-        outcome_unknown: true,
-        endpoint_fallback_safe: false,
-    }
 }
 
 fn openai_jwt_refresh_failure(
@@ -1007,6 +979,9 @@ pub async fn execute_oauth_token_request(
     context: impl Into<String>,
 ) -> Result<(OAuthTokenResponse, serde_json::Value), AccountRefreshFailure> {
     let context = context.into();
+    provider_type
+        .ensure_active()
+        .map_err(|e| AccountRefreshFailure::bad_request(e.to_string()))?;
     let requests = oauth_token_request_fallbacks(provider_type, request);
     let mut last_error = None;
     for request in requests {
@@ -1065,11 +1040,6 @@ async fn execute_single_oauth_token_request(
     let response = execute_oauth_request(http, request)
         .await
         .map_err(|error| AccountRefreshFailure::request_failed(context.to_string(), error))?;
-    if cursor_login_is_pending(provider_type, response.status, &response.body) {
-        return Err(AccountRefreshFailure::authorization_pending(
-            "cursor oauth authorization is still pending",
-        ));
-    }
     if !response.status.is_success() {
         let classified = classify_oauth_error(Some(response.status.as_u16()), &response.body);
         return Err(AccountRefreshFailure::from_classification(
@@ -1160,17 +1130,6 @@ fn set_claude_oauth_user_agent(request: &mut OAuthHttpRequest, token_url: &str) 
             .headers
             .push(("User-Agent".to_string(), user_agent.to_string()));
     }
-}
-
-fn cursor_login_is_pending(
-    provider_type: ProviderType,
-    status: reqwest::StatusCode,
-    body: &str,
-) -> bool {
-    provider_type == ProviderType::CursorOAuth
-        && (status == reqwest::StatusCode::ACCEPTED
-            || status == reqwest::StatusCode::NOT_FOUND
-            || (status.is_success() && body.trim().is_empty()))
 }
 
 async fn execute_oauth_request(
@@ -1384,33 +1343,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cursor_refresh_receipt_rejects_subject_switch() {
-        let mut existing = account(
-            ProviderType::CursorOAuth,
-            Some("old-access-token"),
-            Some("refresh-token"),
-            None,
-        );
-        existing.profile = Some(serde_json::json!({
-            "cursorIdentity": {"subject": "cursor-subject-a", "source": "oauth_login"}
-        }));
-        let update = AccountRefreshUpdate {
-            access_token: Some("new-access-token".to_string()),
-            raw: Some(serde_json::json!({
-                "accessToken": "cursor-subject-b::new-access-token"
-            })),
-            ..Default::default()
-        };
-        let error =
-            validate_native_account_refresh_receipt(&reqwest::Client::new(), &existing, update)
-                .await
-                .unwrap_err();
-        assert_eq!(error.status_code, 409);
-        assert!(error.immediate_relogin);
-        assert!(error.message.contains("does not match"));
-    }
-
-    #[tokio::test]
     async fn oauth_response_body_limit_is_enforced_before_json_parsing() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -1594,17 +1526,6 @@ mod tests {
             .headers
             .iter()
             .any(|(name, value)| name == "User-Agent" && value == "axios/1.15.2"));
-    }
-
-    #[test]
-    fn cursor_poll_request_does_not_fallback_to_refresh_token_endpoint() {
-        let requests = oauth_token_request_fallbacks(
-            ProviderType::CursorOAuth,
-            &request("https://api2.cursor.sh/auth/poll?uuid=session&verifier=secret"),
-        );
-
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].url.contains("/auth/poll?"));
     }
 
     #[tokio::test]

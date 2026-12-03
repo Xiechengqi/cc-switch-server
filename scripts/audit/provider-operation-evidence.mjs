@@ -16,7 +16,6 @@ const receiptHarnesses = {
   "special.qoder_cosy": ["scripts/smoke/qoder-real.mjs", "qoder-cli-oracle.json"],
   "special.antigravity": ["scripts/smoke/antigravity-real.mjs", "antigravity-reference-delta.json"],
   "special.agy": ["scripts/smoke/antigravity-real.mjs", "antigravity-reference-delta.json"],
-  "special.cursor": ["scripts/smoke/cursor-real.mjs", "cursor-reference-delta.json"],
 };
 const assert = (condition, message) => {
   if (!condition) throw new Error(`operation evidence: ${message}`);

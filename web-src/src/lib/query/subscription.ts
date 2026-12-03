@@ -346,13 +346,6 @@ export type AntigravityQuotaAuthProvider = Extract<
   "antigravity_oauth" | "agy_oauth"
 >;
 
-export interface UseCursorOauthQuotaOptions {
-  enabled?: boolean;
-  autoQuery?: boolean;
-  appId?: AppId;
-  providerId?: string;
-}
-
 export function useAntigravityOauthQuota(
   meta: ProviderMeta | undefined,
   authProvider: AntigravityQuotaAuthProvider,
@@ -380,51 +373,5 @@ export function useAntigravityOauthQuota(
     refetchOnWindowFocus: false,
     staleTime: Infinity,
     retry: false,
-  });
-}
-
-export function useCursorOauthQuota(
-  meta: ProviderMeta | undefined,
-  options: UseCursorOauthQuotaOptions = {},
-) {
-  const { enabled = true, appId, providerId } = options;
-  const isCursorApiKey = meta?.providerType === PROVIDER_TYPES.CURSOR_APIKEY;
-  const authProvider = isCursorApiKey
-    ? PROVIDER_TYPES.CURSOR_APIKEY
-    : PROVIDER_TYPES.CURSOR_OAUTH;
-  const identity = isCursorApiKey
-    ? null
-    : resolveManagedAccountIdentity(meta, PROVIDER_TYPES.CURSOR_OAUTH);
-  const accountId = identity?.accountId ?? null;
-  return useQuery({
-    queryKey: isCursorApiKey
-      ? [
-          authProvider,
-          "quota",
-          providerId ?? "default",
-          appId ?? "unknown",
-        ]
-      : oauthQuotaAccountKey(
-          authProvider,
-          identity?.accountId,
-          identity?.authIdentityGeneration,
-        ),
-    queryFn: async () =>
-      fetchOauthQuotaWithFallback(
-        authProvider,
-        accountId,
-        meta?.providerType,
-        appId,
-        providerId,
-        identity?.authIdentityGeneration,
-      ),
-    enabled:
-      enabled &&
-      (isCursorApiKey ? Boolean(appId && providerId) : identity != null),
-    refetchInterval: false,
-    refetchOnWindowFocus: false,
-    refetchOnMount: isCursorApiKey ? "always" : true,
-    staleTime: isCursorApiKey ? 30 * 1000 : Infinity,
-    retry: isCursorApiKey ? 1 : false,
   });
 }

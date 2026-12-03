@@ -528,18 +528,6 @@ pub(in crate::api) struct ImportKiroCredentialsResponse {
     pub(in crate::api) source: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(in crate::api) struct ImportCursorLocalAuthResponse {
-    pub(in crate::api) ok: bool,
-    pub(in crate::api) account: AccountLoginAccountSummary,
-    pub(in crate::api) source: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::api) path: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(in crate::api) profile_error: Option<String>,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::api) struct StartAccountLoginRequest {

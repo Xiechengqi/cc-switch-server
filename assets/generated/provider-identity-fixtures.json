@@ -155,14 +155,14 @@
       "claude": [
         {
           "id": "fixture-provider",
-          "name": "Grok OAuth",
+          "name": "Grok / Grok Build (OAuth)",
           "app": "claude",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
             "familyId": "family.grok_oauth",
             "category": "xai",
-            "displayName": "Grok OAuth",
+            "displayName": "Grok / Grok Build (OAuth)",
             "icon": "grok",
             "iconColor": "#00A67E",
             "catalogVersion": "b631f3bb0044e4b5076ed0d244af1911c40d9a0c4ed80f1db1ac0e53df5481ae",
@@ -173,14 +173,14 @@
       "codex": [
         {
           "id": "fixture-provider",
-          "name": "Grok OAuth",
+          "name": "Grok / Grok Build (OAuth)",
           "app": "codex",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
             "familyId": "family.grok_oauth",
             "category": "xai",
-            "displayName": "Grok OAuth",
+            "displayName": "Grok / Grok Build (OAuth)",
             "icon": "grok",
             "iconColor": "#00A67E",
             "catalogVersion": "b631f3bb0044e4b5076ed0d244af1911c40d9a0c4ed80f1db1ac0e53df5481ae",

@@ -30,7 +30,6 @@ mod codex_negotiation;
 mod codex_request_policy;
 mod copilot_model_map;
 mod copilot_optimizer;
-pub(crate) mod cursor;
 pub(crate) mod deepseek;
 pub(crate) mod deepseek_runtime;
 mod downstream_keepalive;
@@ -39,6 +38,8 @@ mod forwarder;
 mod gemini_grounding;
 mod gemini_response_identity;
 mod gemini_semantics;
+pub(crate) mod json_schema;
+pub(crate) mod responses_estimate;
 pub(crate) use gemini_semantics::gemini_rpc_status;
 mod grok;
 pub(crate) mod grok_replay;
@@ -184,6 +185,18 @@ impl std::fmt::Display for ProxyError {
 impl std::error::Error for ProxyError {}
 
 impl ProxyError {
+    pub(crate) fn retired_cursor(
+        provider_type: crate::domain::providers::model::ProviderType,
+    ) -> Option<Self> {
+        provider_type
+            .retirement()
+            .filter(|_| provider_type.is_retired_cursor())
+            .map(|(_, reason)| Self {
+                status: axum::http::StatusCode::GONE,
+                message: reason.to_owned(),
+            })
+    }
+
     const TOOL_JSON_INVALID_PREFIX: &'static str = "[TOOL_JSON_INVALID] ";
     const TOOL_JSON_INCOMPLETE_PREFIX: &'static str = "[TOOL_JSON_INCOMPLETE] ";
     const TOOL_JSON_LIMIT_PREFIX: &'static str = "[TOOL_JSON_LIMIT] ";

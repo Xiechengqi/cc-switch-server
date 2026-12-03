@@ -1,4 +1,16 @@
 {
+  "cursorRetirement": {
+    "status": "Cursor 已退役",
+    "preview": "遷移預覽",
+    "instructions": "建立 Grok Build OAuth 供應商，授權帳號並選定模型。先暫停舊 Share 再換綁。多協定 Share 可另建 Grok Share，所有介面使用同一帳號。",
+    "fast": "在該帳號目錄中核對 grok-composer-2.5-fast",
+    "selectModel": "在 Grok 帳號目錄中手動選擇模型",
+    "shares": "受影響的 Share",
+    "readError": "讀取失敗，請重新開啟預覽",
+    "none": "無",
+    "ledger": "舊用量和額度週期保留在原帳號。Grok 使用自己的額度，工具工作階段需要重新開始。",
+    "create": "建立 Grok Build 供應商"
+  },
   "lease": {
     "locked": "此操作在 Client 出租期間鎖定。",
     "unlistFirst": "請先下架 Client，再變更此設定。",

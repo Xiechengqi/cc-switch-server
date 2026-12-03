@@ -109,7 +109,6 @@ pub fn value_metering_strategy(driver: &str) -> Option<&'static str> {
         }
         "special.kiro" | "special.amazon_q" => Some("kiro"),
         "special.grok_web_session" | "special.perplexity_web_session" => Some("web_session"),
-        "special.cursor" => Some("cursor"),
         "special.deepseek_account" => Some("deepseek"),
         "legacy.frozen" => Some("resolved_runtime"),
         _ => None,
@@ -1294,12 +1293,13 @@ mod tests {
             };
             for driver in drivers {
                 for coding_plan in [false, true] {
-                    assert!(
+                    assert_eq!(
                         supports_value_text_runtime(
                             profile.profile_id.as_str(),
                             driver.as_str(),
                             coding_plan
                         ),
+                        driver.as_str() != "special.cursor",
                         "{} / {}",
                         profile.profile_id,
                         driver

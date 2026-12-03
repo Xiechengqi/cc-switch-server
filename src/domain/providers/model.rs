@@ -161,16 +161,25 @@ pub enum ProviderType {
 }
 
 impl ProviderType {
-    /// Kept in serialized data only. Never reinterpret these credentials as Agy.
+    pub const fn retirement(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::GeminiCli => Some(("agy_oauth", "gemini_cli is retired; create an agy_oauth account and bind it explicitly")),
+            Self::CursorOAuth | Self::CursorApiKey => Some(("grok_oauth", "Cursor is retired; select a separately authorized Grok Build OAuth account and model")),
+            _ => None,
+        }
+    }
+
+    pub const fn is_retired_cursor(self) -> bool {
+        matches!(self, Self::CursorOAuth | Self::CursorApiKey)
+    }
+
     pub const fn is_retired(self) -> bool {
-        matches!(self, Self::GeminiCli)
+        self.retirement().is_some()
     }
 
     pub fn ensure_active(self) -> anyhow::Result<()> {
-        if self.is_retired() {
-            anyhow::bail!(
-                "gemini_cli is retired; create an agy_oauth account and bind it explicitly"
-            );
+        if let Some((_, reason)) = self.retirement() {
+            anyhow::bail!(reason);
         }
         Ok(())
     }

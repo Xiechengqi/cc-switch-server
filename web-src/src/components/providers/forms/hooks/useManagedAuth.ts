@@ -352,21 +352,6 @@ export function useManagedAuth(
     },
   });
 
-  const importCursorLocalMutation = useMutation({
-    mutationFn: () => authApi.importCursorLocalAuth(),
-    onMutate: () => setError(null),
-    onSuccess: async () => {
-      setPollingState("idle");
-      setDeviceCode(null);
-      setError(null);
-      await invalidateManagedAccountViews();
-    },
-    onError: (e) => {
-      console.error("[ManagedAuth] Failed to import local Cursor auth:", e);
-      setError(e instanceof Error ? e.message : String(e));
-    },
-  });
-
   const startAuth = useCallback(
     (
       oauthFlowMode?:
@@ -505,11 +490,6 @@ export function useManagedAuth(
     [setWorkspaceMutation],
   );
 
-  const importCursorLocalAuth = useCallback(() => {
-    cancelAuth();
-    importCursorLocalMutation.mutate();
-  }, [cancelAuth, importCursorLocalMutation]);
-
   const accounts = authStatus?.accounts ?? [];
   const codexSelection = authStatus?.codex_oauth ?? null;
   const statusErrorMessage = statusQueryError
@@ -536,7 +516,6 @@ export function useManagedAuth(
     error: error ?? statusErrorMessage,
     isPolling: pollingState === "polling",
     isAddingAccount: startLoginMutation.isPending || pollingState === "polling",
-    isImportingCursorLocalAuth: importCursorLocalMutation.isPending,
     isRemovingAccount: removeAccountMutation.isPending,
     isSettingDefaultAccount: setDefaultAccountMutation.isPending,
     isSettingWorkspace: setWorkspaceMutation.isPending,
@@ -553,7 +532,6 @@ export function useManagedAuth(
     selectActiveCodexAccount: setDefaultAccountMutation.mutateAsync,
     setWorkspace,
     submitOauthCallback,
-    importCursorLocalAuth,
     refetchStatus,
     invalidateAccountViews: invalidateManagedAccountViews,
   };

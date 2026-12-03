@@ -445,12 +445,8 @@ impl AccountManager for AccountProviderDriver {
 
     fn start_login(&self, provider_type: ProviderType) -> Result<LoginStart, AccountManagerError> {
         self.ensure_provider_type(provider_type)?;
-        if provider_type == ProviderType::CursorOAuth {
-            return Ok(LoginStart {
-                provider_type,
-                method: "cursor_deep_control",
-                message: "start Cursor OAuth through the server account login endpoint".to_string(),
-            });
+        if let Some((_, reason)) = provider_type.retirement() {
+            return Err(AccountManagerError::Unsupported(reason));
         }
         Err(AccountManagerError::Unsupported(match provider_type {
             ProviderType::ClaudeOAuth => {
@@ -474,7 +470,7 @@ impl AccountManager for AccountProviderDriver {
             ProviderType::AmazonQOAuth => {
                 "Amazon Q device import is available via /api/accounts/amazon-q/device/start|poll; native login remains live-pending"
             }
-            ProviderType::CursorOAuth => unreachable!(),
+            ProviderType::CursorOAuth => "Cursor OAuth is retired",
             ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
                 "antigravity oauth browser login is disabled until real account validation; use login exchange/import preview"
             }
@@ -509,18 +505,6 @@ impl AccountManager for AccountProviderDriver {
                         input.provider_type.as_str()
                     )));
                 }
-            }
-        }
-        if input.provider_type == ProviderType::CursorApiKey {
-            if let Some(existing) = store.accounts.iter().find(|account| {
-                account.provider_type == input.provider_type
-                    && input.id.as_deref() != Some(account.id.as_str())
-            }) {
-                return Err(AccountManagerError::CredentialUnavailable(format!(
-                    "{} supports one proxy credential; update or remove account {} before adding another",
-                    input.provider_type.as_str(),
-                    existing.id
-                )));
             }
         }
         if input.provider_type.is_buddy_oauth() {
@@ -1070,9 +1054,13 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
     let refresh_capability = oauth_spec
         .map(|spec| spec.refresh_capability)
         .unwrap_or(OAuthRefreshCapability::Unavailable);
-    let quota_capability = oauth_spec
-        .map(|spec| spec.quota_capability)
-        .unwrap_or(OAuthQuotaCapability::Unavailable);
+    let quota_capability = if provider_type.is_retired() {
+        OAuthQuotaCapability::CachedOnly
+    } else {
+        oauth_spec.map_or(OAuthQuotaCapability::Unavailable, |spec| {
+            spec.quota_capability
+        })
+    };
     let supports_native_refresh =
         !matches!(refresh_capability, OAuthRefreshCapability::Unavailable);
     let supports_refresh_plan = supports_native_refresh;
@@ -1134,8 +1122,8 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         } else {
             "manual_api_key_available"
         },
-        blocking_reason: if provider_type.is_retired() {
-            Some("gemini_cli is retired; login to agy_oauth and bind a new Provider explicitly")
+        blocking_reason: if let Some((_, reason)) = provider_type.retirement() {
+            Some(reason)
         } else if deprecated_for_inference {
             Some(
                 "static credentials are Provider-owned; this Account record is metadata/quota compatibility only",
@@ -1163,8 +1151,8 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         inference_binding_supported,
         credential_ownership,
         deprecated_for_inference,
-        migration_target: if provider_type.is_retired() {
-            Some("agy_oauth")
+        migration_target: if let Some((target, _)) = provider_type.retirement() {
+            Some(target)
         } else {
             deprecated_for_inference.then_some("provider")
         },
@@ -1195,10 +1183,10 @@ pub(crate) fn account_credential_ownership(
         | ProviderType::TraeSolo
         | ProviderType::TraeRaw
         | ProviderType::TraeIntl
-        | ProviderType::CursorOAuth
         | ProviderType::AntigravityOAuth
         | ProviderType::AgyOAuth => AccountCredentialOwnership::ManagedAccount,
-        ProviderType::GeminiCli
+        ProviderType::CursorOAuth
+        | ProviderType::GeminiCli
         | ProviderType::CursorApiKey
         | ProviderType::OllamaCloud
         | ProviderType::AwsBedrock
@@ -1524,44 +1512,22 @@ mod tests {
     }
 
     #[test]
-    fn cursor_api_key_manager_rejects_a_second_proxy_credential_and_allows_update() {
-        let manager = manager_for(ProviderType::CursorApiKey);
-        let mut store = AccountStore::default();
-        let mut first = codex_account_input("cursor-key-1", "unused-refresh-1");
-        first.provider_type = ProviderType::CursorApiKey;
-        first.api_key = Some("cursor-api-key-1".to_string());
-        manager.finish_login(&mut store, first.clone()).unwrap();
-
-        let mut second = first.clone();
-        second.id = Some("cursor-key-2".to_string());
-        second.api_key = Some("cursor-api-key-2".to_string());
-        let error = manager.finish_login(&mut store, second).unwrap_err();
-        assert!(error.to_string().contains("supports one proxy credential"));
-
-        first.email = Some("updated@example.com".to_string());
-        let updated = manager.finish_login(&mut store, first).unwrap();
-        assert_eq!(updated.email.as_deref(), Some("updated@example.com"));
-        assert_eq!(store.accounts.len(), 1);
-    }
-
-    #[test]
-    fn cursor_oauth_manager_allows_multiple_accounts_and_updates_the_same_identity() {
-        let manager = manager_for(ProviderType::CursorOAuth);
-        let mut store = AccountStore::default();
-        let mut first = codex_account_input("cursor-oauth-1", "refresh-1");
-        first.provider_type = ProviderType::CursorOAuth;
-        let mut second = codex_account_input("cursor-oauth-2", "refresh-2");
-        second.provider_type = ProviderType::CursorOAuth;
-
-        manager.finish_login(&mut store, first.clone()).unwrap();
-        manager.finish_login(&mut store, second).unwrap();
-        assert_eq!(store.accounts.len(), 2);
-
-        first.email = Some("updated@example.com".to_string());
-        let updated = manager.finish_login(&mut store, first).unwrap();
-        assert_eq!(updated.id, "cursor-oauth-1");
-        assert_eq!(updated.email.as_deref(), Some("updated@example.com"));
-        assert_eq!(store.accounts.len(), 2);
+    fn retired_cursor_accounts_reject_new_credentials_on_both_rails() {
+        for kind in [ProviderType::CursorApiKey, ProviderType::CursorOAuth] {
+            let mut store = AccountStore::default();
+            let mut input = codex_account_input("old-cursor", "unused-refresh");
+            input.provider_type = kind;
+            input.api_key = Some("unused-api-key".into());
+            let error = manager_for(kind)
+                .finish_login(&mut store, input)
+                .unwrap_err();
+            assert!(error.to_string().contains("Cursor is retired"));
+            assert!(store.accounts.is_empty());
+            let capability = capability_for(kind);
+            assert!(!capability.supports_start_login && !capability.supports_import);
+            assert!(capability.supports_cached_quota && capability.supports_delete);
+            assert_eq!(capability.migration_target, Some("grok_oauth"));
+        }
     }
 
     #[test]
@@ -1720,8 +1686,6 @@ mod tests {
     #[test]
     fn long_tail_account_capabilities_keep_manual_storage_and_report_real_login_flows() {
         let provider_types = [
-            ProviderType::CursorApiKey,
-            ProviderType::CursorOAuth,
             ProviderType::GitHubCopilot,
             ProviderType::KiroOAuth,
             ProviderType::DeepSeekAccount,
@@ -1740,8 +1704,7 @@ mod tests {
             assert!(!capability.status.is_empty());
             let expected_login = matches!(
                 provider_type,
-                ProviderType::CursorOAuth
-                    | ProviderType::GitHubCopilot
+                ProviderType::GitHubCopilot
                     | ProviderType::KiroOAuth
                     | ProviderType::AntigravityOAuth
                     | ProviderType::AgyOAuth
@@ -1749,8 +1712,7 @@ mod tests {
             assert_eq!(capability.supports_start_login, expected_login);
             if matches!(
                 provider_type,
-                ProviderType::CursorOAuth
-                    | ProviderType::GitHubCopilot
+                ProviderType::GitHubCopilot
                     | ProviderType::KiroOAuth
                     | ProviderType::AntigravityOAuth
                     | ProviderType::AgyOAuth
@@ -1885,14 +1847,14 @@ mod tests {
             ),
             (
                 ProviderType::CursorOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::ImportedSnapshot,
-                true,
+                OAuthRefreshCapability::Unavailable,
+                OAuthQuotaCapability::CachedOnly,
+                false,
             ),
             (
                 ProviderType::CursorApiKey,
                 OAuthRefreshCapability::Unavailable,
-                OAuthQuotaCapability::ImportedSnapshot,
+                OAuthQuotaCapability::CachedOnly,
                 false,
             ),
             (
@@ -1970,8 +1932,8 @@ mod tests {
             assert_eq!(capability.deprecated_for_inference, !binding_supported);
             assert_eq!(
                 capability.migration_target,
-                if provider_type.is_retired() {
-                    Some("agy_oauth")
+                if let Some((target, _)) = provider_type.retirement() {
+                    Some(target)
                 } else {
                     (!binding_supported).then_some("provider")
                 }

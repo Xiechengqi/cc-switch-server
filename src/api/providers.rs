@@ -799,49 +799,6 @@ pub(in crate::api) async fn refresh_provider_account_usage(
     ollama_cloud_snapshot_response(state, headers, id, query.app, true).await
 }
 
-pub(in crate::api) async fn get_cursor_account(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<ProviderResourceQuery>,
-) -> Result<(HeaderMap, Json<CursorAccountSnapshotResponse>), ApiError> {
-    cursor_account_snapshot_response(state, headers, id, query.app, false).await
-}
-
-pub(in crate::api) async fn refresh_cursor_account(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Query(query): Query<ProviderResourceQuery>,
-) -> Result<(HeaderMap, Json<CursorAccountSnapshotResponse>), ApiError> {
-    cursor_account_snapshot_response(state, headers, id, query.app, true).await
-}
-
-async fn cursor_account_snapshot_response(
-    state: ServerState,
-    headers: HeaderMap,
-    provider_id: String,
-    app: AppKind,
-    force_refresh: bool,
-) -> Result<(HeaderMap, Json<CursorAccountSnapshotResponse>), ApiError> {
-    require_session(&state, &headers).await?;
-    let provider_key = ProviderKey::new(app, provider_id).map_err(ApiError::bad_request)?;
-    let snapshot = state
-        .cursor_account_snapshot(provider_key, force_refresh)
-        .await
-        .map_err(ApiError::internal)?
-        .map_err(map_provider_command_error)?;
-    let mut response_headers = HeaderMap::new();
-    response_headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, no-store, max-age=0"),
-    );
-    Ok((
-        response_headers,
-        Json(CursorAccountSnapshotResponse { ok: true, snapshot }),
-    ))
-}
-
 async fn ollama_cloud_snapshot_response(
     state: ServerState,
     headers: HeaderMap,
@@ -1339,19 +1296,6 @@ pub(in crate::api) async fn test_provider_inner(
                 message,
             });
         }
-    }
-
-    if execution.driver_is("special.cursor") {
-        return test_cursor_provider_inner(
-            state,
-            execution,
-            query,
-            route,
-            gemini_path,
-            model,
-            requested_stream,
-        )
-        .await;
     }
 
     if execution.driver_is("special.opencode_zen") {
@@ -2400,285 +2344,6 @@ async fn test_trae_provider_inner(
     ))
 }
 
-async fn test_cursor_provider_inner(
-    state: &ServerState,
-    execution: proxy::provider_ops::ProviderExecution,
-    query: &TestProviderQuery,
-    route: ProxyRoute,
-    gemini_path: Option<String>,
-    model: String,
-    requested_stream: bool,
-) -> Result<TestProviderResponse, ApiError> {
-    let stored = execution.runtime_stored_view();
-    let body = provider_test_body(
-        stored.app,
-        &stored,
-        Some(&model),
-        query.test_prompt.as_deref().unwrap_or("ping"),
-        requested_stream,
-    );
-    let accounts = state.accounts_snapshot().await;
-    if let Err(error) = validate_cursor_provider_test_configuration(
-        &execution,
-        &accounts,
-        route,
-        gemini_path.as_deref(),
-        &body,
-    ) {
-        let message = redact_provider_test_error(&error.message);
-        return Ok(cursor_provider_test_response(
-            &execution,
-            &model,
-            requested_stream,
-            false,
-            None,
-            None,
-            None,
-            Some(message.clone()),
-            cursor_provider_preflight_outcome(error.status),
-            message,
-        ));
-    }
-
-    if !query.network.unwrap_or(false) {
-        return Ok(cursor_provider_test_response(
-            &execution,
-            &model,
-            requested_stream,
-            false,
-            None,
-            None,
-            None,
-            None,
-            ProviderOperationOutcome::Success,
-            "configuration check passed; Cursor runtime secrets and exact credential binding are valid; upstream network/model call is not executed".to_string(),
-        ));
-    }
-
-    if let Err(error) = ensure_provider_outbound_allowed(state, &execution).await {
-        let message = redact_provider_test_error(&error.message);
-        return Ok(cursor_provider_test_response(
-            &execution,
-            &model,
-            requested_stream,
-            false,
-            None,
-            None,
-            None,
-            Some(message.clone()),
-            ProviderOperationOutcome::InvalidConfig,
-            message,
-        ));
-    }
-    if let Some((provider_type, account_id, expected_generation)) =
-        execution.managed_account_identity_target()
-    {
-        if let Err(error) = state
-            .refresh_managed_account_if_needed_for_generation(
-                provider_type,
-                account_id,
-                expected_generation,
-            )
-            .await
-        {
-            let outcome = managed_account_refresh_failure_outcome(&error);
-            let error = map_managed_account_refresh_error(error);
-            let message = redact_provider_test_error(&error.message);
-            return Ok(cursor_provider_test_response(
-                &execution,
-                &model,
-                requested_stream,
-                false,
-                None,
-                None,
-                None,
-                Some(message.clone()),
-                outcome,
-                message,
-            ));
-        }
-    }
-    if let Err(error) = ensure_provider_outbound_allowed(state, &execution).await {
-        let message = redact_provider_test_error(&error.message);
-        return Ok(cursor_provider_test_response(
-            &execution,
-            &model,
-            requested_stream,
-            false,
-            None,
-            None,
-            None,
-            Some(message.clone()),
-            ProviderOperationOutcome::InvalidConfig,
-            message,
-        ));
-    }
-
-    let refreshed_accounts = state.accounts_snapshot().await;
-    if let Err(error) = execution.materialize_auth(&refreshed_accounts) {
-        let message = redact_provider_test_error(&error.message);
-        return Ok(cursor_provider_test_response(
-            &execution,
-            &model,
-            requested_stream,
-            false,
-            None,
-            None,
-            None,
-            Some(message.clone()),
-            cursor_provider_preflight_outcome(error.status),
-            message,
-        ));
-    }
-
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        axum::http::header::CONTENT_TYPE,
-        HeaderValue::from_static("application/json"),
-    );
-    if requested_stream {
-        headers.insert(
-            axum::http::header::ACCEPT,
-            HeaderValue::from_static("text/event-stream"),
-        );
-    }
-    let timeout = query
-        .timeout_ms
-        .filter(|value| *value > 0)
-        .map(std::time::Duration::from_millis)
-        .unwrap_or_else(|| execution.request_timeout());
-    let deadline = tokio::time::Instant::now() + timeout;
-    let started = std::time::Instant::now();
-    let forward = proxy::forward_provider_test(
-        state.clone(),
-        route,
-        execution.clone(),
-        gemini_path,
-        headers,
-        Bytes::from(body),
-    );
-    let response = match tokio::time::timeout_at(deadline, forward).await {
-        Ok(Ok(response)) => response,
-        Ok(Err(error)) => {
-            let status = error.status.as_u16();
-            let message = redact_provider_test_error(&error.message);
-            let outcome = provider_test_outcome(true, Some(status), Some(&message));
-            return Ok(cursor_provider_test_response(
-                &execution,
-                &model,
-                requested_stream,
-                true,
-                Some(status),
-                Some(started.elapsed().as_millis()),
-                None,
-                Some(message.clone()),
-                outcome,
-                message,
-            ));
-        }
-        Err(_) => {
-            let message = "Cursor provider test timed out".to_string();
-            return Ok(cursor_provider_test_response(
-                &execution,
-                &model,
-                requested_stream,
-                true,
-                None,
-                Some(started.elapsed().as_millis()),
-                requested_stream.then_some(false),
-                Some(message.clone()),
-                ProviderOperationOutcome::Timeout,
-                message,
-            ));
-        }
-    };
-    let status = response.status().as_u16();
-    let response_body = match tokio::time::timeout_at(
-        deadline,
-        axum::body::to_bytes(
-            response.into_body(),
-            PROVIDER_TEST_RESPONSE_BODY_LIMIT_BYTES,
-        ),
-    )
-    .await
-    {
-        Ok(Ok(body)) => body,
-        Ok(Err(error)) => {
-            let message = redact_provider_test_error(&format!(
-                "failed to read Cursor provider test response: {error}"
-            ));
-            let outcome = provider_test_outcome(true, Some(status), Some(&message));
-            return Ok(cursor_provider_test_response(
-                &execution,
-                &model,
-                requested_stream,
-                true,
-                Some(status),
-                Some(started.elapsed().as_millis()),
-                requested_stream.then_some(false),
-                Some(message.clone()),
-                outcome,
-                message,
-            ));
-        }
-        Err(_) => {
-            let message = "Cursor provider test timed out while reading the response".to_string();
-            return Ok(cursor_provider_test_response(
-                &execution,
-                &model,
-                requested_stream,
-                true,
-                Some(status),
-                Some(started.elapsed().as_millis()),
-                requested_stream.then_some(false),
-                Some(message.clone()),
-                ProviderOperationOutcome::Timeout,
-                message,
-            ));
-        }
-    };
-
-    let mut network_error = None;
-    let mut network_stream_completed = None;
-    if !(200..=399).contains(&status) {
-        let detail = redact_provider_test_error(&String::from_utf8_lossy(&response_body));
-        network_error = Some(if detail.trim().is_empty() {
-            format!("Cursor provider returned HTTP {status}")
-        } else {
-            detail
-        });
-    } else if requested_stream {
-        let completed =
-            provider_test_stream_completed(stored.app, &String::from_utf8_lossy(&response_body));
-        network_stream_completed = Some(completed);
-        if !completed {
-            network_error =
-                Some("stream probe did not observe a provider completion marker".to_string());
-        }
-    }
-    let outcome = provider_test_outcome(true, Some(status), network_error.as_deref());
-    let ok = outcome == ProviderOperationOutcome::Success;
-    let message = if ok {
-        "configuration check passed; Cursor native upstream network/model call executed".to_string()
-    } else {
-        network_error
-            .clone()
-            .unwrap_or_else(|| format!("provider test outcome: {outcome:?}"))
-    };
-    Ok(cursor_provider_test_response(
-        &execution,
-        &model,
-        requested_stream,
-        true,
-        Some(status),
-        Some(started.elapsed().as_millis()),
-        network_stream_completed,
-        network_error,
-        outcome,
-        message,
-    ))
-}
-
 async fn test_deepseek_provider_inner(
     state: &ServerState,
     execution: proxy::provider_ops::ProviderExecution,
@@ -3094,87 +2759,6 @@ fn deepseek_provider_test_response(
     }
 }
 
-fn validate_cursor_provider_test_configuration(
-    execution: &proxy::provider_ops::ProviderExecution,
-    accounts: &crate::domain::accounts::store::AccountStore,
-    route: ProxyRoute,
-    gemini_path: Option<&str>,
-    body: &str,
-) -> Result<(), proxy::ProxyError> {
-    let stored = execution.runtime_stored_view();
-    proxy::cursor::validate_runtime_configuration(&stored)?;
-    let _auth = execution.materialize_auth(accounts)?;
-    let mut request = proxy::adapters::cursor_agentservice_request(
-        Bytes::copy_from_slice(body.as_bytes()),
-        &stored,
-        route,
-        gemini_path,
-    )?;
-    execution.enforce_model_policy(&mut request)?;
-    proxy::cursor::apply_agentservice_model_selection(&mut request)?;
-    if proxy::cursor::build_agent_plan_preview(route, &stored, &request.body)?.is_none() {
-        return Err(proxy::ProxyError {
-            status: StatusCode::NOT_IMPLEMENTED,
-            message: "Cursor AgentService driver does not support the Provider test route"
-                .to_string(),
-        });
-    }
-    Ok(())
-}
-
-#[allow(clippy::too_many_arguments)]
-fn cursor_provider_test_response(
-    execution: &proxy::provider_ops::ProviderExecution,
-    model: &str,
-    stream: bool,
-    network_checked: bool,
-    network_status_code: Option<u16>,
-    network_latency_ms: Option<u128>,
-    network_stream_completed: Option<bool>,
-    network_error: Option<String>,
-    outcome: ProviderOperationOutcome,
-    message: String,
-) -> TestProviderResponse {
-    let stored = execution.runtime_stored_view();
-    let capability = proxy::adapters::adapter_for(stored.app, stored.provider_type)
-        .capability(stored.app, stored.provider_type);
-    TestProviderResponse {
-        ok: outcome == ProviderOperationOutcome::Success,
-        outcome,
-        driver_id: execution.plan.driver_id.to_string(),
-        runtime_fingerprint: execution.plan.runtime_fingerprint.clone(),
-        provider_id: stored.provider.id.clone(),
-        app: stored.app,
-        provider_type: stored.provider_type,
-        provider_revision: stored.resource.revision,
-        adapter: capability.adapter,
-        support: capability.support,
-        endpoint: "[runtime secret]".to_string(),
-        model: model.to_string(),
-        stream,
-        header_names: Vec::new(),
-        network_checked,
-        network_status_code,
-        network_latency_ms,
-        network_stream_completed,
-        network_error,
-        retry_after_seconds: None,
-        reconciliation: None,
-        message,
-    }
-}
-
-fn cursor_provider_preflight_outcome(status: StatusCode) -> ProviderOperationOutcome {
-    match status {
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => ProviderOperationOutcome::Auth,
-        StatusCode::TOO_MANY_REQUESTS => ProviderOperationOutcome::RateLimit,
-        StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT => {
-            ProviderOperationOutcome::Timeout
-        }
-        _ => ProviderOperationOutcome::InvalidConfig,
-    }
-}
-
 #[derive(Debug, Clone)]
 struct GrokReconciliationSnapshot {
     binding_status: GrokBindingStatus,
@@ -3586,30 +3170,6 @@ pub(in crate::api) async fn fetch_provider_models_inner(
     execution
         .ensure_operation_supported(proxy::provider_ops::ProviderOperation::Discovery)
         .map_err(ApiError::proxy)?;
-    if execution.driver_is("special.cursor")
-        || matches!(
-            stored.provider_type,
-            ProviderType::CursorOAuth | ProviderType::CursorApiKey
-        )
-    {
-        if !execution.driver_is("special.cursor") {
-            return Err(ApiError::conflict(
-                "Cursor model discovery ProviderType and driver do not match",
-            ));
-        }
-        let timeout = timeout_ms
-            .filter(|ms| *ms > 0)
-            .map(Duration::from_millis)
-            .unwrap_or_else(|| execution.request_timeout());
-        return tokio::time::timeout(timeout, cursor_models::fetch(state, execution, timeout))
-            .await
-            .map_err(|_| {
-                ApiError::new(
-                    StatusCode::GATEWAY_TIMEOUT,
-                    "Cursor model discovery timed out",
-                )
-            })?;
-    }
     if stored.provider_type.is_buddy_oauth()
         || (execution.driver_is("special.codebuddy_oauth")
             || execution.driver_is("special.workbuddy_oauth"))
@@ -4806,9 +4366,19 @@ pub(in crate::api) async fn fetch_bound_grok_model_catalog(
         .await?;
         catalog = fetch_grok_model_catalog_once(state, execution, &scope, &account, timeout).await;
     }
-    let catalog = catalog.map_err(grok_model_catalog_error_to_api_error)?;
-    ensure_grok_catalog_scope_current(state, execution, account_id, expected_generation, &scope)
-        .await?;
+    let mut catalog = catalog.map_err(grok_model_catalog_error_to_api_error)?;
+    let current = ensure_grok_catalog_scope_current(
+        state,
+        execution,
+        account_id,
+        expected_generation,
+        &scope,
+    )
+    .await?;
+    catalog.websocket_enabled = crate::domain::accounts::store::grok_account_capability_enabled(
+        &current,
+        crate::domain::accounts::store::GrokAccountCapability::Websocket,
+    );
     if !crate::clients::oauth::grok_models::catalog_revision_is_current(
         &scope,
         catalog.request_revision,
@@ -4910,7 +4480,7 @@ async fn ensure_grok_catalog_scope_current(
     account_id: &str,
     expected_generation: u64,
     scope: &crate::clients::oauth::grok_models::GrokModelCatalogScope,
-) -> Result<(), ApiError> {
+) -> Result<crate::domain::accounts::store::Account, ApiError> {
     let (account, _) = current_grok_catalog_account(
         state,
         execution,
@@ -4927,7 +4497,7 @@ async fn ensure_grok_catalog_scope_current(
             "Bound Grok account request identity changed during model discovery",
         ));
     }
-    Ok(())
+    Ok(account)
 }
 
 async fn fetch_grok_model_catalog_once(
@@ -5001,7 +4571,7 @@ fn grok_provider_models_fetch_result(
         .models
         .iter()
         .map(|id| {
-            let capability = catalog.capabilities.get(id);
+            let capability = catalog.capabilities.get(id).filter(|_| !catalog.stale);
             FetchedProviderModel {
                 id: id.clone(),
                 upstream_model: id.clone(),
@@ -5019,7 +4589,7 @@ fn grok_provider_models_fetch_result(
                         "maxOutputTokens": capability.and_then(|value| value.max_completion_tokens),
                         "supportsBackendSearch": capability.and_then(|value| value.supports_backend_search),
                     },
-                    "accountCapability": grok_account_capability_manifest(id),
+                    "accountCapability": grok_account_capability_manifest(id, &catalog),
                 }),
             }
         })
@@ -5039,7 +4609,7 @@ fn grok_model_family(id: &str) -> &'static str {
         "video"
     } else if id.contains("imagine") || id.contains("image") {
         "image"
-    } else if id.starts_with("grok-build") || id.contains("composer") {
+    } else if id.starts_with("grok-build") || id.starts_with("grok-composer") {
         "build_text"
     } else if id.starts_with("grok-") {
         "text"
@@ -5048,14 +4618,17 @@ fn grok_model_family(id: &str) -> &'static str {
     }
 }
 
-fn grok_account_capability_manifest(id: &str) -> Value {
+fn grok_account_capability_manifest(
+    id: &str,
+    catalog: &crate::clients::oauth::grok_models::GrokModelCatalog,
+) -> Value {
     let family = grok_model_family(id);
-    let text_entitlement = matches!(family, "text" | "build_text");
+    let text_entitlement = !catalog.stale && matches!(family, "text" | "build_text");
     serde_json::json!({
         "scope": "bound_account_entitlement",
-        "evidence": "authoritative_model_catalog",
+        "evidence": if catalog.stale { "stale_model_catalog" } else { "authoritative_model_catalog" },
         "responsesHttpSse": if text_entitlement { "supported" } else { "unknown" },
-        "responsesWebSocket": if text_entitlement { "supported" } else { "unknown" },
+        "responsesWebSocket": if text_entitlement && catalog.websocket_enabled { "supported" } else { "unknown" },
         "hostedSearch": "unknown",
         "imageGeneration": "unknown",
         "imageEdit": "unknown",
@@ -6000,7 +5573,6 @@ pub(in crate::api) fn map_managed_account_refresh_error(
 #[cfg(test)]
 mod tests {
     include!("providers/opencode_zen_tests.rs");
-    include!("providers/cursor_catalog_tests.rs");
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -7600,105 +7172,6 @@ mod tests {
         std::fs::remove_dir_all(config_dir).unwrap();
     }
 
-    async fn install_cursor_provider_test_execution(
-        state: &ServerState,
-        provider_type: ProviderType,
-        rail_enabled: bool,
-        catalog_test_origin: Option<&str>,
-    ) -> proxy::provider_ops::ProviderExecution {
-        let account_id = "cursor-provider-test-account";
-        if provider_type == ProviderType::CursorOAuth {
-            state
-                .mutate_accounts_immediate(move |accounts| {
-                    accounts.upsert(
-                        serde_json::from_value(json!({
-                            "id": account_id,
-                            "providerType": "cursor_oauth",
-                            "email": "cursor-provider-test@example.com",
-                            "accessToken": "cursor-provider-test-access",
-                            "refreshToken": "cursor-provider-test-refresh",
-                            "expiresAt": i64::MAX / 2
-                        }))
-                        .unwrap(),
-                    );
-                })
-                .await
-                .unwrap();
-        }
-        let (profile_id, mut settings_config) = match provider_type {
-            ProviderType::CursorOAuth => (
-                "codex.cursor_oauth",
-                json!({
-                    "CURSOR_OAUTH_AGENT_ENDPOINT": "http://127.0.0.1:8787/oauth/test",
-                    "cursorAgentService": {"oauthEnabled": rail_enabled},
-                    "modelMapping": {"mode": "single", "upstreamModel": "gpt-5.5"}
-                }),
-            ),
-            ProviderType::CursorApiKey => (
-                "codex.cursor_api_key",
-                json!({
-                    "apiKey": "cursor-provider-test-api-key",
-                    "CURSOR_APIKEY_AGENT_ENDPOINT": "http://127.0.0.1:8787/api-key/test",
-                    "CURSOR_APIKEY_EXCHANGE_ENDPOINT": "http://127.0.0.1:8787/api-key/exchange",
-                    "cursorAgentService": {"apiKeyEnabled": rail_enabled},
-                    "modelMapping": {"mode": "single", "upstreamModel": "gpt-5.5"}
-                }),
-            ),
-            _ => unreachable!("Cursor Provider test helper requires a Cursor type"),
-        };
-        if let Some(origin) = catalog_test_origin {
-            if provider_type == ProviderType::CursorOAuth {
-                settings_config["testCursorModelsUrl"] =
-                    json!(format!("{origin}/aiserver.v1.AiService/AvailableModels"));
-            } else {
-                settings_config["testCursorSdkModelsOrigin"] = json!(origin);
-            }
-        }
-        let stored = StoredProvider {
-            app: AppKind::Codex,
-            provider: Provider {
-                id: format!("{}-provider-test", provider_type.as_str()),
-                name: "Cursor Provider test".to_string(),
-                settings_config,
-                category: None,
-                meta: Some(ProviderMeta {
-                    provider_type: Some(provider_type.as_str().to_string()),
-                    auth_binding: (provider_type == ProviderType::CursorOAuth).then(|| {
-                        AuthBinding {
-                            source: Some("account_store".to_string()),
-                            auth_provider: Some("cursor_oauth".to_string()),
-                            account_id: Some(account_id.to_string()),
-                            auth_identity_generation: Some(1),
-                        }
-                    }),
-                    ..Default::default()
-                }),
-                extra: Default::default(),
-            },
-            provider_type,
-            provider_type_id: provider_type.as_str().to_string(),
-            resource: crate::domain::providers::store::ProviderResourceMetadata {
-                profile_id: Some(
-                    crate::domain::providers::registry::ProfileId::parse(profile_id).unwrap(),
-                ),
-                profile_schema_revision: Some(1),
-                revision: 1,
-                credential_generation: 1,
-                ..Default::default()
-            },
-        };
-        let accounts = state.accounts_snapshot().await;
-        let mut providers = ProviderStore {
-            providers: vec![stored.clone()],
-            ..ProviderStore::default()
-        };
-        providers.rebuild_runtime_index(&accounts).unwrap();
-        let execution =
-            proxy::provider_ops::ProviderExecution::from_store(&providers, stored).unwrap();
-        state.replace_provider_store_for_test(providers).await;
-        execution
-    }
-
     async fn install_deepseek_provider_test_execution(
         state: &ServerState,
         test_api_base: Option<String>,
@@ -8141,75 +7614,6 @@ mod tests {
             Some("deepseek-decoy-bearer")
         );
         server.abort();
-        drop(state);
-        std::fs::remove_dir_all(config_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn cursor_provider_test_dry_run_validates_both_rails_without_exposing_endpoints() {
-        for provider_type in [ProviderType::CursorOAuth, ProviderType::CursorApiKey] {
-            let state = provider_api_test_state(provider_type.as_str());
-            let config_dir = state.config_dir.clone();
-            let execution =
-                install_cursor_provider_test_execution(&state, provider_type, true, None).await;
-
-            let response = test_provider_inner(
-                &state,
-                execution,
-                &TestProviderQuery {
-                    app: AppKind::Codex,
-                    network: Some(false),
-                    timeout_ms: Some(2_000),
-                    model: Some("gpt-5.5".to_string()),
-                    test_prompt: None,
-                    stream: Some(true),
-                },
-            )
-            .await
-            .unwrap();
-
-            assert!(
-                response.ok,
-                "{}: {}",
-                provider_type.as_str(),
-                response.message
-            );
-            assert_eq!(response.outcome, ProviderOperationOutcome::Success);
-            assert!(!response.network_checked);
-            assert_eq!(response.endpoint, "[runtime secret]");
-            assert!(!response.message.contains("127.0.0.1"));
-            drop(state);
-            std::fs::remove_dir_all(config_dir).unwrap();
-        }
-    }
-
-    #[tokio::test]
-    async fn cursor_provider_test_reports_a_disabled_rail_as_invalid_configuration() {
-        let state = provider_api_test_state("cursor-disabled-rail");
-        let config_dir = state.config_dir.clone();
-        let execution =
-            install_cursor_provider_test_execution(&state, ProviderType::CursorApiKey, false, None)
-                .await;
-
-        let response = test_provider_inner(
-            &state,
-            execution,
-            &TestProviderQuery {
-                app: AppKind::Codex,
-                network: Some(false),
-                timeout_ms: Some(2_000),
-                model: Some("gpt-5.5".to_string()),
-                test_prompt: None,
-                stream: Some(false),
-            },
-        )
-        .await
-        .unwrap();
-
-        assert!(!response.ok);
-        assert_eq!(response.outcome, ProviderOperationOutcome::InvalidConfig);
-        assert!(response.message.contains("disabled"));
-        assert!(!response.message.contains("127.0.0.1"));
         drop(state);
         std::fs::remove_dir_all(config_dir).unwrap();
     }
@@ -8801,6 +8205,46 @@ mod tests {
         assert!(!report.refresh_performed);
     }
 
+    #[test]
+    fn stale_grok_admin_catalog_retains_ids_without_advertising_capabilities() {
+        use crate::clients::oauth::grok_models::{GrokModelCapability, GrokModelCatalog};
+
+        let id = "grok-composer-2.5-fast".to_owned();
+        let fetched = grok_provider_models_fetch_result(GrokModelCatalog {
+            websocket_enabled: true,
+            models: vec![id.clone()],
+            capabilities: [(
+                id.clone(),
+                GrokModelCapability {
+                    supports_reasoning_effort: Some(true),
+                    reasoning_efforts: vec!["high".to_owned()],
+                    ..Default::default()
+                },
+            )]
+            .into(),
+            source: "stale_cache",
+            source_url: "https://api.x.ai/v1/models".to_owned(),
+            stale: true,
+            fetched_at_ms: Some(123),
+            request_revision: 1,
+        });
+        assert_eq!(fetched.stale, Some(true));
+        assert_eq!(fetched.fetched_at_ms, Some(123));
+        let model = &fetched.models[0];
+        assert_eq!(model.id, id);
+        assert_eq!(model.raw["modelFamily"], "build_text");
+        assert!(model.raw["capabilities"]
+            .as_object()
+            .unwrap()
+            .values()
+            .all(Value::is_null));
+        let account = &model.raw["accountCapability"];
+        assert_eq!(account["evidence"], "stale_model_catalog");
+        assert_eq!(account["responsesHttpSse"], "unknown");
+        assert_eq!(account["responsesWebSocket"], "unknown");
+        assert_eq!(grok_model_family("third-party-composer"), "unknown");
+    }
+
     #[tokio::test]
     async fn grok_model_discovery_exposes_source_stale_and_fetch_time() {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -8934,6 +8378,28 @@ mod tests {
         assert_eq!(
             fetched.models[0].raw["accountCapability"]["hostedSearch"],
             "unknown"
+        );
+        assert_eq!(
+            fetched.models[0].raw["accountCapability"]["responsesWebSocket"],
+            "unknown"
+        );
+        state
+            .mutate_accounts_immediate(|accounts| {
+                assert!(accounts.record_grok_capability_evidence(
+                    "grok-model-account",
+                    crate::domain::accounts::store::GrokAccountCapability::Websocket,
+                    "test_fixture",
+                    now_ms() as i64
+                ));
+            })
+            .await
+            .unwrap();
+        let fetched = fetch_provider_models_inner(&state, &execution, Some(2_000))
+            .await
+            .unwrap();
+        assert_eq!(
+            fetched.models[0].raw["accountCapability"]["responsesWebSocket"],
+            "supported"
         );
         let account = state
             .find_account_for_provider(ProviderType::GrokOAuth, "grok-model-account")

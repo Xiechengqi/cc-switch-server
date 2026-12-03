@@ -1,4 +1,16 @@
 {
+  "cursorRetirement": {
+    "status": "Cursor は提供終了",
+    "preview": "移行プレビュー",
+    "instructions": "Grok Build OAuth プロバイダーを作成し、アカウント認証後にモデルを選択します。紐付けを変更する前に旧 Share を一時停止してください。複数のプロトコルを使う場合は、全インターフェースで同じアカウントを使う Grok Share を新規に作成できます。",
+    "fast": "アカウントの一覧で grok-composer-2.5-fast を確認",
+    "selectModel": "Grok アカウントの一覧からモデルを選択",
+    "shares": "対象の Share",
+    "readError": "読み込みに失敗しました。プレビューを開き直してください。",
+    "none": "なし",
+    "ledger": "過去の使用量と割当期間は元のアカウントに保持されます。Grok は独自の割当を使用します。ツールセッションを新規に開始してください。",
+    "create": "Grok Build プロバイダーを作成"
+  },
   "lease": {
     "locked": "この操作は Client の貸出期間中は利用できません。",
     "unlistFirst": "この設定を変更するには、先に Client の出品を取り消してください。",

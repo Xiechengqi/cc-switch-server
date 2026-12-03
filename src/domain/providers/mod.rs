@@ -2,7 +2,6 @@ pub(crate) mod amazon_q;
 pub mod bundle;
 pub mod coding_plan;
 pub mod credentials;
-pub mod cursor_account;
 pub mod gemini_ingress;
 pub(crate) mod kiro;
 pub mod matrix;

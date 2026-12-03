@@ -69,6 +69,7 @@ impl ReplayWriteContext {
 // and request-scoped memory budget explicit so none can drift across a retry.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_http_replay(
+    actual_model: Option<&str>,
     state: &ServerState,
     execution: &ProviderExecution,
     request_context: &UsageLogContext,
@@ -78,14 +79,31 @@ pub(crate) async fn prepare_http_replay(
     body: &mut Bytes,
     request_memory: Option<&RequestMemoryBudget>,
 ) -> Result<Option<ReplayWriteContext>, ProxyError> {
+    // Composer's upstream prompt-cache session stays random. The client conversation
+    // only locates a candidate proof; the scoped account, user, turn and tool
+    // fingerprint are still checked before any reasoning item is restored.
+    let composer = actual_model.is_some_and(|model| model.starts_with("grok-composer-"));
+    let conversation = composer
+        .then(|| {
+            ["x-tokenswitch-session-id", "x-grok-conv-id", "x-session-id"]
+                .iter()
+                .find_map(|name| {
+                    headers
+                        .get(*name)?
+                        .to_str()
+                        .ok()
+                        .filter(|id| !id.is_empty() && id.len() <= 256 && id.trim() == *id)
+                })
+        })
+        .flatten();
     prepare_transport_replay(
         state,
         execution,
         request_context,
         super::super::grok::turn_index_from_headers(headers),
-        request_context.session_id.as_deref(),
+        conversation.or(request_context.session_id.as_deref()),
         upstream_url,
-        "http",
+        if composer { "http_composer" } else { "http" },
         suppress_replay,
         body,
         request_memory,

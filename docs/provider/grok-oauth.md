@@ -1,5 +1,13 @@
 # Grok OAuth 单账号反代
 
+## Grok Build 与 Composer
+
+Grok Build 复用 `grok_oauth` 的 Claude/Codex 接口。默认固定 `grok-4.6`。管理端列出绑定账号的完整模型目录。普通 Share 模型目录按固定/透传策略展示，权威空目录返回零项。带未识别续页、错误包或冲突模型能力的结果不会发布。过期目录只保留模型 ID 和原获取时间，推理档位、上下文与传输能力恢复为未知。WebSocket 还需要账号的独立能力开关或证据。
+
+`grok-composer`、`composer-2.5-fast` 和 `cursor-composer-fast` 指向 `grok-composer-2.5-fast`。旧普通 Composer 和 Cursor 模式需要显式选择。Composer 只把目录验证过的 effort 发往上游，独立的 summary 可以保留。HTTP 续轮需要用户、Share、绑定与凭据代次、实际模型、相邻轮次和匹配的工具调用。客户端会话标识仅用于定位候选记录。图片、终态和实际计量按 Grok 账号独立验收。
+
+参考实现中，grok2api 为 Build Composer 按请求隔离上游缓存，sub2api 针对 Composer 单独清理推理参数。本项目按绑定账号的模型目录决定可用档位，并分别记录客户端请求与上游实际发送的 effort。[grok2api 缓存隔离](https://github.com/chenyme/grok2api/blob/8535932b0783db2033657f36e2e1a84196c4e151/backend/internal/application/gateway/prompt_cache.go) · [sub2api 推理参数](https://github.com/Wei-Shaw/sub2api/blob/ab99d56e9626e6cd731592dae8553c9758a0efa2/backend/internal/service/openai_gateway_grok.go)
+
 本文描述 tokenswitch-client 对 Grok/xAI OAuth 的生产边界、信任模型、数据面流程和验收方式。目标是把一个 Grok Provider 明确绑定的单个 OAuth 账号稳定暴露为 OpenAI Responses 兼容入口；不提供账号池、轮询、权重调度、配额溢出或跨 Provider 故障转移。
 
 ## R6 请求数据边界（2026-11-27，离线完成）
@@ -179,19 +187,18 @@ Share URL 下的 `GET /v1/models` 使用该 Share 的 Codex Surface 绑定账号
 
 - 缓存按账号隔离，默认 TTL 为 300 秒，可通过 `TOKENSWITCH_GROK_MODELS_TTL_SECONDS` 在 1 秒到 24 小时范围内调整。
 - 支持 ETag/304；成功目录记录抓取时间。
-- 上游失败且有缓存时返回 last-known-good，并标记 `stale=true`。
-- 没有可用缓存时返回静态 `grok-4.6` fallback。
+- 遇到可重试的网络或上游故障时，可返回同一绑定最近 24 小时内的完整目录，标记 `stale=true`。缺少这份目录时返回发现错误。
 - 上游目录响应体上限为 1 MiB，超限按上游失败处理。
 - entry 支持纯字符串以及 `id`、`model`、`modelId`、`name`、`_meta.model`、`_meta.modelId`，按该优先级选取标识；`hidden=true` 或 `_meta.hidden=true` 不对外发布。
 - model ID 与 capability 在同一个 snapshot 中原子替换；scope 同时覆盖 App、Provider ID/revision/runtime fingerprint、Account/incarnation、`authIdentityGeneration`、`tokenRefreshGeneration`，以及从实际规范化 Bearer 和 relogin 状态派生的域分离摘要。相同代次直接换 token 也不能读取旧目录或 reasoning capability；缓存键不保存明文。目录请求前、401 刷新前与接受结果前复核当前账号请求身份；同代次不同 Bearer 的并行目录互不驱逐，缓存总量上限 128 条，旧代次仍会被淘汰。这些复核不是跨存储原子事务。
 - capability parser 保留上游 reasoning menu 顺序并去重，过滤未知 effort；menu 内首个 `default=true` 优先，否则使用 top-level default，但 default 不属于过滤后菜单时丢弃。`false`/`0` 与字段缺失保持不同语义。
 - 成功空目录是权威结果并清空旧 model/capability；last-known-good 只用于展示，`stale=true` 时运行时 capability lookup 必须 miss。
 - 每个模型的 `capabilityManifestVersion=2` 展示 `supportsReasoningEffort`、`reasoningEfforts`、`reasoningDefault`、`contextWindow`、`maxOutputTokens` 和 `supportsBackendSearch`；这些元数据不会自动开启 hosted search、remote compaction，也不会改变本地 request-memory budget。
-- 顶层元数据 `source`、`stale`、`fetchedAtMs` 用于区分 upstream、fresh cache、304、last-known-good 和 static fallback。
+- 顶层元数据 `source`、`stale`、`fetchedAtMs` 用于区分上游获取、新鲜缓存、304 续期和历史缓存。
 
-模型目录降级不会绕过 single-model policy，也不会选择另一个 Grok 账号。credential persistence degraded 时不会访问上游目录，只返回明确来源的静态 fallback；刷新前已 degraded 和本次 refresh 因旋转 token 落盘失败而刚进入 degraded 都执行同一零上游门禁。生成数据面仍返回 `503`。
+凭据持久化降级时，目录和生成请求均返回 `503`。目录调用在刷新前后都检查持久化状态。
 
-Share models 和管理端 Provider 模型发现都只接受已提交 RuntimePlan 中 driver 为 `oauth.grok_responses` 的 `ManagedAccount` 引用，并要求 Provider revision、账号类型和 `authIdentityGeneration` 全部匹配。Provider 未绑定账号、仅配置 legacy API key、绑定缺失/类型错误、RuntimePlan 过期或账号身份代际变化时，只返回 `static_fallback`，不会刷新任意账号或访问 models 上游。
+Share models 和管理端 Provider 模型发现都只接受已提交 RuntimePlan 中 driver 为 `oauth.grok_responses` 的 `ManagedAccount` 引用，并要求 Provider revision、账号类型和 `authIdentityGeneration` 全部匹配。绑定缺失、类型错误或绑定的账号代次变化时，目录调用返回绑定错误。成功的空目录与发现错误分别返回。
 
 GR-N3 的本地 fixture 已覆盖菜单顺序/去重、minimal/max、default membership、显式 false/zero、权威空目录、stale 不扩权、精确 scope 漂移、HTTP/WS 共用菜单，以及 Provider API manifest 与 `ServerState` 运行时读取闭环。它只建立 `fixture_verified`；搜索、Grok 4.7 entitlement 和 context/max 的真实接受性仍需固定账号 receipt。
 

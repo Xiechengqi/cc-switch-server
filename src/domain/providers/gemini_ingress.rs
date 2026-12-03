@@ -83,7 +83,8 @@ impl StoredProvider {
     }
 
     pub fn supports_client_app(&self) -> bool {
-        self.app != AppKind::Gemini || self.gemini_ingress().is_some()
+        !self.provider_type.is_retired()
+            && (self.app != AppKind::Gemini || self.gemini_ingress().is_some())
     }
 
     pub fn gemini_ingress(&self) -> Option<GeminiIngress> {

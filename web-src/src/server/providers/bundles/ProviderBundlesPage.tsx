@@ -63,7 +63,7 @@ interface ProviderBundlesPageProps {
 }
 
 type BundleEditorRequest =
-  | { mode: "create" }
+  | { mode: "create"; familyId?: string }
   | { mode: "edit"; bundle: ProviderBundleView; initialSection?: "share" }
   | { mode: "duplicate"; bundle: ProviderBundleView };
 
@@ -262,6 +262,8 @@ export function ProviderBundlesPage({
       <ProviderBundleEditor
         bundle={editing.mode === "create" ? undefined : editing.bundle}
         duplicate={editing.mode === "duplicate"}
+        initialFamilyId={editing.mode === "create" ? editing.familyId : undefined}
+        onCreateGrok={() => setEditing({ mode: "create", familyId: "family.grok_oauth" })}
         initialSection={
           editing.mode === "edit" ? editing.initialSection : undefined
         }

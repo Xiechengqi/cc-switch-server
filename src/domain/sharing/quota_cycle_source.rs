@@ -391,7 +391,7 @@ fn account_principal(account: &Account) -> Option<String> {
             format!("{arn}:{region}")
         }
         ProviderType::CursorOAuth => {
-            crate::domain::accounts::cursor_import::cursor_subject_from_account(account)?
+            crate::domain::accounts::cursor_legacy::cursor_subject_from_account(account)?
         }
         ProviderType::GitHubCopilot => format!(
             "{}:{}",

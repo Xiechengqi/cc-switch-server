@@ -2089,7 +2089,7 @@ fn parse_declared_invokes(
             parameters = next.trim();
         }
         let input = Value::Object(input);
-        crate::proxy::cursor::tool_schema::validate_tool_arguments(schema, &input).ok()?;
+        crate::proxy::json_schema::validate_tool_arguments(schema, &input).ok()?;
         calls.push(LeakedToolUse {
             name: name.to_string(),
             input,

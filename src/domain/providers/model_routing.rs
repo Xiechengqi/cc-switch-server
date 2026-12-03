@@ -6,6 +6,30 @@ use super::registry::{FormComposition, ModelPolicyKind, ProfileSpec};
 
 pub const DEFAULT_GROK_MODEL: &str = "grok-4.6";
 
+pub fn normalize_grok_model(model: &str) -> String {
+    match model.trim() {
+        "" | "grok" | "grok-latest" => DEFAULT_GROK_MODEL.to_string(),
+        "grok-build-latest" | "grok-4.6-latest" => DEFAULT_GROK_MODEL.to_string(),
+        "grok-4.5-latest" => "grok-4.5".to_string(),
+        "grok-build" => "grok-build-0.1".to_string(),
+        "grok-composer" | "composer-2.5-fast" | "cursor-composer-fast" => {
+            "grok-composer-2.5-fast".to_string()
+        }
+        "grok-4.20-reasoning" => "grok-4.20-0309-reasoning".to_string(),
+        "grok-4.20-non-reasoning" => "grok-4.20-0309-non-reasoning".to_string(),
+        other => other.to_string(),
+    }
+}
+
+/// Apply after Grok alias normalization. These selectors describe the retired Cursor UI.
+pub(crate) fn grok_requires_explicit_model_selection(model: &str) -> bool {
+    model == "composer"
+        || model.starts_with("composer-")
+        || model == "cursor"
+        || model.starts_with("cursor-")
+        || model.starts_with("cursor:")
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelRoutingMode {
     Passthrough,

@@ -336,7 +336,8 @@ pub(in crate::api) fn openai_model_list(
 ) -> Vec<OpenAiModel> {
     let mut models = BTreeMap::<String, OpenAiModel>::new();
     for provider in providers.iter().filter(|provider| {
-        app.is_none_or(|app| provider.app == app)
+        !provider.provider_type.is_retired()
+            && app.is_none_or(|app| provider.app == app)
             && provider_id.is_none_or(|id| provider.provider.id == id)
     }) {
         let owned_by = model_owner(provider);
@@ -352,11 +353,6 @@ pub(in crate::api) fn openai_model_list(
                 .iter()
                 .map(|model| model.id.clone())
                 .collect()
-        } else if provider.provider_type == ProviderType::CursorApiKey {
-            // Cursor API-key entitlement is authoritative only after exact-scope
-            // public model discovery; configured/static aliases must not
-            // survive authentication or capability failures.
-            Vec::new()
         } else if provider.app == AppKind::Claude
             && provider.provider_type == ProviderType::ClaudeOAuth
         {
@@ -382,9 +378,6 @@ pub(in crate::api) fn openai_model_list(
             // Amazon Q entitlement is authoritative only after the bound
             // account's ListAvailableModels response has been validated.
             provider_models.clear();
-        }
-        if provider.provider_type == ProviderType::CursorOAuth {
-            provider_models.extend(crate::proxy::cursor::model::cursor_supported_models());
         }
         for model_id in dedupe_non_empty(provider_models) {
             let capability = (provider.app == AppKind::Codex)

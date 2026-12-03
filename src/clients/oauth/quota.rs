@@ -14,7 +14,6 @@ use crate::clients::oauth::kiro_device::{
     agentic_quota_percent, fetch_usage_limits, machine_id_from_refresh_token,
     quota_from_usage_limits,
 };
-use crate::cursor_client_contract::cursor_membership_label;
 use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
 use crate::domain::accounts::capability_evidence::{
     AccountCapabilityObservationDraft, AccountCapabilityObservationState,
@@ -285,19 +284,6 @@ pub async fn refresh_account_quota(
         }
         ProviderType::TraeSolo | ProviderType::TraeRaw | ProviderType::TraeIntl => {
             refresh_trae_quota(http, account, now_ms, success_cooldown_ms, request_timeout).await?
-        }
-        ProviderType::CursorOAuth => {
-            refresh_cursor_dashboard_quota(
-                http,
-                account,
-                now_ms,
-                success_cooldown_ms,
-                request_timeout,
-            )
-            .await?
-        }
-        ProviderType::CursorApiKey => {
-            refresh_imported_snapshot_quota(account, now_ms, success_cooldown_ms)?
         }
         ProviderType::OllamaCloud => {
             refresh_ollama_cloud_quota(http, account, now_ms, success_cooldown_ms, request_timeout)
@@ -4424,166 +4410,6 @@ async fn refresh_antigravity_quota(
 
 include!("quota/agy.rs");
 
-fn refresh_imported_snapshot_quota(
-    account: &Account,
-    now_ms: i64,
-    success_cooldown_ms: i64,
-) -> Result<AccountRefreshUpdate, QuotaRefreshFailure> {
-    let quota = match account.provider_type {
-        ProviderType::KiroOAuth => parse_kiro_imported_quota(account, now_ms),
-        ProviderType::CursorOAuth | ProviderType::CursorApiKey => {
-            parse_cursor_imported_quota(account, now_ms)
-        }
-        provider_type => {
-            return Err(QuotaRefreshFailure::bad_request(format!(
-                "{} imported quota snapshot is not supported",
-                provider_type.as_str()
-            )))
-        }
-    }?;
-    let subscription_level = quota.credential_message.clone();
-    let mut update =
-        update_from_quota(quota, subscription_level, None, now_ms, success_cooldown_ms);
-    if account.provider_type == ProviderType::KiroOAuth {
-        update.quota_percent = update.quota.as_ref().and_then(agentic_quota_percent);
-    }
-    Ok(update)
-}
-
-async fn refresh_cursor_dashboard_quota(
-    http: &reqwest::Client,
-    account: &Account,
-    now_ms: i64,
-    success_cooldown_ms: i64,
-    request_timeout: Duration,
-) -> Result<AccountRefreshUpdate, QuotaRefreshFailure> {
-    let access_token = account
-        .access_token
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let Some(access_token) = access_token else {
-        // Compatibility-only path for historical imports that contain a
-        // captured usage snapshot but no usable bearer credential. New and
-        // refreshable OAuth accounts always use the live Dashboard path below.
-        let quota = parse_cursor_imported_quota(account, now_ms)?;
-        let subscription_level = quota.credential_message.clone();
-        let mut update = update_from_quota(
-            quota,
-            subscription_level.clone(),
-            None,
-            now_ms,
-            success_cooldown_ms,
-        );
-        update.subscription_level = subscription_level;
-        return Ok(update);
-    };
-    let dashboard_request = async {
-        crate::clients::oauth::cursor_dashboard::fetch_cursor_dashboard_snapshot(
-            http,
-            access_token,
-            request_timeout,
-        )
-        .await
-    };
-    let presentation_request = async {
-        crate::clients::oauth::cursor::fetch_cursor_oauth_presentation(http, access_token).await
-    };
-    let (snapshot, presentation) = tokio::join!(dashboard_request, presentation_request);
-    let presentation = presentation.ok().flatten();
-    let subscription_level = snapshot
-        .subscription_level()
-        .or_else(|| {
-            presentation
-                .as_ref()
-                .and_then(|value| value.subscription_level.clone())
-        })
-        .or_else(|| account.subscription_level.clone());
-    if !snapshot.has_data() {
-        let error = snapshot.errors.first().cloned().unwrap_or_else(|| {
-            crate::clients::oauth::cursor_dashboard::CursorDashboardError {
-                status_code: None,
-                retryable: true,
-                retry_after_ms: None,
-                message: "Cursor dashboard returned no account information".to_string(),
-            }
-        });
-        return Err(QuotaRefreshFailure {
-            status_code: match error.status_code {
-                Some(401 | 403) => 400,
-                Some(429) => 429,
-                Some(status) if status >= 500 => 502,
-                _ => 502,
-            },
-            upstream_status: error.status_code,
-            message: error.message,
-            retryable: error.retryable,
-            next_refresh_at: Some(
-                now_ms.saturating_add(
-                    error
-                        .retry_after_ms
-                        .and_then(|value| i64::try_from(value).ok())
-                        .unwrap_or(QUOTA_FAILURE_COOLDOWN_MS),
-                ),
-            ),
-            partial_update: presentation.map(|presentation| {
-                let mut profile = account.profile.clone().unwrap_or_else(|| json!({}));
-                profile["accountDisplay"] = json!({
-                    "email": presentation.email,
-                    "displayName": presentation.display_name,
-                    "credentialName": presentation.credential_name,
-                    "subscriptionLevel": presentation.subscription_level,
-                });
-                Box::new(AccountRefreshUpdate {
-                    email: profile["accountDisplay"]["email"]
-                        .as_str()
-                        .map(str::to_string),
-                    profile: Some(profile),
-                    subscription_level: subscription_level.clone(),
-                    ..Default::default()
-                })
-            }),
-        });
-    }
-
-    let safe_dashboard = snapshot.safe_profile();
-    let quota = snapshot
-        .account_quota(now_ms)
-        .unwrap_or_else(|| AccountQuota {
-            success: true,
-            credential_message: subscription_level.clone(),
-            tiers: Vec::new(),
-            extra_usage: Some(json!({
-                "source": "cursor_dashboard_api",
-                "queriedAt": now_ms,
-                "dashboard": safe_dashboard.clone(),
-                "partial": true,
-            })),
-        });
-    let mut update = update_from_quota(
-        quota,
-        subscription_level.clone(),
-        None,
-        now_ms,
-        success_cooldown_ms,
-    );
-    update.subscription_level = subscription_level;
-    let mut profile = account.profile.clone().unwrap_or_else(|| json!({}));
-    if let Some(presentation) = presentation {
-        update.email = presentation.email.clone();
-        profile["accountDisplay"] = json!({
-            "email": presentation.email,
-            "displayName": presentation.display_name,
-            "credentialName": presentation.credential_name,
-            "subscriptionLevel": presentation.subscription_level,
-        });
-    }
-    profile["cursorDashboard"] = safe_dashboard;
-    profile["cursorDashboardObservedAt"] = json!(now_ms);
-    update.profile = Some(profile);
-    Ok(update)
-}
-
 async fn refresh_ollama_cloud_quota(
     http: &reqwest::Client,
     account: &Account,
@@ -5589,6 +5415,7 @@ fn parse_copilot_usage_quota(
         })
 }
 
+#[cfg(test)]
 fn parse_kiro_imported_quota(
     account: &Account,
     now_ms: i64,
@@ -5625,122 +5452,6 @@ fn parse_kiro_imported_quota(
         extra_usage.insert("source".to_string(), json!("imported_snapshot"));
     }
     Ok(quota)
-}
-
-fn parse_cursor_imported_quota(
-    account: &Account,
-    now_ms: i64,
-) -> Result<AccountQuota, QuotaRefreshFailure> {
-    let snapshot = require_imported_snapshot(
-        account,
-        &[
-            "/cursorUsage",
-            "/cursor_usage",
-            "/currentPeriodUsage",
-            "/current_period_usage",
-            "/usage",
-            "/quota",
-            "/billingOrQuotaSnapshot",
-            "",
-        ],
-        "Cursor current period usage response",
-    )?;
-    let usage = value_at(
-        &snapshot,
-        &["/currentPeriodUsage", "/current_period_usage", "/usage"],
-    )
-    .unwrap_or_else(|| snapshot.clone());
-    let plan_usage = usage.get("planUsage").or_else(|| usage.get("plan_usage"));
-    let plan_paths = [
-        "/stripeStatus/membershipType",
-        "/stripe_status/membership_type",
-        "/profile/stripeStatus/membershipType",
-        "/profile/stripe_status/membership_type",
-        "/membershipType",
-        "/membership_type",
-        "/profile/membershipType",
-        "/profile/membership_type",
-        "/subscription/planLabel",
-        "/profile/subscription/planLabel",
-        "/plan",
-        "/profile/plan",
-    ];
-    let plan = account
-        .raw
-        .as_ref()
-        .and_then(|raw| string_at(raw, &plan_paths))
-        .or_else(|| string_at(&snapshot, &plan_paths))
-        .and_then(|value| cursor_membership_label(&value))
-        .or_else(|| account.subscription_level.clone())
-        .or_else(|| Some("Cursor".to_string()));
-    let resets_at = number_at(&usage, &["/billingCycleEnd", "/billing_cycle_end"])
-        .and_then(timestamp_number_to_unix_ms)
-        .or_else(|| {
-            string_at(&usage, &["/billingCycleEnd", "/billing_cycle_end"])
-                .and_then(|value| dateish_to_unix_ms(&value))
-        });
-    let Some(plan_usage) = plan_usage else {
-        return Err(QuotaRefreshFailure::bad_request(
-            "cursor imported usage snapshot is missing planUsage",
-        ));
-    };
-    let limit = number_at(plan_usage, &["/limit"]).unwrap_or(0.0);
-    let (name, utilization, used, limit, unit) = if limit > 0.0 {
-        let used = number_at(plan_usage, &["/used", "/totalSpend", "/total_spend"]).or_else(|| {
-            number_at(plan_usage, &["/remaining"]).map(|remaining| (limit - remaining).max(0.0))
-        });
-        let utilization = number_at(plan_usage, &["/totalPercentUsed", "/total_percent_used"])
-            .map(percent_to_fraction)
-            .or_else(|| used.map(|used| (used / limit).clamp(0.0, 1.0)))
-            .unwrap_or(0.0);
-        (
-            "cursor_credits",
-            utilization,
-            used.map(|value| value / 100.0),
-            Some(limit / 100.0),
-            Some("USD".to_string()),
-        )
-    } else {
-        (
-            "cursor_included_usage",
-            number_at(plan_usage, &["/totalPercentUsed", "/total_percent_used"])
-                .map(percent_to_fraction)
-                .unwrap_or(0.0),
-            None,
-            None,
-            None,
-        )
-    };
-
-    Ok(AccountQuota {
-        success: true,
-        credential_message: plan,
-        tiers: vec![AccountQuotaTier {
-            name: name.to_string(),
-            label: None,
-            utilization: Some(utilization),
-            used,
-            limit,
-            unit,
-            resets_at,
-            ..Default::default()
-        }],
-        extra_usage: Some(json!({
-            "raw": snapshot,
-            "source": if account
-                .raw
-                .as_ref()
-                .and_then(|raw| raw.get("source"))
-                .and_then(Value::as_str)
-                == Some("cursor_dashboard_api")
-            {
-                "cursor_dashboard_api"
-            } else {
-                "imported_snapshot"
-            },
-            "queriedAt": now_ms,
-        })),
-    })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -7049,6 +6760,7 @@ fn extract_project_id(value: &Value) -> Option<String> {
     }
 }
 
+#[cfg(test)]
 fn require_imported_snapshot(
     account: &Account,
     pointers: &[&str],
@@ -7151,18 +6863,6 @@ fn latest_timestamp_at(value: &Value, pointers: &[&str]) -> Option<i64> {
         .max()
 }
 
-fn number_at(value: &Value, pointers: &[&str]) -> Option<f64> {
-    pointers.iter().find_map(|pointer| {
-        let value = value.pointer(pointer)?;
-        value
-            .as_f64()
-            .or_else(|| value.as_i64().map(|value| value as f64))
-            .or_else(|| value.as_u64().map(|value| value as f64))
-            .or_else(|| value.as_str().and_then(|value| value.trim().parse().ok()))
-            .filter(|value| value.is_finite())
-    })
-}
-
 fn valid_time_field(value: &Value, pointer: &str) -> Option<String> {
     let field = value.pointer(pointer)?;
     let valid = field
@@ -7209,17 +6909,6 @@ fn timestamp_number_to_unix_ms(value: f64) -> Option<i64> {
         Some(value.round() as i64)
     } else {
         Some((value * 1000.0).round() as i64)
-    }
-}
-
-fn percent_to_fraction(value: f64) -> f64 {
-    if !value.is_finite() {
-        return 0.0;
-    }
-    if value > 1.0 {
-        (value / 100.0).clamp(0.0, 1.0)
-    } else {
-        value.clamp(0.0, 1.0)
     }
 }
 
@@ -10772,33 +10461,6 @@ mod tests {
             assert_eq!(error.status_code, 400);
             assert!(!error.retryable);
         }
-    }
-
-    #[test]
-    fn cursor_imported_snapshot_parses_paid_plan_usage() {
-        let account = imported_account(
-            ProviderType::CursorOAuth,
-            json!({
-                "stripeStatus": {"membershipType": "pro_plus"},
-                "currentPeriodUsage": {
-                    "billingCycleEnd": 1_774_000_000_000i64,
-                    "planUsage": {
-                        "limit": 2000.0,
-                        "used": 500.0,
-                        "totalPercentUsed": 25.0
-                    }
-                }
-            }),
-        );
-
-        let quota = parse_cursor_imported_quota(&account, 1_000).unwrap();
-
-        assert_eq!(quota.credential_message.as_deref(), Some("Cursor Pro+"));
-        assert_eq!(quota.tiers[0].name, "cursor_credits");
-        assert_eq!(quota.tiers[0].utilization, Some(0.25));
-        assert_eq!(quota.tiers[0].used, Some(5.0));
-        assert_eq!(quota.tiers[0].limit, Some(20.0));
-        assert_eq!(quota.tiers[0].unit.as_deref(), Some("USD"));
     }
 
     #[test]

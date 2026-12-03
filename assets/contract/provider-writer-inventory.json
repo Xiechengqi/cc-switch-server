@@ -5,23 +5,23 @@
   "currentSourceEvidence": [
     {
       "path": "src/admin.rs",
-      "sha256": "1ebf768c8c342d97edeb7f70bbcc157f62d204f4d94cad92581053cb750a82c2"
+      "sha256": "1806ee0c68a5ffffa14e0dcacb65fc12fc58e3ee01c45f61c29344a6d782db44"
     },
     {
       "path": "src/api/invoke/dispatch.rs",
-      "sha256": "79aade0864894c77b75be96ae4f8468c1dd29f585bae60cb47dc962828fc1540"
+      "sha256": "7080cb3d696b69b10d0d490c41634a7afcc38b70527c43dcfee4e3bb28cedc24"
     },
     {
       "path": "src/api/providers.rs",
-      "sha256": "52c048f2c872c8cd63ad305bc9bcc2dc50105a836d76d901e29f686910d708cc"
+      "sha256": "12544a1a325ae1308644c62fc54f7931829eb918e5df6722d44ecd872275e26f"
     },
     {
       "path": "src/api/types/providers.rs",
-      "sha256": "d268f4a0073d1ad3a5a2b8bef0e2bbc1879793ff431d5e6e2584a1d638279065"
+      "sha256": "c60a060b7006d1a9736495999197382bfd182fc6a01c18f72fd1cf9f9f42d446"
     },
     {
       "path": "src/domain/providers/credentials.rs",
-      "sha256": "720d70546d6597b5b352d79ba14b501a1cfd9045aa772bb1da1726561e3ee575"
+      "sha256": "818710e96035f78a8282ba06d413e7fd2328786be8618c75ba1859cf2f8cea63"
     },
     {
       "path": "src/domain/providers/migrate.rs",
@@ -49,11 +49,11 @@
     },
     {
       "path": "src/state.rs",
-      "sha256": "271d5f5f4c86d566255501df61b5d3cd79980e4cc6b1681b1b89c8af867e6448"
+      "sha256": "f2649ef5e091283f6d2245b6263241353c76c40874c23d6bf88c3fece819d549"
     },
     {
       "path": "src/state/provider_bundle.rs",
-      "sha256": "9b9eb36fb010e095018e01ce4e73627e1d6a994064e9150c4e9129a98be0a279"
+      "sha256": "25edc4edbf35f479956ac271e2e4a4c6530c1cd51c687fa1c5cbe3fcfa1a64d9"
     }
   ],
   "entries": [

@@ -20,7 +20,6 @@ import ClaudeOauthQuotaFooter from "@/components/ClaudeOauthQuotaFooter";
 import CodeBuddyOauthQuotaFooter from "@/components/CodeBuddyOauthQuotaFooter";
 import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
 import CopilotQuotaFooter from "@/components/CopilotQuotaFooter";
-import CursorOauthQuotaFooter from "@/components/CursorOauthQuotaFooter";
 import GeminiOauthQuotaFooter from "@/components/GeminiOauthQuotaFooter";
 import ManagedOauthQuotaFooter from "@/components/ManagedOauthQuotaFooter";
 import KiroOauthQuotaFooter from "@/components/KiroOauthQuotaFooter";
@@ -51,21 +50,14 @@ import {
 } from "@/utils/providerMetaUtils";
 import { getProviderSharePhase } from "@/utils/shareUtils";
 import {
+  isRetiredCursorBundle,
   providerBundleDisplayTarget,
   providerBundlePrimaryResource,
   providerBundleTestResource,
 } from "./bundleCard";
 import { APP_LABELS, AppLogo } from "./bundleApps";
 
-function BundleQuotaSummary({
-  resource,
-  cursorAccountLabel,
-  cursorSubscriptionLevel,
-}: {
-  resource?: ProviderResource;
-  cursorAccountLabel?: string;
-  cursorSubscriptionLevel?: string;
-}) {
+function BundleQuotaSummary({ resource }: { resource?: ProviderResource }) {
   if (!resource) return null;
   if (resource.runtime?.codingPlan) {
     return <CodingPlanQuotaFooter resource={resource} inline />;
@@ -101,18 +93,6 @@ function BundleQuotaSummary({
             ? PROVIDER_TYPES.AGY_OAUTH
             : PROVIDER_TYPES.ANTIGRAVITY_OAUTH
         }
-        inline
-      />
-    );
-  }
-  if (quotaSource === "cursor_oauth" || quotaSource === "cursor_apikey") {
-    return (
-      <CursorOauthQuotaFooter
-        meta={provider.meta}
-        appId={app}
-        providerId={provider.id}
-        accountLabel={cursorAccountLabel}
-        subscriptionLevel={cursorSubscriptionLevel}
         inline
       />
     );
@@ -185,6 +165,7 @@ export function ProviderBundleCard({
   dragHandleProps,
 }: ProviderBundleCardProps) {
   const { t } = useTranslation();
+  const retired = isRetiredCursorBundle(bundle);
   const primaryResource = providerBundlePrimaryResource(bundle);
   const connectivityResource = operationResource(bundle, supportsConnectivity);
   const configuredModelResource = providerBundleTestResource(bundle);
@@ -291,6 +272,32 @@ export function ProviderBundleCard({
           )
           .join(" · ");
   const iconButtonClass = "h-8 w-8 p-1";
+
+  if (retired) {
+    return (
+      <article className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
+        <div>
+          <h2 className="font-semibold">{bundle.name}</h2>
+          <p className="text-sm text-muted-foreground">{t("cursorRetirement.status")}</p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={onEdit}>
+            {t("cursorRetirement.preview")}
+          </Button>
+          {share && (
+            <Button
+              variant="outline"
+              disabled={sharePending || shareActionDisabled}
+              onClick={sharePhase === "sharing" ? onToggleShare : onDeleteShare}
+            >
+              {t(sharePhase === "sharing" ? "provider.share.stop" : "provider.share.delete")}
+            </Button>
+          )}
+          <Button variant="ghost" onClick={onDelete}>{t("common.delete")}</Button>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article
@@ -413,16 +420,7 @@ export function ProviderBundleCard({
 
         <div className="flex w-full min-w-0 flex-col gap-2 sm:ml-auto sm:w-auto sm:max-w-[58%]">
           <div className="flex min-h-5 min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1 gap-y-1">
-            <BundleQuotaSummary
-              resource={primaryResource}
-              cursorAccountLabel={
-                target.kind === "api_key_account" ||
-                target.kind === "oauth_account"
-                  ? (target.value ?? undefined)
-                  : undefined
-              }
-              cursorSubscriptionLevel={target.subscriptionLevel ?? undefined}
-            />
+            <BundleQuotaSummary resource={primaryResource} />
           </div>
 
           <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">

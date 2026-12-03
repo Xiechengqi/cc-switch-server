@@ -9,7 +9,6 @@ import { ClaudeOAuthSection } from "@/components/providers/forms/ClaudeOAuthSect
 import { CodeBuddyOAuthSection } from "@/components/providers/forms/CodeBuddyOAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
 import { CopilotAuthSection } from "@/components/providers/forms/CopilotAuthSection";
-import { CursorOAuthSection } from "@/components/providers/forms/CursorOAuthSection";
 import { DeepSeekAccountSection } from "@/components/providers/forms/DeepSeekAccountSection";
 import { GrokOAuthSection } from "@/components/providers/forms/GrokOAuthSection";
 import { KiroOAuthSection } from "@/components/providers/forms/KiroOAuthSection";
@@ -154,14 +153,6 @@ export function getAuthCenterProviders(
       icon: <Sparkles className="h-5 w-5" />, title: "Trae Intl raw_chat",
       description: t("settings.authCenter.trae_raw_chat_intl", { defaultValue: "国际站聊天账号，使用独立凭据并指定上游模型。" }),
       content: <TraeOAuthSection authProvider="trae_raw_chat_intl" showLoggedInAccounts />,
-    },
-    {
-      providerType: "cursor_oauth",
-      value: "cursor",
-      icon: <ProviderIcon icon="cursor" name="Cursor" size={24} />,
-      title: "Cursor OAuth",
-      description: t("settings.authCenter.cursorOauthDescription"),
-      content: <CursorOAuthSection showLoggedInAccounts />,
     },
     {
       providerType: "antigravity_oauth",

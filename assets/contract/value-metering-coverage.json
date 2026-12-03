@@ -5,7 +5,7 @@
     "families": 40,
     "profiles": 93,
     "drivers": 29,
-    "pairs": 101
+    "pairs": 95
   },
   "pairs": [
     {
@@ -186,26 +186,6 @@
       "strategy": "http",
       "transports": [
         "http",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
-      "profileId": "claude.cursor_oauth",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
-      "profileId": "claude.cursor_api_key",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
         "sse"
       ],
       "acceptance": "live_pending"
@@ -463,26 +443,6 @@
       "acceptance": "live_pending"
     },
     {
-      "profileId": "codex.cursor_api_key",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
-      "profileId": "codex.cursor_oauth",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
       "profileId": "codex.ollama_cloud",
       "driverId": "http.openai_chat",
       "strategy": "http",
@@ -649,26 +609,6 @@
       "strategy": "trae",
       "transports": [
         "http",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
-      "profileId": "gemini.cursor_api_key",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
-        "sse"
-      ],
-      "acceptance": "live_pending"
-    },
-    {
-      "profileId": "gemini.cursor_oauth",
-      "driverId": "special.cursor",
-      "strategy": "cursor",
-      "transports": [
-        "h2",
         "sse"
       ],
       "acceptance": "live_pending"

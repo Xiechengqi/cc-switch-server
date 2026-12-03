@@ -806,7 +806,7 @@ pub fn validate_registry(registry: &ProviderRegistry) -> anyhow::Result<()> {
                 driver.driver_id
             );
         }
-        validate_operation_contract(driver)?;
+        validate_operation_contract(driver, &registry.profiles)?;
     }
     let referenced_option_schema_ids = registry
         .drivers
@@ -1606,9 +1606,25 @@ fn validate_registry_id(value: &str, kind: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn validate_operation_contract(driver: &DriverSpec) -> anyhow::Result<()> {
+fn validate_operation_contract(
+    driver: &DriverSpec,
+    profiles: &[ProfileSpec],
+) -> anyhow::Result<()> {
     if driver.operations.forward == OperationSupport::Unsupported {
-        bail!("driver {} cannot omit forward support", driver.driver_id);
+        let mut bound = profiles.iter().filter(|p| matches!(&p.driver_binding, DriverBinding::Fixed { driver_id } if driver_id == &driver.driver_id)).peekable();
+        if bound.peek().is_none()
+            || !bound.all(|p| {
+                p.visibility == ProfileVisibility::Hidden
+                    && p.creation_policy == CreationPolicy::ExistingOnly
+                    && p.compatibility_provider_type
+                        .is_some_and(ProviderType::is_retired)
+            })
+        {
+            bail!(
+                "driver {} cannot omit forward support for an active profile",
+                driver.driver_id
+            );
+        }
     }
     if driver.option_schema_id.trim().is_empty() {
         bail!("driver {} has an empty option schema", driver.driver_id);
@@ -1874,7 +1890,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(required.len(), 49);
+        assert_eq!(required.len(), 45);
 
         for (provider_type, app) in required {
             let profiles = provider_registry()

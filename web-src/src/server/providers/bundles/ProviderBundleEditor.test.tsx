@@ -10,18 +10,21 @@ import i18n from "@/i18n";
 import { HttpResponseError } from "@/lib/runtime";
 import { normalizeShareRecord } from "@/utils/shareRecordNormalize";
 import { ProviderBundleEditor } from "./ProviderBundleEditor";
+import { ProviderBundlesPage } from "./ProviderBundlesPage";
 
 const mocks = vi.hoisted(() => ({
   upsertBundle: vi.fn(), getBundle: vi.fn(), shareSave: vi.fn(), toastError: vi.fn(), onSaved: vi.fn(),
   validateBundleDraft: vi.fn(), previewGrant: vi.fn(), preflight: vi.fn(),
   shares: [] as ShareRecord[],
-  fetchBuddyAccountModels: vi.fn(),
+  fetchBuddyAccountModels: vi.fn(), getBundles: vi.fn(), getBundleDeletePreview: vi.fn(),
   accounts: [] as ManagedAuthAccount[],
 }));
 vi.mock("sonner", () => ({ toast: { error: mocks.toastError, success: vi.fn() } }));
 vi.mock("@/lib/api/providers", () => ({ providersApi: {
   upsertBundle: mocks.upsertBundle,
   getBundle: mocks.getBundle,
+  getBundles: mocks.getBundles,
+  getBundleDeletePreview: mocks.getBundleDeletePreview,
   validateBundleDraft: mocks.validateBundleDraft,
   fetchBuddyAccountModels: mocks.fetchBuddyAccountModels,
   getRequestDefaults: async () => ({ requestTimeoutSeconds: 300, streamFirstByteTimeoutSeconds: 120, streamIdleTimeoutSeconds: 300 }),
@@ -89,6 +92,52 @@ beforeEach(() => {
 });
 
 describe("Provider Bundle editor save stages", () => {
+  it.each(["family.cursor_oauth", "family.cursor_api_key"])(
+    "opens a read-only %s migration preview and starts a separately bound Grok draft",
+    async (familyId) => {
+      const family = familyById(familyId)!;
+      const bundle = { ...fixture(), familyId, name: "Old Cursor" };
+      bundle.surfaces = Object.fromEntries(family.surfaces.map(({ app, profileId }) => [app, {
+        ...bundle.surfaces[app]!, profileId,
+        provider: {
+          id: bundle.id, name: bundle.name,
+          settingsConfig: { modelMapping: { mode: "single", upstreamModel: app === "codex" ? "cursor-composer-fast" : "cursor-ask" } },
+          meta: { authBinding: { accountId: "old-cursor-account" } },
+        },
+      }]));
+      mocks.getBundles.mockResolvedValue([bundle]);
+      mocks.getBundleDeletePreview.mockResolvedValue({ shareIds: ["share-one", "share-two"] });
+      const container = document.createElement("div");
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      const button = (key: string) => Array.from(container.querySelectorAll("button"))
+        .find((item) => item.textContent === i18n.t(key));
+      try {
+        await act(async () => root.render(<QueryClientProvider client={client}><ProviderBundlesPage /></QueryClientProvider>));
+        await vi.waitFor(() => expect(button("cursorRetirement.preview")).toBeDefined());
+        await act(async () => button("cursorRetirement.preview")!.click());
+        await vi.waitFor(() => expect(container.textContent).toContain("share-one, share-two"));
+        expect(container.textContent).toContain("cursor-composer-fast");
+        expect(container.textContent).toContain("cursor-ask");
+        expect(container.textContent).toContain(i18n.t("cursorRetirement.fast"));
+        expect(container.querySelector("input")).toBeNull();
+        expect(mocks.getBundleDeletePreview).toHaveBeenCalledWith(bundle.id);
+        await act(async () => button("cursorRetirement.create")!.click());
+        await act(async () => button("common.next")!.click());
+        expect(container.querySelector<HTMLInputElement>("#bundle-field-name")?.value)
+          .toBe(familyById("family.grok_oauth")!.label);
+        expect(container.textContent).not.toContain("old-cursor-account");
+        expect(mocks.upsertBundle).not.toHaveBeenCalled();
+        expect(mocks.shareSave).not.toHaveBeenCalled();
+      } finally {
+        await act(async () => root.unmount());
+        client.clear();
+        container.remove();
+      }
+    },
+  );
+
   it("saves and reopens the Grok switches on legacy Shares and locates permissions by user on v14", async () => {
     const family = familyById("family.grok_oauth")!;
     const bundle = fixture();

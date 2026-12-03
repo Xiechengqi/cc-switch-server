@@ -3,7 +3,7 @@
   "authority": "tokenswitch-client-product-requirements",
   "providerTypeSource": {
     "path": "src/domain/providers/model.rs",
-    "sha256": "08cea0a5257b28aea16bf708f79ca44d9d220f9fbc0ea50cec4063bb4b2a1acd"
+    "sha256": "bb65b10440d49c6345c338020d1ae598a857611f19c6029816b1376ac9337a9a"
   },
   "providerTypes": [
     { "variant": "Claude", "id": "claude", "label": "Anthropic official / API key", "apps": ["claude"], "coverageClass": "core" },
@@ -26,8 +26,8 @@
     { "variant": "TraeSolo", "id": "trae_solo", "label": "Trae CN Solo", "apps": ["claude", "codex"], "coverageClass": "server_extension" },
     { "variant": "TraeRaw", "id": "trae_raw_chat", "label": "Trae CN raw_chat", "apps": ["claude", "codex"], "coverageClass": "server_extension" },
     { "variant": "TraeIntl", "id": "trae_raw_chat_intl", "label": "Trae Intl raw_chat", "apps": ["claude", "codex"], "coverageClass": "server_extension" },
-    { "variant": "CursorOAuth", "id": "cursor_oauth", "label": "Cursor OAuth", "apps": ["claude", "codex"], "coverageClass": "core" },
-    { "variant": "CursorApiKey", "id": "cursor_apikey", "label": "Cursor API key", "apps": ["claude", "codex"], "coverageClass": "core" },
+    { "variant": "CursorOAuth", "id": "cursor_oauth", "label": "Retired Cursor OAuth (legacy reader only)", "apps": [], "coverageClass": "legacy_reader" },
+    { "variant": "CursorApiKey", "id": "cursor_apikey", "label": "Retired Cursor API key (legacy reader only)", "apps": [], "coverageClass": "legacy_reader" },
     { "variant": "AntigravityOAuth", "id": "antigravity_oauth", "label": "Antigravity OAuth", "apps": ["claude", "gemini"], "coverageClass": "core" },
     { "variant": "AgyOAuth", "id": "agy_oauth", "label": "Antigravity CLI / agy", "apps": ["claude", "gemini"], "coverageClass": "core" },
     { "variant": "OllamaCloud", "id": "ollama_cloud", "label": "Ollama API key", "apps": ["claude", "codex"], "coverageClass": "core" },

@@ -1,4 +1,16 @@
 {
+  "cursorRetirement": {
+    "status": "Cursor 已退役",
+    "preview": "迁移预览",
+    "instructions": "新建 Grok Build OAuth 供应商，授权账号并选定模型。先暂停旧 Share 再换绑。多协议 Share 可另建 Grok Share，所有接口使用同一账号。",
+    "fast": "在该账号目录中核对 grok-composer-2.5-fast",
+    "selectModel": "在 Grok 账号目录中手动选择模型",
+    "shares": "受影响的 Share",
+    "readError": "读取失败，请重新打开预览",
+    "none": "无",
+    "ledger": "旧用量和额度周期保留在原账号。Grok 使用自己的额度，工具会话需要重新开始。",
+    "create": "新建 Grok Build 供应商"
+  },
   "lease": {
     "locked": "此操作在 Client 出租期间锁定。",
     "unlistFirst": "请先下架 Client，再更改此设置。",

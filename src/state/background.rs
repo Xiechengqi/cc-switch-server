@@ -1204,62 +1204,6 @@ pub fn spawn_account_quota_refresh(state: ServerState) {
     });
 }
 
-/// Refreshes Provider-owned Cursor API-key presentation/usage snapshots.
-/// This is deliberately separate from managed Account quota scheduling: one
-/// Provider owns one static credential and no account-pool selection occurs.
-pub fn spawn_cursor_account_refresh(state: ServerState) {
-    tokio::spawn(async move {
-        loop {
-            let provider_keys = {
-                let providers = state.providers.read().await;
-                providers
-                    .providers
-                    .iter()
-                    .filter(|provider| provider.provider_type == ProviderType::CursorApiKey)
-                    .filter_map(|provider| {
-                        ProviderKey::new(provider.app, provider.provider.id.clone()).ok()
-                    })
-                    .collect::<Vec<_>>()
-            };
-            for provider_key in provider_keys {
-                match state
-                    .cursor_account_snapshot(provider_key.clone(), true)
-                    .await
-                {
-                    Ok(Ok(snapshot)) => {
-                        if matches!(
-                            snapshot.status,
-                            crate::domain::providers::cursor_account::CursorAccountSnapshotStatus::Error
-                                | crate::domain::providers::cursor_account::CursorAccountSnapshotStatus::Unconfigured
-                        ) {
-                            tracing::debug!(
-                                app = provider_key.app.as_str(),
-                                provider_id = %provider_key.provider_id,
-                                status = ?snapshot.status,
-                                "background Cursor API-key account refresh returned no usable data"
-                            );
-                        }
-                    }
-                    Ok(Err(ProviderCommandError::NotFound)) => {}
-                    Ok(Err(error)) => tracing::debug!(
-                        app = provider_key.app.as_str(),
-                        provider_id = %provider_key.provider_id,
-                        error = %error,
-                        "background Cursor API-key account refresh was skipped"
-                    ),
-                    Err(error) => tracing::warn!(
-                        app = provider_key.app.as_str(),
-                        provider_id = %provider_key.provider_id,
-                        error = %error,
-                        "background Cursor API-key account refresh failed"
-                    ),
-                }
-            }
-            sleep(Duration::from_secs(15 * 60)).await;
-        }
-    });
-}
-
 pub fn spawn_codex_cli_version_sync(state: ServerState) {
     if let Err(error) = crate::codex_identity::initialize_synced_version_cache(&state.config_dir) {
         tracing::warn!(
@@ -1432,8 +1376,6 @@ pub(super) fn account_quota_refresh_candidate(accounts: &AccountStore, account: 
         | ProviderType::GitHubCopilot
         | ProviderType::KiroOAuth
         | ProviderType::AmazonQOAuth
-        | ProviderType::CursorOAuth
-        | ProviderType::CursorApiKey
         | ProviderType::GrokOAuth
         | ProviderType::QoderCosy
         | ProviderType::CodeBuddyOAuth

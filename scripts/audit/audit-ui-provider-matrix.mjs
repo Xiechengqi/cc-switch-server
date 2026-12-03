@@ -170,7 +170,6 @@ function audit() {
   const subscriptionView = read(files.subscriptionView);
 
   const variantToId = extractProviderTypeMap(provider);
-  const adapterProviderTypes = extractProviderArray(adapters, "all_provider_types", variantToId);
   const matrixProviderTypes = extractProviderArray(
     providerMatrix,
     "all_provider_types",
@@ -185,7 +184,7 @@ function audit() {
   const capabilityApps = extractCapabilityApps(adapters);
   const providerTypesByApp = matrixProviderTypesByApp;
 
-  const serverTypeSet = new Set(adapterProviderTypes);
+  const serverTypeSet = new Set(matrixProviderTypes);
   const capabilityAppSet = new Set(capabilityApps);
   const uiTypes = new Set(Object.values(providerTypesByApp).flat());
   const registryProviderTypes = new Set();
@@ -276,7 +275,7 @@ function audit() {
     const readerOnly = family.surfaces.length > 0 && family.surfaces.every((surface) => {
       const profile = profileById.get(surface.profileId);
       return profile?.visibility === "hidden" && profile.creationPolicy === "existing_only"
-        && profile.compatibilityProviderType === "gemini_cli";
+        && ["gemini_cli", "cursor_oauth", "cursor_apikey"].includes(profile.compatibilityProviderType);
     });
     const surfaceProfileIds = new Set(
       family.surfaces.map((surface) => surface.profileId),
@@ -333,12 +332,11 @@ function audit() {
     }
   }
 
-  assertUnique(adapterProviderTypes, "adapter all_provider_types", errors);
   assertUnique(matrixProviderTypes, "provider_matrix all_provider_types", errors);
   assertUnique(accountProviderTypes, "account_provider_types", errors);
 
-  if (adapterProviderTypes.join("\n") !== matrixProviderTypes.join("\n")) {
-    errors.push("provider_matrix all_provider_types does not match adapter all_provider_types");
+  if (!/fn all_provider_types\(\)[^{]*\{\s*crate::domain::providers::matrix::all_provider_types\(\)\s*\.iter\(\)\s*\.copied\(\)\s*\.filter\(\|kind\| !kind\.is_retired\(\)\)/.test(adapters)) {
+    errors.push("adapter inventory must select active types from the server Provider matrix");
   }
 
   for (const [app, types] of Object.entries(providerTypesByApp)) {
@@ -398,7 +396,7 @@ function audit() {
     "ProviderType::CodexOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
     "ProviderType::ClaudeOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
     "ProviderType::GeminiCli => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::ManualImportOnly",
-    "ProviderType::CursorOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
+    "ProviderType::CursorOAuth | ProviderType::CursorApiKey => None",
     "ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
   ]) {
     if (!oauthClients.includes(snippet)) {
@@ -421,14 +419,14 @@ function audit() {
 
   return {
     apps: capabilityApps.length,
-    serverProviderTypes: adapterProviderTypes.length,
+    serverProviderTypes: matrixProviderTypes.length,
     uiProviderTypes: uiTypes.size,
     uiProviderPairs: Object.values(providerTypesByApp).reduce(
       (total, types) => total + types.length,
       0,
     ),
     diagnosticProviderPairs:
-      capabilityApps.length * adapterProviderTypes.length -
+      capabilityApps.length * matrixProviderTypes.length -
       Object.values(providerTypesByApp).reduce((total, types) => total + types.length, 0),
     accountProviderTypes: accountProviderTypes.length,
     authCenterEntries: authCenter.entryCount,

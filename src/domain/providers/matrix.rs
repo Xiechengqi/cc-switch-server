@@ -158,8 +158,6 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::TraeSolo,
             ProviderType::TraeRaw,
             ProviderType::TraeIntl,
-            ProviderType::CursorOAuth,
-            ProviderType::CursorApiKey,
             ProviderType::AntigravityOAuth,
             ProviderType::AgyOAuth,
             ProviderType::OllamaCloud,
@@ -173,8 +171,6 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::CodexOAuth,
             ProviderType::GitHubCopilot,
             ProviderType::OpenRouter,
-            ProviderType::CursorOAuth,
-            ProviderType::CursorApiKey,
             ProviderType::OllamaCloud,
             ProviderType::Nvidia,
             ProviderType::DeepSeekApi,
@@ -721,7 +717,7 @@ fn provider_note(app: AppKind, provider_type: ProviderType, ui_visible: bool) ->
             "diagnostic capability only; Amazon Q Developer forwarding does not expose a Gemini surface"
         }
         (_, ProviderType::CursorOAuth | ProviderType::CursorApiKey) => {
-            "Cursor AgentService h2/protobuf driver is wired by default with one fixed credential; profile maturity remains experimental until real OAuth/API-key validation"
+            "Retired Cursor configuration. Authorize a new Grok Build account and explicitly rebind the Share."
         }
         (
             _,

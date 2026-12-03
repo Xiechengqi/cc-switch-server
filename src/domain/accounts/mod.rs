@@ -8,7 +8,7 @@ pub mod claude_quota;
 pub mod claude_subscription;
 pub mod codex_quota;
 pub mod copilot;
-pub mod cursor_import;
+pub mod cursor_legacy;
 pub mod grok_subscription;
 pub mod login;
 pub mod managers;

@@ -9,6 +9,9 @@ import process from "node:process";
 const repoRoot = path.resolve(new URL("../..", import.meta.url).pathname);
 const contractPath = path.join(repoRoot, "assets/contract/cursor-reference-delta.json");
 const registryPath = path.join(repoRoot, "assets/contract/provider-registry.json");
+// Old protocol and receipt fixtures describe the final executable Cursor release.
+const lastCursorCommit = "da751ef7033235ffe4e46277f0a5309f6ff685a0";
+const archived = file => gitFile(repoRoot, lastCursorCommit, file);
 const checkSources = process.argv.includes("--check-sources");
 
 function assert(condition, message) {
@@ -613,9 +616,7 @@ assert(
 );
 for (const evidence of memoryExtension.localEvidence) {
   safeRelative(evidence.path, `CORE-N2-CURSOR:${evidence.path ?? "<missing>"}`);
-  const localPath = path.join(repoRoot, evidence.path);
-  assert(fs.existsSync(localPath), `CORE-N2-CURSOR local path is unavailable: ${evidence.path}`);
-  const source = fs.readFileSync(localPath, "utf8");
+  const source = archived(evidence.path);
   assert(
     Array.isArray(evidence.anchors) &&
       evidence.anchors.length > 0 &&
@@ -649,9 +650,7 @@ for (let index = 1; index <= 3; index += 1) {
   const capability = capabilities.get(id);
   assert(capability, `Cursor contract is missing ${id}`);
   safeRelative(capability.path, `${id} local path`);
-  const localPath = path.join(repoRoot, capability.path);
-  assert(fs.existsSync(localPath), `${id} local path is unavailable`);
-  const source = fs.readFileSync(localPath, "utf8");
+  const source = archived(capability.path);
   for (const anchor of capability.anchors ?? []) {
     assert(source.includes(anchor), `${id} is missing local anchor ${anchor}`);
   }
@@ -670,11 +669,11 @@ assert(
   "Cursor Provider lifecycle boundary changed",
 );
 safeRelative(lifecycle.path, "Cursor Provider lifecycle path");
-const lifecycleSource = fs.readFileSync(path.join(repoRoot, lifecycle.path), "utf8");
+const lifecycleSource = archived(lifecycle.path);
 for (const anchor of lifecycle.anchors ?? []) {
   assert(lifecycleSource.includes(anchor), `Cursor lifecycle is missing ${anchor}`);
 }
-const forwarderSource = fs.readFileSync(path.join(repoRoot, "src/proxy/forwarder.rs"), "utf8");
+const forwarderSource = archived("src/proxy/forwarder.rs");
 assert(
   forwarderSource.includes("cursor::prepare_agentservice_request") &&
     forwarderSource.includes("cursor::forward_agentservice") &&
@@ -682,14 +681,19 @@ assert(
   "Cursor shared-forwarder lifecycle facade drifted",
 );
 assert(
-  fs
-    .readFileSync(path.join(repoRoot, "src/proxy/providers/mod.rs"), "utf8")
+  archived("src/proxy/providers/mod.rs")
     .includes("mod cursor;"),
   "Cursor Provider lifecycle module is not registered",
 );
 
 const registry = JSON.parse(fs.readFileSync(registryPath, "utf8"));
-const drivers = Array.isArray(registry) ? registry : registry.drivers;
+const readers = registry.profiles.filter(p => ["cursor_oauth", "cursor_apikey"].includes(p.compatibilityProviderType));
+assert(readers.length === 6 && readers.every(p => p.visibility === "hidden" && p.creationPolicy === "existing_only"), "Cursor profiles must be reader-only");
+const retired = registry.drivers.find(d => d.driverId === "special.cursor");
+assert(retired && Object.values(retired.operations).every(v => v === "unsupported") && Object.values(retired.capabilities).every(v => v === false), "Cursor driver cannot execute");
+assert(!fs.existsSync(path.join(repoRoot, "src/proxy/cursor")), "retired Cursor transport reappeared");
+const historicalRegistry = JSON.parse(archived("assets/contract/provider-registry.json"));
+const drivers = historicalRegistry.drivers;
 const driver = drivers?.find((candidate) => candidate.driverId === contract.registryTruth.driverId);
 assert(driver, "special.cursor is absent from the provider registry");
 assert(
@@ -699,7 +703,7 @@ assert(
 for (const [operation, expected] of Object.entries(contract.registryTruth.operations)) {
   assert(driver.operations?.[operation] === expected, `Cursor ${operation} operation drifted`);
 }
-const conformance = registry.conformance?.find(
+const conformance = historicalRegistry.conformance?.find(
   (candidate) => candidate.driverId === contract.registryTruth.driverId,
 );
 assert(conformance, "special.cursor conformance is absent from the provider registry");
@@ -800,10 +804,7 @@ for (const rail of rails.values()) {
   );
 }
 
-const receiptHarness = fs.readFileSync(
-  path.join(repoRoot, "scripts/smoke/cursor-real.mjs"),
-  "utf8",
-);
+const receiptHarness = archived("scripts/smoke/cursor-real.mjs");
 for (const boundary of [
   "HARNESS_REVISION = 2",
   'targetCommit !== targetCommit',
@@ -882,7 +883,7 @@ assert(commitPattern.test(r4Target?.baselineCommit) &&
   "Cursor R4 must identify the isolated, uncommitted validation scope");
 for (const local of r4Target.contracts) {
   safeRelative(local.path, "Cursor R4 target path");
-  const content = fs.readFileSync(path.join(repoRoot, local.path), "utf8");
+  const content = archived(local.path);
   assert(local.anchors?.length > 0 && local.anchors.every((anchor) => content.includes(anchor)),
     `Cursor R4 local evidence unavailable: ${local.path}`);
 }
@@ -908,7 +909,7 @@ assert(r4Review.timingInventory?.controlsCountAsFirstToken === false &&
   "Cursor R4 must not claim new timing, committed, live, or concurrent Market validation");
 
 console.log(
-  `cursor reference delta audit ok (${immutableLegacyDigests.size} legacy fields, ${incrementalReviewExtensions.size} no-wire review extension, ${observationIds.size} immutable observations, ${r4.length} R4 working-tree review, ${expectedChecks.length} checks per rail, ${rails.size} live-pending rails${
+  `cursor reference delta audit ok (${immutableLegacyDigests.size} legacy fields, ${incrementalReviewExtensions.size} no-wire review extension, ${observationIds.size} immutable observations, ${r4.length} R4 working-tree review, ${expectedChecks.length} checks per rail, ${rails.size} retired rails with historical fixture coverage${
     checkSources ? ", external objects verified" : ", external check optional"
   })`,
 );

@@ -14,7 +14,6 @@ import { ClaudeOAuthSection } from "./ClaudeOAuthSection";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CodeBuddyOAuthSection } from "./CodeBuddyOAuthSection";
 import { CopilotAuthSection } from "./CopilotAuthSection";
-import { CursorOAuthSection } from "./CursorOAuthSection";
 import { DeepSeekAccountSection } from "./DeepSeekAccountSection";
 import { GrokOAuthSection } from "./GrokOAuthSection";
 import { KiroOAuthSection } from "./KiroOAuthSection";
@@ -159,7 +158,7 @@ export function ManagedAccountSection({
     case "agy_oauth":
       return <AntigravityOAuthSection {...common} authProvider="agy_oauth" />;
     case "cursor_oauth":
-      return <CursorOAuthSection {...common} />;
+      return <p role="status">{t("cursorRetirement.instructions")}</p>;
     case "kiro_oauth":
       return <KiroOAuthSection {...common} />;
     case "amazon_q_oauth":

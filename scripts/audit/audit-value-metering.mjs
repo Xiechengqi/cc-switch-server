@@ -10,8 +10,10 @@ const strategy = new Map();
 for (const match of strategySource.matchAll(/((?:\s*"[^"]+"\s*\|?)+)=>\s*\{?\s*Some\("([^"]+)"\)/g)) {
   for (const id of match[1].matchAll(/"([^"]+)"/g)) strategy.set(id[1], match[2]);
 }
-assert.equal(strategy.size, registry.drivers.length, "Every Driver requires a reviewed lifecycle strategy");
-for (const driver of registry.drivers) assert(strategy.has(driver.driverId), driver.driverId);
+const activeDrivers = registry.drivers.filter(driver => driver.operations.forward === "supported");
+assert.equal(strategy.size, activeDrivers.length, "Every executable Driver requires a reviewed lifecycle strategy");
+for (const driver of activeDrivers) assert(strategy.has(driver.driverId), driver.driverId);
+assert(!strategy.has("special.cursor"));
 const forwarder = read("src/proxy/forwarder.rs");
 const lifetime = read("src/proxy/value_metering.rs");
 const hooks = {
@@ -22,14 +24,10 @@ const hooks = {
   kiro: ["forward_claude_kiro_inner_metered", "value_metering::admit("],
   web_session: ["forward_web_session_metered", "value_metering::admit("],
   deepseek: ["forward_claude_deepseek_metered", "start_deepseek_chat_completion_metered("],
-  cursor: [],
   resolved_runtime: ["supports_value_text_runtime("],
 };
 for (const [name, needles] of Object.entries(hooks)) {
   for (const needle of needles) assert(forwarder.replace(/\s+/g, "").replace(/,\)/g, ")").includes(needle.replace(/\s+/g, "")), name + " missing " + needle);
-}
-for (const needle of ["begin_cursor_value_generation(", "value_request_body", ".observe(observed_usage", "series_response"]) {
-  assert(read("src/proxy/cursor/agent_driver.rs").includes(needle), needle);
 }
 for (const needle of ["pub(crate) fn response(", "pub(crate) fn series_response(", "admit_prepared"]) assert(lifetime.includes(needle), needle);
 const state = read("src/state.rs");
@@ -50,10 +48,10 @@ const pairs = registry.profiles.flatMap(profile => {
   const binding = profile.driverBinding;
   const drivers = binding.kind === "fixed" ? [binding.driverId] :
     registry.customPolicies.find(policy => policy.customPolicyId === binding.customPolicyId).allowedDriverIds;
-  return drivers.map(driverId => ({
+  return drivers.filter(driverId => strategy.has(driverId)).map(driverId => ({
     profileId: profile.profileId, driverId, strategy: strategy.get(driverId),
     transports: driverId === "oauth.openai_codex" || driverId === "oauth.grok_responses" ? ["http", "sse", "websocket"] :
-      driverId === "special.cursor" ? ["h2", "sse"] : ["http", "sse"],
+      ["http", "sse"],
     acceptance: "live_pending",
   }));
 });

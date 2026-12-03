@@ -9,7 +9,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
@@ -196,6 +196,8 @@ import {
   unlockCreateStep,
   type CreateStep,
 } from "./createStepNavigation";
+import { isRetiredCursorBundle } from "./bundleCard";
+import { readUpstreamModel, readModelPolicy } from "@/server/providers/editor/providerDraft";
 import { APP_LABELS, AppLogo } from "./bundleApps";
 import { ConfigCard } from "./ConfigCard";
 import {
@@ -208,6 +210,8 @@ import { bundleReadiness, type BundleGap } from "./bundleReadiness";
 import { runtimeSummaryRows, type RuntimeSummaryRowId } from "./runtimeSummary";
 
 interface ProviderBundleEditorProps {
+  initialFamilyId?: string;
+  onCreateGrok?: () => void;
   bundle?: ProviderBundleView;
   duplicate?: boolean;
   initialSection?: "share";
@@ -1482,7 +1486,76 @@ function BundleShareEditor({
   );
 }
 
-export function ProviderBundleEditor({
+function CursorMigrationPreview({
+  bundle,
+  onCancel,
+  onCreateGrok,
+}: {
+  bundle: ProviderBundleView;
+  onCancel: () => void;
+  onCreateGrok?: () => void;
+}) {
+  const { t } = useTranslation();
+  const references = useQuery({
+    queryKey: ["retired-provider-references", bundle.id, bundle.revision],
+    queryFn: () => providersApi.getBundleDeletePreview(bundle.id),
+    staleTime: 0,
+  });
+  const shareList = references.isError
+    ? t("cursorRetirement.readError")
+    : references.data
+      ? references.data.shareIds.join(", ") || t("cursorRetirement.none")
+      : t("common.loading");
+
+  return (
+    <section className="space-y-4 rounded-lg border p-5">
+      <h2 className="text-lg font-semibold">
+        {bundle.name} · {t("cursorRetirement.preview")}
+      </h2>
+      <p>{t("cursorRetirement.instructions")}</p>
+      <ul className="space-y-1">
+        {Object.values(bundle.surfaces).map((resource) => {
+          const settings = { ...resource.provider.settingsConfig };
+          const profile = resource.profileId ? profileById(resource.profileId) : undefined;
+          const model = readUpstreamModel(settings) || profile?.defaultUpstreamModel;
+          const passthrough = profile && readModelPolicy(settings, profile) === "passthrough";
+          const fast = !passthrough && model && [
+            "cursor-composer-fast", "composer-2.5-fast", "grok-composer", "grok-composer-2.5-fast",
+          ].includes(model);
+          return (
+            <li key={resource.app}>
+              <strong>{APP_LABELS[resource.app]}</strong>
+              {" · "}{passthrough ? t("providerBundle.modelPassthrough") : model || "—"}
+              {" · "}{t(fast ? "cursorRetirement.fast" : "cursorRetirement.selectModel")}
+            </li>
+          );
+        })}
+      </ul>
+      <p>{t("cursorRetirement.shares")} · {shareList}</p>
+      <p>{t("cursorRetirement.ledger")}</p>
+      <div className="flex gap-2">
+        <Button variant="outline" onClick={onCancel}>{t("common.back")}</Button>
+        {onCreateGrok && <Button onClick={onCreateGrok}>{t("cursorRetirement.create")}</Button>}
+      </div>
+    </section>
+  );
+}
+
+export function ProviderBundleEditor(props: ProviderBundleEditorProps) {
+  if (props.bundle && isRetiredCursorBundle(props.bundle)) {
+    return (
+      <CursorMigrationPreview
+        bundle={props.bundle}
+        onCancel={props.onCancel}
+        onCreateGrok={props.onCreateGrok}
+      />
+    );
+  }
+  return <ActiveProviderBundleEditor {...props} />;
+}
+
+function ActiveProviderBundleEditor({
+  initialFamilyId,
   bundle,
   duplicate = false,
   initialSection,
@@ -1492,7 +1565,7 @@ export function ProviderBundleEditor({
 }: ProviderBundleEditorProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const initialFamily = recommendedFamily();
+  const initialFamily = (initialFamilyId && familyById(initialFamilyId)) || recommendedFamily();
   const [draft, setDraft] = useState<ProviderBundleEditorDraft>(() =>
     bundle
       ? duplicate
@@ -1591,7 +1664,7 @@ export function ProviderBundleEditor({
       ? credentialProfile.credentialPolicy.accountProviderType
       : undefined;
   const hasSavedCatalog = [
-    "family.cursor_oauth", "family.cursor_api_key", "family.qoder_cosy", "family.kimi_code",
+    "family.grok_oauth", "family.qoder_cosy", "family.kimi_code",
   ].includes(family.familyId);
   const savedBindingDraft = useMemo(
     () => hasSavedCatalog && persisted && bundle ? editProviderBundleDraft(bundle) : undefined,

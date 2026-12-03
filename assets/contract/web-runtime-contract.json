@@ -624,15 +624,6 @@
       "notes": "Exchanges and imports one Global Qoder pt-* personal token into the encrypted managed account store."
     },
     {
-      "name": "cursor_import_local_auth",
-      "workspaceAccess": "host",
-      "support": "native",
-      "implemented": true,
-      "feature": "accounts",
-      "endpoint": "POST /api/accounts/cursor/local/import",
-      "notes": "Imports Cursor IDE state.vscdb or cursor-agent auth.json from the tokenswitch-client host into the managed Cursor OAuth account store."
-    },
-    {
       "name": "check_client_tunnel_subdomain",
       "workspaceAccess": "host",
       "support": "native",
@@ -1108,7 +1099,7 @@
       "support": "native",
       "implemented": true,
       "feature": "providers",
-      "notes": "Discover models for an existing Cursor, Qoder, or Kimi binding at its expected provider revision and runtime fingerprint."
+      "notes": "Discover models for an existing Grok, Qoder, or Kimi binding at its expected provider revision and runtime fingerprint."
     },
     {
       "name": "fetch_buddy_account_models",

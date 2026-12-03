@@ -39,6 +39,7 @@ use sha2::{Digest, Sha256};
 pub enum AdapterSupport {
     Native,
     GenericFallback,
+    Unsupported,
     Planned,
 }
 
@@ -632,9 +633,7 @@ fn runtime_upstream_format(plan: &ProviderRuntimePlan) -> Option<UpstreamFormat>
         UpstreamProtocol::OpenAiResponses => Some(UpstreamFormat::OpenAiResponses),
         UpstreamProtocol::GeminiNative => Some(UpstreamFormat::GeminiNative),
         UpstreamProtocol::Special => match plan.driver_id.as_str() {
-            "special.cursor" | "special.copilot" | "special.qoder_cosy" => {
-                Some(UpstreamFormat::OpenAiChat)
-            }
+            "special.copilot" | "special.qoder_cosy" => Some(UpstreamFormat::OpenAiChat),
             "special.antigravity" | "special.agy" => Some(UpstreamFormat::GeminiNative),
             "oauth.kimi_code" => Some(match plan.provider_key.app {
                 AppKind::Claude => UpstreamFormat::AnthropicMessages,
@@ -644,43 +643,6 @@ fn runtime_upstream_format(plan: &ProviderRuntimePlan) -> Option<UpstreamFormat>
         },
         UpstreamProtocol::Bedrock | UpstreamProtocol::Custom | UpstreamProtocol::Legacy => None,
     }
-}
-
-pub(crate) fn cursor_agentservice_request(
-    body: Bytes,
-    stored: &StoredProvider,
-    route: ProxyRoute,
-    gemini_path: Option<&str>,
-) -> Result<AdapterRequest, ProxyError> {
-    let body = maybe_inject_gemini_route_model(body, route, gemini_path)?;
-    let downstream_stream_requested =
-        is_stream_requested(&body) || route_implies_stream(route, gemini_path);
-    let downstream_include_usage = stream_include_usage_requested(&body);
-    let governance_config = request_governance_config(stored);
-    let responses_tool_context = transforms::responses_tool_context_from_bytes(&body);
-    let custom_tool_names = responses_tool_context.custom_tool_names();
-    let (body, model) = apply_request_preprocessors(body, stored, Some(route));
-    let body = maybe_apply_request_governance(body, stored, &governance_config)?;
-    let stream_requested = downstream_stream_requested || is_stream_requested(&body);
-    Ok(AdapterRequest {
-        body,
-        upstream_endpoint: None,
-        upstream_headers: Vec::new(),
-        model: model
-            .actual_model
-            .clone()
-            .or_else(|| model.requested_model.clone()),
-        requested_model: model.requested_model,
-        actual_model: model.actual_model.clone(),
-        actual_model_source: model.actual_model_source,
-        gemini_action: None,
-        stream_requested,
-        upstream_stream_requested: stream_requested,
-        downstream_include_usage,
-        custom_tool_names,
-        responses_tool_context,
-        claude_tool_name_map: Default::default(),
-    })
 }
 
 fn maybe_inject_gemini_route_model(
@@ -706,9 +668,7 @@ fn maybe_inject_gemini_route_model(
         .or_insert(Value::String(model));
     serde_json::to_vec(&value)
         .map(Bytes::from)
-        .map_err(|error| {
-            ProxyError::bad_request(format!("Gemini Cursor request encode failed: {error}"))
-        })
+        .map_err(|error| ProxyError::bad_request(format!("Gemini request encode failed: {error}")))
 }
 
 fn maybe_inject_gemini_cross_protocol_route_model(
@@ -829,38 +789,10 @@ pub fn all_capabilities() -> Vec<AdapterCapability> {
 }
 
 fn all_provider_types() -> impl Iterator<Item = ProviderType> {
-    [
-        ProviderType::Claude,
-        ProviderType::ClaudeAuth,
-        ProviderType::ClaudeOAuth,
-        ProviderType::Codex,
-        ProviderType::CodexOAuth,
-        ProviderType::Gemini,
-        ProviderType::GeminiCli,
-        ProviderType::OpenRouter,
-        ProviderType::GitHubCopilot,
-        ProviderType::DeepSeekAccount,
-        ProviderType::KiroOAuth,
-        ProviderType::AmazonQOAuth,
-        ProviderType::KimiCode,
-        ProviderType::QoderCosy,
-        ProviderType::CodeBuddyOAuth,
-        ProviderType::WorkBuddyOAuth,
-        ProviderType::OpenCodeZen,
-        ProviderType::TraeSolo,
-        ProviderType::TraeRaw,
-        ProviderType::TraeIntl,
-        ProviderType::CursorOAuth,
-        ProviderType::CursorApiKey,
-        ProviderType::AntigravityOAuth,
-        ProviderType::AgyOAuth,
-        ProviderType::OllamaCloud,
-        ProviderType::AwsBedrock,
-        ProviderType::Nvidia,
-        ProviderType::DeepSeekApi,
-        ProviderType::GrokOAuth,
-    ]
-    .into_iter()
+    crate::domain::providers::matrix::all_provider_types()
+        .iter()
+        .copied()
+        .filter(|kind| !kind.is_retired())
 }
 
 fn adapter_capability(
@@ -885,6 +817,9 @@ fn adapter_capability(
 
 fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile {
     let (adapter, support) = match (app, provider_type) {
+        (_, ProviderType::CursorOAuth | ProviderType::CursorApiKey) => {
+            ("retired_cursor", AdapterSupport::Unsupported)
+        }
         (AppKind::Claude, ProviderType::Claude) => ("claude_anthropic_api", AdapterSupport::Native),
         (AppKind::Claude, ProviderType::ClaudeAuth) => {
             ("claude_bearer_compatible", AdapterSupport::Native)
@@ -915,12 +850,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         }
         (AppKind::Claude, ProviderType::AmazonQOAuth) => {
             ("claude_amazon_q_codewhisperer", AdapterSupport::Native)
-        }
-        (AppKind::Claude, ProviderType::CursorOAuth) => {
-            ("claude_cursor_agentservice", AdapterSupport::Native)
-        }
-        (AppKind::Claude, ProviderType::CursorApiKey) => {
-            ("claude_cursor_apikey_agentservice", AdapterSupport::Native)
         }
         (AppKind::Claude, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
             ("claude_antigravity_gemini_native", AdapterSupport::Native)
@@ -963,12 +892,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         }
         (AppKind::Codex, ProviderType::OpenRouter) => {
             ("codex_openrouter_compatible", AdapterSupport::Native)
-        }
-        (AppKind::Codex, ProviderType::CursorOAuth) => {
-            ("codex_cursor_agentservice", AdapterSupport::Native)
-        }
-        (AppKind::Codex, ProviderType::CursorApiKey) => {
-            ("codex_cursor_apikey_agentservice", AdapterSupport::Native)
         }
         (AppKind::Codex, ProviderType::OllamaCloud) => {
             ("codex_ollama_openai_compatible", AdapterSupport::Native)
@@ -1038,9 +961,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         (AppKind::Gemini, ProviderType::DeepSeekAccount) => fallback("gemini_deepseek_skeleton"),
         (AppKind::Gemini, ProviderType::KiroOAuth) => fallback("gemini_kiro_skeleton"),
         (AppKind::Gemini, ProviderType::AmazonQOAuth) => fallback("gemini_amazon_q_unsupported"),
-        (AppKind::Gemini, ProviderType::CursorOAuth | ProviderType::CursorApiKey) => {
-            ("gemini_cursor_agentservice", AdapterSupport::Native)
-        }
         (AppKind::Gemini, ProviderType::OllamaCloud) => {
             ("gemini_ollama_openai_chat", AdapterSupport::Native)
         }
@@ -1101,8 +1021,6 @@ fn requires_transform(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::KiroOAuth
                 | ProviderType::AmazonQOAuth
                 | ProviderType::DeepSeekAccount
-                | ProviderType::CursorOAuth
-                | ProviderType::CursorApiKey
                 | ProviderType::AntigravityOAuth
                 | ProviderType::AgyOAuth
                 | ProviderType::OllamaCloud
@@ -1123,8 +1041,6 @@ fn requires_transform(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::Gemini
                 | ProviderType::GeminiCli
                 | ProviderType::GitHubCopilot
-                | ProviderType::CursorOAuth
-                | ProviderType::CursorApiKey
                 | ProviderType::OllamaCloud
                 | ProviderType::AntigravityOAuth
                 | ProviderType::AgyOAuth
@@ -1149,8 +1065,6 @@ fn requires_transform(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::CodexOAuth
                 | ProviderType::OpenRouter
                 | ProviderType::GitHubCopilot
-                | ProviderType::CursorOAuth
-                | ProviderType::CursorApiKey
                 | ProviderType::OllamaCloud
                 | ProviderType::Nvidia
                 | ProviderType::DeepSeekApi
@@ -1331,13 +1245,7 @@ fn header_app_for(app: AppKind, provider_type: ProviderType) -> AppKind {
             }
         }
         ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => AppKind::Gemini,
-        ProviderType::CursorOAuth | ProviderType::CursorApiKey => {
-            if app == AppKind::Codex {
-                AppKind::Codex
-            } else {
-                app
-            }
-        }
+        ProviderType::CursorOAuth | ProviderType::CursorApiKey => app,
         ProviderType::GitHubCopilot | ProviderType::DeepSeekAccount | ProviderType::KiroOAuth => {
             app
         }
@@ -1958,9 +1866,6 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
                 Some(UpstreamFormat::AnthropicMessages)
             }
             ProviderType::GitHubCopilot => Some(UpstreamFormat::OpenAiChat),
-            ProviderType::CursorOAuth | ProviderType::CursorApiKey => {
-                Some(UpstreamFormat::OpenAiChat)
-            }
             ProviderType::OllamaCloud => Some(UpstreamFormat::OpenAiChat),
             ProviderType::Nvidia => Some(UpstreamFormat::OpenAiChat),
             ProviderType::GrokOAuth => Some(UpstreamFormat::OpenAiResponses),
@@ -1981,9 +1886,6 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
             ProviderType::CodexOAuth => Some(UpstreamFormat::OpenAiResponses),
             ProviderType::GitHubCopilot => Some(UpstreamFormat::OpenAiChat),
             ProviderType::OllamaCloud => Some(UpstreamFormat::OpenAiChat),
-            ProviderType::CursorOAuth | ProviderType::CursorApiKey => {
-                Some(UpstreamFormat::OpenAiChat)
-            }
             ProviderType::Nvidia | ProviderType::DeepSeekApi => Some(UpstreamFormat::OpenAiChat),
             ProviderType::GrokOAuth => Some(UpstreamFormat::OpenAiResponses),
             ProviderType::KimiCode
@@ -2011,9 +1913,7 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
             }
             ProviderType::OpenRouter => Some(UpstreamFormat::OpenAiChat),
             ProviderType::GitHubCopilot => Some(UpstreamFormat::OpenAiChat),
-            ProviderType::CursorOAuth | ProviderType::CursorApiKey | ProviderType::OllamaCloud => {
-                Some(UpstreamFormat::OpenAiChat)
-            }
+            ProviderType::OllamaCloud => Some(UpstreamFormat::OpenAiChat),
             ProviderType::Nvidia | ProviderType::DeepSeekApi => Some(UpstreamFormat::OpenAiChat),
             ProviderType::GrokOAuth => Some(UpstreamFormat::OpenAiResponses),
             ProviderType::KimiCode
@@ -2400,8 +2300,6 @@ fn default_base_url(provider_type: ProviderType) -> Option<String> {
         }
         ProviderType::OpenRouter => Some("https://openrouter.ai/api".to_string()),
         ProviderType::GitHubCopilot => Some("https://api.githubcopilot.com".to_string()),
-        ProviderType::CursorOAuth => Some("https://api2.cursor.sh".to_string()),
-        ProviderType::CursorApiKey => Some("https://api.cursor.com".to_string()),
         ProviderType::OllamaCloud => Some("https://ollama.com".to_string()),
         ProviderType::Nvidia => Some("https://integrate.api.nvidia.com".to_string()),
         ProviderType::DeepSeekApi => Some("https://api.deepseek.com".to_string()),
@@ -5227,46 +5125,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_agentservice_adapter_preserves_codex_0151_local_tool_intent() {
-        let fixture: Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/tests/fixtures/cursor/responses/codex_0151_namespaced_tools.json"
-        )))
-        .unwrap();
-        let body = fixture["cases"][0]["request"].clone();
-        let stored = stored_provider(AppKind::Codex, ProviderType::CursorOAuth, json!({}));
-
-        let request = cursor_agentservice_request(
-            Bytes::from(serde_json::to_vec(&body).unwrap()),
-            &stored,
-            ProxyRoute::CodexResponses,
-            None,
-        )
-        .unwrap();
-        assert!(request.stream_requested);
-        let adapted: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(
-            adapted.pointer("/input/0/type").and_then(Value::as_str),
-            Some("additional_tools")
-        );
-        assert_eq!(
-            adapted.pointer("/input/0/id").and_then(Value::as_str),
-            Some("at_neutralized_0151")
-        );
-
-        let plan = crate::proxy::cursor::request_builder::try_build_plan(
-            crate::proxy::cursor::request_builder::InboundProtocol::OpenAiResponses,
-            &adapted,
-        )
-        .unwrap();
-        assert!(plan.local_tool_required_by_intent);
-        assert!(plan.tools.iter().any(|tool| tool.name == "functions.exec"));
-        assert!(plan.user_text.contains(
-            "toolName=\"functions.exec\"; this is the outer client's unified local execution tool"
-        ));
-    }
-
-    #[test]
     fn qoder_r4_bridge_identity_checks_leave_native_responses_unchanged() {
         let stored = stored_provider(AppKind::Codex, ProviderType::Codex, json!({}));
         let input = json!({"model":"fixture-model","tools":[
@@ -5737,47 +5595,20 @@ mod tests {
     }
 
     #[test]
-    fn cursor_capabilities_are_native_agentservice() {
-        let cases = [
-            (
-                AppKind::Claude,
-                ProviderType::CursorOAuth,
-                "claude_cursor_agentservice",
-            ),
-            (
-                AppKind::Claude,
-                ProviderType::CursorApiKey,
-                "claude_cursor_apikey_agentservice",
-            ),
-            (
-                AppKind::Codex,
-                ProviderType::CursorOAuth,
-                "codex_cursor_agentservice",
-            ),
-            (
-                AppKind::Codex,
-                ProviderType::CursorApiKey,
-                "codex_cursor_apikey_agentservice",
-            ),
-            (
-                AppKind::Gemini,
-                ProviderType::CursorOAuth,
-                "gemini_cursor_agentservice",
-            ),
-            (
-                AppKind::Gemini,
-                ProviderType::CursorApiKey,
-                "gemini_cursor_agentservice",
-            ),
-        ];
-
-        for (app, provider_type, adapter_name) in cases {
-            let capability = capability_for(app, provider_type);
-            assert_eq!(capability.adapter, adapter_name);
-            assert_eq!(capability.support, AdapterSupport::Native);
-            assert!(capability.requires_transform);
-            assert!(!capability.supports_stream_usage);
-            assert!(!capability.supports_model_list);
+    fn cursor_capabilities_are_retired_on_every_surface() {
+        for app in [AppKind::Claude, AppKind::Codex, AppKind::Gemini] {
+            for kind in [ProviderType::CursorOAuth, ProviderType::CursorApiKey] {
+                let cap = capability_for(app, kind);
+                assert_eq!(cap.support, AdapterSupport::Unsupported);
+                assert!(
+                    !cap.supports_model_list
+                        && !cap.supports_stream_usage
+                        && !cap.requires_transform
+                );
+                assert!(!all_capabilities()
+                    .iter()
+                    .any(|item| item.provider_type == kind));
+            }
         }
     }
 
@@ -7529,7 +7360,7 @@ mod tests {
         let capabilities = all_capabilities();
         assert_eq!(
             capabilities.len(),
-            2 * crate::domain::providers::matrix::all_provider_types().len()
+            2 * all_provider_types().count()
                 + crate::domain::providers::matrix::ui_provider_types(AppKind::Gemini).len()
         );
         assert!(capabilities.iter().any(|item| {
@@ -9896,40 +9727,6 @@ mod tests {
     }
 
     #[test]
-    fn claude_cursor_apikey_agentservice_contract_uses_openai_chat_upstream_fixture() {
-        let stored = stored_provider(
-            AppKind::Claude,
-            ProviderType::CursorApiKey,
-            json!({
-                "env": {
-                    "ANTHROPIC_BASE_URL": "https://api.cursor.com",
-                    "ANTHROPIC_AUTH_TOKEN": "secret"
-                },
-                "modelMapping": {
-                    "upstreamModel": "composer-2.5"
-                }
-            }),
-        );
-
-        assert_eq!(
-            capability_for(AppKind::Claude, ProviderType::CursorApiKey).support,
-            AdapterSupport::Native
-        );
-        assert_adapter_contract(AdapterContract {
-            app: AppKind::Claude,
-            provider_type: ProviderType::CursorApiKey,
-            route: ProxyRoute::ClaudeMessages,
-            gemini_path: None,
-            stored,
-            request_body: br#"{"model":"claude-sonnet-4","messages":[{"role":"user","content":"ping"}],"stream":true}"#,
-            expected_endpoint: "https://api.cursor.com/v1/chat/completions",
-            expected_header: ("authorization", "Bearer secret"),
-            expected_model: Some("composer-2.5"),
-            expected_stream: true,
-        });
-    }
-
-    #[test]
     fn claude_nvidia_contract_uses_openai_chat_transform() {
         let stored = stored_provider(
             AppKind::Claude,
@@ -9957,53 +9754,6 @@ mod tests {
             expected_model: Some("moonshotai/kimi-k2.5"),
             expected_stream: false,
         });
-    }
-
-    #[test]
-    fn codex_cursor_oauth_agentservice_contract_uses_chat_completions_fixture() {
-        let mut stored = stored_provider(
-            AppKind::Codex,
-            ProviderType::CursorOAuth,
-            json!({
-                "env": {
-                    "OPENAI_BASE_URL": "https://api2.cursor.sh",
-                    "OPENAI_API_KEY": "secret"
-                },
-                "modelMapping": {
-                    "upstreamModel": "composer-2.5"
-                }
-            }),
-        );
-        bind_managed_test_provider(&mut stored, "cursor-account");
-        let accounts = AccountStore {
-            accounts: vec![managed_test_account(
-                ProviderType::CursorOAuth,
-                "cursor-account",
-                "secret",
-                json!({}),
-            )],
-            ..Default::default()
-        };
-
-        assert_eq!(
-            capability_for(AppKind::Codex, ProviderType::CursorOAuth).support,
-            AdapterSupport::Native
-        );
-        assert_adapter_contract_with_accounts(
-            AdapterContract {
-                app: AppKind::Codex,
-                provider_type: ProviderType::CursorOAuth,
-                route: ProxyRoute::CodexResponses,
-                gemini_path: None,
-                stored,
-                request_body: br#"{"model":"gpt-5.5","input":"ping","stream":false}"#,
-                expected_endpoint: "https://api2.cursor.sh/v1/chat/completions",
-                expected_header: ("authorization", "Bearer secret"),
-                expected_model: Some("composer-2.5"),
-                expected_stream: false,
-            },
-            &accounts,
-        );
     }
 
     #[test]

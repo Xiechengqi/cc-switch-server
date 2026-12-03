@@ -461,36 +461,10 @@ test("Codex operation receipts remain independently gated", () => {
   assert.equal(websocket.longTailInputsPresent.codexWsPrewarmReceiptFile, true);
 });
 
-test("Cursor OAuth and API-key receipt inputs remain independently gated", () => {
-  const common = {
-    STAGE: "AB7",
-    SERVER_URL: "https://server.example.test",
-    TOKENSWITCH_CLIENT_TOKEN: "server-token",
-    TOKENSWITCH_SHARE_URL: "https://cursor-share.example.test",
-    ROUTER_API_TOKEN: "router-token",
-  };
-  const oauth = runEnvCheck({
-    ...common,
-    CURSOR_OAUTH_TEST_ACCOUNT: "cursor-oauth-account",
-    TOKENSWITCH_CURSOR_OAUTH_PROVIDER_ID: "cursor-oauth-provider",
-    TOKENSWITCH_CURSOR_OAUTH_SHARE_ID: "cursor-oauth-share",
-    TOKENSWITCH_CURSOR_OAUTH_MODEL: "composer-2.5-fast",
-    CURSOR_OAUTH_REAL_RECEIPT_FILE: "/tmp/cursor-oauth.json",
-  });
-  assert.equal(oauth.checks.cursorOauthGateStatus, "inputs-ready");
-  assert.equal(oauth.checks.cursorApiKeyGateStatus, "blocked-inputs");
-  assert.equal(oauth.longTailInputsPresent.cursorOauthReceiptFile, true);
-
-  const apiKey = runEnvCheck({
-    ...common,
-    TOKENSWITCH_CURSOR_API_KEY_PROVIDER_ID: "cursor-api-key-provider",
-    TOKENSWITCH_CURSOR_API_KEY_SHARE_ID: "cursor-api-key-share",
-    TOKENSWITCH_CURSOR_API_KEY_MODEL: "composer-2.5-fast",
-    CURSOR_API_KEY_REAL_RECEIPT_FILE: "/tmp/cursor-api-key.json",
-  });
-  assert.equal(apiKey.checks.cursorOauthGateStatus, "blocked-inputs");
-  assert.equal(apiKey.checks.cursorApiKeyGateStatus, "inputs-ready");
-  assert.equal(apiKey.longTailInputsPresent.cursorApiKeyReceiptFile, true);
+test("retired Cursor credentials are excluded from active release gates", () => {
+  const result = runEnvCheck({ STAGE: "AB7" });
+  assert(!Object.keys(result.checks).some(key => key.startsWith("cursor")));
+  assert(!Object.keys(result.longTailInputsPresent).some(key => key.startsWith("cursor")));
 });
 
 test("Copilot external gate requires one account, control plane, Share, and two Provider IDs", () => {

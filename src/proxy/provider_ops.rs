@@ -82,6 +82,9 @@ impl ProviderExecution {
         store: &ProviderStore,
         stored: StoredProvider,
     ) -> Result<Self, ProxyError> {
+        if let Some(error) = ProxyError::retired_cursor(stored.provider_type) {
+            return Err(error);
+        }
         stored
             .provider_type
             .ensure_active()
@@ -281,8 +284,7 @@ impl ProviderExecution {
             UpstreamProtocol::OpenAiResponses => Some("openai_responses"),
             UpstreamProtocol::GeminiNative => Some("gemini_native"),
             UpstreamProtocol::Special => match self.plan.driver_id.as_str() {
-                "special.cursor"
-                | "special.copilot"
+                "special.copilot"
                 | "special.qoder_cosy"
                 | "special.codebuddy_oauth"
                 | "special.workbuddy_oauth"
@@ -1188,8 +1190,7 @@ fn managed_auth(
 fn managed_auth_is_protocol_owned(execution: &ProviderExecution) -> bool {
     matches!(
         execution.plan.driver_id.as_str(),
-        "special.cursor"
-            | "special.kiro"
+        "special.kiro"
             | "special.qoder_cosy"
             | "special.codebuddy_oauth"
             | "special.workbuddy_oauth"
@@ -1300,7 +1301,6 @@ fn runtime_model_is_body_field(execution: &ProviderExecution) -> bool {
         UpstreamProtocol::Special => matches!(
             execution.plan.driver_id.as_str(),
             "special.opencode_zen"
-                | "special.cursor"
                 | "special.copilot"
                 | "special.kiro"
                 | "special.deepseek_account"

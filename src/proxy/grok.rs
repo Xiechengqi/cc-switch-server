@@ -16,7 +16,9 @@ use crate::domain::grok_cli::{
     grok_cli_user_agent, grok_cli_version, GROK_CLI_BASE_URL, GROK_CLI_CLIENT_IDENTIFIER,
     GROK_CLI_TOKEN_AUTH,
 };
-use crate::domain::providers::model_routing::DEFAULT_GROK_MODEL;
+use crate::domain::providers::model_routing::{
+    grok_requires_explicit_model_selection, normalize_grok_model, DEFAULT_GROK_MODEL,
+};
 
 const GROK_API_BASE: &str = "https://api.x.ai/v1";
 const GROK_WS_URL: &str = "wss://api.x.ai/v1/responses";
@@ -833,7 +835,22 @@ fn grok_completed_search_kind(item: &Value) -> Option<&'static str> {
     }
 }
 
+pub(super) fn wire_effort(body: &Value) -> Option<String> {
+    body.pointer("/reasoning/effort")
+        .or_else(|| body.get("reasoning_effort"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| {
+            !v.is_empty()
+                && v.len() <= 32
+                && v.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .map(str::to_ascii_lowercase)
+}
+
 pub(super) struct GrokForwardContract {
+    pub effective_reasoning_effort: Option<String>,
     pub session_id: Option<String>,
     pub headers: Vec<(&'static str, String)>,
     pub actual_model: String,
@@ -929,7 +946,15 @@ pub(super) fn apply_forward_contract_with_reasoning_capability(
     let protocol_transform =
         patch_grok_request_body_with_reasoning_capability(body, route, reasoning_capability)?;
     record_protocol_transform(&protocol_transform, "http");
-    let model = request_model(body).unwrap_or_else(|| DEFAULT_GROK_MODEL.to_string());
+    let wire: Value = serde_json::from_slice(body)
+        .map_err(|_| ProxyError::bad_request("invalid Grok wire request"))?;
+    let effective_reasoning_effort = wire_effort(&wire);
+    let model = wire
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or(DEFAULT_GROK_MODEL)
+        .to_string();
+    drop(wire);
     let session_id = grok_session_id(
         downstream_headers,
         downstream_session_id,
@@ -983,6 +1008,7 @@ pub(super) fn apply_forward_contract_with_reasoning_capability(
         headers.push(("x-grok-cache-identity", identity));
     }
     Ok(GrokForwardContract {
+        effective_reasoning_effort,
         session_id,
         headers,
         actual_model: model,
@@ -1295,6 +1321,11 @@ fn patch_grok_request_value(
                 .and_then(Value::as_str)
                 .unwrap_or(DEFAULT_GROK_MODEL),
         );
+        if grok_requires_explicit_model_selection(&model) {
+            return Err(ProxyError::bad_request(
+                "This Cursor model or agent mode requires an explicit Grok model selection",
+            ));
+        }
         object.insert("model".to_string(), Value::String(model.clone()));
         model
     };
@@ -1922,19 +1953,6 @@ pub(super) fn normalized_model(model: Option<&str>) -> String {
         .unwrap_or_else(|| DEFAULT_GROK_MODEL.to_string())
 }
 
-fn normalize_grok_model(model: &str) -> String {
-    match model.trim() {
-        "" | "grok" | "grok-latest" => DEFAULT_GROK_MODEL.to_string(),
-        "grok-build-latest" | "grok-4.6-latest" => DEFAULT_GROK_MODEL.to_string(),
-        "grok-4.5-latest" => "grok-4.5".to_string(),
-        "grok-build" => "grok-build-0.1".to_string(),
-        "grok-composer" => "grok-composer-2.5-fast".to_string(),
-        "grok-4.20-reasoning" => "grok-4.20-0309-reasoning".to_string(),
-        "grok-4.20-non-reasoning" => "grok-4.20-0309-non-reasoning".to_string(),
-        other => other.to_string(),
-    }
-}
-
 fn grok_session_id(
     headers: &HeaderMap,
     downstream_session_id: Option<&str>,
@@ -1984,6 +2002,17 @@ fn sanitize_reasoning(
 ) {
     if let Some(capability) = capability {
         sanitize_catalog_reasoning_effort(object, capability);
+        return;
+    }
+    if model.starts_with("grok-composer-") {
+        // Composer has no static effort menu. Summary is an independent client control.
+        if let Some(reasoning) = object.get_mut("reasoning").and_then(Value::as_object_mut) {
+            reasoning.remove("effort");
+            if reasoning.is_empty() {
+                object.remove("reasoning");
+            }
+        }
+        object.remove("reasoning_effort");
         return;
     }
     if grok_model_supports_reasoning_effort(model) {
@@ -2706,6 +2735,27 @@ mod tests {
             }),
             Some("session-1")
         );
+    }
+
+    #[test]
+    fn composer_keeps_summary_and_requires_an_explicit_fast_selector() {
+        for alias in ["grok-composer", "composer-2.5-fast", "cursor-composer-fast"] {
+            let body = ws_request_body(json!({"model":alias,"input":"ping","reasoning":{"effort":"high","summary":"auto"}}), None).unwrap();
+            assert_eq!(body["response"]["model"], "grok-composer-2.5-fast");
+            assert_eq!(body["response"]["reasoning"], json!({"summary":"auto"}));
+        }
+        for old in [
+            "cursor",
+            "cursor-plan:grok-4.6",
+            "cursor-ask",
+            "cursor-composer",
+            "composer-2.5",
+        ] {
+            assert!(
+                ws_request_body(json!({"model":old,"input":"ping"}), None).is_err(),
+                "{old}"
+            );
+        }
     }
 
     #[test]

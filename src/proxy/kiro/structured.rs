@@ -1,6 +1,6 @@
 use serde_json::{json, Value};
 
-use crate::proxy::{cursor::tool_schema, ProxyError};
+use crate::proxy::{json_schema, ProxyError};
 
 pub(super) const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
@@ -18,7 +18,7 @@ pub(crate) fn schema_from_request(request: &Value) -> Result<Option<Value>, Prox
         .pointer("/json_schema/schema")
         .or_else(|| format.get("schema"))
         .ok_or_else(|| ProxyError::bad_request("Kiro structured output requires a JSON schema"))?;
-    tool_schema::validate_tool_schema(schema).map_err(|_| {
+    json_schema::validate_tool_schema(schema).map_err(|_| {
         ProxyError::bad_request(
             "Kiro structured output schema is invalid or exceeds validation limits",
         )
@@ -76,7 +76,7 @@ pub(super) fn extract(text: &str, schema: &Value) -> Option<String> {
         let mut values = serde_json::Deserializer::from_str(remaining).into_iter::<Value>();
         if let Some(Ok(value)) = values.next() {
             let consumed = values.byte_offset();
-            if tool_schema::validate_tool_arguments(schema, &value).is_ok() {
+            if json_schema::validate_tool_arguments(schema, &value).is_ok() {
                 selected = serde_json::to_string(&value).ok();
             }
             remaining = &remaining[consumed..];

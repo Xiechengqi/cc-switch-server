@@ -6,17 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use crate::cursor_client_contract::{
-    cursor_membership_label, DASHBOARD_ORIGIN, DASHBOARD_REFERER, DASHBOARD_USER_AGENT,
-    DEFAULT_DASHBOARD_PROFILE_URL,
-};
 use crate::domain::accounts::claude_subscription::{
     resolve_claude_subscription, ClaudeSubscriptionCandidate, ClaudeSubscriptionResolution,
     ClaudeSubscriptionSource,
-};
-use crate::domain::accounts::cursor_import::{
-    cursor_account_id_from_stable_subject, cursor_workos_user_id_from_access_token,
-    normalize_cursor_access_token,
 };
 use crate::domain::accounts::grok_subscription::canonical_grok_subscription_level;
 use crate::domain::accounts::store::{
@@ -47,7 +39,6 @@ pub enum OAuthRequestBodyFormat {
 pub enum OAuthAuthorizeFlow {
     AuthorizationCode,
     AuthorizationCodePkce,
-    CursorDeepControl,
     Unsupported,
 }
 
@@ -286,9 +277,6 @@ pub const CLAUDE_WEB_PASTE_REDIRECT_URI: &str = "https://platform.claude.com/oau
 pub const CLAUDE_API_TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token";
 pub const CLAUDE_PLATFORM_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 static GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-static CURSOR_TOKEN_URLS: &[&str] = &["https://api2.cursor.sh/auth/exchange_user_api_key"];
-static CURSOR_AUTHORIZE_URL: &str = "https://cursor.com/loginDeepControl";
-static CURSOR_POLL_URL: &str = "https://api2.cursor.sh/auth/poll";
 static ANTIGRAVITY_TOKEN_URLS: &[&str] = &["https://oauth2.googleapis.com/token"];
 static ANTIGRAVITY_AUTHORIZE_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs";
 static AGY_AUTHORIZE_SCOPE: &str = "openid https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode";
@@ -636,26 +624,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             refresh_capability: OAuthRefreshCapability::Unavailable,
             quota_capability: OAuthQuotaCapability::CachedOnly,
         }),
-        ProviderType::CursorOAuth => Some(OAuthProviderSpec {
-            provider_type,
-            stage: OAuthSupportStage::NativeRefreshProfile,
-            authorize_url: Some(CURSOR_AUTHORIZE_URL),
-            authorize_flow: OAuthAuthorizeFlow::CursorDeepControl,
-            authorize_scope: None,
-            token_urls: CURSOR_TOKEN_URLS,
-            token_body_format: OAuthRequestBodyFormat::Json,
-            client_id: Some("KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"),
-            client_id_env: Some("TOKENSWITCH_CLIENT_CURSOR_CLIENT_ID"),
-            client_secret: None,
-            client_secret_env: None,
-            refresh_scope: None,
-            user_agent: Some(DASHBOARD_USER_AGENT),
-            profile_url: Some("https://cursor.com/api/auth/me"),
-            profile_strategy: OAuthProfileStrategy::UserInfoEndpoint,
-            quota_strategy: OAuthQuotaStrategy::ProviderSnapshot,
-            refresh_capability: OAuthRefreshCapability::OAuthRequest,
-            quota_capability: OAuthQuotaCapability::ImportedSnapshot,
-        }),
+        ProviderType::CursorOAuth | ProviderType::CursorApiKey => None,
         ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => Some(OAuthProviderSpec {
             provider_type,
             stage: OAuthSupportStage::NativeRefreshProfile,
@@ -841,7 +810,6 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             quota_capability: OAuthQuotaCapability::LiveRefresh,
         }),
         ProviderType::DeepSeekAccount
-        | ProviderType::CursorApiKey
         | ProviderType::OllamaCloud
         | ProviderType::AwsBedrock
         | ProviderType::Nvidia
@@ -868,7 +836,6 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             },
             refresh_capability: OAuthRefreshCapability::Unavailable,
             quota_capability: match provider_type {
-                ProviderType::CursorApiKey => OAuthQuotaCapability::ImportedSnapshot,
                 ProviderType::OllamaCloud => OAuthQuotaCapability::LiveRefresh,
                 ProviderType::DeepSeekAccount
                 | ProviderType::AwsBedrock
@@ -924,7 +891,6 @@ pub fn provider_token_exchange_available(provider_type: ProviderType) -> bool {
         provider_type,
         ProviderType::CodexOAuth
             | ProviderType::ClaudeOAuth
-            | ProviderType::CursorOAuth
             | ProviderType::AntigravityOAuth
             | ProviderType::AgyOAuth
             | ProviderType::GrokOAuth
@@ -1012,18 +978,6 @@ pub fn build_authorize_url(
             ];
             Ok(format!("{authorize_url}?{}", query_string(&params)))
         }
-        OAuthAuthorizeFlow::CursorDeepControl => {
-            let code_challenge = code_challenge
-                .filter(|value| !value.trim().is_empty())
-                .ok_or_else(|| missing_credential("code_challenge is required"))?;
-            let params = vec![
-                ("challenge", code_challenge.to_string()),
-                ("uuid", state.to_string()),
-                ("mode", "login".to_string()),
-                ("redirectTarget", "cli".to_string()),
-            ];
-            Ok(format!("{authorize_url}?{}", query_string(&params)))
-        }
         OAuthAuthorizeFlow::Unsupported => Err(unsupported_login(provider_type)),
     }
 }
@@ -1107,29 +1061,6 @@ pub fn build_authorization_code_request(
     })
 }
 
-pub fn build_cursor_poll_request(
-    state: &str,
-    verifier: &str,
-) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
-    let params = vec![
-        ("uuid", state.to_string()),
-        ("verifier", verifier.to_string()),
-    ];
-    Ok(OAuthHttpRequest {
-        method: "GET",
-        url: format!("{CURSOR_POLL_URL}?{}", query_string(&params)),
-        headers: vec![
-            (
-                "Accept".to_string(),
-                "application/json, text/plain, */*".to_string(),
-            ),
-            ("User-Agent".to_string(), DASHBOARD_USER_AGENT.to_string()),
-        ],
-        body: Value::Null,
-        body_format: OAuthRequestBodyFormat::Json,
-    })
-}
-
 pub fn token_expires_soon(account: &Account, now_ms: i64) -> bool {
     account
         .expires_at
@@ -1161,10 +1092,8 @@ pub fn build_refresh_request_for_token_url(
     account: &Account,
     token_url: &str,
 ) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
-    if provider_type.is_retired() {
-        return Err(missing_credential(
-            "gemini_cli is retired; sign in to agy_oauth explicitly",
-        ));
+    if let Some((_, reason)) = provider_type.retirement() {
+        return Err(missing_credential(reason));
     }
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     validate_oauth_endpoint_url(provider_type, token_url)?;
@@ -1173,23 +1102,6 @@ pub fn build_refresh_request_for_token_url(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| missing_credential("refresh token is required"))?;
-    if provider_type == ProviderType::CursorOAuth {
-        let mut headers = vec![
-            ("Content-Type".to_string(), "application/json".to_string()),
-            (
-                "Authorization".to_string(),
-                format!("Bearer {refresh_token}"),
-            ),
-        ];
-        set_oauth_user_agent(&mut headers, provider_type, token_url, spec.user_agent);
-        return Ok(OAuthHttpRequest {
-            method: "POST",
-            url: token_url.to_string(),
-            headers,
-            body: json!({}),
-            body_format: OAuthRequestBodyFormat::Json,
-        });
-    }
     let client_id = resolve_client_id(&spec, account)?;
     let client_secret = resolve_client_secret(&spec, account)?;
 
@@ -1248,9 +1160,6 @@ pub fn build_profile_request(
     provider_type: ProviderType,
     access_token: &str,
 ) -> Option<OAuthHttpRequest> {
-    if provider_type == ProviderType::CursorOAuth {
-        return None;
-    }
     let spec = oauth_provider_spec(provider_type)?;
     let profile_url = spec.profile_url?;
     let mut headers = vec![
@@ -1270,36 +1179,6 @@ pub fn build_profile_request(
         method: "GET",
         url: profile_url.to_string(),
         headers,
-        body: Value::Null,
-        body_format: OAuthRequestBodyFormat::Json,
-    })
-}
-
-pub fn build_cursor_profile_request(
-    access_token: &str,
-    workos_user_id: &str,
-) -> Option<OAuthHttpRequest> {
-    let access_token = access_token.trim();
-    let workos_user_id = workos_user_id.trim();
-    if access_token.is_empty() || workos_user_id.is_empty() {
-        return None;
-    }
-    Some(OAuthHttpRequest {
-        method: "GET",
-        url: DEFAULT_DASHBOARD_PROFILE_URL.to_string(),
-        headers: vec![
-            (
-                "Cookie".to_string(),
-                format!("WorkosCursorSessionToken={workos_user_id}::{access_token}"),
-            ),
-            ("Origin".to_string(), DASHBOARD_ORIGIN.to_string()),
-            ("Referer".to_string(), DASHBOARD_REFERER.to_string()),
-            (
-                "Accept".to_string(),
-                "application/json, text/plain, */*".to_string(),
-            ),
-            ("User-Agent".to_string(), DASHBOARD_USER_AGENT.to_string()),
-        ],
         body: Value::Null,
         body_format: OAuthRequestBodyFormat::Json,
     })
@@ -1335,11 +1214,7 @@ pub fn refresh_update_from_token_response(
         .and_then(|quota| quota.tiers.first())
         .and_then(|tier| tier.utilization)
         .map(|utilization| utilization * 100.0);
-    let access_token = if provider_type == ProviderType::CursorOAuth {
-        normalize_cursor_access_token(&response.access_token).to_string()
-    } else {
-        response.access_token.clone()
-    };
+    let access_token = response.access_token.clone();
     AccountRefreshUpdate {
         email: identity.email.clone(),
         access_token: Some(access_token),
@@ -1357,12 +1232,7 @@ pub fn refresh_update_from_token_response(
             .map(|_| now_ms.saturating_add(quota_refresh_interval_ms)),
         expires_at: response
             .expires_in
-            .map(|seconds| now_ms.saturating_add(seconds.saturating_mul(1000)))
-            .or_else(|| {
-                (provider_type == ProviderType::CursorOAuth)
-                    .then(|| cursor_token_expiry_ms(&response.access_token))
-                    .flatten()
-            }),
+            .map(|seconds| now_ms.saturating_add(seconds.saturating_mul(1000))),
         ..Default::default()
     }
 }
@@ -1479,13 +1349,7 @@ pub fn refresh_update_from_profile_response(
     now_ms: i64,
     quota_refresh_interval_ms: i64,
 ) -> AccountRefreshUpdate {
-    let mut identity = identity_from_provider_value(&raw).unwrap_or_default();
-    if provider_type == ProviderType::CursorOAuth {
-        identity.plan_type = identity
-            .plan_type
-            .as_deref()
-            .and_then(cursor_membership_label);
-    }
+    let identity = identity_from_provider_value(&raw).unwrap_or_default();
     let claude_subscription = (provider_type == ProviderType::ClaudeOAuth)
         .then(|| claude_subscription_from_bootstrap_profile(&raw))
         .flatten();
@@ -1640,10 +1504,8 @@ fn upsert_input_from_login_response_inner(
     quota_refresh_interval_ms: i64,
     verified_identity: Option<&OAuthIdentity>,
 ) -> Result<UpsertAccountInput, OAuthErrorClassification> {
-    if provider_type.is_retired() {
-        return Err(missing_credential(
-            "gemini_cli is retired; sign in to agy_oauth explicitly",
-        ));
+    if let Some((_, reason)) = provider_type.retirement() {
+        return Err(missing_credential(reason));
     }
     if provider_type == ProviderType::ClaudeOAuth
         && claude_scope_is_inference_only(response.scope.as_deref())
@@ -1871,19 +1733,12 @@ fn unverified_identity_from_token_response(
         let fallback = openai_identity_from_jwt(&response.access_token).unwrap_or_default();
         return merge_verified_openai_identities(primary, fallback).unwrap_or_default();
     }
-    let mut identity = response
+    response
         .id_token
         .as_deref()
         .and_then(identity_from_jwt)
-        .or_else(|| identity_from_jwt(normalize_cursor_access_token(&response.access_token)))
-        .unwrap_or_default();
-    if provider_type == ProviderType::CursorOAuth {
-        if let Some(subject) = cursor_workos_user_id_from_access_token(&response.access_token) {
-            identity.subject = Some(subject.clone());
-            identity.account_id = cursor_account_id_from_stable_subject(&subject);
-        }
-    }
-    identity
+        .or_else(|| identity_from_jwt(&response.access_token))
+        .unwrap_or_default()
 }
 
 pub fn identity_from_jwt(token: &str) -> Option<OAuthIdentity> {
@@ -2287,13 +2142,6 @@ fn decode_jwt_claims(token: &str) -> Option<Value> {
     serde_json::from_slice(&decoded).ok()
 }
 
-fn cursor_token_expiry_ms(token: &str) -> Option<i64> {
-    decode_jwt_claims(normalize_cursor_access_token(token))?
-        .get("exp")?
-        .as_i64()
-        .map(|seconds| seconds.saturating_mul(1000))
-}
-
 fn profile_value(
     provider_type: ProviderType,
     identity: &OAuthIdentity,
@@ -2316,7 +2164,6 @@ fn profile_value(
     });
     enrich_codex_profile_value(provider_type, identity, &mut value);
     enrich_grok_profile_value(provider_type, raw, &mut value);
-    enrich_cursor_profile_value(provider_type, identity, &mut value, "oauth_refresh");
     Some(value)
 }
 
@@ -2334,43 +2181,6 @@ fn login_identity(
         if let Some(profile_raw) = profile_raw {
             identity = identity_from_provider_value(profile_raw).unwrap_or_default();
         }
-    }
-    if provider_type == ProviderType::CursorOAuth {
-        if let Some(profile_identity) = profile_raw.and_then(identity_from_provider_value) {
-            if identity.email.is_none() {
-                identity.email = profile_identity.email;
-            }
-            if identity.plan_type.is_none() {
-                identity.plan_type = profile_identity.plan_type;
-            }
-            if identity.subscription_expires_at.is_none() {
-                identity.subscription_expires_at = profile_identity.subscription_expires_at;
-            }
-        }
-        let stable_subject = cursor_workos_user_id_from_access_token(&response.access_token)
-            .or_else(|| {
-                response
-                    .id_token
-                    .as_deref()
-                    .and_then(cursor_workos_user_id_from_access_token)
-            })
-            .or_else(|| {
-                profile_raw.and_then(|value| string_at(value, &["/sub", "/user_id", "/id"]))
-            });
-        if let Some(subject) = stable_subject {
-            identity.subject = Some(subject.clone());
-            identity.account_id = cursor_account_id_from_stable_subject(&subject);
-        } else if let Some(refresh_token) = response
-            .refresh_token
-            .as_deref()
-            .filter(|value| !value.trim().is_empty())
-        {
-            identity.account_id = Some(cursor_account_id_from_refresh_token(refresh_token));
-        }
-        identity.plan_type = identity
-            .plan_type
-            .as_deref()
-            .and_then(cursor_membership_label);
     }
     if identity.email.is_none() {
         identity.email = profile_raw.and_then(|value| {
@@ -2426,7 +2236,6 @@ fn login_profile_value(
     });
     enrich_codex_profile_value(provider_type, identity, &mut value);
     enrich_grok_profile_value(provider_type, token_raw, &mut value);
-    enrich_cursor_profile_value(provider_type, identity, &mut value, "oauth_login");
     if let Some(resolution) = claude_subscription.as_ref() {
         apply_claude_subscription_to_profile(&mut value, resolution);
     }
@@ -2510,15 +2319,6 @@ fn login_raw_value(token_raw: Value, profile_raw: Option<Value>) -> Value {
         }),
         None => token_raw,
     }
-}
-
-fn cursor_account_id_from_refresh_token(refresh_token: &str) -> String {
-    let digest = Sha256::digest(refresh_token.as_bytes());
-    let hex = digest
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    format!("cursor_{}", &hex[..24])
 }
 
 fn identity_from_provider_value(value: &Value) -> Option<OAuthIdentity> {
@@ -2649,29 +2449,6 @@ fn enrich_grok_profile_value(provider_type: ProviderType, token_raw: &Value, val
     }
     value["claimsTrust"] = Value::String("unverified_display_only".to_string());
     value["unverifiedTokenClaims"] = claims;
-}
-
-fn enrich_cursor_profile_value(
-    provider_type: ProviderType,
-    identity: &OAuthIdentity,
-    value: &mut Value,
-    source: &str,
-) {
-    if provider_type != ProviderType::CursorOAuth {
-        return;
-    }
-    let Some(subject) = identity
-        .subject
-        .as_deref()
-        .map(str::trim)
-        .filter(|subject| !subject.is_empty())
-    else {
-        return;
-    };
-    value["cursorIdentity"] = json!({
-        "subject": subject,
-        "source": source,
-    });
 }
 
 fn split_scopes(scope: &str) -> Vec<String> {
@@ -3685,146 +3462,6 @@ mod tests {
     }
 
     #[test]
-    fn cursor_poll_response_import_uses_workos_subject_hash_id() {
-        let access_token = jwt(r#"{"sub":"workos-subject","email":"cursor@example.com"}"#);
-        let raw = json!({
-            "accessToken": access_token,
-            "refreshToken": "refresh-new",
-            "email": "cursor@example.com"
-        });
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::CursorOAuth,
-            &response,
-            raw,
-            None,
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(
-            input.id,
-            cursor_account_id_from_stable_subject("workos-subject")
-        );
-        assert_eq!(input.email.as_deref(), Some("cursor@example.com"));
-        assert_eq!(input.refresh_token.as_deref(), Some("refresh-new"));
-    }
-
-    #[test]
-    fn cursor_login_import_persists_dashboard_account_and_membership() {
-        let access_token = jwt(r#"{"sub":"workos-subject"}"#);
-        let raw = json!({
-            "accessToken": access_token,
-            "refreshToken": "refresh-new"
-        });
-        let profile = json!({
-            "userEmail": "owner@example.com",
-            "stripeStatus": {"membershipType": "pro_plus"}
-        });
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::CursorOAuth,
-            &response,
-            raw,
-            Some(profile),
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(input.email.as_deref(), Some("owner@example.com"));
-        assert_eq!(input.subscription_level.as_deref(), Some("Cursor Pro+"));
-        let stored_profile = input.profile.expect("profile");
-        assert_eq!(stored_profile["email"], "owner@example.com");
-        assert_eq!(stored_profile["planType"], "Cursor Pro+");
-        assert_eq!(
-            stored_profile["profileRaw"]["stripeStatus"]["membershipType"],
-            "pro_plus"
-        );
-    }
-
-    #[test]
-    fn cursor_profile_refresh_persists_dashboard_account_and_membership() {
-        let update = refresh_update_from_profile_response(
-            ProviderType::CursorOAuth,
-            json!({
-                "userEmail": "owner@example.com",
-                "stripeStatus": {"membershipType": "pro_plus"}
-            }),
-            1_000,
-            30 * 60 * 1000,
-        );
-
-        assert_eq!(update.email.as_deref(), Some("owner@example.com"));
-        assert_eq!(update.subscription_level.as_deref(), Some("Cursor Pro+"));
-        let profile = update.profile.expect("profile");
-        assert_eq!(profile["email"], "owner@example.com");
-        assert_eq!(profile["planType"], "Cursor Pro+");
-        assert_eq!(profile["raw"]["stripeStatus"]["membershipType"], "pro_plus");
-    }
-
-    #[test]
-    fn cursor_login_import_uses_profile_subject_when_tokens_have_no_subject() {
-        let raw = json!({
-            "accessToken": "access-new",
-            "refreshToken": "refresh-new",
-            "email": "cursor@example.com"
-        });
-        let profile = json!({
-            "sub": "profile-workos-subject",
-            "email": "cursor@example.com"
-        });
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::CursorOAuth,
-            &response,
-            raw,
-            Some(profile),
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(
-            input.id,
-            cursor_account_id_from_stable_subject("profile-workos-subject")
-        );
-    }
-
-    #[test]
-    fn cursor_poll_response_import_falls_back_to_refresh_token_hash_id() {
-        let id_token = jwt(r#"{"email":"cursor@example.com"}"#);
-        let raw = json!({
-            "accessToken": "access-new",
-            "refreshToken": "refresh-new",
-            "idToken": id_token,
-            "email": "cursor@example.com"
-        });
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::CursorOAuth,
-            &response,
-            raw,
-            None,
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(
-            input.id.as_deref(),
-            Some(cursor_account_id_from_refresh_token("refresh-new").as_str())
-        );
-        assert_eq!(input.email.as_deref(), Some("cursor@example.com"));
-        assert_eq!(input.refresh_token.as_deref(), Some("refresh-new"));
-        assert!(input
-            .id_token
-            .as_deref()
-            .is_some_and(|value| { value.contains("eyJlbWFpbCI6ImN1cnNvckBleGFtcGxlLmNvbSJ9") }));
-    }
-
-    #[test]
     fn parses_camel_case_token_response_and_access_token_identity() {
         let access_token = jwt(
             r#"{"sub":"subject-123","https://api.openai.com/auth":{"chatgpt_account_id":"workspace-123","chatgpt_plan_type":"team"},"https://api.openai.com/profile":{"email":"owner@example.com"}}"#,
@@ -3904,12 +3541,6 @@ mod tests {
     fn profile_request_exists_only_for_endpoint_based_providers() {
         assert!(build_profile_request(ProviderType::CodexOAuth, "token").is_none());
         assert!(build_profile_request(ProviderType::CursorOAuth, "token").is_none());
-        let request = build_cursor_profile_request("token", "workos-user").unwrap();
-        assert_eq!(request.method, "GET");
-        assert_eq!(request.url, "https://cursor.com/api/auth/me");
-        assert!(request.headers.iter().any(|(name, value)| {
-            name == "Cookie" && value == "WorkosCursorSessionToken=workos-user::token"
-        }));
     }
 
     #[test]
@@ -3927,28 +3558,11 @@ mod tests {
         assert_eq!(gemini.body["client_id"], "gemini-client-fixture");
         assert_eq!(gemini.body["client_secret"], "gemini-secret-fixture");
 
-        let cursor = build_refresh_request(
+        assert!(build_refresh_request(
             ProviderType::CursorOAuth,
-            &account_with_raw(
-                ProviderType::CursorOAuth,
-                json!({"clientId":"cursor-client-fixture"}),
-            ),
+            &account_with_raw(ProviderType::CursorOAuth, json!({}))
         )
-        .expect("cursor request");
-        assert_eq!(
-            cursor.url,
-            "https://api2.cursor.sh/auth/exchange_user_api_key"
-        );
-        assert_eq!(cursor.body_format, OAuthRequestBodyFormat::Json);
-        assert_eq!(cursor.body, json!({}));
-        assert!(cursor.body.get("client_secret").is_none());
-        assert!(cursor
-            .headers
-            .iter()
-            .any(|(name, value)| { name == "Authorization" && value == "Bearer refresh-token" }));
-        assert!(cursor.headers.iter().any(|(name, value)| {
-            name == "User-Agent" && value == "Cursor/1.1.6 (tokenswitch browser login)"
-        }));
+        .is_err());
 
         let antigravity = build_refresh_request(
             ProviderType::AntigravityOAuth,
@@ -3973,7 +3587,6 @@ mod tests {
 
         for provider_type in [
             ProviderType::ClaudeOAuth,
-            ProviderType::CursorOAuth,
             ProviderType::AntigravityOAuth,
             ProviderType::AgyOAuth,
         ] {
@@ -3985,7 +3598,6 @@ mod tests {
         for provider_type in [
             ProviderType::GeminiCli,
             ProviderType::DeepSeekAccount,
-            ProviderType::CursorApiKey,
             ProviderType::OllamaCloud,
             ProviderType::AwsBedrock,
             ProviderType::Nvidia,
@@ -3994,6 +3606,11 @@ mod tests {
             let spec = oauth_provider_spec(provider_type).unwrap();
             assert_eq!(spec.stage, OAuthSupportStage::ManualImportOnly);
             assert!(spec.token_urls.is_empty());
+        }
+
+        for kind in [ProviderType::CursorOAuth, ProviderType::CursorApiKey] {
+            assert!(oauth_provider_spec(kind).is_none());
+            assert!(!provider_token_exchange_available(kind));
         }
 
         let kiro = oauth_provider_spec(ProviderType::KiroOAuth).unwrap();
@@ -4049,16 +3666,6 @@ mod tests {
                 OAuthQuotaCapability::LiveRefresh,
             ),
             (
-                ProviderType::CursorOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::ImportedSnapshot,
-            ),
-            (
-                ProviderType::CursorApiKey,
-                OAuthRefreshCapability::Unavailable,
-                OAuthQuotaCapability::ImportedSnapshot,
-            ),
-            (
                 ProviderType::AntigravityOAuth,
                 OAuthRefreshCapability::OAuthRequest,
                 OAuthQuotaCapability::LiveRefresh,
@@ -4090,7 +3697,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(cases.len(), 16);
+        assert_eq!(cases.len(), 14);
         for (provider_type, refresh_capability, quota_capability) in cases {
             let spec = oauth_provider_spec(provider_type).expect("provider spec");
             assert_eq!(

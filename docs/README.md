@@ -64,7 +64,7 @@
 | [proxy-comparison-plan-2026-11-27.md](provider/proxy-comparison-plan-2026-11-27.md) | 权威（研究快照，实施见总账 §24） | R6：OpenCode/Zen 与 15 个推荐参考仓的提交态对比、当前缺口、分阶段增强及验收条件 |
 | [proxy-provider-focus-plan-2026-11-27.md](provider/proxy-provider-focus-plan-2026-11-27.md) | 权威（研究快照，实施见总账 §24） | R6F：Claude、OpenAI/Codex、Grok、Antigravity/Agy、Buddy 的深入对比；四项静态确认缺口、条件协议研究与逐项验收计划 |
 | [proxy-implementation-review-2026-11-27.md](provider/proxy-implementation-review-2026-11-27.md) | 权威（本轮离线实施与 review 完成） | R6/R6F 21 项实施/条件退出、冻结源完整测试、验证方法与真实门禁 |
-| [cursor.md](provider/cursor.md) | 权威 | Cursor AgentService 验收 |
+| [cursor.md](provider/cursor.md) | 权威 | Cursor 退役与 Grok Build 迁移 |
 | [code-plan-delta-2026-08-23.md](provider/code-plan-delta-2026-08-23.md) | 权威 | 2026-08-23 Code Plan 协议增量、证据边界与 live 缺口 |
 | [code-plan-enhancement-2026-08-24.md](provider/code-plan-enhancement-2026-08-24.md) | 权威 | 七类低于 9 分 Code Plan 的参考、实施、拒绝项、不变量证明与 live gates |
 | [code-plan-implementation-2026-08-30.md](provider/code-plan-implementation-2026-08-30.md) | 权威 | 低分 Code Plan 的 15 个循环实施真值；Loop 13/14 为 CodeBuddy CN/Intl 与 Trae CN Solo，Loop 15 为 Qoder Global/CN wire 分项追平，包含代码落点、专项验收和整体 review gate |

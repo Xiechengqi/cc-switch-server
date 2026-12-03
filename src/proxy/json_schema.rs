@@ -1,4 +1,4 @@
-//! Bounded JSON Schema validation for client-declared Cursor tools.
+//! Bounded JSON Schema validation for client-declared tool and output schemas.
 //!
 //! This intentionally implements the assertion subset used by code-agent tool
 //! schemas. Remote references and unbounded recursion are rejected: a schema is
@@ -64,7 +64,7 @@ pub fn validate_tool_arguments(schema: &Value, instance: &Value) -> Result<(), T
         .unwrap_or(true)
     {
         return Err(ToolSchemaError::complexity(
-            "Cursor tool arguments exceed the 1 MiB validation limit",
+            "tool arguments exceed the 1 MiB validation limit",
         ));
     }
     let mut context = ValidationContext {
@@ -76,19 +76,18 @@ pub fn validate_tool_arguments(schema: &Value, instance: &Value) -> Result<(), T
     context.validate(schema, instance, "$", 0, 0).map(|_| ())
 }
 
-/// Validate every schema-bearing branch before opening an AgentService run.
+/// Validate every schema-bearing branch before forwarding a request.
 ///
 /// Argument validation is necessarily instance-directed; this separate pass
 /// prevents malformed declarations in an unvisited `oneOf`, `$defs`, or
-/// conditional branch from being deferred to Cursor (where they otherwise
-/// surface as an opaque upstream 5xx).
+/// conditional branch from reaching the upstream provider.
 pub fn validate_tool_schema(schema: &Value) -> Result<(), ToolSchemaError> {
     if serde_json::to_vec(schema)
         .map(|encoded| encoded.len() > MAX_SCHEMA_BYTES)
         .unwrap_or(true)
     {
         return Err(ToolSchemaError::complexity(
-            "Cursor tool schema exceeds the 1 MiB declaration limit",
+            "tool schema exceeds the 1 MiB declaration limit",
         ));
     }
     if !schema.is_object() {
@@ -117,7 +116,7 @@ impl SchemaInspection<'_> {
         self.schema_nodes = self.schema_nodes.saturating_add(1);
         if self.schema_nodes > MAX_SCHEMA_NODES || depth > MAX_SCHEMA_DEPTH {
             return Err(ToolSchemaError::complexity(
-                "Cursor tool schema exceeds validation complexity limits",
+                "tool schema exceeds validation complexity limits",
             ));
         }
         let object = match schema {
@@ -165,7 +164,7 @@ impl SchemaInspection<'_> {
                 || !self.active_refs.insert(reference.to_string())
             {
                 return Err(ToolSchemaError::complexity(
-                    "Cursor tool schema contains a recursive or excessive $ref chain",
+                    "tool schema contains a recursive or excessive $ref chain",
                 ));
             }
             let result = self.visit(&target, depth + 1);
@@ -316,7 +315,7 @@ impl SchemaInspection<'_> {
         self.patterns = self.patterns.saturating_add(1);
         if self.patterns > MAX_PATTERNS || pattern.len() > MAX_PATTERN_BYTES {
             return Err(ToolSchemaError::complexity(
-                "Cursor tool schema exceeds regex complexity limits",
+                "tool schema exceeds regex complexity limits",
             ));
         }
         Regex::new(pattern)
@@ -347,7 +346,7 @@ impl ValidationContext<'_> {
             || instance_depth > MAX_INSTANCE_DEPTH
         {
             return Err(ToolSchemaError::complexity(
-                "Cursor tool schema exceeds validation complexity limits",
+                "tool schema exceeds validation complexity limits",
             ));
         }
         match schema {
@@ -379,7 +378,7 @@ impl ValidationContext<'_> {
             if self.active_refs.len() >= MAX_REF_HOPS || !self.active_refs.insert(reference.into())
             {
                 return Err(ToolSchemaError::complexity(
-                    "Cursor tool schema contains a recursive or excessive $ref chain",
+                    "tool schema contains a recursive or excessive $ref chain",
                 ));
             }
             let result = self.validate(&target, instance, path, schema_depth + 1, instance_depth);

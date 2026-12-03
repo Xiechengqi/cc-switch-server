@@ -44,8 +44,6 @@ export const SUBSCRIPTION_FAMILY_IDS = [
   "family.antigravity_oauth",
   "family.antigravity_cli",
   "family.grok_oauth",
-  "family.cursor_oauth",
-  "family.cursor_api_key",
   "family.ollama_cloud",
   "family.kiro_oauth",
   "family.amazon_q_oauth",

@@ -1345,24 +1345,6 @@ async fn web_invoke_dispatch(
             .await?;
             Ok(json!({ "ok": response.ok, "account": account }))
         }
-        "cursor_import_local_auth" => {
-            let response = import_cursor_local_auth(State(state.clone()), headers.clone())
-                .await?
-                .0;
-            let account = web_managed_auth_account_by_id(
-                state,
-                &response.account.id,
-                managed_auth_provider_label(ProviderType::CursorOAuth),
-            )
-            .await?;
-            Ok(json!({
-                "ok": response.ok,
-                "account": account,
-                "source": response.source,
-                "path": response.path,
-                "profileError": response.profile_error,
-            }))
-        }
         "auth_submit_oauth_code" => {
             let provider_type = web_auth_provider_type(&args)?;
             let provider_label = managed_auth_provider_label(provider_type);

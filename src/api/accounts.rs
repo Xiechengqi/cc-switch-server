@@ -361,52 +361,6 @@ fn resolve_kiro_credentials_path(input: Option<String>) -> Option<PathBuf> {
         })
 }
 
-pub(in crate::api) async fn import_cursor_local_auth(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-) -> Result<Json<ImportCursorLocalAuthResponse>, ApiError> {
-    require_session(&state, &headers).await?;
-    let import =
-        import_from_local_cursor().map_err(|error| ApiError::bad_request(error.message))?;
-    let source = import.source.as_str().to_string();
-    let path = import.path.as_ref().map(|path| path.display().to_string());
-    let profile_result = execute_cursor_profile_request(
-        &state,
-        &import.access_token,
-        import.workos_user_id.as_deref(),
-    )
-    .await;
-    let (profile_raw, profile_error) = match profile_result {
-        Ok(profile) => (profile, None),
-        Err(error) => {
-            let diagnostic = crate::logging::redact_sensitive_text_with_values(
-                &error.message,
-                [import.access_token.as_str()],
-            );
-            tracing::debug!(error = %diagnostic, "cursor local import profile enrichment failed");
-            (None, Some(diagnostic))
-        }
-    };
-    let upsert = upsert_input_from_cursor_local_import(import, profile_raw, now_ms() as i64);
-    let managed_auth_operation = state.lock_managed_auth_operations().await;
-    let account = state
-        .try_mutate_accounts_immediate(|store| {
-            manager_for(ProviderType::CursorOAuth)
-                .finish_login(store, upsert)
-                .map_err(ApiError::bad_request)
-        })
-        .await
-        .map_err(map_account_write_error)??;
-    drop(managed_auth_operation);
-    Ok(Json(ImportCursorLocalAuthResponse {
-        ok: true,
-        account: AccountLoginAccountSummary::from_account(&account),
-        source,
-        path,
-        profile_error,
-    }))
-}
-
 pub(in crate::api) async fn start_account_login(
     State(state): State<ServerState>,
     headers: HeaderMap,
@@ -3045,6 +2999,10 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
     finish: &mut OAuthLoginFinish,
     principal_id: Option<&str>,
 ) -> Result<AccountLoginAccountSummary, ApiError> {
+    finish
+        .provider_type
+        .ensure_active()
+        .map_err(ApiError::bad_request)?;
     let request = finish
         .token_request
         .as_ref()
@@ -3226,6 +3184,10 @@ async fn verify_and_mark_managed_account_input(
     input: &mut UpsertAccountInput,
     replace_account_record_id: bool,
 ) -> Result<(), ApiError> {
+    input
+        .provider_type
+        .ensure_active()
+        .map_err(ApiError::bad_request)?;
     match input.provider_type {
         ProviderType::CodexOAuth => {
             crate::domain::accounts::store::clear_codex_workspace_provenance(&mut input.profile);
@@ -3303,26 +3265,6 @@ async fn verify_and_mark_managed_account_input(
             );
             input.id = Some(account_id);
         }
-        ProviderType::CursorApiKey => {
-            let api_key = input
-                .api_key
-                .as_deref()
-                .map(str::trim)
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| ApiError::bad_request("Cursor API key is required"))?;
-            let verified =
-                crate::clients::oauth::cursor::verify_api_key(&state.http_client().await, api_key)
-                    .await
-                    .map_err(|error| {
-                        let status = StatusCode::from_u16(error.status_code)
-                            .unwrap_or(StatusCode::BAD_GATEWAY);
-                        ApiError::new(status, error.message)
-                    })?;
-            input.id = Some(verified.account_id);
-            input.email = verified.email;
-            input.subscription_level = verified.subscription_level;
-            input.profile = Some(verified.profile);
-        }
         _ => {}
     }
     Ok(())
@@ -3376,7 +3318,7 @@ fn apply_verified_grok_identity(
 pub(in crate::api) async fn execute_account_login_profile_request(
     state: &ServerState,
     provider_type: ProviderType,
-    flow: OAuthAuthorizeFlow,
+    _flow: OAuthAuthorizeFlow,
     access_token: &str,
     token_scope: Option<&str>,
 ) -> Result<Option<serde_json::Value>, AccountRefreshFailure> {
@@ -3395,39 +3337,7 @@ pub(in crate::api) async fn execute_account_login_profile_request(
             .await,
         );
     }
-    if flow == OAuthAuthorizeFlow::CursorDeepControl {
-        let profile = match execute_cursor_profile_request(state, access_token, None).await {
-            Ok(profile) => profile,
-            Err(error) => {
-                let diagnostic = crate::logging::redact_sensitive_text_with_values(
-                    &error.message,
-                    [access_token],
-                );
-                tracing::debug!(error = %diagnostic, "cursor oauth profile enrichment failed");
-                None
-            }
-        };
-        let dashboard = crate::clients::oauth::cursor_dashboard::fetch_cursor_dashboard_snapshot(
-            &state.http_client().await,
-            access_token,
-            std::time::Duration::from_millis(
-                state.oauth_quota_refresh_timeout_ms().await.max(1_000) as u64,
-            ),
-        )
-        .await;
-        if !dashboard.has_data() {
-            return Ok(profile);
-        }
-        let mut merged = profile.unwrap_or_else(|| json!({}));
-        if let Some(subscription_level) = dashboard.subscription_level() {
-            merged["membershipType"] = Value::String(subscription_level);
-        }
-        if let Some(usage) = dashboard.current_period_usage.as_ref() {
-            merged["currentPeriodUsage"] = usage.clone();
-        }
-        merged["cursorDashboard"] = dashboard.safe_profile();
-        return Ok(Some(merged));
-    }
+
     if !matches!(
         provider_type,
         ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
@@ -3443,33 +3353,6 @@ pub(in crate::api) async fn execute_account_login_profile_request(
         provider_type,
         &request,
         format!("{} OAuth profile fetch", provider_type.as_str()),
-    )
-    .await
-    .map(Some)
-}
-
-pub(in crate::api) async fn execute_cursor_profile_request(
-    state: &ServerState,
-    access_token: &str,
-    workos_user_id: Option<&str>,
-) -> Result<Option<serde_json::Value>, AccountRefreshFailure> {
-    let workos_user_id = workos_user_id
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .or_else(|| cursor_workos_user_id_from_access_token(access_token));
-    let Some(workos_user_id) = workos_user_id else {
-        return Ok(None);
-    };
-    let Some(request) = build_cursor_profile_request(access_token, &workos_user_id) else {
-        return Ok(None);
-    };
-    let http_client = state.http_client().await;
-    execute_oauth_json_request(
-        &http_client,
-        ProviderType::CursorOAuth,
-        &request,
-        "cursor oauth profile fetch",
     )
     .await
     .map(Some)
@@ -3873,6 +3756,9 @@ pub(in crate::api) async fn account_quota(
         }));
     }
 
+    if let Some((_, reason)) = existing.provider_type.retirement() {
+        return Err(ApiError::new(StatusCode::GONE, reason));
+    }
     let force = query.force.unwrap_or(false);
     let now = now_ms() as i64;
     ensure_managed_account_outbound_allowed(&state, &existing).await?;
@@ -5055,15 +4941,12 @@ mod tests {
                     accounts.upsert(
                         serde_json::from_value(json!({
                             "id": account_id,
-                            "providerType": "cursor_oauth",
+                            "providerType": "claude_oauth",
                             "accessToken": "quota-waiter-expired-access",
                             "refreshToken": refresh_token,
                             "expiresAt": 1,
                             "raw": {
-                                "testOAuthTokenUrl": token_url,
-                                "currentPeriodUsage": {
-                                    "planUsage": {"limit": 1000, "used": 100}
-                                }
+                                "testOAuthTokenUrl": token_url
                             }
                         }))
                         .unwrap(),
@@ -5667,17 +5550,30 @@ mod tests {
         let state = account_api_test_state("quota-upstream-failure-flight");
         let config_dir = state.config_dir.clone();
         let account_id = "quota-upstream-failure-flight-account";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let usage_url = format!("http://{}/usages", listener.local_addr().unwrap());
+        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let observed = requests.clone();
+        let upstream = axum::Router::new().route(
+            "/usages",
+            axum::routing::get(move || {
+                observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                async { StatusCode::SERVICE_UNAVAILABLE }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
         state
             .mutate_accounts_immediate(|accounts| {
                 accounts.upsert(
                     serde_json::from_value(json!({
                         "id": account_id,
-                        "providerType": "cursor_oauth",
+                        "providerType": "kimi_code",
                         "accessToken": "quota-upstream-failure-access",
                         "expiresAt": i64::MAX,
+                        "profile": {"kimiDevice": crate::domain::kimi_cli::KimiDeviceIdentity::stable_for_account(account_id)},
                         "raw": {
                             "testQuotaRefreshDelayMs": 250,
-                            "currentPeriodUsage": {}
+                            "testKimiUsagesUrl": usage_url
                         }
                     }))
                     .unwrap(),
@@ -5707,7 +5603,7 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
             while !state
                 .account_refresh_locks
-                .is_locked(ProviderType::CursorOAuth, account_id)
+                .is_locked(ProviderType::KimiCode, account_id)
             {
                 tokio::task::yield_now().await;
             }
@@ -5727,13 +5623,15 @@ mod tests {
             .expect("quota failure waiter issued a second provider quota refresh")
             .unwrap()
             .unwrap_err();
-        assert_eq!(first_error.status, StatusCode::BAD_REQUEST);
+        assert_eq!(first_error.status, StatusCode::BAD_GATEWAY);
         assert_eq!(second_error.status, first_error.status);
         assert_eq!(second_error.message, first_error.message);
         let account = state.find_account_by_id(account_id).await.unwrap();
         assert!(account.quota_next_refresh_at.is_some());
         assert!(account.quota_refreshed_at.is_none());
 
+        assert_eq!(requests.load(std::sync::atomic::Ordering::SeqCst), 1);
+        server.abort();
         drop(state);
         std::fs::remove_dir_all(config_dir).unwrap();
     }
@@ -5763,14 +5661,9 @@ mod tests {
                 accounts.upsert(
                     serde_json::from_value(json!({
                         "id": account_id,
-                        "providerType": "cursor_oauth",
+                        "providerType": "claude_oauth",
                         "accessToken": "old-provider-access",
-                        "expiresAt": i64::MAX,
-                        "raw": {
-                            "currentPeriodUsage": {
-                                "planUsage": {"limit": 1000, "used": 100}
-                            }
-                        }
+                        "expiresAt": i64::MAX
                     }))
                     .unwrap(),
                 )
@@ -5779,7 +5672,7 @@ mod tests {
             .unwrap();
         let old_provider_guard = state
             .account_refresh_locks
-            .lock(ProviderType::CursorOAuth, account_id)
+            .lock(ProviderType::ClaudeOAuth, account_id)
             .await;
 
         let mut headers = HeaderMap::new();
@@ -5813,7 +5706,7 @@ mod tests {
                 accounts.upsert(
                     serde_json::from_value(json!({
                         "id": account_id,
-                        "providerType": "gemini_cli",
+                        "providerType": "antigravity_oauth",
                         "accessToken": "replacement-provider-access",
                         "expiresAt": i64::MAX,
                         "raw": {"testGeminiCodeAssistBaseUrl": gemini_base_url}
@@ -5841,7 +5734,7 @@ mod tests {
             0
         );
         let replacement = state.find_account_by_id(account_id).await.unwrap();
-        assert_eq!(replacement.provider_type, ProviderType::GeminiCli);
+        assert_eq!(replacement.provider_type, ProviderType::AntigravityOAuth);
         assert!(replacement.quota_refreshed_at.is_none());
 
         server.abort();

@@ -206,8 +206,6 @@ check_any_var "AB6 Antigravity Hub refresh/import fixture" ANTIGRAVITY_OAUTH_REF
 check_required_vars "AB6 Agy CLI OAuth" AGY_OAUTH_TEST_ACCOUNT AGY_OAUTH_CALLBACK_URL
 check_any_var "AB6 Agy CLI refresh/import fixture" AGY_OAUTH_REFRESH_TOKEN_FIXTURE
 check_grok_external_gate
-check_required_vars "AB7 Cursor OAuth" CURSOR_OAUTH_TEST_ACCOUNT CURSOR_OAUTH_CALLBACK_URL
-check_any_var "AB7 Cursor credential fixture" CURSOR_OAUTH_REFRESH_TOKEN_FIXTURE CURSOR_API_KEY_FIXTURE
 check_copilot_external_gate
 check_required_vars "AB7 Kiro device flow" KIRO_TEST_ACCOUNT KIRO_REGION KIRO_START_URL
 check_any_var "AB7 Kiro refresh/import fixture" KIRO_REFRESH_TOKEN_FIXTURE
@@ -227,7 +225,6 @@ if [[ -n "$EVIDENCE_FILE" ]]; then
   GROK_GATE_STATUS="$GROK_GATE_STATUS" \
   CLAUDE_MAX_5X_GATE_STATUS="$CLAUDE_MAX_5X_GATE_STATUS" \
   CLAUDE_MAX_20X_GATE_STATUS="$CLAUDE_MAX_20X_GATE_STATUS" \
-  CURSOR_GATE_STATUS="$([[ "$WARNINGS" -eq 0 ]] && echo ready || echo blocked-inputs)" \
   COPILOT_GATE_STATUS="$COPILOT_GATE_STATUS" \
   AMAZON_Q_GATE_STATUS="$AMAZON_Q_GATE_STATUS" \
   KIRO_GATE_STATUS="$([[ "$WARNINGS" -eq 0 ]] && echo ready || echo blocked-inputs)" \
