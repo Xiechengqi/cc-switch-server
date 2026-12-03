@@ -1,5 +1,4 @@
-// AUTO-GENERATED at build time by scripts/fetch-regions.mjs. Do not edit manually.
-// Source: https://raw.githubusercontent.com/Xiechengqi/tokenswitch-router/refs/heads/master/regions
+// Built-in presets for Client setup and the Share Router selector, which also accepts a custom domain.
 
 export interface ShareRegion {
   region: string;
