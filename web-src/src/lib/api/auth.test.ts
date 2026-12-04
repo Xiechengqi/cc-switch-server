@@ -28,11 +28,16 @@ it("only sends a supplied Agy registration through the secure management command
   try {
     vi.stubGlobal("window", { location: new URL("http://client.example") });
     await expect(authStartAgyLoginWithClient(client)).rejects.toThrow("HTTPS");
+    await expect(authSubmitOauthCode("agy_oauth", "state", "4/code", "session", client)).rejects.toThrow("HTTPS");
     expect(runtimeMocks.invokeCommand).not.toHaveBeenCalled();
     vi.stubGlobal("window", { location: new URL("https://client.example") });
     await authStartAgyLoginWithClient(client);
     expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_start_login", {
       authProvider: "agy_oauth", oauthFlowMode: "web_paste", agyOAuthClient: client,
+    }, { cache: "no-store" });
+    await authSubmitOauthCode("agy_oauth", "state", "4/code", "session", client);
+    expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_submit_oauth_code", {
+      authProvider: "agy_oauth", deviceCode: "state", state: "state", sessionId: "session", code: "4/code", agyOAuthClient: client,
     }, { cache: "no-store" });
   } finally { vi.unstubAllGlobals(); }
 });

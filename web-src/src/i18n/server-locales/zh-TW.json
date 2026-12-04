@@ -96,22 +96,24 @@
     "userCodeHint": "Amazon Q Developer 裝置驗證碼："
   },
   "antigravityOauth": {
-    "clientSetup": "部署尚未設定 Agy 換碼憑證。請輸入部署方獲准使用，且支援 https://antigravity.google/oauth-callback 回呼的 OAuth 用戶端。登入成功後，Server 會將憑證加密儲存在此帳號，供更新權杖使用。",
-    "continueLogin": "繼續 Google 授權",
+    "clientSetup": "此部署尚未設定換碼密鑰。提交一次性碼時，請填寫該 OAuth 用戶端的 Client Secret。登入成功後，Server 會加密儲存它，用於更新此帳號的權杖。",
+    "changeClient": "使用其他 OAuth 用戶端",
+    "continueLogin": "為此用戶端產生授權連結",
+    "invalidLink": "未收到有效的 Google 授權連結。請取消後重試。",
     "authMethod": "授權類型",
     "webPaste": "Agy 瀏覽器授權（貼上一次性授權碼）",
     "hub": "IDE / Hub 授權（本機回呼）",
     "code": "Google 一次性授權碼",
     "codeOnly": "請只貼上 Google 顯示的一次性授權碼。",
     "complete": "完成授權",
-    "restart": "重新開始授權",
+    "restart": "重新產生授權連結",
     "local": "Agy 授權（本機回呼）",
     "localOnly": "此方式需要 Server 本機回呼。你可以在此選擇現有帳號，或在 Server 本機管理頁面新增帳號。",
     "openGoogle": "開啟 Google 授權頁面",
-    "pasteHint": "在新分頁完成授權，複製 antigravity.google 顯示的一次性授權碼，再回到這裡貼上。",
+    "pasteHint": "開啟上方連結完成 Google 授權，再將 antigravity.google 顯示的一次性授權碼貼到這裡。",
     "waitLocal": "請在瀏覽器完成授權，等待 Server 收到本機回呼。",
     "authStatus": "Antigravity 認證",
-    "loginWithGoogle": "使用 Google 登入 Antigravity"
+    "loginWithGoogle": "產生 Google 授權連結"
   },
   "apiKeyInput": {
     "hide": "隱藏 API Key",

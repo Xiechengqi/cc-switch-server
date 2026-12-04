@@ -332,6 +332,10 @@ impl AgyOAuthClient {
         self.client_id == AGY_OAUTH_CLIENT_ID && self.client_secret.is_none()
     }
 
+    pub(super) fn supplies_missing_secret_for(&self, issued: &Self) -> bool {
+        issued.needs_secret() && self.client_id == issued.client_id
+    }
+
     fn token_credentials(&self) -> Result<(String, Option<String>), OAuthErrorClassification> {
         if self.needs_secret() {
             return Err(missing_credential(

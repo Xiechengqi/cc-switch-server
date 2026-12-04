@@ -964,6 +964,8 @@ pub(in crate::api) struct FinishAccountLoginRequest {
     pub(in crate::api) code: Option<String>,
     #[serde(default)]
     pub(in crate::api) execute_token_exchange: Option<bool>,
+    #[serde(default)]
+    pub(in crate::api) agy_oauth_client: Option<crate::domain::accounts::oauth::AgyOAuthClient>,
     #[serde(skip)]
     pub(in crate::api) expected_provider_type: Option<ProviderType>,
 }

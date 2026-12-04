@@ -1041,13 +1041,13 @@ pub(in crate::api) async fn finish_account_login(
         .await
         .map_err(oauth_login_api_error)?;
     drop(managed_auth_operation);
-    if provider_type == ProviderType::CodexOAuth {
+    if provider_type == ProviderType::CodexOAuth || input.agy_oauth_client.is_some() {
         crate::api::invoke::handlers::require_secure_manual_cli_origin(&state, &headers).await?;
     }
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let mut finish = state
-        .mutate_oauth_logins(|store| match input.expected_provider_type {
-            Some(expected_provider_type) => store.finish_for_principal_with_expected_provider(
+        .mutate_oauth_logins(|store| {
+            store.finish_for_principal_with_client(
                 OAuthLoginFinishAttempt {
                     session_id: input.session_id.as_deref(),
                     state: input.state.as_deref(),
@@ -1055,17 +1055,10 @@ pub(in crate::api) async fn finish_account_login(
                     execute_token_exchange: input.execute_token_exchange.unwrap_or(false),
                 },
                 &principal_id,
-                expected_provider_type,
+                input.expected_provider_type,
+                input.agy_oauth_client.as_ref(),
                 now_ms() as i64,
-            ),
-            None => store.finish_for_principal(
-                input.session_id.as_deref(),
-                input.state.as_deref(),
-                input.code.as_deref(),
-                input.execute_token_exchange.unwrap_or(false),
-                &principal_id,
-                now_ms() as i64,
-            ),
+            )
         })
         .await
         .map_err(oauth_login_api_error)?;

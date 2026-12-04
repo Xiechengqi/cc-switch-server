@@ -163,6 +163,37 @@ mod agy_oauth {
 
         let registration =
             json!({"clientId":"issued-web-client","clientSecret":"test-client-secret"});
+        let mut finish_default = json!({
+            "authProvider":"agy_oauth", "sessionId":setup["session_id"], "state":setup["device_code"],
+            "code":"4/original-session", "agyOAuthClient":registration
+        });
+        let wrong_client =
+            client_invoke(&app, "auth_submit_oauth_code", finish_default.clone()).await;
+        assert_eq!(wrong_client.status(), StatusCode::BAD_REQUEST);
+        finish_default["agyOAuthClient"] =
+            json!({"clientId":AGY_OAUTH_CLIENT_ID,"clientSecret":"account-secret-fixture"});
+        let mut insecure_finish = json_request(
+            Method::POST,
+            "/web-api/invoke/auth_submit_oauth_code",
+            finish_default.clone(),
+            None,
+        );
+        for (name, value) in [
+            ("x-forwarded-host", "client.example"),
+            ("x-forwarded-proto", "http"),
+            ("origin", "http://client.example"),
+        ] {
+            insecure_finish
+                .headers_mut()
+                .insert(name, value.parse().unwrap());
+        }
+        let insecure_finish = app
+            .clone()
+            .oneshot(client_router_ingress_request(insecure_finish, "auth_submit_oauth_code").await)
+            .await
+            .unwrap();
+        assert_eq!(insecure_finish.status(), StatusCode::FORBIDDEN);
+        assert!(forms.lock().unwrap().is_empty());
         let mut insecure = json_request(
             Method::POST,
             "/web-api/invoke/auth_start_login",
@@ -302,7 +333,7 @@ mod agy_oauth {
                 .as_deref(),
             Some("hub-only")
         );
-        let requests = forms.lock().unwrap();
+        let requests = forms.lock().unwrap().clone();
         assert_eq!(requests.len(), 4);
         assert_eq!(requests[0]["grant_type"], "authorization_code");
         assert_eq!(requests[0]["redirect_uri"], REDIRECT);
@@ -322,6 +353,36 @@ mod agy_oauth {
         assert_eq!(requests[1]["grant_type"], "refresh_token");
         assert_eq!(requests[1]["refresh_token"], "test-refresh");
         assert!(!requests[1].contains_key("scope"));
+
+        let completed = client_invoke(&app, "auth_submit_oauth_code", finish_default.clone()).await;
+        assert_eq!(completed.status(), StatusCode::OK);
+        let account = json_body(completed).await;
+        assert!(!account.to_string().contains("account-secret-fixture"));
+        let repeated = client_invoke(&app, "auth_submit_oauth_code", finish_default).await;
+        assert_eq!(json_body(repeated).await["id"], account["id"]);
+        let refresh = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                &format!("/api/accounts/{}/refresh", account["id"].as_str().unwrap()),
+                Value::Null,
+                Some(&owner),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(refresh.status(), StatusCode::OK);
+        let requests = forms.lock().unwrap();
+        assert_eq!(requests.len(), 6);
+        assert_eq!(requests[4]["code"], "4/original-session");
+        assert_eq!(
+            URL_SAFE_NO_PAD.encode(Sha256::digest(requests[4]["code_verifier"].as_bytes())),
+            default_params["code_challenge"]
+        );
+        assert_eq!(requests[5]["grant_type"], "refresh_token");
+        for request in &requests[4..] {
+            assert_eq!(request["client_id"], AGY_OAUTH_CLIENT_ID);
+            assert_eq!(request["client_secret"], "account-secret-fixture");
+        }
         tls_task.abort();
         proxy_task.abort();
     }

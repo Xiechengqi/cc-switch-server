@@ -8,7 +8,7 @@
 
 Server 默认使用官方 Agy 1.5.23 登录界面公开的 Client ID。Google 换码和刷新都要求该注册对应的 Client Secret。部署方可用 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 预置获准使用的密钥，用 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 指定其他已支持该回调的注册。两项均留空时，若部署已显式配置了 IDE / Hub 的应用凭据，且 Client ID 与 Agy 的公开 ID 完全一致，Server 可使用这一对应用凭据。此检查只读取部署配置。
 
-缺少默认注册的密钥时，管理页会在打开 Google 前提示填写部署方获准使用的 OAuth Client ID 和 Client Secret。只在 HTTPS Client 管理页或本机管理页填写。Server 将这对凭据绑定到本次登录，成功后密钥随账号加密持久化，供后续刷新使用。只有个人 Google 账号而没有可用应用凭据时，当前 server-native 流程无法完成换码。
+点击「生成 Google 授权链接」后，管理页原地显示完整 URL。点击 URL 可在新标签页打开 Google，也可以用「复制链接」在选定的浏览器中打开。部署已配置密钥时，管理页只需粘贴一次性码。若部署缺少默认注册的密钥，管理员可在 HTTPS Client 页或本机管理页随一次性码一起提交匹配的 Client Secret。Server 使用生成原链接时的 PKCE verifier 换码，成功后密钥随账号加密保存，供后续刷新。选择其他获准使用的 OAuth Client ID 会在原页面生成新的授权链接。
 
 Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
 

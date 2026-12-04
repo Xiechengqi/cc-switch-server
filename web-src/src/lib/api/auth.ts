@@ -154,13 +154,17 @@ export interface AgyOAuthClientInput {
   clientSecret: string;
 }
 
-export async function authStartAgyLoginWithClient(client: AgyOAuthClientInput) {
+function requireSecureAgyClientOrigin() {
   if (typeof window !== "undefined") {
     const { protocol, hostname } = window.location;
     if (protocol !== "https:" && !(protocol === "http:" && isSecureLoopbackHostname(hostname))) {
       throw new Error("Agy OAuth client configuration requires HTTPS or a loopback management page.");
     }
   }
+}
+
+export async function authStartAgyLoginWithClient(client: AgyOAuthClientInput) {
+  requireSecureAgyClientOrigin();
   return invokeCommand<ManagedAuthDeviceCodeResponse>("auth_start_login", {
     authProvider: "agy_oauth",
     oauthFlowMode: "web_paste",
@@ -354,13 +358,20 @@ export async function authSubmitOauthCode(
   deviceCode: string,
   code: string,
   sessionId?: string | null,
+  agyOAuthClient?: AgyOAuthClientInput,
 ): Promise<ManagedAuthAccount> {
-  return invokeCommand<ManagedAuthAccount>("auth_submit_oauth_code", {
+  const args = {
     authProvider,
     deviceCode,
     code,
     ...(sessionId ? { sessionId, state: deviceCode } : {}),
-  });
+  };
+  if (agyOAuthClient) {
+    if (authProvider !== "agy_oauth") throw new Error("An Agy OAuth client can only be used with Agy sign-in.");
+    requireSecureAgyClientOrigin();
+    return invokeCommand<ManagedAuthAccount>("auth_submit_oauth_code", { ...args, agyOAuthClient }, { cache: "no-store" });
+  }
+  return invokeCommand<ManagedAuthAccount>("auth_submit_oauth_code", args);
 }
 
 export async function authSubmitOauthCallback(

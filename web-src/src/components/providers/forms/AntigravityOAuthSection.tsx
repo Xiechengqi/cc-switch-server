@@ -13,7 +13,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Copy, ExternalLink, User, X, LogOut } from "lucide-react";
+import { Copy, User, X, LogOut } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
 import { useAntigravityOauth } from "./hooks/useAntigravityOauth";
 import {
@@ -66,60 +66,73 @@ export function AntigravityAuthMethod({
   );
 }
 
-function AgyOAuthClientSetup({ authorizeUrl, onContinue }: {
-  authorizeUrl: string;
-  onContinue: (client: AgyOAuthClientInput) => void;
-}) {
-  const { t } = useTranslation();
-  const [clientId, setClientId] = React.useState(() => new URL(authorizeUrl).searchParams.get("client_id") ?? "");
-  const [secret, setSecret] = React.useState("");
-  return (
-    <div className="space-y-2">
-      <p className="text-sm">{t("antigravityOauth.clientSetup")}</p>
-      <label className="block space-y-1 text-sm">
-        <span>OAuth Client ID</span>
-        <Input value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" spellCheck={false} />
-      </label>
-      <label className="block space-y-1 text-sm">
-        <span>OAuth Client Secret</span>
-        <Input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="off" spellCheck={false} />
-      </label>
-      <Button type="button" disabled={!clientId.trim() || !secret.trim()} onClick={() => {
-        onContinue({ clientId: clientId.trim(), clientSecret: secret.trim() });
-        setSecret("");
-      }}>{t("antigravityOauth.continueLogin")}</Button>
-    </div>
-  );
+function googleAuthorizationUrl(value?: string): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.origin === "https://accounts.google.com" && !url.username && !url.password ? url : null;
+  } catch {
+    return null;
+  }
 }
 
 function GoogleAuthorizationCode({
-  submitting, onSubmit,
+  submitting, unconfiguredClientId, onSubmit, onChangeClient,
 }: {
   submitting: boolean;
-  onSubmit: (code: string) => void;
+  unconfiguredClientId: string | null;
+  onSubmit: (code: string, client?: AgyOAuthClientInput) => void;
+  onChangeClient: (client: AgyOAuthClientInput) => void;
 }) {
   const { t } = useTranslation();
   const id = React.useId();
   const [input, setInput] = React.useState("");
+  const [clientId, setClientId] = React.useState(unconfiguredClientId ?? "");
+  const [secret, setSecret] = React.useState("");
   const code = input.trim();
   const invalid = /:\/\/|^code=|\s/.test(code);
+  const changingClient = unconfiguredClientId !== null && clientId.trim() !== unconfiguredClientId;
+  const missingCredentials = unconfiguredClientId !== null && (!secret.trim() || !clientId.trim());
+  const disabled = submitting || missingCredentials || (!changingClient && (!code || invalid));
   const submit = () => {
-    if (submitting || !code || invalid) return;
+    if (disabled) return;
+    const client = unconfiguredClientId === null ? undefined : { clientId: clientId.trim(), clientSecret: secret.trim() };
     setInput("");
-    onSubmit(code);
+    setSecret("");
+    if (changingClient && client) onChangeClient(client);
+    else onSubmit(code, client);
   };
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>{t("antigravityOauth.code")}</Label>
-      <Input id={id} value={input} type="password" autoComplete="off" spellCheck={false}
-        aria-invalid={invalid} disabled={submitting} onChange={(event) => setInput(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") { event.preventDefault(); submit(); }
-        }}
-      />
-      {invalid && <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.codeOnly")}</p>}
-      <Button type="button" onClick={submit} disabled={submitting || !code || invalid}>
-        {t("antigravityOauth.complete")}
+      {!changingClient && <>
+        <Label htmlFor={id}>{t("antigravityOauth.code")}</Label>
+        <Input id={id} value={input} type="password" autoComplete="off" spellCheck={false}
+          aria-invalid={invalid} disabled={submitting} onChange={(event) => setInput(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") { event.preventDefault(); submit(); }
+          }}
+        />
+        {invalid && <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.codeOnly")}</p>}
+      </>}
+      {unconfiguredClientId !== null && <>
+        <p className="text-sm">{t("antigravityOauth.clientSetup")}</p>
+        <label className="block space-y-1 text-sm">
+          <span>OAuth Client Secret</span>
+          <Input type="password" value={secret} disabled={submitting} onChange={e => setSecret(e.target.value)} autoComplete="off" spellCheck={false} />
+        </label>
+        <details className="text-sm">
+          <summary className="cursor-pointer">{t("antigravityOauth.changeClient")}</summary>
+          <label className="mt-2 block space-y-1">
+            <span>OAuth Client ID</span>
+            <Input value={clientId} disabled={submitting} onChange={e => {
+              setClientId(e.target.value);
+              setSecret("");
+            }} autoComplete="off" spellCheck={false} />
+          </label>
+        </details>
+      </>}
+      <Button type="button" onClick={submit} disabled={disabled}>
+        {t(changingClient ? "antigravityOauth.continueLogin" : "antigravityOauth.complete")}
       </Button>
     </div>
   );
@@ -170,6 +183,8 @@ export const AntigravityOAuthSection: React.FC<
     setDefaultAccount,
     refetchStatus,
   } = useAntigravityOauth(antigravityProviderForMethod(method));
+
+  const authorizeUrl = googleAuthorizationUrl(deviceCode?.verification_uri);
 
   const handleAccountSelect = (value: string) => {
     onAccountSelect?.(value === "none" ? null : value);
@@ -369,38 +384,37 @@ export const AntigravityOAuthSection: React.FC<
 
       {isPolling && deviceCode && (
         <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-4">
-          {paste && deviceCode.requires_agy_client_config ? (
-            <AgyOAuthClientSetup key={deviceCode.device_code} authorizeUrl={deviceCode.verification_uri}
-              onContinue={agyOAuthClient => addAccountWithMode("web_paste", { agyOAuthClient })} />
-          ) : (
+          {authorizeUrl ? (
             <>
-              <div className="flex items-center gap-2">
-                <Button asChild variant="outline">
-                  <a href={deviceCode.verification_uri} target="_blank" rel="noopener noreferrer">
-                    {t("antigravityOauth.openGoogle")} <ExternalLink className="h-4 w-4" />
-                  </a>
-                </Button>
-                <Button type="button" variant="ghost" size="icon" aria-label={t("common.copy")}
-                  onClick={() => void copyText(deviceCode.verification_uri)
+              <div className="flex min-w-0 items-start gap-2">
+                <a href={authorizeUrl.href} target="_blank" rel="noopener noreferrer"
+                  aria-label={t("antigravityOauth.openGoogle")}
+                  className="max-h-24 min-w-0 flex-1 select-text overflow-y-auto break-all text-sm text-primary underline underline-offset-2">
+                  {authorizeUrl.href}
+                </a>
+                <Button type="button" variant="outline" size="sm" className="shrink-0"
+                  onClick={() => void copyText(authorizeUrl.href)
                     .then(() => toast.success(t("common.copied")))
                     .catch((e: Error) => toast.error(e.message))}>
-                  <Copy className="h-4 w-4" />
+                  <Copy className="h-4 w-4" /> {t("accountAuth.copyLink")}
                 </Button>
               </div>
               {deviceCode.flow === "web_paste" ? (
                 <>
                   <p className="text-sm">{t("antigravityOauth.pasteHint")}</p>
                   <GoogleAuthorizationCode key={deviceCode.device_code} submitting={isSubmittingCode}
-                    onSubmit={(code) => void submitPasteCode(code, (account) => {
+                    unconfiguredClientId={deviceCode.requires_agy_client_config ? authorizeUrl.searchParams.get("client_id") ?? "" : null}
+                    onChangeClient={agyOAuthClient => addAccountWithMode("web_paste", { agyOAuthClient })}
+                    onSubmit={(code, client) => void submitPasteCode(code, (account) => {
                       onAccountSelect?.(account.id, account.authIdentityGeneration);
-                    })}
+                    }, client)}
                   />
                 </>
               ) : (
                 <p role="status" className="text-sm">{t("antigravityOauth.waitLocal")}</p>
               )}
             </>
-          )}
+          ) : <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.invalidLink")}</p>}
           <Button type="button" variant="outline" onClick={cancelAuth}>{t("common.cancel")}</Button>
         </div>
       )}

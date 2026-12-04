@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as auth from "@/lib/api/auth";
+import * as clipboard from "@/lib/clipboard";
 import i18n from "@/i18n";
 import { ProviderBundleEditor } from "./ProviderBundleEditor";
 
@@ -40,6 +41,7 @@ let client: QueryClient;
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.clearAllMocks();
+  vi.spyOn(window, "open").mockReturnValue(null);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(["account-capabilities"], api.accounts.map(({ provider }) => ({
     providerType: provider, inferenceBindingSupported: true, credentialOwnership: "managed_account", supportsStartLogin: true,
@@ -119,9 +121,10 @@ it("defaults the remote Gemini wizard to code paste and binds the returned Agy a
   await openAntigravityConfig();
   await click(i18n.t("antigravityOauth.loginWithGoogle"));
   expect(api.start.mock.calls[0].slice(0, 3)).toEqual(["agy_oauth", undefined, "web_paste"]);
+  expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')?.href).toBe("https://accounts.google.com/test");
   await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/code");
   await click(i18n.t("antigravityOauth.complete"));
-  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "agy_oauth-web_paste", "4/code", "session");
+  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "agy_oauth-web_paste", "4/code", "session", undefined);
   expect(api.poll).not.toHaveBeenCalled();
   await changeMethod("agy_localhost");
   expect(container.textContent).toContain(i18n.t("antigravityOauth.localOnly"));
@@ -135,7 +138,52 @@ it("defaults the remote Gemini wizard to code paste and binds the returned Agy a
   expect([...methodSelect()!.options].map((option) => option.value)).toEqual(["web_paste", "agy_localhost"]);
 });
 
-it("configures an unprovisioned Client before Google consent and keeps the secret out of the editor cache", async () => {
+it("displays and copies the original Google URL before credentials are supplied", async () => {
+  vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
+  const navigate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(undefined);
+  let respond!: (value: object) => void;
+  api.start.mockImplementationOnce(() => new Promise(resolve => { respond = resolve; }));
+  await openAntigravityConfig();
+  await click(i18n.t("antigravityOauth.loginWithGoogle"));
+  expect(window.open).not.toHaveBeenCalled();
+  expect(navigate).not.toHaveBeenCalled();
+
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=public-id&state=original";
+  await act(async () => respond({ verification_uri: url, device_code: "original", session_id: "first-session",
+    flow: "web_paste", expires_in: 300, requires_agy_client_config: true }));
+  const link = container.querySelector<HTMLAnchorElement>('a[target="_blank"]')!;
+  expect(link.textContent).toBe(url);
+  expect(link.href).toBe(url);
+  expect(link.relList.contains("noopener")).toBe(true);
+  expect(link.relList.contains("noreferrer")).toBe(true);
+  expect(copy).not.toHaveBeenCalled();
+  await click(i18n.t("accountAuth.copyLink"));
+  expect(copy).toHaveBeenCalledExactlyOnceWith(url);
+  expect(navigate).not.toHaveBeenCalled();
+  expect(window.open).not.toHaveBeenCalled();
+  await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/original");
+  const secret = [...container.querySelectorAll("label")].find(el => el.textContent?.includes("OAuth Client Secret"))!.querySelector("input")!;
+  await fill(secret, "fixture-secret");
+  await click(i18n.t("antigravityOauth.complete"));
+  expect(api.submit).toHaveBeenCalledExactlyOnceWith("agy_oauth", "original", "4/original", "first-session", { clientId: "public-id", clientSecret: "fixture-secret" });
+  expect(api.startWithClient).not.toHaveBeenCalled();
+  expect(api.cancel).not.toHaveBeenCalled();
+  expect(JSON.stringify(client.getMutationCache().getAll().map(m => m.state.variables))).not.toContain("fixture-secret");
+});
+
+it("keeps the page open on a failed start and displays the link on retry", async () => {
+  api.start.mockRejectedValueOnce(new Error("Google sign-in is unavailable"));
+  await openAntigravityConfig();
+  await click(i18n.t("antigravityOauth.loginWithGoogle"));
+  expect(container.querySelector('[role="alert"]')?.textContent).toContain("Google sign-in is unavailable");
+  expect(container.querySelector('a[href*="accounts.google.com"]')).toBeNull();
+  await click(i18n.t("antigravityOauth.restart"));
+  expect(container.querySelector('a[href*="accounts.google.com"]')?.textContent).toBe("https://accounts.google.com/test");
+  expect(window.open).not.toHaveBeenCalled();
+});
+
+it("starts a fresh Google session when the administrator chooses another client and keeps its secret out of the editor cache", async () => {
   vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
   api.start.mockResolvedValueOnce({
     device_code: "setup", session_id: "setup-session", flow: "web_paste", expires_in: 300,
@@ -147,7 +195,7 @@ it("configures an unprovisioned Client before Google consent and keeps the secre
   });
   await openAntigravityConfig();
   await click(i18n.t("antigravityOauth.loginWithGoogle"));
-  expect(container.querySelector('a[href*="accounts.google.com"]')).toBeNull();
+  expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')?.href).toContain("client_id=public-id");
   const labels = [...container.querySelectorAll("label")];
   const id = labels.find(el => el.textContent?.includes("OAuth Client ID"))!.querySelector("input")!;
   const secret = labels.find(el => el.textContent?.includes("OAuth Client Secret"))!.querySelector("input")!;
@@ -159,10 +207,13 @@ it("configures an unprovisioned Client before Google consent and keeps the secre
   expect(api.startWithClient).toHaveBeenCalledWith({clientId: "issued-client", clientSecret: "test-registration-secret"});
   expect(client.getMutationCache().getAll().some(m =>
     JSON.stringify(m.state.variables).includes("test-registration-secret"))).toBe(false);
-  expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')!.href).toContain("client_id=issued-client");
+  const link = container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')!;
+  expect(link.href).toContain("client_id=issued-client");
+  expect(link.textContent).toBe(link.href);
+  expect(window.open).not.toHaveBeenCalled();
   await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/code");
   await click(i18n.t("antigravityOauth.complete"));
-  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "configured", "4/code", "ready-session");
+  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "configured", "4/code", "ready-session", undefined);
 });
 
 it("keeps the configuration while switching legacy callbacks and saves the Hub binding", async () => {

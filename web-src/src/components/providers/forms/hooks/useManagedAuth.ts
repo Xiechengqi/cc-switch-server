@@ -433,6 +433,7 @@ export function useManagedAuth(
   async function submitPasteCode(
     code: string,
     onAccount?: (account: ManagedAuthAccount) => void,
+    agyClient?: authApi.AgyOAuthClientInput,
   ) {
     const session = cancelOnUnmountRef.current;
     if (session?.flow !== "web_paste" || submittingPasteRef.current) return;
@@ -442,7 +443,7 @@ export function useManagedAuth(
     let account: ManagedAuthAccount;
     try {
       account = await authApi.authSubmitOauthCode(
-        authProvider, session.device_code, code.trim(), session.session_id,
+        authProvider, session.device_code, code.trim(), session.session_id, agyClient,
       );
     } catch (e) {
       if (retireOperation(generation) === null) return;

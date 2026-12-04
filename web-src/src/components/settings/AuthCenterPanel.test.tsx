@@ -159,6 +159,7 @@ afterEach(async () => {
 });
 
 it("uses one remote Antigravity entry for Google code submission and existing Hub accounts", async () => {
+  vi.spyOn(window, "open").mockReturnValue(null);
   vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
   const capabilities = [capability("antigravity_oauth"), capability("agy_oauth")];
   mocks.loadCapabilities.mockResolvedValue(capabilities);
@@ -180,13 +181,15 @@ it("uses one remote Antigravity entry for Google code submission and existing Hu
   await click(buttonWithin(container, i18n.t("antigravityOauth.loginWithGoogle")));
   expect(mocks.start.mock.calls[0].slice(0, 3)).toEqual(["agy_oauth", undefined, "web_paste"]);
   expect(container.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("https://accounts.google.com/test");
+  expect(container.querySelector('a[target="_blank"]')?.textContent).toBe("https://accounts.google.com/test");
+  expect(window.open).not.toHaveBeenCalled();
   const input = container.querySelector<HTMLInputElement>('input[type="password"]')!;
   const submit = buttonWithin(container, i18n.t("antigravityOauth.complete"));
   await fill(input, "https://antigravity.google/oauth-callback?code=x");
   expect(submit.disabled).toBe(true);
   await fill(input, " 4/test ");
   await click(submit);
-  expect(mocks.paste).toHaveBeenCalledWith("agy_oauth", "state", "4/test", "session");
+  expect(mocks.paste).toHaveBeenCalledWith("agy_oauth", "state", "4/test", "session", undefined);
   expect(mocks.poll).not.toHaveBeenCalled();
   expect(container.textContent).toContain(agy.login);
   for (const value of ["agy_localhost", "hub_localhost"]) {

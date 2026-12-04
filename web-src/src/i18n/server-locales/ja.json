@@ -96,22 +96,24 @@
     "userCodeHint": "Amazon Q Developer デバイス確認コード："
   },
   "antigravityOauth": {
-    "clientSetup": "Agy のコード交換に必要な OAuth クライアントが未設定です。この環境で使用を許可され、https://antigravity.google/oauth-callback に対応するクライアントを入力してください。ログイン後、サーバーはトークン更新用の認証情報をこのアカウントに暗号化して保存します。",
-    "continueLogin": "Google 認証を続ける",
+    "clientSetup": "このサーバーにはコード交換用のシークレットが設定されていません。ワンタイムコードと一緒に、この OAuth クライアントのシークレットを入力してください。ログイン後、サーバーはこのアカウントのトークン更新用に暗号化して保存します。",
+    "changeClient": "別の OAuth クライアントを使用",
+    "continueLogin": "このクライアントの認証リンクを生成",
+    "invalidLink": "有効な Google 認証リンクを取得できませんでした。キャンセルしてやり直してください。",
     "authMethod": "認証方法",
     "webPaste": "Agy ブラウザー認証（ワンタイムコードを貼り付け）",
     "hub": "IDE / Hub 認証（ローカルコールバック）",
     "code": "Google のワンタイム認証コード",
     "codeOnly": "Google に表示されたワンタイムコードだけを貼り付けてください。",
     "complete": "認証を完了",
-    "restart": "認証をやり直す",
+    "restart": "認証リンクを再生成",
     "local": "Agy 認証（ローカルコールバック）",
     "localOnly": "この方法では Server 上でコールバックを受け取ります。ここで既存のアカウントを選択するか、Server のローカル管理画面で追加してください。",
     "openGoogle": "Google 認証ページを開く",
-    "pasteHint": "新しいタブで認証し、antigravity.google に表示されたワンタイムコードをコピーしてここに貼り付けてください。",
+    "pasteHint": "上のリンクを開いて Google で認証し、antigravity.google に表示されたワンタイムコードをここに貼り付けてください。",
     "waitLocal": "ブラウザーで認証を完了し、ローカルコールバックを待ってください。",
     "authStatus": "Antigravity 認証",
-    "loginWithGoogle": "Google で Antigravity にログイン"
+    "loginWithGoogle": "Google 認証リンクを生成"
   },
   "apiKeyInput": {
     "hide": "API Key を隠す",

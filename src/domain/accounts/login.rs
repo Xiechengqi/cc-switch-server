@@ -312,11 +312,9 @@ impl OAuthLoginStore {
             status: OAuthLoginStatus::Pending,
             server_native_stage: spec.stage,
             expires_at_ms,
-            token_exchange_enabled: provider_token_exchange_available(provider_type)
-                && !requires_agy_client_config,
+            token_exchange_enabled: provider_token_exchange_available(provider_type),
             message: if requires_agy_client_config {
-                "Supply an authorized OAuth client in the management page before opening Google."
-                    .into()
+                "Open Google, then submit the code and the matching OAuth client credentials on this management page.".into()
             } else if web_paste {
                 "Paste the authorization code displayed by Google into the originating management page.".to_string()
             } else if provider_token_exchange_available(provider_type) {
@@ -344,6 +342,7 @@ impl OAuthLoginStore {
             },
             OAuthLoginAccess::Unbound,
             None,
+            None,
             now_ms,
         )
     }
@@ -363,6 +362,7 @@ impl OAuthLoginStore {
                 execute_token_exchange,
             },
             OAuthLoginAccess::Callback,
+            None,
             None,
             now_ms,
         )
@@ -385,6 +385,7 @@ impl OAuthLoginStore {
             },
             OAuthLoginAccess::Callback,
             Some(expected_provider_type),
+            None,
             now_ms,
         )
     }
@@ -398,14 +399,15 @@ impl OAuthLoginStore {
         principal_id: &str,
         now_ms: i64,
     ) -> Result<OAuthLoginFinish, OAuthLoginError> {
-        self.finish_internal(
+        self.finish_for_principal_with_client(
             OAuthLoginFinishAttempt {
                 session_id,
                 state,
                 code,
                 execute_token_exchange,
             },
-            OAuthLoginAccess::Principal(principal_id),
+            principal_id,
+            None,
             None,
             now_ms,
         )
@@ -418,10 +420,28 @@ impl OAuthLoginStore {
         expected_provider_type: ProviderType,
         now_ms: i64,
     ) -> Result<OAuthLoginFinish, OAuthLoginError> {
+        self.finish_for_principal_with_client(
+            attempt,
+            principal_id,
+            Some(expected_provider_type),
+            None,
+            now_ms,
+        )
+    }
+
+    pub(crate) fn finish_for_principal_with_client(
+        &mut self,
+        attempt: OAuthLoginFinishAttempt<'_>,
+        principal_id: &str,
+        expected_provider_type: Option<ProviderType>,
+        agy_client: Option<&AgyOAuthClient>,
+        now_ms: i64,
+    ) -> Result<OAuthLoginFinish, OAuthLoginError> {
         self.finish_internal(
             attempt,
             OAuthLoginAccess::Principal(principal_id),
-            Some(expected_provider_type),
+            expected_provider_type,
+            agy_client,
             now_ms,
         )
     }
@@ -431,6 +451,7 @@ impl OAuthLoginStore {
         attempt: OAuthLoginFinishAttempt<'_>,
         access: OAuthLoginAccess<'_>,
         expected_provider_type: Option<ProviderType>,
+        agy_client: Option<&AgyOAuthClient>,
         now_ms: i64,
     ) -> Result<OAuthLoginFinish, OAuthLoginError> {
         let OAuthLoginFinishAttempt {
@@ -451,6 +472,9 @@ impl OAuthLoginStore {
         }
         if session.is_agy_web_paste() && state != Some(session.state.as_str()) {
             return Err(OAuthLoginError::StateMismatch);
+        }
+        if agy_client.is_some() && !(session.is_agy_web_paste() && execute_token_exchange) {
+            return Err(OAuthLoginError::InvalidTransition);
         }
         if session.status == OAuthLoginStatus::TokenExchanged {
             return Ok(OAuthLoginFinish {
@@ -505,6 +529,20 @@ impl OAuthLoginStore {
             session.authorization_code = Some(code.to_string());
         }
 
+        if let Some(client) = agy_client {
+            if !session
+                .agy_client
+                .as_ref()
+                .is_some_and(|issued| client.supplies_missing_secret_for(issued))
+            {
+                return Err(OAuthLoginError::ClientConfiguration(
+                    "The OAuth client must match the unconfigured client used for this Google authorization link.".into(),
+                ));
+            }
+            client
+                .validate_upload()
+                .map_err(|error| OAuthLoginError::ClientConfiguration(error.into()))?;
+        }
         let token_request = match session.flow {
             OAuthAuthorizeFlow::AuthorizationCode | OAuthAuthorizeFlow::AuthorizationCodePkce => {
                 let code = code
@@ -526,6 +564,7 @@ impl OAuthLoginStore {
                     } else {
                         (code.to_string(), session.state.clone())
                     };
+                let exchange_client = agy_client.or(session.agy_client.as_ref());
                 Some(
                     build_code_request_for_client(
                         session.provider_type,
@@ -533,14 +572,10 @@ impl OAuthLoginStore {
                         redirect_uri,
                         code_verifier,
                         &token_state,
-                        session.agy_client.as_ref(),
+                        exchange_client,
                     )
                     .map_err(|error| {
-                        if session
-                            .agy_client
-                            .as_ref()
-                            .is_some_and(AgyOAuthClient::needs_secret)
-                        {
+                        if exchange_client.is_some_and(AgyOAuthClient::needs_secret) {
                             OAuthLoginError::ClientConfiguration(error.message)
                         } else {
                             OAuthLoginError::RequestShape(error.message)
@@ -560,7 +595,7 @@ impl OAuthLoginStore {
         }
 
         Ok(OAuthLoginFinish {
-            uploaded_agy_client: session.uploaded_agy_client,
+            uploaded_agy_client: session.uploaded_agy_client || agy_client.is_some(),
             provider_type: session.provider_type,
             method: if execute_token_exchange {
                 "token_exchange_request"
@@ -1009,9 +1044,15 @@ mod tests {
         }
     }
 
-    fn google_oauth_test_env() -> (MutexGuard<'static, ()>, Vec<EnvGuard>) {
+    struct GoogleOAuthTestEnv {
+        // Fields drop in order. Restore every variable while the lock is still held.
+        _variables: [EnvGuard; 4],
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    fn google_oauth_test_env() -> GoogleOAuthTestEnv {
         let guard = OAUTH_ENV_LOCK.lock().expect("oauth env lock");
-        let vars = vec![
+        let vars = [
             EnvGuard::set("TOKENSWITCH_CLIENT_AGY_CLIENT_ID", "agy-client-fixture"),
             EnvGuard::set("TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET", "agy-secret-fixture"),
             EnvGuard::set(
@@ -1023,12 +1064,15 @@ mod tests {
                 "antigravity-secret-fixture",
             ),
         ];
-        (guard, vars)
+        GoogleOAuthTestEnv {
+            _variables: vars,
+            _lock: guard,
+        }
     }
 
     #[test]
     fn agy_paste_binds_state_principal_provider_and_single_exchange() {
-        let (_guard, _env) = google_oauth_test_env();
+        let _env = google_oauth_test_env();
         let mut store = OAuthLoginStore::default();
         let provider = ProviderType::AgyOAuth;
         let uri = super::super::oauth::AGY_WEB_PASTE_REDIRECT_URI;
@@ -1117,7 +1161,7 @@ mod tests {
 
     #[test]
     fn agy_paste_cannot_import_a_late_response_after_cancel_or_expiry() {
-        let (_guard, _env) = google_oauth_test_env();
+        let _env = google_oauth_test_env();
         for cancel in [false, true] {
             let mut store = OAuthLoginStore::default();
             let provider = ProviderType::AgyOAuth;

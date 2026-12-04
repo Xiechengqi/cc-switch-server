@@ -96,22 +96,24 @@
     "userCodeHint": "Amazon Q Developer 设备验证码："
   },
   "antigravityOauth": {
-    "clientSetup": "部署尚未配置 Agy 换码凭据。请输入部署方获准使用、且支持 https://antigravity.google/oauth-callback 回调的 OAuth 客户端。成功登录后，Server 会将凭据加密保存在该账号中供刷新使用。",
-    "continueLogin": "继续 Google 授权",
+    "clientSetup": "此部署尚未配置换码密钥。提交一次性码时，请填写该 OAuth 客户端的 Client Secret。登录成功后，Server 会加密保存它，用于刷新此账号。",
+    "changeClient": "使用其他 OAuth 客户端",
+    "continueLogin": "为此客户端生成授权链接",
+    "invalidLink": "未收到有效的 Google 授权链接。请取消后重试。",
     "authMethod": "授权类型",
     "webPaste": "Agy 浏览器授权（粘贴一次性码）",
     "hub": "IDE / Hub 授权（本机回调）",
     "code": "Google 一次性授权码",
     "codeOnly": "请只粘贴 Google 显示的一次性授权码。",
     "complete": "完成授权",
-    "restart": "重新发起授权",
+    "restart": "重新生成授权链接",
     "local": "Agy 授权（本机回调）",
     "localOnly": "此方式需要 Server 本机回调。你可以在此选择已有账号，或在 Server 本地管理页添加账号。",
     "openGoogle": "打开 Google 授权页",
-    "pasteHint": "在新标签页完成授权，复制 antigravity.google 显示的一次性授权码，回到此处粘贴。",
+    "pasteHint": "打开上方链接完成 Google 授权，再将 antigravity.google 显示的一次性授权码粘贴到这里。",
     "waitLocal": "在浏览器中完成授权，等待 Server 接收本机回调。",
     "authStatus": "Antigravity 认证",
-    "loginWithGoogle": "使用 Google 登录 Antigravity"
+    "loginWithGoogle": "生成 Google 授权链接"
   },
   "apiKeyInput": {
     "hide": "隐藏API Key",

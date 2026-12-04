@@ -1347,6 +1347,7 @@ async fn web_invoke_dispatch(
         }
         "auth_submit_oauth_code" => {
             let provider_type = web_auth_provider_type(&args)?;
+            let agy_oauth_client = web_agy_oauth_client(&args, provider_type)?;
             let provider_label = managed_auth_provider_label(provider_type);
             if provider_type.is_trae() {
                 let callback_url = web_arg_string_any(
@@ -1406,6 +1407,7 @@ async fn web_invoke_dispatch(
                     state: state_arg,
                     code,
                     execute_token_exchange: Some(true),
+                    agy_oauth_client,
                     expected_provider_type: Some(provider_type),
                 }),
             )

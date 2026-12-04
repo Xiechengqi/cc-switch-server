@@ -3478,19 +3478,30 @@ pub(in crate::api) async fn web_managed_auth_account_by_id(
     ))
 }
 
+pub(in crate::api) fn web_agy_oauth_client(
+    args: &Value,
+    provider_type: ProviderType,
+) -> Result<Option<crate::domain::accounts::oauth::AgyOAuthClient>, ApiError> {
+    let Some(value) = args.get("agyOAuthClient").filter(|value| !value.is_null()) else {
+        return Ok(None);
+    };
+    if provider_type != ProviderType::AgyOAuth {
+        return Err(ApiError::bad_request(
+            "OAuth client configuration is only accepted for Agy browser code login",
+        ));
+    }
+    serde_json::from_value(value.clone())
+        .map(Some)
+        .map_err(|_| ApiError::bad_request("Invalid Agy OAuth client configuration"))
+}
+
 pub(in crate::api) async fn web_managed_auth_start_login(
     state: ServerState,
     headers: HeaderMap,
     args: &Value,
 ) -> Result<Value, ApiError> {
     let provider_type = web_auth_provider_type(args)?;
-    if args.get("agyOAuthClient").is_some_and(|v| !v.is_null())
-        && provider_type != ProviderType::AgyOAuth
-    {
-        return Err(ApiError::bad_request(
-            "OAuth client configuration is only accepted for Agy browser code login",
-        ));
-    }
+    let agy_oauth_client = web_agy_oauth_client(args, provider_type)?;
     let provider_label = managed_auth_provider_label(provider_type);
     let oauth_flow_mode = web_optional_string_any(args, &["oauthFlowMode", "oauth_flow_mode"]);
     let oauth_flow_mode_ref = oauth_flow_mode.as_deref();
@@ -3708,14 +3719,7 @@ pub(in crate::api) async fn web_managed_auth_start_login(
                     provider_type,
                     redirect_uri,
                     oauth_flow_mode: oauth_flow_mode.clone(),
-                    agy_oauth_client: args
-                        .get("agyOAuthClient")
-                        .filter(|v| !v.is_null())
-                        .map(|v| serde_json::from_value(v.clone()))
-                        .transpose()
-                        .map_err(|_| {
-                            ApiError::bad_request("Invalid Agy OAuth client configuration")
-                        })?,
+                    agy_oauth_client,
                 }),
             )
             .await?
@@ -3965,6 +3969,7 @@ pub(in crate::api) async fn web_managed_auth_poll_for_account(
                     session_id: manual_session_id.map(str::to_string),
                     code: None,
                     execute_token_exchange: Some(true),
+                    agy_oauth_client: None,
                     expected_provider_type: Some(provider_type),
                 }),
             )
