@@ -69,6 +69,9 @@ jobs:
     name: Rust contract regressions
     runs-on: ubuntu-24.04
     env:
+      # Limit peak memory while building the library test binary on the hosted runner.
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_TEST_DEBUG: "0"
       # Large debug async forwarding fixtures exceed Rust's default test-thread stack.
       RUST_MIN_STACK: "67108864"
     steps:
@@ -89,6 +92,9 @@ jobs:
           shared-key: rust-regressions
           cache-targets: true
           cache-bin: false
+
+      - name: Compile Rust regression tests
+        run: cargo test --locked --lib --no-run
 
       - name: Run startup-contract regression tests
         run: |

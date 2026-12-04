@@ -36,6 +36,8 @@ test("static checks and Rust regressions run independently and preserve the rele
   };
   assert.notEqual(cacheKey(staticJob), cacheKey(rustJob));
   const jobEnvironment = rustJob.match(/^    env:\n((?:^      [^\n]*\n)+)/m)?.[1] || "";
+  assert.match(jobEnvironment, /^      CARGO_BUILD_JOBS: "2"$/m);
+  assert.match(jobEnvironment, /^      CARGO_PROFILE_TEST_DEBUG: "0"$/m);
   assert.match(jobEnvironment, /^      RUST_MIN_STACK: "67108864"$/m);
 
   for (const filter of [

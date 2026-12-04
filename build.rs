@@ -216,9 +216,15 @@ fn command_output(command: &str, args: &[&str]) -> Option<String> {
 }
 
 fn git_dirty() -> bool {
+    // Cargo watches .git/index. A status check must not refresh it during the build.
     command_output(
         "git",
-        &["status", "--porcelain", "--untracked-files=normal"],
+        &[
+            "--no-optional-locks",
+            "status",
+            "--porcelain",
+            "--untracked-files=normal",
+        ],
     )
     .is_some()
 }
