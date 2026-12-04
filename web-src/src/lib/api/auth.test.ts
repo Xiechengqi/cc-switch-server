@@ -11,7 +11,6 @@ vi.mock("@/lib/runtime", () => ({
 import {
   authPollForAccount,
   authStartLogin,
-  authStartAgyLoginWithClient,
   authSubmitOauthCallback,
   authSubmitOauthCode,
   deepseekAccountAdd,
@@ -21,25 +20,6 @@ import {
 
 beforeEach(() => {
   runtimeMocks.invokeCommand.mockReset();
-});
-
-it("only sends a supplied Agy registration through the secure management command", async () => {
-  const client = { clientId: "issued-client", clientSecret: "fixture-secret" };
-  try {
-    vi.stubGlobal("window", { location: new URL("http://client.example") });
-    await expect(authStartAgyLoginWithClient(client)).rejects.toThrow("HTTPS");
-    await expect(authSubmitOauthCode("agy_oauth", "state", "4/code", "session", client)).rejects.toThrow("HTTPS");
-    expect(runtimeMocks.invokeCommand).not.toHaveBeenCalled();
-    vi.stubGlobal("window", { location: new URL("https://client.example") });
-    await authStartAgyLoginWithClient(client);
-    expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_start_login", {
-      authProvider: "agy_oauth", oauthFlowMode: "web_paste", agyOAuthClient: client,
-    }, { cache: "no-store" });
-    await authSubmitOauthCode("agy_oauth", "state", "4/code", "session", client);
-    expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_submit_oauth_code", {
-      authProvider: "agy_oauth", deviceCode: "state", state: "state", sessionId: "session", code: "4/code", agyOAuthClient: client,
-    }, { cache: "no-store" });
-  } finally { vi.unstubAllGlobals(); }
 });
 
 describe("isOpenAiCliOAuthOriginAllowed", () => {
@@ -212,6 +192,7 @@ it.each(["https://client.example", "http://127.0.0.1:15721"])(
       await authStartLogin("agy_oauth");
       await authSubmitOauthCode("agy_oauth", "s1", "4/one-time", "session1");
       expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_start_login", expect.objectContaining({ authProvider: "agy_oauth" }));
+      expect(runtimeMocks.invokeCommand.mock.calls[0][1]).not.toHaveProperty("agyOAuthClient");
       expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_submit_oauth_code", {
         authProvider: "agy_oauth", deviceCode: "s1", state: "s1", code: "4/one-time", sessionId: "session1",
       });

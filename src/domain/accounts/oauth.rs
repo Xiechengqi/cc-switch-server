@@ -299,19 +299,18 @@ impl std::fmt::Debug for AgyOAuthClient {
 
 impl AgyOAuthClient {
     pub(super) fn configured() -> Self {
-        let id = nonempty_env(AGY_ID_ENV);
+        let client_id = nonempty_env(AGY_ID_ENV).unwrap_or_else(|| AGY_OAUTH_CLIENT_ID.to_owned());
         let mut secret = nonempty_env(AGY_SECRET_ENV);
-        // Both native clients advertise this exact Google registration. Only reuse a
-        // deployment-provisioned pair when neither Agy setting overrides it.
-        if id.is_none()
-            && secret.is_none()
+        // The two clients share this Google registration. An explicit Agy secret takes priority.
+        if secret.is_none()
+            && client_id == AGY_OAUTH_CLIENT_ID
             && nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID").as_deref()
                 == Some(AGY_OAUTH_CLIENT_ID)
         {
             secret = nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET");
         }
         Self {
-            client_id: id.unwrap_or_else(|| AGY_OAUTH_CLIENT_ID.to_owned()),
+            client_id,
             client_secret: secret,
         }
     }
@@ -339,7 +338,7 @@ impl AgyOAuthClient {
     fn token_credentials(&self) -> Result<(String, Option<String>), OAuthErrorClassification> {
         if self.needs_secret() {
             return Err(missing_credential(
-                "Agy OAuth requires the registered client secret. Supply an authorized OAuth client in the management page or configure TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET.",
+                "Configure the matching OAuth application secret on the server with TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET.",
             ));
         }
         Ok((self.client_id.clone(), self.client_secret.clone()))

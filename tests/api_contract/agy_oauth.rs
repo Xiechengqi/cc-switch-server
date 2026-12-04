@@ -299,6 +299,10 @@ mod agy_oauth {
             check_failed_exchange(&app, "4/denied").await;
         }
         {
+            let _same_hub_id = TestEnv::set(
+                "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID",
+                AGY_OAUTH_CLIENT_ID,
+            );
             let _agy_secret = TestEnv::set(
                 "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET",
                 "deployment-agy-secret",
@@ -371,7 +375,7 @@ mod agy_oauth {
             .await
             .unwrap();
         assert_eq!(refresh.status(), StatusCode::OK);
-        let requests = forms.lock().unwrap();
+        let requests = forms.lock().unwrap().clone();
         assert_eq!(requests.len(), 6);
         assert_eq!(requests[4]["code"], "4/original-session");
         assert_eq!(
@@ -382,6 +386,48 @@ mod agy_oauth {
         for request in &requests[4..] {
             assert_eq!(request["client_id"], AGY_OAUTH_CLIENT_ID);
             assert_eq!(request["client_secret"], "account-secret-fixture");
+        }
+
+        // Code-only login with an explicitly selected Agy ID and the matching Hub registration.
+        let _agy_id = TestEnv::set("TOKENSWITCH_CLIENT_AGY_CLIENT_ID", AGY_OAUTH_CLIENT_ID);
+        let _hub_id = TestEnv::set(
+            "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID",
+            AGY_OAUTH_CLIENT_ID,
+        );
+        let start = client_invoke(
+            &app,
+            "auth_start_login",
+            json!({"authProvider":"agy_oauth"}),
+        )
+        .await;
+        assert_eq!(start.status(), StatusCode::OK);
+        let login = json_body(start).await;
+        assert!(login.get("requires_agy_client_config").is_none());
+        assert!(!login.to_string().contains("deployment-hub-secret"));
+        let completed = client_invoke(&app, "auth_submit_oauth_code", json!({
+            "authProvider":"agy_oauth", "sessionId":login["session_id"], "state":login["device_code"], "code":"4/code-only"
+        })).await;
+        assert_eq!(completed.status(), StatusCode::OK);
+        let account = json_body(completed).await;
+        assert_eq!(account["id"], id);
+        assert!(!account.to_string().contains("deployment-hub-secret"));
+        let refresh = app
+            .oneshot(json_request(
+                Method::POST,
+                &format!("/api/accounts/{id}/refresh"),
+                Value::Null,
+                Some(&owner),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(refresh.status(), StatusCode::OK);
+        let requests = forms.lock().unwrap();
+        assert_eq!(requests.len(), 8);
+        assert_eq!(requests[6]["code"], "4/code-only");
+        assert_eq!(requests[7]["grant_type"], "refresh_token");
+        for request in &requests[6..] {
+            assert_eq!(request["client_id"], AGY_OAUTH_CLIENT_ID);
+            assert_eq!(request["client_secret"], "deployment-hub-secret");
         }
         tls_task.abort();
         proxy_task.abort();

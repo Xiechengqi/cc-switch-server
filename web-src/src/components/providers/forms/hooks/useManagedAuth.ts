@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import i18n from "@/i18n";
 import { authApi } from "@/lib/api";
 import type {
   ManagedAuthProvider,
@@ -43,8 +44,6 @@ export function useManagedAuth(
   const [isSubmittingCode, setIsSubmittingCode] = useState(false);
   const cancelOnUnmountRef = useRef<ManagedAuthDeviceCodeResponse | null>(null);
   const submittingPasteRef = useRef(false);
-  // Only the current start may consume this secret. Mutation variables are cached.
-  const pendingAgyClient = useRef<authApi.AgyOAuthClientInput | null>(null);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
     null,
@@ -99,7 +98,6 @@ export function useManagedAuth(
   }, []);
 
   const beginOperation = useCallback(() => {
-    pendingAgyClient.current = null;
     operationGenerationRef.current += 1;
     return operationGenerationRef.current;
   }, []);
@@ -132,7 +130,6 @@ export function useManagedAuth(
 
   useEffect(() => {
     return () => {
-      pendingAgyClient.current = null;
       operationGenerationRef.current += 1;
       stopPolling();
       if (cancelOnUnmountRef.current) {
@@ -145,9 +142,6 @@ export function useManagedAuth(
     retry: false,
     mutationFn: async (params: ManagedAuthStartParams) => {
       if (!isCurrentOperation(params.operationGeneration)) throw new Error("OAuth session is not active.");
-      const client = pendingAgyClient.current;
-      pendingAgyClient.current = null;
-      if (client) return authApi.authStartAgyLoginWithClient(client);
       return authApi.authStartLogin(
         authProvider,
         githubDomain,
@@ -162,6 +156,12 @@ export function useManagedAuth(
       const generation = params.operationGeneration;
       if (!isCurrentOperation(generation)) {
         void cancelRemoteLogin(response.device_code);
+        return;
+      }
+      if (authProvider === "agy_oauth" && response.requires_agy_client_config) {
+        void cancelRemoteLogin(response.device_code);
+        setPollingState("error");
+        setError(i18n.t("antigravityOauth.serverSetupRequired"));
         return;
       }
       setDeviceCode(response);
@@ -388,7 +388,6 @@ export function useManagedAuth(
       oauthFlowMode?:
         "web_paste" | "localhost" | "cli" | "cli_manual" | "device",
       options?: {
-        agyOAuthClient?: authApi.AgyOAuthClientInput;
         kiroLoginProvider?: "google" | "github" | null;
         qoderSite?: QoderSite | null;
         codeBuddySite?: CodeBuddySite | null;
@@ -404,9 +403,6 @@ export function useManagedAuth(
       setPollingState("idle");
       setDeviceCode(null);
       setError(null);
-      if (authProvider === "agy_oauth" && oauthFlowMode === "web_paste") {
-        pendingAgyClient.current = options?.agyOAuthClient ?? null;
-      }
       startLoginMutation.mutate({
         operationGeneration,
         oauthFlowMode,
@@ -433,7 +429,6 @@ export function useManagedAuth(
   async function submitPasteCode(
     code: string,
     onAccount?: (account: ManagedAuthAccount) => void,
-    agyClient?: authApi.AgyOAuthClientInput,
   ) {
     const session = cancelOnUnmountRef.current;
     if (session?.flow !== "web_paste" || submittingPasteRef.current) return;
@@ -443,7 +438,7 @@ export function useManagedAuth(
     let account: ManagedAuthAccount;
     try {
       account = await authApi.authSubmitOauthCode(
-        authProvider, session.device_code, code.trim(), session.session_id, agyClient,
+        authProvider, session.device_code, code.trim(), session.session_id,
       );
     } catch (e) {
       if (retireOperation(generation) === null) return;

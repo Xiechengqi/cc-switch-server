@@ -184,12 +184,13 @@ it("uses one remote Antigravity entry for Google code submission and existing Hu
   expect(container.querySelector('a[target="_blank"]')?.textContent).toBe("https://accounts.google.com/test");
   expect(window.open).not.toHaveBeenCalled();
   const input = container.querySelector<HTMLInputElement>('input[type="password"]')!;
-  const submit = buttonWithin(container, i18n.t("antigravityOauth.complete"));
+  expect(container.querySelectorAll('input[type="password"]')).toHaveLength(1);
+  const submit = buttonWithin(container, i18n.t("antigravityOauth.addAccount"));
   await fill(input, "https://antigravity.google/oauth-callback?code=x");
   expect(submit.disabled).toBe(true);
   await fill(input, " 4/test ");
   await click(submit);
-  expect(mocks.paste).toHaveBeenCalledWith("agy_oauth", "state", "4/test", "session", undefined);
+  expect(mocks.paste).toHaveBeenCalledWith("agy_oauth", "state", "4/test", "session");
   expect(mocks.poll).not.toHaveBeenCalled();
   expect(container.textContent).toContain(agy.login);
   for (const value of ["agy_localhost", "hub_localhost"]) {

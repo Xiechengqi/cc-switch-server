@@ -6,9 +6,9 @@
 
 添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。打开 Google 授权链接后，从 `https://antigravity.google/oauth-callback` 复制一次性码，回到原页面粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。各 Client 子域名使用同一个 Google 回调。
 
-Server 默认使用官方 Agy 1.5.23 登录界面公开的 Client ID。Google 换码和刷新都要求该注册对应的 Client Secret。部署方可用 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 预置获准使用的密钥，用 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 指定其他已支持该回调的注册。两项均留空时，若部署已显式配置了 IDE / Hub 的应用凭据，且 Client ID 与 Agy 的公开 ID 完全一致，Server 可使用这一对应用凭据。此检查只读取部署配置。
+Server 默认使用官方 Agy 1.5.23 登录界面公开的 Client ID。Google 换码和刷新都要求该注册对应的 Client Secret。部署方通过 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 一次配置匹配的应用密钥。如果当前使用 Agy 的官方 ID，且部署已为同一 ID 配置 IDE / Hub 应用凭据，Server 会在 Agy 专用密钥缺省时自动使用这对凭据。若使用其他已支持该回调的注册，可通过 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 指定其 ID。
 
-点击「生成 Google 授权链接」后，管理页原地显示完整 URL。点击 URL 可在新标签页打开 Google，也可以用「复制链接」在选定的浏览器中打开。部署已配置密钥时，管理页只需粘贴一次性码。若部署缺少默认注册的密钥，管理员可在 HTTPS Client 页或本机管理页随一次性码一起提交匹配的 Client Secret。Server 使用生成原链接时的 PKCE verifier 换码，成功后密钥随账号加密保存，供后续刷新。选择其他获准使用的 OAuth Client ID 会在原页面生成新的授权链接。
+点击「生成 Google 授权链接」后，管理页原地显示一行可点击的 URL。「复制链接」会复制完整地址。用户在 Google 授权后回到原页面，粘贴一次性授权码，点击「添加账号」。Server 使用原会话的 PKCE verifier 和部署凭据换码。默认注册缺少应用密钥时，管理页在展示链接前提示管理员配置并重试。通过旧版页面添加的账号仍可用各自原先保存的凭据刷新。
 
 Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
 

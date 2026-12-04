@@ -8,7 +8,7 @@ import i18n from "@/i18n";
 import { ProviderBundleEditor } from "./ProviderBundleEditor";
 
 const api = vi.hoisted(() => ({
-  start: vi.fn(), startWithClient: vi.fn(), submit: vi.fn(), poll: vi.fn(), save: vi.fn(), cancel: vi.fn(),
+  start: vi.fn(), submit: vi.fn(), poll: vi.fn(), save: vi.fn(), cancel: vi.fn(),
   accounts: [
     { provider: "agy_oauth", id: "old", login: "agy@example.org", authIdentityGeneration: 1, is_default: true },
     { provider: "antigravity_oauth", id: "hub", login: "hub@example.org", authIdentityGeneration: 9, is_default: true },
@@ -17,7 +17,7 @@ const api = vi.hoisted(() => ({
 vi.mock("@/lib/api", async (original) => ({
   ...await original<object>(),
   authApi: {
-    authStartLogin: api.start, authStartAgyLoginWithClient: api.startWithClient, authPollForAccount: api.poll, authCancelLogin: api.cancel, authSubmitOauthCode: api.submit,
+    authStartLogin: api.start, authPollForAccount: api.poll, authCancelLogin: api.cancel, authSubmitOauthCode: api.submit,
     authGetStatus: async (provider: string) => {
       const accounts = api.accounts.filter((account) => account.provider === provider);
       return { accounts, default_account_id: accounts[0]?.id };
@@ -123,8 +123,8 @@ it("defaults the remote Gemini wizard to code paste and binds the returned Agy a
   expect(api.start.mock.calls[0].slice(0, 3)).toEqual(["agy_oauth", undefined, "web_paste"]);
   expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')?.href).toBe("https://accounts.google.com/test");
   await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/code");
-  await click(i18n.t("antigravityOauth.complete"));
-  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "agy_oauth-web_paste", "4/code", "session", undefined);
+  await click(i18n.t("antigravityOauth.addAccount"));
+  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "agy_oauth-web_paste", "4/code", "session");
   expect(api.poll).not.toHaveBeenCalled();
   await changeMethod("agy_localhost");
   expect(container.textContent).toContain(i18n.t("antigravityOauth.localOnly"));
@@ -138,7 +138,7 @@ it("defaults the remote Gemini wizard to code paste and binds the returned Agy a
   expect([...methodSelect()!.options].map((option) => option.value)).toEqual(["web_paste", "agy_localhost"]);
 });
 
-it("displays and copies the original Google URL before credentials are supplied", async () => {
+it("displays a copyable Google link and accepts only a code in the original session", async () => {
   vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
   const navigate = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue(undefined);
@@ -151,7 +151,7 @@ it("displays and copies the original Google URL before credentials are supplied"
 
   const url = "https://accounts.google.com/o/oauth2/v2/auth?client_id=public-id&state=original";
   await act(async () => respond({ verification_uri: url, device_code: "original", session_id: "first-session",
-    flow: "web_paste", expires_in: 300, requires_agy_client_config: true }));
+    flow: "web_paste", expires_in: 300 }));
   const link = container.querySelector<HTMLAnchorElement>('a[target="_blank"]')!;
   expect(link.textContent).toBe(url);
   expect(link.href).toBe(url);
@@ -162,14 +162,15 @@ it("displays and copies the original Google URL before credentials are supplied"
   expect(copy).toHaveBeenCalledExactlyOnceWith(url);
   expect(navigate).not.toHaveBeenCalled();
   expect(window.open).not.toHaveBeenCalled();
-  await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/original");
-  const secret = [...container.querySelectorAll("label")].find(el => el.textContent?.includes("OAuth Client Secret"))!.querySelector("input")!;
-  await fill(secret, "fixture-secret");
-  await click(i18n.t("antigravityOauth.complete"));
-  expect(api.submit).toHaveBeenCalledExactlyOnceWith("agy_oauth", "original", "4/original", "first-session", { clientId: "public-id", clientSecret: "fixture-secret" });
-  expect(api.startWithClient).not.toHaveBeenCalled();
+  const inputs = container.querySelectorAll<HTMLInputElement>('input[type="password"]');
+  expect(inputs).toHaveLength(1);
+  expect(inputs[0].labels?.[0].textContent).toBe(i18n.t("antigravityOauth.code"));
+  expect(container.textContent).not.toMatch(/OAuth Client (ID|Secret)/);
+  await fill(inputs[0], "4/original");
+  await click(i18n.t("antigravityOauth.addAccount"));
+  expect(api.submit).toHaveBeenCalledExactlyOnceWith("agy_oauth", "original", "4/original", "first-session");
   expect(api.cancel).not.toHaveBeenCalled();
-  expect(JSON.stringify(client.getMutationCache().getAll().map(m => m.state.variables))).not.toContain("fixture-secret");
+  expect(JSON.stringify(client.getMutationCache().getAll().map(m => m.state.variables))).not.toContain("4/original");
 });
 
 it("keeps the page open on a failed start and displays the link on retry", async () => {
@@ -183,37 +184,31 @@ it("keeps the page open on a failed start and displays the link on retry", async
   expect(window.open).not.toHaveBeenCalled();
 });
 
-it("starts a fresh Google session when the administrator chooses another client and keeps its secret out of the editor cache", async () => {
+it("reports missing server credentials before Google consent and can retry after provisioning", async () => {
   vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
   api.start.mockResolvedValueOnce({
     device_code: "setup", session_id: "setup-session", flow: "web_paste", expires_in: 300,
     requires_agy_client_config: true, verification_uri: "https://accounts.google.com/o/oauth2/v2/auth?client_id=public-id",
   });
-  api.startWithClient.mockResolvedValueOnce({
+  api.start.mockResolvedValueOnce({
     device_code: "configured", session_id: "ready-session", flow: "web_paste", expires_in: 300,
     verification_uri: "https://accounts.google.com/o/oauth2/v2/auth?client_id=issued-client",
   });
   await openAntigravityConfig();
   await click(i18n.t("antigravityOauth.loginWithGoogle"));
-  expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')?.href).toContain("client_id=public-id");
-  const labels = [...container.querySelectorAll("label")];
-  const id = labels.find(el => el.textContent?.includes("OAuth Client ID"))!.querySelector("input")!;
-  const secret = labels.find(el => el.textContent?.includes("OAuth Client Secret"))!.querySelector("input")!;
-  expect(id.value).toBe("public-id");
-  await fill(id, "issued-client");
-  await fill(secret, "test-registration-secret");
-  await click(i18n.t("antigravityOauth.continueLogin"));
-  expect(api.cancel).toHaveBeenCalledWith("agy_oauth", "setup");
-  expect(api.startWithClient).toHaveBeenCalledWith({clientId: "issued-client", clientSecret: "test-registration-secret"});
-  expect(client.getMutationCache().getAll().some(m =>
-    JSON.stringify(m.state.variables).includes("test-registration-secret"))).toBe(false);
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe(i18n.t("antigravityOauth.serverSetupRequired"));
+  expect(container.querySelector('a[href*="accounts.google.com"], input[type="password"]')).toBeNull();
+  expect(container.textContent).not.toMatch(/OAuth Client (ID|Secret)/);
+  expect(api.cancel).toHaveBeenCalledExactlyOnceWith("agy_oauth", "setup");
+  expect(api.submit).not.toHaveBeenCalled();
+  await click(i18n.t("antigravityOauth.restart"));
   const link = container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')!;
   expect(link.href).toContain("client_id=issued-client");
   expect(link.textContent).toBe(link.href);
   expect(window.open).not.toHaveBeenCalled();
   await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/code");
-  await click(i18n.t("antigravityOauth.complete"));
-  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "configured", "4/code", "ready-session", undefined);
+  await click(i18n.t("antigravityOauth.addAccount"));
+  expect(api.submit).toHaveBeenCalledExactlyOnceWith("agy_oauth", "configured", "4/code", "ready-session");
 });
 
 it("keeps the configuration while switching legacy callbacks and saves the Hub binding", async () => {

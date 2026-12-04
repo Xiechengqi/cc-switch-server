@@ -314,7 +314,7 @@ impl OAuthLoginStore {
             expires_at_ms,
             token_exchange_enabled: provider_token_exchange_available(provider_type),
             message: if requires_agy_client_config {
-                "Open Google, then submit the code and the matching OAuth client credentials on this management page.".into()
+                "The server needs the matching Agy OAuth application credential before it can exchange an authorization code.".into()
             } else if web_paste {
                 "Paste the authorization code displayed by Google into the originating management page.".to_string()
             } else if provider_token_exchange_available(provider_type) {
