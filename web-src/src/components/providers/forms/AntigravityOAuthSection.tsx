@@ -24,23 +24,43 @@ import { ManagedAuthStatusNotice } from "./ManagedAuthStatusNotice";
 
 export type AntigravityAuthProvider = "agy_oauth" | "antigravity_oauth";
 
+const loginMethods = [
+  ["web_paste", "antigravityOauth.webPaste"],
+  ["agy_localhost", "antigravityOauth.local"],
+  ["hub_localhost", "antigravityOauth.hub"],
+] as const;
+export type AntigravityLoginMethod = (typeof loginMethods)[number][0];
+
+export function antigravityProviderForMethod(method: AntigravityLoginMethod): AntigravityAuthProvider {
+  return method === "hub_localhost" ? "antigravity_oauth" : "agy_oauth";
+}
+
 export function AntigravityAuthMethod({
-  value, onChange,
+  value, providers, onChange,
 }: {
-  value: AntigravityAuthProvider;
-  onChange: (provider: AntigravityAuthProvider) => void;
+  value: AntigravityLoginMethod;
+  providers?: readonly AntigravityAuthProvider[];
+  onChange: (method: AntigravityLoginMethod) => void;
 }) {
   const { t } = useTranslation();
+  const options = loginMethods.filter(
+    ([method]) => !providers || providers.includes(antigravityProviderForMethod(method)),
+  );
   return (
-    <label className="flex items-center gap-3 text-sm">
+    <label className="flex flex-col gap-1.5 text-sm font-medium">
       {t("antigravityOauth.authMethod")}
       <select
-        className="rounded-md border bg-background px-2 py-1"
+        className="h-9 w-full rounded-md border bg-background px-3 text-sm font-normal"
         value={value}
-        onChange={(event) => onChange(event.target.value === "agy_oauth" ? "agy_oauth" : "antigravity_oauth")}
+        disabled={options.length === 1}
+        onChange={(event) => {
+          const option = options.find(([method]) => method === event.target.value);
+          if (option) onChange(option[0]);
+        }}
       >
-        <option value="agy_oauth">{t("antigravityOauth.agy")}</option>
-        <option value="antigravity_oauth">{t("antigravityOauth.hub")}</option>
+        {options.map(([method, label]) => (
+          <option key={method} value={method}>{t(label)}</option>
+        ))}
       </select>
     </label>
   );
@@ -85,7 +105,7 @@ interface AntigravityOAuthSectionProps {
   onAccountSelect?: (accountId: string | null, generation?: number) => void;
   showLoggedInAccounts?: boolean;
   allowDefaultAccountOption?: boolean;
-  authProvider: AntigravityAuthProvider;
+  method: AntigravityLoginMethod;
 }
 
 export const AntigravityOAuthSection: React.FC<
@@ -96,10 +116,10 @@ export const AntigravityOAuthSection: React.FC<
   onAccountSelect,
   showLoggedInAccounts = false,
   allowDefaultAccountOption = true,
-  authProvider,
+  method,
 }) => {
   const { t } = useTranslation();
-  const agy = authProvider === "agy_oauth";
+  const paste = method === "web_paste";
   const remote = isRemoteWebMode();
   const {
     accounts,
@@ -123,7 +143,7 @@ export const AntigravityOAuthSection: React.FC<
     removeAccountAsync,
     setDefaultAccount,
     refetchStatus,
-  } = useAntigravityOauth(authProvider);
+  } = useAntigravityOauth(antigravityProviderForMethod(method));
 
   const handleAccountSelect = (value: string) => {
     onAccountSelect?.(value === "none" ? null : value);
@@ -309,25 +329,16 @@ export const AntigravityOAuthSection: React.FC<
         </div>
       )}
 
-      {remote && !agy && (
-        <p className="text-sm text-muted-foreground">{t("antigravityOauth.hubLocal")}</p>
+      {remote && !paste && (
+        <p className="text-sm text-muted-foreground">{t("antigravityOauth.localOnly")}</p>
       )}
-      {(agy || !remote) && (pollingState === "idle" || pollingState === "error") && (
-        <div className="space-y-2">
-          <Button type="button" variant="outline" className="w-full" disabled={isAddingAccount}
-            onClick={() => addAccountWithMode(agy ? "web_paste" : "localhost")}>
-            {pollingState === "error"
-              ? t("antigravityOauth.restart")
-              : t("antigravityOauth.loginWithGoogle")}
-          </Button>
-          {agy && !remote && (
-            <details>
-              <summary className="cursor-pointer text-sm">{t("antigravityOauth.otherMethods")}</summary>
-              <Button type="button" variant="link" disabled={isAddingAccount}
-                onClick={() => addAccountWithMode("localhost")}>{t("antigravityOauth.local")}</Button>
-            </details>
-          )}
-        </div>
+      {(paste || !remote) && (pollingState === "idle" || pollingState === "error") && (
+        <Button type="button" variant="outline" className="w-full" disabled={isAddingAccount}
+          onClick={() => addAccountWithMode(paste ? "web_paste" : "localhost")}>
+          {pollingState === "error"
+            ? t("antigravityOauth.restart")
+            : t("antigravityOauth.loginWithGoogle")}
+        </Button>
       )}
 
       {isPolling && deviceCode && (

@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 
 import { ProviderIcon } from "@/components/ProviderIcon";
-import { AntigravityAuthMethod } from "@/components/providers/forms/AntigravityOAuthSection";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -106,8 +105,7 @@ export function FamilyPicker({
     () => groupFamilies(visibleFamilies),
     [visibleFamilies],
   );
-  const hubSelected = selectedFamilyId === "family.antigravity_oauth";
-  const cardId = hubSelected ? "family.antigravity_cli" : selectedFamilyId;
+  const cardId = selectedFamilyId === "family.antigravity_oauth" ? "family.antigravity_cli" : selectedFamilyId;
   const selectedFamily =
     visibleFamilies.find((family) => family.familyId === cardId) ??
     visibleFamilies.find(
@@ -299,12 +297,6 @@ export function FamilyPicker({
           })}
         </p>
       ) : null}
-      {cardId === "family.antigravity_cli" && selectedFamily?.familyId === cardId && (
-        <AntigravityAuthMethod
-          value={hubSelected ? "antigravity_oauth" : "agy_oauth"}
-          onChange={(method) => onSelect(method === "agy_oauth" ? "family.antigravity_cli" : "family.antigravity_oauth")}
-        />
-      )}
     </div>
   );
 }

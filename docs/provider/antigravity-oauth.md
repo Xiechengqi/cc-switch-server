@@ -4,11 +4,11 @@
 
 ## 浏览器授权（2026-12-04）
 
-供应商选择和认证中心各有一个 Antigravity 入口，默认使用「Agy 授权」。从 Server 本地页或 Router 的 Client 管理页发起登录后，在新标签页打开 Google 授权链接。授权后从 `https://antigravity.google/oauth-callback` 复制一次性码，回到发起登录的页面，粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。部署端使用支持该官方回调的 Agy OAuth client ID 和对应的 secret（如该 client 要求），配置项见下文。用户的 Client 子域名只承载管理页面和提交接口。
+添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。打开 Google 授权链接后，从 `https://antigravity.google/oauth-callback` 复制一次性码，回到原页面粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。部署端使用支持该官方回调的 Agy OAuth client ID 和对应的 secret（如该 client 要求），配置项见下文。用户的 Client 子域名只承载管理页面和提交接口。
 
 Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
 
-过渡期可切换「IDE / Hub 授权」使用既有账号。本地管理页也保留 IDE / Hub 登录和「其他授权方式」下的 Agy 本机回调。待真实账号在远程管理页完成授权、通过绑定的 Gemini Share 调用 `generateContent`、实际刷新 OAuth token 后再次生成成功，再单独清理旧登录方式。本轮真实验收状态为 `live_pending`。
+同一选择框也列出「Agy 授权（本机回调）」和「IDE / Hub 授权（本机回调）」。这两种方式在 Server 本地管理页可新增账号，远程管理页可选择已有账号。认证中心使用相同的授权选项。待真实账号在远程管理页完成授权、通过绑定的 Gemini Share 调用 `generateContent`、实际刷新 OAuth token 后再次生成成功，再单独清理旧登录方式。本轮真实验收状态为 `live_pending`。
 
 ## 当前增强合同（2026-11-16）
 

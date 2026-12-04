@@ -4,7 +4,8 @@ import { Github, Sparkles } from "lucide-react";
 import { ClaudeIcon, CodexIcon, DeepSeekIcon } from "@/components/BrandIcons";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import {
-  AntigravityAuthMethod, AntigravityOAuthSection, type AntigravityAuthProvider,
+  AntigravityAuthMethod, AntigravityOAuthSection, antigravityProviderForMethod,
+  type AntigravityAuthProvider, type AntigravityLoginMethod,
 } from "@/components/providers/forms/AntigravityOAuthSection";
 import { AmazonQOAuthSection } from "@/components/providers/forms/AmazonQOAuthSection";
 import { ClaudeOAuthSection } from "@/components/providers/forms/ClaudeOAuthSection";
@@ -36,12 +37,13 @@ interface BuddyLoginOptions {
 }
 
 function AntigravityAccounts({ providers }: { providers: AntigravityAuthProvider[] }) {
-  const [selected, setSelected] = useState<AntigravityAuthProvider>("agy_oauth");
-  const active = providers.includes(selected) ? selected : providers[0];
+  const [selected, setSelected] = useState<AntigravityLoginMethod>("web_paste");
+  const defaultMethod = providers.includes("agy_oauth") ? "web_paste" : "hub_localhost";
+  const active = providers.includes(antigravityProviderForMethod(selected)) ? selected : defaultMethod;
   return (
     <div className="space-y-4">
-      {providers.length > 1 && <AntigravityAuthMethod value={active} onChange={setSelected} />}
-      <AntigravityOAuthSection key={active} authProvider={active} showLoggedInAccounts />
+      <AntigravityAuthMethod value={active} providers={providers} onChange={setSelected} />
+      <AntigravityOAuthSection key={active} method={active} showLoggedInAccounts />
     </div>
   );
 }

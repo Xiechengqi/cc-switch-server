@@ -48,6 +48,9 @@ import { ShareSubheading } from "@/components/providers/ShareSubheading";
 import { ShareUserGrantsEditor } from "@/components/providers/ShareUserGrantsEditor";
 import { CodexBankedResetPanel } from "@/components/providers/forms/CodexBankedResetPanel";
 import { ManagedAccountSection } from "@/components/providers/forms/ManagedAccountSection";
+import {
+  AntigravityAuthMethod, antigravityProviderForMethod, type AntigravityLoginMethod,
+} from "@/components/providers/forms/AntigravityOAuthSection";
 import { CodexReferralPanel } from "@/components/providers/forms/CodexReferralPanel";
 import { SubdomainGeneratorButton } from "@/components/SubdomainGeneratorButton";
 import { Badge } from "@/components/ui/badge";
@@ -1576,6 +1579,7 @@ function ActiveProviderBundleEditor({
   const persisted =
     (Boolean(bundle) && !duplicate) || draft.expectedRevision !== undefined;
   const family = familyById(draft.familyId) ?? initialFamily;
+  const [agyLoginMethod, setAgyLoginMethod] = useState<Exclude<AntigravityLoginMethod, "hub_localhost">>("web_paste");
   const identityEditable = providerBundleIdentityEditable(family);
   const [activeApp, setActiveApp] = useState<CoreProviderApp>(
     draft.surfaces[0]?.app ?? "claude",
@@ -1916,6 +1920,7 @@ function ActiveProviderBundleEditor({
     const next = familyById(familyId);
     if (!next) return;
     const nextDraft = createDraftForSelectedFamily(next);
+    setAgyLoginMethod("web_paste");
     setDraft(nextDraft);
     setActiveApp(nextDraft.surfaces[0]?.app ?? "claude");
     setShareDraft(createBundleShareDraft());
@@ -1927,6 +1932,38 @@ function ActiveProviderBundleEditor({
   const changeFamily = (familyId: string) => {
     if (persisted || familyId === draft.familyId) return;
     applyFamily(familyId);
+  };
+
+  const changeAntigravityMethod = (method: AntigravityLoginMethod) => {
+    const provider = antigravityProviderForMethod(method);
+    if (provider !== managedProviderType) {
+      if (persisted) return;
+      const target = familyById(provider === "agy_oauth" ? "family.antigravity_cli" : "family.antigravity_oauth");
+      if (!target) return;
+      const defaults = createDraftForSelectedFamily(target);
+      setDraft((current) => ({
+        ...current,
+        familyId: target.familyId,
+        name: defaults.name,
+        websiteUrl: defaults.websiteUrl,
+        endpoint: defaults.endpoint,
+        accountId: "",
+        accountGeneration: undefined,
+        surfaces: defaults.surfaces.map((surface) => {
+          const previous = current.surfaces.find((item) => item.app === surface.app);
+          if (!previous) return surface;
+          return {
+            ...surface,
+            enabled: previous.enabled,
+            modelPolicy: previous.modelPolicy,
+            upstreamModel: previous.upstreamModel,
+            headers: previous.headers,
+          };
+        }),
+      }));
+      setValidation(null);
+    }
+    if (method !== "hub_localhost") setAgyLoginMethod(method);
   };
 
   const validationMessage = (issue: BundleValidationIssue): string =>
@@ -2503,12 +2540,22 @@ function ActiveProviderBundleEditor({
                         "rounded-md border border-destructive p-3",
                     )}
                   >
+                    {(managedProviderType === "agy_oauth" || managedProviderType === "antigravity_oauth") && (
+                      <div className="mb-4">
+                        <AntigravityAuthMethod
+                          value={managedProviderType === "antigravity_oauth" ? "hub_localhost" : agyLoginMethod}
+                          providers={persisted ? [managedProviderType] : undefined}
+                          onChange={changeAntigravityMethod}
+                        />
+                      </div>
+                    )}
                     <ManagedAccountSection
                       providerType={
                         credentialProfile.credentialPolicy.accountProviderType
                       }
                       selectedAccountId={draft.accountId || null}
                       selectedAccountGeneration={draft.accountGeneration}
+                      agyLoginMethod={agyLoginMethod}
                       buddyLoginSite={draft.buddyLoginSite}
                       onBuddyLoginSiteChange={(buddyLoginSite) => {
                         setDraft((current) => ({ ...current, buddyLoginSite }));
@@ -2517,11 +2564,14 @@ function ActiveProviderBundleEditor({
                         const account = accounts.find(
                           (item) => item.id === accountId,
                         );
-                        setDraft((current) => ({
-                          ...current,
-                          accountId: accountId ?? "",
-                          accountGeneration: generation ?? account?.authIdentityGeneration,
-                        }));
+                        setDraft((current) => {
+                          if (current.familyId !== family.familyId) return current;
+                          return {
+                            ...current,
+                            accountId: accountId ?? "",
+                            accountGeneration: generation ?? account?.authIdentityGeneration,
+                          };
+                        });
                       }}
                     />
                     {matchesBundleValidationIssue(validation, "account") &&

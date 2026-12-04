@@ -41,7 +41,7 @@ export function useManagedAuth(
     useState<ManagedAuthDeviceCodeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isSubmittingCode, setIsSubmittingCode] = useState(false);
-  const pasteSessionRef = useRef<ManagedAuthDeviceCodeResponse | null>(null);
+  const cancelOnUnmountRef = useRef<ManagedAuthDeviceCodeResponse | null>(null);
   const submittingPasteRef = useRef(false);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
@@ -114,8 +114,8 @@ export function useManagedAuth(
 
   const cancelRemoteLogin = useCallback(
     async (activeDeviceCode: string) => {
-      if (pasteSessionRef.current?.device_code === activeDeviceCode) {
-        pasteSessionRef.current = null;
+      if (cancelOnUnmountRef.current?.device_code === activeDeviceCode) {
+        cancelOnUnmountRef.current = null;
         submittingPasteRef.current = false;
       }
       try {
@@ -131,8 +131,8 @@ export function useManagedAuth(
     return () => {
       operationGenerationRef.current += 1;
       stopPolling();
-      if (pasteSessionRef.current) {
-        void cancelRemoteLogin(pasteSessionRef.current.device_code);
+      if (cancelOnUnmountRef.current) {
+        void cancelRemoteLogin(cancelOnUnmountRef.current.device_code);
       }
     };
   }, [cancelRemoteLogin, stopPolling]);
@@ -158,8 +158,9 @@ export function useManagedAuth(
       setPollingState("polling");
       setError(null);
 
-      if (response.flow === "web_paste") {
-        pasteSessionRef.current = response;
+      if (response.flow === "web_paste" || authProvider === "agy_oauth" || authProvider === "antigravity_oauth") {
+        // Switching Antigravity methods retires the old callback as well as a pending code paste.
+        cancelOnUnmountRef.current = response;
         setIsSubmittingCode(false);
       }
       if (response.flow === "cli_manual" || response.flow === "web_paste") {
@@ -209,6 +210,7 @@ export function useManagedAuth(
           if (newAccount) {
             const completionGeneration = retireOperation(generation);
             if (completionGeneration === null) return;
+            cancelOnUnmountRef.current = null;
             stopPolling();
             setPollingState("success");
             await invalidateManagedAccountViews();
@@ -417,8 +419,8 @@ export function useManagedAuth(
     code: string,
     onAccount?: (account: ManagedAuthAccount) => void,
   ) {
-    const session = pasteSessionRef.current;
-    if (!session || submittingPasteRef.current) return;
+    const session = cancelOnUnmountRef.current;
+    if (session?.flow !== "web_paste" || submittingPasteRef.current) return;
     const generation = operationGenerationRef.current;
     submittingPasteRef.current = true;
     setIsSubmittingCode(true);
@@ -441,7 +443,7 @@ export function useManagedAuth(
     }
     if (retireOperation(generation) !== null) {
       stopPolling();
-      pasteSessionRef.current = null;
+      cancelOnUnmountRef.current = null;
       submittingPasteRef.current = false;
       setIsSubmittingCode(false);
       setDeviceCode(null);

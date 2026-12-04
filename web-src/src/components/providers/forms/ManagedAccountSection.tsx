@@ -8,7 +8,7 @@ import {
   resolveManagedAccountCapabilityState,
   useAccountCapabilitiesQuery,
 } from "@/lib/query/accounts";
-import { AntigravityOAuthSection } from "./AntigravityOAuthSection";
+import { AntigravityOAuthSection, type AntigravityLoginMethod } from "./AntigravityOAuthSection";
 import { AmazonQOAuthSection } from "./AmazonQOAuthSection";
 import { ClaudeOAuthSection } from "./ClaudeOAuthSection";
 import { CodexOAuthSection } from "./CodexOAuthSection";
@@ -62,6 +62,7 @@ interface ManagedAccountSectionProps {
   selectedAccountId: string | null;
   onAccountSelect: (accountId: string | null, generation?: number) => void;
   selectedAccountGeneration?: number;
+  agyLoginMethod?: Exclude<AntigravityLoginMethod, "hub_localhost">;
   buddyLoginSite?: CodeBuddySite;
   onBuddyLoginSiteChange?: (site: CodeBuddySite) => void;
 }
@@ -71,6 +72,7 @@ export function ManagedAccountSection({
   selectedAccountId,
   onAccountSelect,
   selectedAccountGeneration,
+  agyLoginMethod = "web_paste",
   buddyLoginSite,
   onBuddyLoginSiteChange,
 }: ManagedAccountSectionProps) {
@@ -152,8 +154,10 @@ export function ManagedAccountSection({
     case "gemini_cli":
       return <p role="status">Gemini CLI is retired. Create an Agy account and bind it explicitly; old credentials are read-only.</p>;
     case "antigravity_oauth":
-    case "agy_oauth":
-      return <AntigravityOAuthSection key={sectionProviderType} {...common} authProvider={sectionProviderType} />;
+    case "agy_oauth": {
+      const method = sectionProviderType === "antigravity_oauth" ? "hub_localhost" : agyLoginMethod;
+      return <AntigravityOAuthSection key={method} {...common} method={method} />;
+    }
     case "cursor_oauth":
       return <p role="status">{t("cursorRetirement.instructions")}</p>;
     case "kiro_oauth":
