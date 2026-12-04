@@ -1379,8 +1379,11 @@ async fn web_invoke_dispatch(
                     .then(|| web_optional_string_any(&args, &["deviceCode", "device_code"]))
                     .flatten()
             });
-            let callback_input =
-                web_optional_string_any(&args, &["callbackUrl", "callback_url", "code"]);
+            let callback_input = if provider_type == ProviderType::AgyOAuth {
+                web_optional_string_any(&args, &["code"])
+            } else {
+                web_optional_string_any(&args, &["callbackUrl", "callback_url", "code"])
+            };
             let (session_id, state_arg, code) = if provider_type == ProviderType::CodexOAuth {
                 require_secure_manual_cli_origin(state, headers).await?;
                 let callback_input = callback_input.ok_or_else(|| {

@@ -371,6 +371,14 @@ pub(in crate::api) async fn start_account_login(
         crate::api::invoke::handlers::require_secure_manual_cli_origin(&state, &headers).await?;
     }
     let redirect_uri = match input.provider_type {
+        ProviderType::AgyOAuth => Some(
+            crate::domain::accounts::oauth::agy_login_redirect_uri(
+                input.oauth_flow_mode.as_deref(),
+                input.redirect_uri.as_deref(),
+                &default_account_login_redirect_uri(&state),
+            )
+            .map_err(ApiError::bad_request)?,
+        ),
         ProviderType::CodexOAuth => {
             Some(crate::domain::accounts::oauth::CODEX_CLI_REDIRECT_URI.to_string())
         }
@@ -1057,7 +1065,7 @@ pub(in crate::api) async fn finish_account_login(
                 .as_deref()
                 .ok_or_else(|| ApiError::conflict("completed oauth login has no account id"))?;
             let account = state
-                .find_account_by_id(account_id)
+                .find_account_for_provider(finish.provider_type, account_id)
                 .await
                 .ok_or_else(|| ApiError::not_found("completed oauth account not found"))?;
             Some(AccountLoginAccountSummary::from_account(&account))
@@ -3139,6 +3147,25 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
         .try_mutate_accounts_immediate(|store| {
             if let Some(subject) = verified_openai_subject.as_deref() {
                 reuse_existing_codex_subject_account(store, &mut input, subject);
+            }
+            // Google can return the same identity to both OAuth clients. Keep
+            // existing bindings by their original ID and scope new records.
+            if matches!(
+                input.provider_type,
+                ProviderType::AgyOAuth | ProviderType::AntigravityOAuth
+            ) {
+                if let Some(id) = input.id.as_deref() {
+                    if store
+                        .find_for_provider(input.provider_type, Some(id))
+                        .is_none()
+                    {
+                        input.id = Some(format!(
+                            "{}_{:x}",
+                            input.provider_type.as_str(),
+                            Sha256::digest(id.as_bytes())
+                        ));
+                    }
+                }
             }
             manager_for(input.provider_type).finish_login(store, input)
         })

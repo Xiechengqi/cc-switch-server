@@ -444,8 +444,7 @@
       "support": "shim",
       "implemented": true,
       "feature": "accounts",
-      "endpoint": "POST /api/accounts/codex/device/cancel",
-      "notes": "Cancels a pending server-native Codex device authorization session."
+      "notes": "Cancels the authenticated principal's pending login for the selected provider. Agy uses its returned device_code (OAuth state)."
     },
     {
       "name": "auth_get_status",
@@ -567,7 +566,7 @@
       "support": "shim",
       "implemented": true,
       "feature": "accounts",
-      "notes": "Returns ManagedAuthDeviceCodeResponse for Copilot/Kiro/Kimi/Qoder device flow and browser OAuth providers; Qoder preserves Global/CN site and flow state."
+      "notes": "Returns ManagedAuthDeviceCodeResponse. Qoder preserves its site and state. Agy defaults to web_paste with the official Google code page, session_id and device_code (OAuth state). Explicit localhost selects the legacy callback."
     },
     {
       "name": "auth_submit_oauth_code",
@@ -576,7 +575,7 @@
       "implemented": true,
       "feature": "accounts",
       "endpoint": "POST /api/accounts/login/finish",
-      "notes": "Server-native Web compatibility command."
+      "notes": "Agy web_paste submits code with the originating state and sessionId. The server exchanges it with PKCE and returns the managed account. Other providers retain their own callback formats."
     },
     {
       "name": "grok_import_auth_json",

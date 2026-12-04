@@ -9,7 +9,7 @@
     },
     {
       "path": "src/api/invoke/dispatch.rs",
-      "sha256": "7080cb3d696b69b10d0d490c41634a7afcc38b70527c43dcfee4e3bb28cedc24"
+      "sha256": "1ec6c8fb8a9f73ab845200a8587ae9d80394fffac4f6626423f847b6f83b0deb"
     },
     {
       "path": "src/api/providers.rs",

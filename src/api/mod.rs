@@ -6719,6 +6719,7 @@ fn oauth_login_api_error(error: OAuthLoginError) -> ApiError {
         }
         OAuthLoginError::PrincipalMismatch => ApiError::forbidden(error.to_string()),
         error @ (OAuthLoginError::MissingCode
+        | OAuthLoginError::InvalidPasteCode
         | OAuthLoginError::StateMismatch
         | OAuthLoginError::ProviderMismatch) => ApiError::bad_request(error),
         error @ (OAuthLoginError::Expired

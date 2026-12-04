@@ -40,6 +40,9 @@ export function useManagedAuth(
   const [deviceCode, setDeviceCode] =
     useState<ManagedAuthDeviceCodeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isSubmittingCode, setIsSubmittingCode] = useState(false);
+  const pasteSessionRef = useRef<ManagedAuthDeviceCodeResponse | null>(null);
+  const submittingPasteRef = useRef(false);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
     null,
@@ -111,10 +114,14 @@ export function useManagedAuth(
 
   const cancelRemoteLogin = useCallback(
     async (activeDeviceCode: string) => {
+      if (pasteSessionRef.current?.device_code === activeDeviceCode) {
+        pasteSessionRef.current = null;
+        submittingPasteRef.current = false;
+      }
       try {
         await authApi.authCancelLogin(authProvider, activeDeviceCode);
-      } catch (e) {
-        console.warn("[ManagedAuth] Failed to cancel remote auth session:", e);
+      } catch {
+        console.warn("[ManagedAuth] Failed to cancel remote auth session");
       }
     },
     [authProvider],
@@ -124,8 +131,11 @@ export function useManagedAuth(
     return () => {
       operationGenerationRef.current += 1;
       stopPolling();
+      if (pasteSessionRef.current) {
+        void cancelRemoteLogin(pasteSessionRef.current.device_code);
+      }
     };
-  }, [stopPolling]);
+  }, [cancelRemoteLogin, stopPolling]);
 
   const startLoginMutation = useMutation({
     mutationFn: (params: ManagedAuthStartParams) =>
@@ -148,10 +158,19 @@ export function useManagedAuth(
       setPollingState("polling");
       setError(null);
 
-      if (response.flow === "cli_manual") {
+      if (response.flow === "web_paste") {
+        pasteSessionRef.current = response;
+        setIsSubmittingCode(false);
+      }
+      if (response.flow === "cli_manual" || response.flow === "web_paste") {
         pollingTimeoutRef.current = setTimeout(() => {
           if (retireOperation(generation) === null) return;
           stopPolling();
+          if (response.flow === "web_paste") {
+            void cancelRemoteLogin(response.device_code);
+            setDeviceCode(null);
+            setIsSubmittingCode(false);
+          }
           setPollingState("error");
           setError("OAuth session expired. Please try again.");
         }, response.expires_in * 1000);
@@ -392,12 +411,54 @@ export function useManagedAuth(
 
   const startDefaultAuth = useCallback(() => startAuth(), [startAuth]);
 
+  // Keep the single-use code out of the query/mutation cache. Only the live
+  // operation may bind the returned account, including after a view switch.
+  async function submitPasteCode(
+    code: string,
+    onAccount?: (account: ManagedAuthAccount) => void,
+  ) {
+    const session = pasteSessionRef.current;
+    if (!session || submittingPasteRef.current) return;
+    const generation = operationGenerationRef.current;
+    submittingPasteRef.current = true;
+    setIsSubmittingCode(true);
+    let account: ManagedAuthAccount;
+    try {
+      account = await authApi.authSubmitOauthCode(
+        authProvider, session.device_code, code.trim(), session.session_id,
+      );
+    } catch (e) {
+      if (retireOperation(generation) === null) return;
+      stopPolling();
+      void cancelRemoteLogin(session.device_code);
+      setDeviceCode(null);
+      setIsSubmittingCode(false);
+      setPollingState("error");
+      setError(e instanceof Error ? e.message : String(e));
+      // A lost response may follow a successful import.
+      void invalidateManagedAccountViews();
+      return;
+    }
+    if (retireOperation(generation) !== null) {
+      stopPolling();
+      pasteSessionRef.current = null;
+      submittingPasteRef.current = false;
+      setIsSubmittingCode(false);
+      setDeviceCode(null);
+      setError(null);
+      setPollingState("idle");
+      onAccount?.(account);
+    }
+    await invalidateManagedAccountViews();
+  }
+
   const cancelAuth = useCallback(() => {
     const activeDeviceCode = deviceCode?.device_code;
     beginOperation();
     stopPolling();
     setPollingState("idle");
     setDeviceCode(null);
+    setIsSubmittingCode(false);
     setError(null);
     if (activeDeviceCode) {
       void cancelRemoteLogin(activeDeviceCode);
@@ -523,6 +584,8 @@ export function useManagedAuth(
     startAuth: startDefaultAuth,
     addAccount: startDefaultAuth,
     addAccountWithMode: startAuth,
+    isSubmittingCode,
+    submitPasteCode,
     cancelAuth,
     logout,
     logoutAsync,

@@ -84,6 +84,55 @@ afterEach(async () => {
 });
 
 describe("OAuth polling cancellation", () => {
+  async function startAgyPaste() {
+    apiMocks.authStartLogin.mockResolvedValue({ ...deviceLogin, flow: "web_paste", session_id: "session", expires_in: 30 });
+    let latest!: ReturnType<typeof useManagedAuth>;
+    function Harness() { latest = useManagedAuth("agy_oauth"); return null; }
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><Harness /></QueryClientProvider>));
+    await act(async () => latest.addAccountWithMode("web_paste"));
+    return () => latest;
+  }
+
+  it.each(["cancel", "unmount", "expire"])("retires a pending Agy code submission on %s", async (action) => {
+    vi.useFakeTimers();
+    const current = await startAgyPaste();
+    expect(apiMocks.authPollForAccount).not.toHaveBeenCalled();
+    const response = deferred<{ id: string }>();
+    const select = vi.fn();
+    apiMocks.authSubmitOauthCode.mockReturnValue(response.promise);
+    let submitting!: Promise<void>;
+    act(() => {
+      submitting = current().submitPasteCode("4/code", select);
+      void current().submitPasteCode("4/code", select);
+    });
+    expect(apiMocks.authSubmitOauthCode).toHaveBeenCalledTimes(1);
+    if (action === "cancel") act(() => current().cancelAuth());
+    if (action === "unmount") await act(async () => root.render(null));
+    if (action === "expire") {
+      await act(async () => vi.advanceTimersByTimeAsync(30_000));
+      expect(current().pollingState).toBe("error");
+    }
+    expect(apiMocks.authCancelLogin).toHaveBeenCalledTimes(1);
+    await act(async () => { response.resolve({ id: "late" }); await submitting; });
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("can restart an Agy session after a failed exchange", async () => {
+    const current = await startAgyPaste();
+    const select = vi.fn();
+    apiMocks.authSubmitOauthCode.mockRejectedValueOnce(new Error("Code expired"));
+    await act(async () => current().submitPasteCode("4/old", select));
+    expect(current().pollingState).toBe("error");
+    expect(current().deviceCode).toBeNull();
+    await act(async () => current().addAccountWithMode("web_paste"));
+    const account = { id: "new", authIdentityGeneration: 5 };
+    apiMocks.authSubmitOauthCode.mockResolvedValueOnce(account);
+    await act(async () => current().submitPasteCode("4/new", select));
+    expect(select).toHaveBeenCalledExactlyOnceWith(account);
+    expect(current().error).toBeNull();
+    expect(apiMocks.authPollForAccount).not.toHaveBeenCalled();
+  });
+
   async function startTraeLogin() {
     let latest!: ReturnType<typeof useManagedAuth>;
     function Harness() {

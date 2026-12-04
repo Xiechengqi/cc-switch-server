@@ -267,7 +267,7 @@ export interface AccountCapabilitiesResponse {
 }
 
 export interface AccountLoginFlowCapability {
-  kind: "browser_oauth" | "device_code" | "cli_manual_callback";
+  kind: "browser_oauth" | "web_paste" | "device_code" | "cli_manual_callback";
   supportsCallback: boolean;
   supportsPoll: boolean;
   supportsCancel: boolean;

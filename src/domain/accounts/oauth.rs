@@ -277,6 +277,7 @@ pub const CLAUDE_WEB_PASTE_REDIRECT_URI: &str = "https://platform.claude.com/oau
 pub const CLAUDE_API_TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token";
 pub const CLAUDE_PLATFORM_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 static GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+pub const AGY_WEB_PASTE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
 static ANTIGRAVITY_TOKEN_URLS: &[&str] = &["https://oauth2.googleapis.com/token"];
 static ANTIGRAVITY_AUTHORIZE_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs";
 static AGY_AUTHORIZE_SCOPE: &str = "openid https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode";
@@ -884,6 +885,40 @@ pub fn provider_login_request_shape_available(provider_type: ProviderType) -> bo
         spec.authorize_url.is_some()
             && !matches!(spec.authorize_flow, OAuthAuthorizeFlow::Unsupported)
     })
+}
+
+pub fn agy_login_redirect_uri(
+    mode: Option<&str>,
+    requested: Option<&str>,
+    localhost_default: &str,
+) -> Result<String, &'static str> {
+    let requested = requested.map(str::trim).filter(|uri| !uri.is_empty());
+    match (mode, requested) {
+        (None | Some("web_paste"), None | Some(AGY_WEB_PASTE_REDIRECT_URI)) => {
+            Ok(AGY_WEB_PASTE_REDIRECT_URI.to_string())
+        }
+        (None | Some("localhost"), uri) => {
+            let uri = uri.unwrap_or(localhost_default);
+            let loopback = url::Url::parse(uri).ok().is_some_and(|url| {
+                let local_host = match url.host() {
+                    Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
+                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+                    None => false,
+                };
+                local_host
+                    && matches!(url.scheme(), "http" | "https")
+                    && url.username().is_empty()
+                    && url.password().is_none()
+                    && url.fragment().is_none()
+            });
+            loopback
+                .then(|| uri.to_string())
+                .ok_or("Agy localhost login requires a loopback redirect URI")
+        }
+        (Some("web_paste"), _) => Err("Agy web paste requires the official Google redirect URI"),
+        _ => Err("Unsupported Agy OAuth login mode"),
+    }
 }
 
 pub fn provider_token_exchange_available(provider_type: ProviderType) -> bool {
@@ -2532,9 +2567,13 @@ fn resolve_spec_client_id(spec: &OAuthProviderSpec) -> Result<String, OAuthError
             return Ok(value);
         }
     }
-    spec.client_id
-        .map(str::to_string)
-        .ok_or_else(|| missing_credential("client_id is required"))
+    spec.client_id.map(str::to_string).ok_or_else(|| {
+        if spec.provider_type == ProviderType::AgyOAuth {
+            missing_credential("Agy OAuth client_id is required (TOKENSWITCH_CLIENT_AGY_CLIENT_ID)")
+        } else {
+            missing_credential("client_id is required")
+        }
+    })
 }
 
 fn resolve_spec_client_secret(spec: &OAuthProviderSpec) -> Option<String> {
@@ -2844,6 +2883,41 @@ mod tests {
         assert_eq!(spec.stage, OAuthSupportStage::ManualImportOnly);
         assert!(spec.authorize_url.is_none());
         assert!(!provider_token_exchange_available(ProviderType::GeminiCli));
+    }
+
+    #[test]
+    fn agy_redirect_defaults_to_official_page_and_preserves_explicit_loopback() {
+        let local = "http://localhost:15721/api/accounts/login/callback";
+        for mode in [None, Some("web_paste")] {
+            assert_eq!(
+                agy_login_redirect_uri(mode, None, local).unwrap(),
+                AGY_WEB_PASTE_REDIRECT_URI
+            );
+            assert!(
+                agy_login_redirect_uri(mode, Some("https://client.example/callback"), local)
+                    .is_err()
+            );
+        }
+        assert_eq!(
+            agy_login_redirect_uri(Some("localhost"), None, local).unwrap(),
+            local
+        );
+        assert_eq!(
+            agy_login_redirect_uri(None, Some(local), local).unwrap(),
+            local
+        );
+        assert!(
+            agy_login_redirect_uri(Some("localhost"), Some(AGY_WEB_PASTE_REDIRECT_URI), local)
+                .is_err()
+        );
+        assert!(agy_login_redirect_uri(
+            Some("localhost"),
+            Some("http://localhost.example/callback"),
+            local
+        )
+        .is_err());
+        assert!(agy_login_redirect_uri(Some("web_paste"), Some(local), local).is_err());
+        assert!(agy_login_redirect_uri(Some("unknown"), None, local).is_err());
     }
 
     #[test]

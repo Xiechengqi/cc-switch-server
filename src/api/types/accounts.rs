@@ -533,6 +533,8 @@ pub(in crate::api) struct ImportKiroCredentialsResponse {
 pub(in crate::api) struct StartAccountLoginRequest {
     pub(in crate::api) provider_type: crate::domain::providers::model::ProviderType,
     #[serde(default)]
+    pub(in crate::api) oauth_flow_mode: Option<String>,
+    #[serde(default)]
     pub(in crate::api) redirect_uri: Option<String>,
 }
 

@@ -96,6 +96,19 @@
     "userCodeHint": "Amazon Q Developer device verification code:"
   },
   "antigravityOauth": {
+    "authMethod": "Authorization method",
+    "agy": "Agy authorization",
+    "hub": "IDE / Hub authorization",
+    "code": "Google one-time authorization code",
+    "codeOnly": "Paste only the one-time code displayed by Google.",
+    "complete": "Complete authorization",
+    "restart": "Restart authorization",
+    "otherMethods": "Other authorization methods",
+    "local": "Agy localhost callback",
+    "hubLocal": "Existing IDE / Hub accounts are available here. To add one, open the Server’s local management page.",
+    "openGoogle": "Open Google authorization page",
+    "pasteHint": "Authorize in the new tab. Copy the one-time code from antigravity.google and paste it here.",
+    "waitLocal": "Complete authorization in the browser and wait for the local callback.",
     "authStatus": "Antigravity authentication",
     "loginWithGoogle": "Sign in to Antigravity with Google"
   },

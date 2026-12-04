@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeBuddySite, ManagedAuthAccount } from "@/lib/api/auth";
+import * as auth from "@/lib/api/auth";
 import type { BuddyProviderType } from "@/lib/api/providers";
 import type { AccountManagerCapability } from "@/lib/server-legacy-api";
 import { SERVER_DEFAULT_SETTINGS } from "@/lib/serverDefaultSettings";
@@ -11,7 +12,7 @@ import i18n from "@/i18n";
 import { AuthCenterPanel } from "./AuthCenterPanel";
 
 const mocks = vi.hoisted(() => ({
-  loadCapabilities: vi.fn(), start: vi.fn(), poll: vi.fn(), cancel: vi.fn(),
+  loadCapabilities: vi.fn(), start: vi.fn(), poll: vi.fn(), cancel: vi.fn(), paste: vi.fn(),
   importCredentials: vi.fn(), listAccounts: vi.fn(), setDefault: vi.fn(),
   remove: vi.fn(), logout: vi.fn(), saveSettings: vi.fn(), error: vi.fn(),
   accounts: [] as ManagedAuthAccount[],
@@ -33,7 +34,7 @@ vi.mock("@/lib/api", async (original) => ({
       default_account_id: mocks.accounts.find((account) => account.provider === provider && account.is_default)?.id ?? null,
       accounts: mocks.accounts.filter((account) => account.provider === provider),
     }),
-    authStartLogin: mocks.start, authPollForAccount: mocks.poll,
+    authStartLogin: mocks.start, authPollForAccount: mocks.poll, authSubmitOauthCode: mocks.paste,
     authCancelLogin: mocks.cancel, authSetDefaultAccount: mocks.setDefault,
     authRemoveAccount: mocks.remove, authLogout: mocks.logout,
   },
@@ -155,6 +156,44 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   client.clear(); container.remove(); vi.restoreAllMocks();
+});
+
+it("uses one remote Antigravity entry for Google code submission and existing Hub accounts", async () => {
+  vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
+  const capabilities = [capability("antigravity_oauth"), capability("agy_oauth")];
+  mocks.loadCapabilities.mockResolvedValue(capabilities);
+  mocks.start.mockResolvedValue({
+    provider: "agy_oauth", flow: "web_paste", device_code: "state", session_id: "session",
+    verification_uri: "https://accounts.google.com/test", expires_in: 300,
+  });
+  const hub = { ...account("codebuddy_oauth", "cn"), provider: "antigravity_oauth" as const, login: "hub@example.org" };
+  const agy = { ...hub, provider: "agy_oauth" as const, id: "agy", login: "agy@example.org" };
+  mocks.accounts = [hub];
+  mocks.paste.mockImplementation(async () => { mocks.accounts.push(agy); return agy; });
+  await mount(capabilities);
+  const headings = [...container.querySelectorAll("button h3")].filter((h) => h.textContent?.includes("Antigravity"));
+  expect(headings.map((h) => h.textContent)).toEqual(["Antigravity"]);
+  await click(headings[0].closest("button")!);
+  expect(container.querySelector("select")!.value).toBe("agy_oauth");
+  expect(container.textContent).not.toContain(i18n.t("antigravityOauth.local"));
+  await click(buttonWithin(container, i18n.t("antigravityOauth.loginWithGoogle")));
+  expect(mocks.start.mock.calls[0].slice(0, 3)).toEqual(["agy_oauth", undefined, "web_paste"]);
+  expect(container.querySelector('a[target="_blank"]')?.getAttribute("href")).toBe("https://accounts.google.com/test");
+  const input = container.querySelector<HTMLInputElement>('input[type="password"]')!;
+  const submit = buttonWithin(container, i18n.t("antigravityOauth.complete"));
+  await fill(input, "https://antigravity.google/oauth-callback?code=x");
+  expect(submit.disabled).toBe(true);
+  await fill(input, " 4/test ");
+  await click(submit);
+  expect(mocks.paste).toHaveBeenCalledWith("agy_oauth", "state", "4/test", "session");
+  expect(mocks.poll).not.toHaveBeenCalled();
+  expect(container.textContent).toContain(agy.login);
+  const method = container.querySelector("select")!;
+  await act(async () => { method.value = "antigravity_oauth"; method.dispatchEvent(new Event("change", { bubbles: true })); });
+  await settle();
+  expect(container.textContent).toContain(hub.login);
+  expect(container.textContent).not.toContain(agy.login);
+  expect(container.textContent).toContain(i18n.t("antigravityOauth.hubLocal"));
 });
 
 describe.each(products)("%s in AuthCenter", (product) => {

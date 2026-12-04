@@ -2,6 +2,14 @@
 
 状态：权威。两条 rail 分别使用 `antigravity_oauth` / `special.antigravity` 和 `agy_oauth` / `special.agy`，每个 Provider 固定绑定一个 Account；账号、凭据和目录缓存互不借用。Claude 与 Gemini 为已登记入口，真实接受性继续按各 rail 的私有回执独立验收。
 
+## 浏览器授权（2026-12-04）
+
+供应商选择和认证中心各有一个 Antigravity 入口，默认使用「Agy 授权」。从 Server 本地页或 Router 的 Client 管理页发起登录后，在新标签页打开 Google 授权链接。授权后从 `https://antigravity.google/oauth-callback` 复制一次性码，回到发起登录的页面，粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。部署端使用支持该官方回调的 Agy OAuth client ID 和对应的 secret（如该 client 要求），配置项见下文。用户的 Client 子域名只承载管理页面和提交接口。
+
+Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
+
+过渡期可切换「IDE / Hub 授权」使用既有账号。本地管理页也保留 IDE / Hub 登录和「其他授权方式」下的 Agy 本机回调。待真实账号在远程管理页完成授权、通过绑定的 Gemini Share 调用 `generateContent`、实际刷新 OAuth token 后再次生成成功，再单独清理旧登录方式。本轮真实验收状态为 `live_pending`。
+
 ## 当前增强合同（2026-11-16）
 
 优先保证 Gemini 格式 API 的生成、流、模型目录和独立 `countTokens`；已有 Claude 兼容保留，本轮不新增 OpenAI API Surface。Gemini 格式也能承载上游目录授权的 Claude 模型，但不代表 Agy CLI 客户端菜单允许选择它；模型权限仍以精确绑定账号的目录为准。

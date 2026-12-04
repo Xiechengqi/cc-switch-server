@@ -3433,8 +3433,15 @@ pub(in crate::api) fn map_managed_auth_browser_login(
     } else {
         login.state.clone()
     };
+    let flow = if login.method == "web_paste" {
+        "web_paste"
+    } else if cli_prefix {
+        "cli_manual"
+    } else {
+        "browser"
+    };
     json!({
-        "flow": if cli_prefix { "cli_manual" } else { "browser" },
+        "flow": flow,
         "session_id": login.session_id,
         "provider": provider_label,
         "device_code": device_code,
@@ -3451,18 +3458,15 @@ pub(in crate::api) async fn web_managed_auth_account_by_id(
     provider_label: &str,
 ) -> Result<Value, ApiError> {
     let accounts = state.accounts.read().await;
-    let provider_type = accounts
-        .accounts
-        .iter()
-        .find(|account| account.id == account_id)
-        .map(|account| account.provider_type)
-        .ok_or_else(|| ApiError::not_found("account not found"))?;
-    let default_account_id = managed_auth_default_account_id(&accounts, provider_type);
     let account = accounts
         .accounts
         .iter()
-        .find(|account| account.id == account_id)
+        .find(|account| {
+            account.id == account_id
+                && managed_auth_provider_label(account.provider_type) == provider_label
+        })
         .ok_or_else(|| ApiError::not_found("account not found"))?;
+    let default_account_id = managed_auth_default_account_id(&accounts, account.provider_type);
     Ok(map_managed_auth_account(
         account,
         provider_label,
@@ -3672,19 +3676,27 @@ pub(in crate::api) async fn web_managed_auth_start_login(
             ))
         }
         _ => {
-            let redirect_uri = Some(web_managed_auth_redirect_uri(
-                &state,
-                &headers,
-                args,
-                provider_type,
-                oauth_flow_mode_ref,
-            ));
+            // Only the legacy Agy loopback flow derives its callback from the browser's host/port.
+            let redirect_uri = if provider_type == ProviderType::AgyOAuth
+                && oauth_flow_mode_ref != Some("localhost")
+            {
+                web_optional_string_any(args, &["redirectUri", "redirect_uri"])
+            } else {
+                Some(web_managed_auth_redirect_uri(
+                    &state,
+                    &headers,
+                    args,
+                    provider_type,
+                    oauth_flow_mode_ref,
+                ))
+            };
             let response = start_account_login(
                 State(state),
                 headers,
                 Json(StartAccountLoginRequest {
                     provider_type,
                     redirect_uri,
+                    oauth_flow_mode: oauth_flow_mode.clone(),
                 }),
             )
             .await?

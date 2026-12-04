@@ -20,6 +20,11 @@ import {
 } from "./familyCatalog";
 
 describe("familyCatalog", () => {
+  it.each(["antigravity", "agy", "ide / hub", "antigravity_oauth"])("finds the single Antigravity card for %s", (query) => {
+    const cards = filterFamilies(providerRegistry.families, query);
+    expect(cards.map((f) => f.familyId)).toEqual(["family.antigravity_cli"]);
+    expect(cards[0].label).toBe("Antigravity");
+  });
   it("recommends Custom as the default Family", () => {
     expect(recommendedFamilyId()).toBe("family.custom_http");
     expect(recommendedFamily().familyId).toBe("family.custom_http");

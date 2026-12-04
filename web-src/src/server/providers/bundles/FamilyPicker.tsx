@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Search } from "lucide-react";
 
 import { ProviderIcon } from "@/components/ProviderIcon";
+import { AntigravityAuthMethod } from "@/components/providers/forms/AntigravityOAuthSection";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -105,8 +106,10 @@ export function FamilyPicker({
     () => groupFamilies(visibleFamilies),
     [visibleFamilies],
   );
+  const hubSelected = selectedFamilyId === "family.antigravity_oauth";
+  const cardId = hubSelected ? "family.antigravity_cli" : selectedFamilyId;
   const selectedFamily =
-    visibleFamilies.find((family) => family.familyId === selectedFamilyId) ??
+    visibleFamilies.find((family) => family.familyId === cardId) ??
     visibleFamilies.find(
       (family) => family.familyId === recommendedFamilyId(visibleFamilies),
     ) ??
@@ -115,12 +118,12 @@ export function FamilyPicker({
   useEffect(() => {
     if (
       visibleFamilies.length === 0 ||
-      visibleFamilies.some((family) => family.familyId === selectedFamilyId)
+      visibleFamilies.some((family) => family.familyId === cardId)
     ) {
       return;
     }
     (onAutoSelect ?? onSelect)(recommendedFamilyId(visibleFamilies));
-  }, [onAutoSelect, onSelect, selectedFamilyId, visibleFamilies]);
+  }, [onAutoSelect, onSelect, cardId, visibleFamilies]);
 
   return (
     <div className="space-y-4">
@@ -194,7 +197,7 @@ export function FamilyPicker({
                   className="grid grid-cols-1 gap-2 sm:grid-cols-2"
                 >
                   {group.families.map((family) => {
-                    const selected = family.familyId === selectedFamilyId;
+                    const selected = family.familyId === cardId;
                     const supported = familySupportedApps(family);
                     const label = familyLabel(family, t);
                     // Same rule one level down: the auth badge is there to say how you
@@ -208,7 +211,7 @@ export function FamilyPicker({
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        onClick={() => onSelect(family.familyId)}
+                        onClick={() => onSelect(selected ? selectedFamilyId : family.familyId)}
                         className={cn(
                           "flex min-h-[4.5rem] w-full flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
                           selected
@@ -296,6 +299,12 @@ export function FamilyPicker({
           })}
         </p>
       ) : null}
+      {cardId === "family.antigravity_cli" && selectedFamily?.familyId === cardId && (
+        <AntigravityAuthMethod
+          value={hubSelected ? "antigravity_oauth" : "agy_oauth"}
+          onChange={(method) => onSelect(method === "agy_oauth" ? "family.antigravity_cli" : "family.antigravity_oauth")}
+        />
+      )}
     </div>
   );
 }

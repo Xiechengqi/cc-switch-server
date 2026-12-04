@@ -2,6 +2,7 @@
 // Extracted from src/api/mod.rs as part of R3.6/R3.7.
 
 include!("api_contract/buddy_login_site.rs");
+include!("api_contract/agy_oauth.rs");
 include!("api_contract/workbuddy_checkin.rs");
 include!("api_contract/opencode_zen.rs");
 include!("api_contract/grok_media_policy.rs");
@@ -63,7 +64,7 @@ static TEST_STATE_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 const KIRO_TLS_TEST_CERT_DER_BASE64: &str = "MIIBwzCCAWmgAwIBAgIUM5mNJa+Y4w+TfYE0tby7+cwCgvkwCgYIKoZIzj0EAwIwJDEiMCAGA1UEAwwZcS51cy1lYXN0LTEuYW1hem9uYXdzLmNvbTAeFw0yNjA4MTAwNDI1MTJaFw0zNjA4MDcwNDI1MTJaMCQxIjAgBgNVBAMMGXEudXMtZWFzdC0xLmFtYXpvbmF3cy5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASDTVpLMmPpEjKM0NBdwzX3ijYr8sltBchwDbP2jCwiMT8vnz7i+ohH3fybHZkFTl0+V2+Ob5Elu/bz21OS6sIlo3kwdzAdBgNVHQ4EFgQUmTHPCLDJQWn1yVGAVnL0qYy/lEUwHwYDVR0jBBgwFoAUmTHPCLDJQWn1yVGAVnL0qYy/lEUwDwYDVR0TAQH/BAUwAwEB/zAkBgNVHREEHTAbghlxLnVzLWVhc3QtMS5hbWF6b25hd3MuY29tMAoGCCqGSM49BAMCA0gAMEUCIQCiWhmyUjuQKxGbK3gwPoYa2HFN0q9SNWDMwT/oDRg+DAIgesGfJzyaLQRvPfaW5KNQ+XN00MXVr2mtP/IHOeMGMk4=";
 const KIRO_TLS_TEST_KEY_DER_BASE64: &str = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgrcRVi07AUhExAsCfIkasfDt7UgmPKq1rF/RZVoVXENuhRANCAASDTVpLMmPpEjKM0NBdwzX3ijYr8sltBchwDbP2jCwiMT8vnz7i+ohH3fybHZkFTl0+V2+Ob5Elu/bz21OS6sIl";
 
-async fn spawn_kiro_fixed_endpoint_tls_mock(
+async fn spawn_fixed_endpoint_tls_mock(
     router: Router,
 ) -> (
     std::net::SocketAddr,
@@ -153,6 +154,8 @@ async fn spawn_kiro_fixed_endpoint_tls_mock(
                     Some("q.us-east-1.amazonaws.com:443")
                         | Some("prod.download.desktop.kiro.dev:443")
                         | Some("api.githubcopilot.com:443")
+                        | Some("oauth2.googleapis.com:443")
+                        | Some("www.googleapis.com:443")
                 ) {
                     let _ = client
                         .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
@@ -181,7 +184,7 @@ async fn spawn_kiro_fixed_endpoint_tls_mock(
     (proxy_address, tls_task, proxy_task)
 }
 
-async fn install_kiro_fixed_endpoint_test_client(
+async fn install_fixed_endpoint_test_client(
     state: &ServerState,
     proxy_address: std::net::SocketAddr,
 ) {
@@ -3124,8 +3127,7 @@ async fn copilot_managed_account_uses_cached_internal_token_and_endpoint() {
             ),
         )
         .with_state(seen.clone());
-    let (proxy_addr, upstream_server, proxy_server) =
-        spawn_kiro_fixed_endpoint_tls_mock(upstream).await;
+    let (proxy_addr, upstream_server, proxy_server) = spawn_fixed_endpoint_tls_mock(upstream).await;
 
     let state = committed_test_state();
     let app = app_router(state.clone());
@@ -3184,7 +3186,7 @@ async fn copilot_managed_account_uses_cached_internal_token_and_endpoint() {
         },
     )
     .await;
-    install_kiro_fixed_endpoint_test_client(&state, proxy_addr).await;
+    install_fixed_endpoint_test_client(&state, proxy_addr).await;
 
     let response = app
         .clone()
@@ -3343,8 +3345,7 @@ async fn claude_kiro_managed_account_bridges_non_stream_response() {
             ),
         )
         .with_state(seen.clone());
-    let (proxy_addr, upstream_server, proxy_server) =
-        spawn_kiro_fixed_endpoint_tls_mock(upstream).await;
+    let (proxy_addr, upstream_server, proxy_server) = spawn_fixed_endpoint_tls_mock(upstream).await;
 
     let state = committed_test_state();
     let app = app_router(state.clone());
@@ -3410,7 +3411,7 @@ async fn claude_kiro_managed_account_bridges_non_stream_response() {
         },
     )
     .await;
-    install_kiro_fixed_endpoint_test_client(&state, proxy_addr).await;
+    install_fixed_endpoint_test_client(&state, proxy_addr).await;
 
     let response = app
         .clone()
@@ -3537,8 +3538,7 @@ async fn claude_kiro_managed_account_bridges_stream_response() {
             ),
         )
         .with_state(seen.clone());
-    let (proxy_addr, upstream_server, proxy_server) =
-        spawn_kiro_fixed_endpoint_tls_mock(upstream).await;
+    let (proxy_addr, upstream_server, proxy_server) = spawn_fixed_endpoint_tls_mock(upstream).await;
 
     let state = committed_test_state();
     let app = app_router(state.clone());
@@ -3604,7 +3604,7 @@ async fn claude_kiro_managed_account_bridges_stream_response() {
         },
     )
     .await;
-    install_kiro_fixed_endpoint_test_client(&state, proxy_addr).await;
+    install_fixed_endpoint_test_client(&state, proxy_addr).await;
 
     let response = app
         .oneshot(

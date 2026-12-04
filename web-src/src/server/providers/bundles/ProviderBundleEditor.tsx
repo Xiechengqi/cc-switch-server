@@ -2513,14 +2513,14 @@ function ActiveProviderBundleEditor({
                       onBuddyLoginSiteChange={(buddyLoginSite) => {
                         setDraft((current) => ({ ...current, buddyLoginSite }));
                       }}
-                      onAccountSelect={(accountId) => {
+                      onAccountSelect={(accountId, generation) => {
                         const account = accounts.find(
                           (item) => item.id === accountId,
                         );
                         setDraft((current) => ({
                           ...current,
                           accountId: accountId ?? "",
-                          accountGeneration: account?.authIdentityGeneration,
+                          accountGeneration: generation ?? account?.authIdentityGeneration,
                         }));
                       }}
                     />

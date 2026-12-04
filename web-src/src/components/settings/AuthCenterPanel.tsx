@@ -425,7 +425,7 @@ export function AuthCenterPanel({
           sites: buddyLoginSites,
           onSiteChange: (product, site) =>
             setBuddyLoginSites((current) => ({ ...current, [product]: site })),
-        })
+        }, canShowAccountProvider)
           .filter((entry) => canShowAccountProvider(entry.providerType))
           .map((entry) => (
             <AuthProviderAccordionItem

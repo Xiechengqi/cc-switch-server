@@ -96,6 +96,19 @@
     "userCodeHint": "Amazon Q Developer デバイス確認コード："
   },
   "antigravityOauth": {
+    "authMethod": "認証方法",
+    "agy": "Agy 認証",
+    "hub": "IDE / Hub 認証",
+    "code": "Google のワンタイム認証コード",
+    "codeOnly": "Google に表示されたワンタイムコードだけを貼り付けてください。",
+    "complete": "認証を完了",
+    "restart": "認証をやり直す",
+    "otherMethods": "その他の認証方法",
+    "local": "Agy のローカルコールバック",
+    "hubLocal": "既存の IDE / Hub アカウントはここで利用できます。追加するには Server のローカル管理画面を開いてください。",
+    "openGoogle": "Google 認証ページを開く",
+    "pasteHint": "新しいタブで認証し、antigravity.google に表示されたワンタイムコードをコピーしてここに貼り付けてください。",
+    "waitLocal": "ブラウザーで認証を完了し、ローカルコールバックを待ってください。",
     "authStatus": "Antigravity 認証",
     "loginWithGoogle": "Google で Antigravity にログイン"
   },

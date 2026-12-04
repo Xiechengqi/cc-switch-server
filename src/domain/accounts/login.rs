@@ -41,6 +41,13 @@ struct OAuthLoginSession {
     principal_id: Option<String>,
 }
 
+impl OAuthLoginSession {
+    fn is_agy_web_paste(&self) -> bool {
+        self.provider_type == ProviderType::AgyOAuth
+            && self.redirect_uri.as_deref() == Some(super::oauth::AGY_WEB_PASTE_REDIRECT_URI)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthSessionPollState {
     Pending,
@@ -125,6 +132,7 @@ pub enum OAuthLoginError {
     ProviderMismatch,
     PrincipalMismatch,
     MissingCode,
+    InvalidPasteCode,
     AlreadyConsumed,
     Cancelled,
     InvalidTransition,
@@ -145,6 +153,9 @@ impl std::fmt::Display for OAuthLoginError {
                 formatter.write_str("oauth login session belongs to another management principal")
             }
             Self::MissingCode => formatter.write_str("authorization code is required"),
+            Self::InvalidPasteCode => {
+                formatter.write_str("paste only the authorization code displayed by Google")
+            }
             Self::AlreadyConsumed => formatter.write_str("oauth login session is already consumed"),
             Self::Cancelled => formatter.write_str("oauth login session was cancelled"),
             Self::InvalidTransition => {
@@ -227,11 +238,19 @@ impl OAuthLoginStore {
             completed_account_id: None,
             principal_id,
         };
+        let web_paste = session.is_agy_web_paste();
+        if web_paste && session.principal_id.is_none() {
+            return Err(OAuthLoginError::PrincipalMismatch);
+        }
         self.sessions.insert(session_id.clone(), session);
 
         Ok(OAuthLoginStart {
             provider_type,
-            method: "browser_oauth_request_shape",
+            method: if web_paste {
+                "web_paste"
+            } else {
+                "browser_oauth_request_shape"
+            },
             session_id,
             state,
             authorize_url,
@@ -243,7 +262,9 @@ impl OAuthLoginStore {
             server_native_stage: spec.stage,
             expires_at_ms,
             token_exchange_enabled: provider_token_exchange_available(provider_type),
-            message: if provider_token_exchange_available(provider_type) {
+            message: if web_paste {
+                "Paste the authorization code displayed by Google into the originating management page.".to_string()
+            } else if provider_token_exchange_available(provider_type) {
                 "login request shape created; token exchange/account import can be executed explicitly after callback validation".to_string()
             } else {
                 "login request shape created; token exchange is disabled until provider-specific validation is complete".to_string()
@@ -373,6 +394,9 @@ impl OAuthLoginStore {
         if expected_provider_type.is_some_and(|expected| expected != session.provider_type) {
             return Err(OAuthLoginError::ProviderMismatch);
         }
+        if session.is_agy_web_paste() && state != Some(session.state.as_str()) {
+            return Err(OAuthLoginError::StateMismatch);
+        }
         if session.status == OAuthLoginStatus::TokenExchanged {
             return Ok(OAuthLoginFinish {
                 provider_type: session.provider_type,
@@ -409,15 +433,26 @@ impl OAuthLoginStore {
             }
         }
 
-        if let Some(code) = code.map(str::trim).filter(|value| !value.is_empty()) {
+        let code = code.map(str::trim).filter(|value| !value.is_empty());
+        if session.is_agy_web_paste() {
+            if !execute_token_exchange {
+                return Err(OAuthLoginError::InvalidTransition);
+            }
+            let code = code.ok_or(OAuthLoginError::MissingCode)?;
+            if code.contains("://")
+                || code.starts_with("code=")
+                || code.chars().any(char::is_whitespace)
+            {
+                return Err(OAuthLoginError::InvalidPasteCode);
+            }
+        } else if let Some(code) = code {
             session.authorization_code = Some(code.to_string());
         }
 
         let token_request = match session.flow {
             OAuthAuthorizeFlow::AuthorizationCode | OAuthAuthorizeFlow::AuthorizationCodePkce => {
-                let code = session
-                    .authorization_code
-                    .as_deref()
+                let code = code
+                    .or(session.authorization_code.as_deref())
                     .ok_or(OAuthLoginError::MissingCode)?;
                 let redirect_uri = session.redirect_uri.as_deref().ok_or_else(|| {
                     OAuthLoginError::RequestShape("redirect_uri is required".to_string())
@@ -453,6 +488,9 @@ impl OAuthLoginStore {
         } else {
             OAuthLoginStatus::TokenRequestPreviewed
         };
+        if session.is_agy_web_paste() {
+            clear_session_secrets(session);
+        }
 
         Ok(OAuthLoginFinish {
             provider_type: session.provider_type,
@@ -551,7 +589,13 @@ impl OAuthLoginStore {
     pub fn mark_exchange_failed(&mut self, session_id: &str) {
         if let Some(session) = self.sessions.get_mut(session_id) {
             if session.status == OAuthLoginStatus::TokenExchangeStarted {
-                session.status = OAuthLoginStatus::TokenRequestPreviewed;
+                if session.is_agy_web_paste() {
+                    // Google may already have consumed the code, even on a transport error.
+                    session.status = OAuthLoginStatus::Cancelled;
+                    clear_session_secrets(session);
+                } else {
+                    session.status = OAuthLoginStatus::TokenRequestPreviewed;
+                }
             }
         }
     }
@@ -798,10 +842,11 @@ impl OAuthLoginStore {
     fn cleanup_expired(&mut self, now_ms: i64) {
         self.sessions.retain(|_, session| {
             if session.expires_at_ms <= now_ms
-                && matches!(
+                && (matches!(
                     session.status,
                     OAuthLoginStatus::Pending | OAuthLoginStatus::TokenRequestPreviewed
-                )
+                ) || (session.is_agy_web_paste()
+                    && session.status == OAuthLoginStatus::TokenExchangeStarted))
             {
                 session.status = OAuthLoginStatus::Expired;
                 clear_session_secrets(session);
@@ -830,6 +875,9 @@ fn ensure_principal(
     session: &OAuthLoginSession,
     access: OAuthLoginAccess<'_>,
 ) -> Result<(), OAuthLoginError> {
+    if session.is_agy_web_paste() && !matches!(access, OAuthLoginAccess::Principal(_)) {
+        return Err(OAuthLoginError::PrincipalMismatch);
+    }
     let Some(expected) = session.principal_id.as_deref() else {
         return Ok(());
     };
@@ -907,6 +955,132 @@ mod tests {
             ),
         ];
         (guard, vars)
+    }
+
+    #[test]
+    fn agy_paste_binds_state_principal_provider_and_single_exchange() {
+        let (_guard, _env) = google_oauth_test_env();
+        let mut store = OAuthLoginStore::default();
+        let provider = ProviderType::AgyOAuth;
+        let uri = super::super::oauth::AGY_WEB_PASTE_REDIRECT_URI;
+        let login = store
+            .start_for_principal(provider, Some(uri.into()), "owner".into(), 100)
+            .unwrap();
+        let attempt = OAuthLoginFinishAttempt {
+            session_id: Some(&login.session_id),
+            state: Some(&login.state),
+            code: Some(" 4/test-code "),
+            execute_token_exchange: true,
+        };
+        assert!(matches!(
+            store.finish_from_oauth_callback(&login.state, attempt.code, true, 101),
+            Err(OAuthLoginError::PrincipalMismatch)
+        ));
+        assert!(matches!(
+            store.cancel_from_oauth_callback(&login.state, 101),
+            Err(OAuthLoginError::PrincipalMismatch)
+        ));
+        assert!(matches!(
+            store.cancel_for_principal(None, Some(&login.state), "other", 101),
+            Err(OAuthLoginError::PrincipalMismatch)
+        ));
+        assert!(matches!(
+            store.finish_for_principal_with_expected_provider(attempt, "other", provider, 101),
+            Err(OAuthLoginError::PrincipalMismatch)
+        ));
+        assert!(matches!(
+            store.finish_for_principal_with_expected_provider(
+                attempt,
+                "owner",
+                ProviderType::AntigravityOAuth,
+                101
+            ),
+            Err(OAuthLoginError::ProviderMismatch)
+        ));
+        for state in [None, Some("wrong-state")] {
+            assert!(matches!(
+                store.finish_for_principal_with_expected_provider(
+                    OAuthLoginFinishAttempt { state, ..attempt },
+                    "owner",
+                    provider,
+                    101
+                ),
+                Err(OAuthLoginError::StateMismatch)
+            ));
+        }
+        assert!(matches!(
+            store.finish_for_principal_with_expected_provider(
+                OAuthLoginFinishAttempt {
+                    execute_token_exchange: false,
+                    ..attempt
+                },
+                "owner",
+                provider,
+                101
+            ),
+            Err(OAuthLoginError::InvalidTransition)
+        ));
+        let request = store
+            .finish_for_principal_with_expected_provider(attempt, "owner", provider, 101)
+            .unwrap()
+            .token_request
+            .unwrap();
+        assert_eq!(request.body["redirect_uri"], uri);
+        assert_eq!(request.body["code"], "4/test-code");
+        assert_eq!(
+            generate_code_challenge(request.body["code_verifier"].as_str().unwrap()),
+            login.code_challenge
+        );
+        assert!(matches!(
+            store.finish_for_principal_with_expected_provider(attempt, "owner", provider, 102),
+            Err(OAuthLoginError::AlreadyConsumed)
+        ));
+        assert!(store.sessions[&login.session_id].code_verifier.is_empty());
+        assert!(store.sessions[&login.session_id]
+            .authorization_code
+            .is_none());
+        store.mark_exchange_failed(&login.session_id);
+        assert!(matches!(
+            store.finish_for_principal_with_expected_provider(attempt, "owner", provider, 103),
+            Err(OAuthLoginError::Cancelled)
+        ));
+    }
+
+    #[test]
+    fn agy_paste_cannot_import_a_late_response_after_cancel_or_expiry() {
+        let (_guard, _env) = google_oauth_test_env();
+        for cancel in [false, true] {
+            let mut store = OAuthLoginStore::default();
+            let provider = ProviderType::AgyOAuth;
+            let login = store
+                .start_for_principal(
+                    provider,
+                    Some(super::super::oauth::AGY_WEB_PASTE_REDIRECT_URI.into()),
+                    "owner".into(),
+                    100,
+                )
+                .unwrap();
+            store
+                .finish_for_principal(None, Some(&login.state), Some("code"), true, "owner", 101)
+                .unwrap();
+            if cancel {
+                store
+                    .cancel_for_principal(None, Some(&login.state), "owner", 102)
+                    .unwrap();
+            }
+            let err = store
+                .ensure_exchange_commit_allowed(
+                    &login.session_id,
+                    Some("owner"),
+                    provider,
+                    login.expires_at_ms,
+                )
+                .unwrap_err();
+            assert!(matches!(
+                (cancel, err),
+                (true, OAuthLoginError::Cancelled) | (false, OAuthLoginError::Expired)
+            ));
+        }
     }
 
     #[test]

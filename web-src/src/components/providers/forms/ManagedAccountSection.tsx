@@ -60,7 +60,7 @@ export function resolveManagedAccountSectionProviderType(
 interface ManagedAccountSectionProps {
   providerType: string;
   selectedAccountId: string | null;
-  onAccountSelect: (accountId: string | null) => void;
+  onAccountSelect: (accountId: string | null, generation?: number) => void;
   selectedAccountGeneration?: number;
   buddyLoginSite?: CodeBuddySite;
   onBuddyLoginSiteChange?: (site: CodeBuddySite) => void;
@@ -152,11 +152,8 @@ export function ManagedAccountSection({
     case "gemini_cli":
       return <p role="status">Gemini CLI is retired. Create an Agy account and bind it explicitly; old credentials are read-only.</p>;
     case "antigravity_oauth":
-      return (
-        <AntigravityOAuthSection {...common} authProvider="antigravity_oauth" />
-      );
     case "agy_oauth":
-      return <AntigravityOAuthSection {...common} authProvider="agy_oauth" />;
+      return <AntigravityOAuthSection key={sectionProviderType} {...common} authProvider={sectionProviderType} />;
     case "cursor_oauth":
       return <p role="status">{t("cursorRetirement.instructions")}</p>;
     case "kiro_oauth":

@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { isRemoteWebMode } from "@/lib/api/auth";
 import {
   Select,
   SelectContent,
@@ -11,32 +13,79 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import {
-  Loader2,
-  ExternalLink,
-  Copy,
-  Check,
-  Plus,
-  Sparkles,
-  User,
-  X,
-  LogOut,
-} from "lucide-react";
-import { useAntigravityOauth } from "./hooks/useAntigravityOauth";
+import { Copy, ExternalLink, User, X, LogOut } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
+import { useAntigravityOauth } from "./hooks/useAntigravityOauth";
 import {
   logoutAccountsAndClearSelection,
   removeAccountAndUpdateSelection,
 } from "./accountSelectionActions";
 import { ManagedAuthStatusNotice } from "./ManagedAuthStatusNotice";
 
+export type AntigravityAuthProvider = "agy_oauth" | "antigravity_oauth";
+
+export function AntigravityAuthMethod({
+  value, onChange,
+}: {
+  value: AntigravityAuthProvider;
+  onChange: (provider: AntigravityAuthProvider) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <label className="flex items-center gap-3 text-sm">
+      {t("antigravityOauth.authMethod")}
+      <select
+        className="rounded-md border bg-background px-2 py-1"
+        value={value}
+        onChange={(event) => onChange(event.target.value === "agy_oauth" ? "agy_oauth" : "antigravity_oauth")}
+      >
+        <option value="agy_oauth">{t("antigravityOauth.agy")}</option>
+        <option value="antigravity_oauth">{t("antigravityOauth.hub")}</option>
+      </select>
+    </label>
+  );
+}
+
+function GoogleAuthorizationCode({
+  submitting, onSubmit,
+}: {
+  submitting: boolean;
+  onSubmit: (code: string) => void;
+}) {
+  const { t } = useTranslation();
+  const id = React.useId();
+  const [input, setInput] = React.useState("");
+  const code = input.trim();
+  const invalid = /:\/\/|^code=|\s/.test(code);
+  const submit = () => {
+    if (submitting || !code || invalid) return;
+    setInput("");
+    onSubmit(code);
+  };
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{t("antigravityOauth.code")}</Label>
+      <Input id={id} value={input} type="password" autoComplete="off" spellCheck={false}
+        aria-invalid={invalid} disabled={submitting} onChange={(event) => setInput(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") { event.preventDefault(); submit(); }
+        }}
+      />
+      {invalid && <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.codeOnly")}</p>}
+      <Button type="button" onClick={submit} disabled={submitting || !code || invalid}>
+        {t("antigravityOauth.complete")}
+      </Button>
+    </div>
+  );
+}
+
 interface AntigravityOAuthSectionProps {
   className?: string;
   selectedAccountId?: string | null;
-  onAccountSelect?: (accountId: string | null) => void;
+  onAccountSelect?: (accountId: string | null, generation?: number) => void;
   showLoggedInAccounts?: boolean;
   allowDefaultAccountOption?: boolean;
-  authProvider?: "antigravity_oauth" | "agy_oauth";
+  authProvider: AntigravityAuthProvider;
 }
 
 export const AntigravityOAuthSection: React.FC<
@@ -47,10 +96,11 @@ export const AntigravityOAuthSection: React.FC<
   onAccountSelect,
   showLoggedInAccounts = false,
   allowDefaultAccountOption = true,
-  authProvider = "antigravity_oauth",
+  authProvider,
 }) => {
   const { t } = useTranslation();
-  const [copied, setCopied] = React.useState(false);
+  const agy = authProvider === "agy_oauth";
+  const remote = isRemoteWebMode();
   const {
     accounts,
     hasAnyAccount,
@@ -65,7 +115,9 @@ export const AntigravityOAuthSection: React.FC<
     isRemovingAccount,
     isSettingDefaultAccount,
     defaultAccountId,
-    addAccount,
+    addAccountWithMode,
+    submitPasteCode,
+    isSubmittingCode,
     cancelAuth,
     logoutAsync,
     removeAccountAsync,
@@ -104,13 +156,6 @@ export const AntigravityOAuthSection: React.FC<
     } catch (error) {
       toast.error(error instanceof Error ? error.message : String(error));
     }
-  };
-
-  const copyVerificationUrl = async () => {
-    if (!deviceCode?.verification_uri) return;
-    await copyText(deviceCode.verification_uri);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   if (isLoadingStatus || isStatusError) {
@@ -192,7 +237,7 @@ export const AntigravityOAuthSection: React.FC<
                       size="sm"
                       className="h-7 px-2 text-xs text-muted-foreground"
                       onClick={() => setDefaultAccount(account.id)}
-                      disabled={isSettingDefaultAccount}
+                      disabled={isSettingDefaultAccount || isAddingAccount}
                     >
                       {t("antigravityOauth.setAsDefault", {
                         defaultValue: "设为默认",
@@ -205,7 +250,7 @@ export const AntigravityOAuthSection: React.FC<
                     size="icon"
                     className="h-7 w-7 text-muted-foreground hover:text-red-500"
                     onClick={(e) => handleRemoveAccount(account.id, e)}
-                    disabled={isRemovingAccount}
+                    disabled={isRemovingAccount || isAddingAccount}
                     title={t("antigravityOauth.removeAccount", {
                       defaultValue: "移除账号",
                     })}
@@ -227,6 +272,7 @@ export const AntigravityOAuthSection: React.FC<
             })}
           </Label>
           <Select
+            disabled={isAddingAccount}
             value={
               selectedAccountId ??
               (allowDefaultAccountOption ? "none" : undefined)
@@ -263,99 +309,59 @@ export const AntigravityOAuthSection: React.FC<
         </div>
       )}
 
-      {!hasAnyAccount && pollingState === "idle" && (
-        <Button
-          type="button"
-          onClick={addAccount}
-          className="w-full"
-          variant="outline"
-        >
-          <Sparkles className="mr-2 h-4 w-4" />
-          {t("antigravityOauth.loginWithGoogle", {
-            defaultValue: "使用 Google 登录 Antigravity",
-          })}
-        </Button>
+      {remote && !agy && (
+        <p className="text-sm text-muted-foreground">{t("antigravityOauth.hubLocal")}</p>
       )}
-
-      {hasAnyAccount && pollingState === "idle" && (
-        <Button
-          type="button"
-          onClick={addAccount}
-          className="w-full"
-          variant="outline"
-          disabled={isAddingAccount}
-        >
-          <Plus className="mr-2 h-4 w-4" />
-          {t("antigravityOauth.addAnotherAccount", {
-            defaultValue: "添加其他账号",
-          })}
-        </Button>
+      {(agy || !remote) && (pollingState === "idle" || pollingState === "error") && (
+        <div className="space-y-2">
+          <Button type="button" variant="outline" className="w-full" disabled={isAddingAccount}
+            onClick={() => addAccountWithMode(agy ? "web_paste" : "localhost")}>
+            {pollingState === "error"
+              ? t("antigravityOauth.restart")
+              : t("antigravityOauth.loginWithGoogle")}
+          </Button>
+          {agy && !remote && (
+            <details>
+              <summary className="cursor-pointer text-sm">{t("antigravityOauth.otherMethods")}</summary>
+              <Button type="button" variant="link" disabled={isAddingAccount}
+                onClick={() => addAccountWithMode("localhost")}>{t("antigravityOauth.local")}</Button>
+            </details>
+          )}
+        </div>
       )}
 
       {isPolling && deviceCode && (
         <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-4">
-          <div className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {t("antigravityOauth.waitingForBrowser", {
-              defaultValue: "请手动打开下方授权链接并完成登录...",
-            })}
-          </div>
-          <div className="rounded-md border bg-background/80 p-3">
-            <p className="mb-2 text-xs text-muted-foreground">
-              {t("antigravityOauth.openLinkHint", {
-                defaultValue:
-                  "授权链接不会自动打开，请点击或复制后在浏览器中访问：",
-              })}
-            </p>
-            <div className="flex items-center gap-2">
-              <a
-                href={deviceCode.verification_uri}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-w-0 flex-1 truncate text-sm text-blue-500 hover:underline"
-                title={deviceCode.verification_uri}
-              >
-                {deviceCode.verification_uri}
+          <div className="flex items-center gap-2">
+            <Button asChild variant="outline">
+              <a href={deviceCode.verification_uri} target="_blank" rel="noopener noreferrer">
+                {t("antigravityOauth.openGoogle")} <ExternalLink className="h-4 w-4" />
               </a>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={copyVerificationUrl}
-              >
-                {copied ? (
-                  <Check className="h-4 w-4 text-green-500" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-              </Button>
-              <a
-                href={deviceCode.verification_uri}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex"
-              >
-                <Button type="button" variant="outline" size="sm">
-                  {t("antigravityOauth.openManually", {
-                    defaultValue: "打开链接",
-                  })}
-                  <ExternalLink className="ml-1 h-3 w-3" />
-                </Button>
-              </a>
-            </div>
+            </Button>
+            <Button type="button" variant="ghost" size="icon" aria-label={t("common.copy")}
+              onClick={() => void copyText(deviceCode.verification_uri)
+                .then(() => toast.success(t("common.copied")))
+                .catch((e: Error) => toast.error(e.message))}>
+              <Copy className="h-4 w-4" />
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            onClick={cancelAuth}
-          >
-            {t("common.cancel", { defaultValue: "取消" })}
-          </Button>
+          {deviceCode.flow === "web_paste" ? (
+            <>
+              <p className="text-sm">{t("antigravityOauth.pasteHint")}</p>
+              <GoogleAuthorizationCode key={deviceCode.device_code} submitting={isSubmittingCode}
+                onSubmit={(code) => void submitPasteCode(code, (account) => {
+                  onAccountSelect?.(account.id, account.authIdentityGeneration);
+                })}
+              />
+            </>
+          ) : (
+            <p role="status" className="text-sm">{t("antigravityOauth.waitLocal")}</p>
+          )}
+          <Button type="button" variant="outline" onClick={cancelAuth}>{t("common.cancel")}</Button>
         </div>
       )}
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
       {hasAnyAccount && (
         <Button

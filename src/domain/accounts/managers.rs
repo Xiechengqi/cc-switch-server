@@ -33,6 +33,7 @@ pub enum AccountManagerSupport {
 pub enum AccountLoginFlowKind {
     #[serde(rename = "browser_oauth")]
     BrowserOAuth,
+    WebPaste,
     DeviceCode,
     CliManualCallback,
 }
@@ -1203,6 +1204,14 @@ pub(crate) fn account_credential_ownership(
 
 fn login_flows_for(provider_type: ProviderType) -> Vec<AccountLoginFlowCapability> {
     let mut flows = Vec::new();
+    if provider_type == ProviderType::AgyOAuth {
+        flows.push(AccountLoginFlowCapability {
+            kind: AccountLoginFlowKind::WebPaste,
+            supports_callback: false,
+            supports_poll: false,
+            supports_cancel: true,
+        });
+    }
     if provider_type.is_buddy_oauth() {
         flows.push(AccountLoginFlowCapability {
             kind: AccountLoginFlowKind::BrowserOAuth,

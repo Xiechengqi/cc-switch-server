@@ -845,14 +845,14 @@
       "claude": [
         {
           "id": "fixture-provider",
-          "name": "Antigravity CLI (agy)",
+          "name": "Antigravity",
           "app": "claude",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
             "familyId": "family.antigravity_cli",
             "category": "antigravity",
-            "displayName": "Antigravity CLI (agy)",
+            "displayName": "Antigravity",
             "icon": "gemini",
             "iconColor": "#00A67E",
             "catalogVersion": "b631f3bb0044e4b5076ed0d244af1911c40d9a0c4ed80f1db1ac0e53df5481ae",
@@ -863,14 +863,14 @@
       "gemini": [
         {
           "id": "fixture-provider",
-          "name": "Antigravity CLI (agy)",
+          "name": "Antigravity",
           "app": "gemini",
           "bundleId": "fixture-private-bundle",
           "providerIdentity": {
             "schemaVersion": 1,
             "familyId": "family.antigravity_cli",
             "category": "antigravity",
-            "displayName": "Antigravity CLI (agy)",
+            "displayName": "Antigravity",
             "icon": "gemini",
             "iconColor": "#00A67E",
             "catalogVersion": "b631f3bb0044e4b5076ed0d244af1911c40d9a0c4ed80f1db1ac0e53df5481ae",

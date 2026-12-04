@@ -1,5 +1,9 @@
 # Protocol evidence policy
 
+## 2026-12-04 · Agy browser authorization code
+
+The Agy CLI authorization screen observed by the user shows Google's authorize endpoint, the registered redirect `https://antigravity.google/oauth-callback`, S256, offline access, consent and a prompt to paste the resulting code. The Server uses that delivery mode for Agy and keeps the verifier on the Server. The signed Client HTTP regression uses local token and userinfo fixtures. Google account acceptance, Gemini Share generation and generation after a live refresh remain pending manual validation. [OAuth contract](docs/provider/antigravity-oauth.md) · [Signed Client regression](tests/api_contract/agy_oauth.rs)
+
 ## 2026-12-03 · Cursor retirement and Grok Build
 
 Cursor OAuth and SDK key records retain their original identity, history and Share quota ownership. Their six Profile IDs are existing-only. A product rename supplies no protocol evidence for transferring credentials, entitlements or AgentService continuations. Grok Build uses the existing `grok_oauth` driver. Signed catalogs project the configured model policy, and WebSocket admission requires separate account evidence. Composer fast has explicit aliases. A client conversation can locate a previous tool proof only within the same signed user, Share, account generation, model and preceding turn. The HTTP wire session remains request-scoped. Live Composer tools, image input and usage require a bound subscription. [Cursor retirement](docs/provider/cursor.md) · [Grok contract](docs/provider/grok-oauth.md)
