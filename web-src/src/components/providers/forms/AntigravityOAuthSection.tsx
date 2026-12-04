@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { isRemoteWebMode } from "@/lib/api/auth";
+import { isRemoteWebMode, type AgyOAuthClientInput } from "@/lib/api/auth";
 import {
   Select,
   SelectContent,
@@ -63,6 +63,32 @@ export function AntigravityAuthMethod({
         ))}
       </select>
     </label>
+  );
+}
+
+function AgyOAuthClientSetup({ authorizeUrl, onContinue }: {
+  authorizeUrl: string;
+  onContinue: (client: AgyOAuthClientInput) => void;
+}) {
+  const { t } = useTranslation();
+  const [clientId, setClientId] = React.useState(() => new URL(authorizeUrl).searchParams.get("client_id") ?? "");
+  const [secret, setSecret] = React.useState("");
+  return (
+    <div className="space-y-2">
+      <p className="text-sm">{t("antigravityOauth.clientSetup")}</p>
+      <label className="block space-y-1 text-sm">
+        <span>OAuth Client ID</span>
+        <Input value={clientId} onChange={e => setClientId(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>
+      <label className="block space-y-1 text-sm">
+        <span>OAuth Client Secret</span>
+        <Input type="password" value={secret} onChange={e => setSecret(e.target.value)} autoComplete="off" spellCheck={false} />
+      </label>
+      <Button type="button" disabled={!clientId.trim() || !secret.trim()} onClick={() => {
+        onContinue({ clientId: clientId.trim(), clientSecret: secret.trim() });
+        setSecret("");
+      }}>{t("antigravityOauth.continueLogin")}</Button>
+    </div>
   );
 }
 
@@ -343,30 +369,37 @@ export const AntigravityOAuthSection: React.FC<
 
       {isPolling && deviceCode && (
         <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-4">
-          <div className="flex items-center gap-2">
-            <Button asChild variant="outline">
-              <a href={deviceCode.verification_uri} target="_blank" rel="noopener noreferrer">
-                {t("antigravityOauth.openGoogle")} <ExternalLink className="h-4 w-4" />
-              </a>
-            </Button>
-            <Button type="button" variant="ghost" size="icon" aria-label={t("common.copy")}
-              onClick={() => void copyText(deviceCode.verification_uri)
-                .then(() => toast.success(t("common.copied")))
-                .catch((e: Error) => toast.error(e.message))}>
-              <Copy className="h-4 w-4" />
-            </Button>
-          </div>
-          {deviceCode.flow === "web_paste" ? (
-            <>
-              <p className="text-sm">{t("antigravityOauth.pasteHint")}</p>
-              <GoogleAuthorizationCode key={deviceCode.device_code} submitting={isSubmittingCode}
-                onSubmit={(code) => void submitPasteCode(code, (account) => {
-                  onAccountSelect?.(account.id, account.authIdentityGeneration);
-                })}
-              />
-            </>
+          {paste && deviceCode.requires_agy_client_config ? (
+            <AgyOAuthClientSetup key={deviceCode.device_code} authorizeUrl={deviceCode.verification_uri}
+              onContinue={agyOAuthClient => addAccountWithMode("web_paste", { agyOAuthClient })} />
           ) : (
-            <p role="status" className="text-sm">{t("antigravityOauth.waitLocal")}</p>
+            <>
+              <div className="flex items-center gap-2">
+                <Button asChild variant="outline">
+                  <a href={deviceCode.verification_uri} target="_blank" rel="noopener noreferrer">
+                    {t("antigravityOauth.openGoogle")} <ExternalLink className="h-4 w-4" />
+                  </a>
+                </Button>
+                <Button type="button" variant="ghost" size="icon" aria-label={t("common.copy")}
+                  onClick={() => void copyText(deviceCode.verification_uri)
+                    .then(() => toast.success(t("common.copied")))
+                    .catch((e: Error) => toast.error(e.message))}>
+                  <Copy className="h-4 w-4" />
+                </Button>
+              </div>
+              {deviceCode.flow === "web_paste" ? (
+                <>
+                  <p className="text-sm">{t("antigravityOauth.pasteHint")}</p>
+                  <GoogleAuthorizationCode key={deviceCode.device_code} submitting={isSubmittingCode}
+                    onSubmit={(code) => void submitPasteCode(code, (account) => {
+                      onAccountSelect?.(account.id, account.authIdentityGeneration);
+                    })}
+                  />
+                </>
+              ) : (
+                <p role="status" className="text-sm">{t("antigravityOauth.waitLocal")}</p>
+              )}
+            </>
           )}
           <Button type="button" variant="outline" onClick={cancelAuth}>{t("common.cancel")}</Button>
         </div>

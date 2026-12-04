@@ -96,6 +96,8 @@
     "userCodeHint": "Amazon Q Developer device verification code:"
   },
   "antigravityOauth": {
+    "clientSetup": "This server needs an OAuth client to exchange the Agy code. Enter a client your deployment is authorized to use with https://antigravity.google/oauth-callback. After sign-in, the server stores the credentials encrypted with this account for token refresh.",
+    "continueLogin": "Continue to Google sign-in",
     "authMethod": "Authorization method",
     "webPaste": "Agy browser sign-in (paste a one-time code)",
     "hub": "IDE / Hub (localhost callback)",

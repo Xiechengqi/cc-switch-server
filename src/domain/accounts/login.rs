@@ -8,8 +8,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::domain::accounts::oauth::{
-    build_authorize_url, oauth_provider_spec, provider_login_request_shape_available,
-    provider_token_exchange_available, OAuthAuthorizeFlow, OAuthHttpRequest, OAuthSupportStage,
+    build_authorize_url_for_client, build_code_request_for_client, oauth_provider_spec,
+    provider_login_request_shape_available, provider_token_exchange_available, AgyOAuthClient,
+    OAuthAuthorizeFlow, OAuthHttpRequest, OAuthSupportStage, AGY_WEB_PASTE_REDIRECT_URI,
 };
 use crate::domain::providers::model::ProviderType;
 
@@ -39,12 +40,14 @@ struct OAuthLoginSession {
     authorization_code: Option<String>,
     completed_account_id: Option<String>,
     principal_id: Option<String>,
+    agy_client: Option<AgyOAuthClient>,
+    uploaded_agy_client: bool,
 }
 
 impl OAuthLoginSession {
     fn is_agy_web_paste(&self) -> bool {
         self.provider_type == ProviderType::AgyOAuth
-            && self.redirect_uri.as_deref() == Some(super::oauth::AGY_WEB_PASTE_REDIRECT_URI)
+            && self.redirect_uri.as_deref() == Some(AGY_WEB_PASTE_REDIRECT_URI)
     }
 }
 
@@ -83,12 +86,16 @@ pub struct OAuthLoginStart {
     pub server_native_stage: OAuthSupportStage,
     pub expires_at_ms: i64,
     pub token_exchange_enabled: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub requires_agy_client_config: bool,
     pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthLoginFinish {
+    #[serde(skip)]
+    pub(crate) uploaded_agy_client: bool,
     pub provider_type: ProviderType,
     pub method: &'static str,
     pub session_id: String,
@@ -133,6 +140,7 @@ pub enum OAuthLoginError {
     PrincipalMismatch,
     MissingCode,
     InvalidPasteCode,
+    ClientConfiguration(String),
     AlreadyConsumed,
     Cancelled,
     InvalidTransition,
@@ -162,6 +170,7 @@ impl std::fmt::Display for OAuthLoginError {
                 formatter.write_str("oauth login session is not ready for this transition")
             }
             Self::RequestShape(message) => formatter.write_str(message),
+            Self::ClientConfiguration(message) => formatter.write_str(message),
         }
     }
 }
@@ -175,7 +184,7 @@ impl OAuthLoginStore {
         redirect_uri: Option<String>,
         now_ms: i64,
     ) -> Result<OAuthLoginStart, OAuthLoginError> {
-        self.start_internal(provider_type, redirect_uri, None, now_ms)
+        self.start_internal(provider_type, redirect_uri, None, None, now_ms)
     }
 
     pub fn start_for_principal(
@@ -185,7 +194,31 @@ impl OAuthLoginStore {
         principal_id: String,
         now_ms: i64,
     ) -> Result<OAuthLoginStart, OAuthLoginError> {
-        self.start_internal(provider_type, redirect_uri, Some(principal_id), now_ms)
+        self.start_internal(
+            provider_type,
+            redirect_uri,
+            Some(principal_id),
+            None,
+            now_ms,
+        )
+    }
+
+    pub(crate) fn start_with_agy_client(
+        &mut self,
+        principal_id: String,
+        client: AgyOAuthClient,
+        now_ms: i64,
+    ) -> Result<OAuthLoginStart, OAuthLoginError> {
+        client
+            .validate_upload()
+            .map_err(|e| OAuthLoginError::ClientConfiguration(e.into()))?;
+        self.start_internal(
+            ProviderType::AgyOAuth,
+            Some(AGY_WEB_PASTE_REDIRECT_URI.to_owned()),
+            Some(principal_id),
+            Some(client),
+            now_ms,
+        )
     }
 
     fn start_internal(
@@ -193,6 +226,7 @@ impl OAuthLoginStore {
         provider_type: ProviderType,
         redirect_uri: Option<String>,
         principal_id: Option<String>,
+        uploaded_client: Option<AgyOAuthClient>,
         now_ms: i64,
     ) -> Result<OAuthLoginStart, OAuthLoginError> {
         self.cleanup_expired(now_ms);
@@ -213,11 +247,25 @@ impl OAuthLoginStore {
         let code_verifier = generate_pkce_verifier(provider_type);
         let code_challenge = generate_code_challenge(&code_verifier);
         let effective_redirect_uri = redirect_uri.filter(|value| !value.trim().is_empty());
-        let authorize_url = build_authorize_url(
+        let uploaded_agy_client = uploaded_client.is_some();
+        let agy_client = uploaded_client
+            .or_else(|| (provider_type == ProviderType::AgyOAuth).then(AgyOAuthClient::configured));
+        let requires_agy_client_config = agy_client
+            .as_ref()
+            .is_some_and(AgyOAuthClient::needs_secret);
+        if requires_agy_client_config
+            && effective_redirect_uri.as_deref() != Some(AGY_WEB_PASTE_REDIRECT_URI)
+        {
+            return Err(OAuthLoginError::ClientConfiguration(
+                "Agy localhost login requires TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET".into(),
+            ));
+        }
+        let authorize_url = build_authorize_url_for_client(
             provider_type,
             effective_redirect_uri.as_deref(),
             Some(&code_challenge),
             &state,
+            agy_client.as_ref(),
         )
         .map_err(|error| OAuthLoginError::RequestShape(error.message))?;
         let expires_at_ms = now_ms.saturating_add(LOGIN_SESSION_TTL_MS);
@@ -237,6 +285,8 @@ impl OAuthLoginStore {
             authorization_code: None,
             completed_account_id: None,
             principal_id,
+            agy_client,
+            uploaded_agy_client,
         };
         let web_paste = session.is_agy_web_paste();
         if web_paste && session.principal_id.is_none() {
@@ -245,6 +295,7 @@ impl OAuthLoginStore {
         self.sessions.insert(session_id.clone(), session);
 
         Ok(OAuthLoginStart {
+            requires_agy_client_config,
             provider_type,
             method: if web_paste {
                 "web_paste"
@@ -261,8 +312,12 @@ impl OAuthLoginStore {
             status: OAuthLoginStatus::Pending,
             server_native_stage: spec.stage,
             expires_at_ms,
-            token_exchange_enabled: provider_token_exchange_available(provider_type),
-            message: if web_paste {
+            token_exchange_enabled: provider_token_exchange_available(provider_type)
+                && !requires_agy_client_config,
+            message: if requires_agy_client_config {
+                "Supply an authorized OAuth client in the management page before opening Google."
+                    .into()
+            } else if web_paste {
                 "Paste the authorization code displayed by Google into the originating management page.".to_string()
             } else if provider_token_exchange_available(provider_type) {
                 "login request shape created; token exchange/account import can be executed explicitly after callback validation".to_string()
@@ -399,6 +454,7 @@ impl OAuthLoginStore {
         }
         if session.status == OAuthLoginStatus::TokenExchanged {
             return Ok(OAuthLoginFinish {
+                uploaded_agy_client: false,
                 provider_type: session.provider_type,
                 method: "token_exchange_completed",
                 session_id: session.session_id.clone(),
@@ -471,14 +527,25 @@ impl OAuthLoginStore {
                         (code.to_string(), session.state.clone())
                     };
                 Some(
-                    super::oauth::build_authorization_code_request(
+                    build_code_request_for_client(
                         session.provider_type,
                         &authorization_code,
                         redirect_uri,
                         code_verifier,
                         &token_state,
+                        session.agy_client.as_ref(),
                     )
-                    .map_err(|error| OAuthLoginError::RequestShape(error.message))?,
+                    .map_err(|error| {
+                        if session
+                            .agy_client
+                            .as_ref()
+                            .is_some_and(AgyOAuthClient::needs_secret)
+                        {
+                            OAuthLoginError::ClientConfiguration(error.message)
+                        } else {
+                            OAuthLoginError::RequestShape(error.message)
+                        }
+                    })?,
                 )
             }
             OAuthAuthorizeFlow::Unsupported => return Err(OAuthLoginError::NotFound),
@@ -493,6 +560,7 @@ impl OAuthLoginStore {
         }
 
         Ok(OAuthLoginFinish {
+            uploaded_agy_client: session.uploaded_agy_client,
             provider_type: session.provider_type,
             method: if execute_token_exchange {
                 "token_exchange_request"
@@ -862,6 +930,7 @@ impl OAuthLoginStore {
 fn clear_session_secrets(session: &mut OAuthLoginSession) {
     session.code_verifier.clear();
     session.authorization_code = None;
+    session.agy_client = None;
 }
 
 #[derive(Debug, Clone, Copy)]

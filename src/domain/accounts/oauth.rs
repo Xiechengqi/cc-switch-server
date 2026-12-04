@@ -278,6 +278,91 @@ pub const CLAUDE_API_TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token
 pub const CLAUDE_PLATFORM_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
 static GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 pub const AGY_WEB_PASTE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
+// Public client_id displayed by the Agy 1.5.23 Google sign-in prompt.
+pub const AGY_OAUTH_CLIENT_ID: &str =
+    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
+const AGY_ID_ENV: &str = "TOKENSWITCH_CLIENT_AGY_CLIENT_ID";
+const AGY_SECRET_ENV: &str = "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET";
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgyOAuthClient {
+    client_id: String,
+    client_secret: Option<String>,
+}
+
+impl std::fmt::Debug for AgyOAuthClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgyOAuthClient").finish_non_exhaustive()
+    }
+}
+
+impl AgyOAuthClient {
+    pub(super) fn configured() -> Self {
+        let id = nonempty_env(AGY_ID_ENV);
+        let mut secret = nonempty_env(AGY_SECRET_ENV);
+        // Both native clients advertise this exact Google registration. Only reuse a
+        // deployment-provisioned pair when neither Agy setting overrides it.
+        if id.is_none()
+            && secret.is_none()
+            && nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID").as_deref()
+                == Some(AGY_OAUTH_CLIENT_ID)
+        {
+            secret = nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET");
+        }
+        Self {
+            client_id: id.unwrap_or_else(|| AGY_OAUTH_CLIENT_ID.to_owned()),
+            client_secret: secret,
+        }
+    }
+
+    pub(super) fn validate_upload(&self) -> Result<(), &'static str> {
+        let valid_field =
+            |s: &str| !s.is_empty() && s.len() <= 1024 && s.bytes().all(|b| b.is_ascii_graphic());
+        if !valid_field(&self.client_id) || !self.client_secret.as_deref().is_some_and(valid_field)
+        {
+            return Err(
+                "Agy OAuth client configuration requires a valid client_id and client_secret",
+            );
+        }
+        Ok(())
+    }
+
+    pub(super) fn needs_secret(&self) -> bool {
+        self.client_id == AGY_OAUTH_CLIENT_ID && self.client_secret.is_none()
+    }
+
+    fn token_credentials(&self) -> Result<(String, Option<String>), OAuthErrorClassification> {
+        if self.needs_secret() {
+            return Err(missing_credential(
+                "Agy OAuth requires the registered client secret. Supply an authorized OAuth client in the management page or configure TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET.",
+            ));
+        }
+        Ok((self.client_id.clone(), self.client_secret.clone()))
+    }
+
+    fn for_refresh(account: &Account) -> Self {
+        let mut client = Self::configured();
+        let raw = account.raw.as_ref().unwrap_or(&Value::Null);
+        if let Some(id) = string_at(raw, &["/clientId"]) {
+            if id != client.client_id {
+                client.client_id = id;
+                client.client_secret = None;
+            }
+        }
+        if let Some(secret) = string_at(raw, &["/clientSecret"]) {
+            client.client_secret = Some(secret);
+        }
+        client
+    }
+}
+
+fn nonempty_env(name: &str) -> Option<String> {
+    std::env::var(name)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
 static ANTIGRAVITY_TOKEN_URLS: &[&str] = &["https://oauth2.googleapis.com/token"];
 static ANTIGRAVITY_AUTHORIZE_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs";
 static AGY_AUTHORIZE_SCOPE: &str = "openid https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode";
@@ -634,10 +719,10 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             authorize_scope: Some(if provider_type == ProviderType::AgyOAuth { AGY_AUTHORIZE_SCOPE } else { ANTIGRAVITY_AUTHORIZE_SCOPE }),
             token_urls: ANTIGRAVITY_TOKEN_URLS,
             token_body_format: OAuthRequestBodyFormat::Form,
-            client_id: None,
-            client_id_env: Some(if provider_type == ProviderType::AgyOAuth { "TOKENSWITCH_CLIENT_AGY_CLIENT_ID" } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID" }),
+            client_id: (provider_type == ProviderType::AgyOAuth).then_some(AGY_OAUTH_CLIENT_ID),
+            client_id_env: Some(if provider_type == ProviderType::AgyOAuth { AGY_ID_ENV } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID" }),
             client_secret: None,
-            client_secret_env: Some(if provider_type == ProviderType::AgyOAuth { "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET" } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET" }),
+            client_secret_env: Some(if provider_type == ProviderType::AgyOAuth { AGY_SECRET_ENV } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET" }),
             refresh_scope: if provider_type == ProviderType::AgyOAuth { None } else { Some("https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile") },
             user_agent: Some(if provider_type == ProviderType::AgyOAuth { "tokenswitch-client-agy-oauth" } else { "tokenswitch-client-antigravity-oauth" }),
             profile_url: Some("https://www.googleapis.com/oauth2/v1/userinfo"),
@@ -938,6 +1023,16 @@ pub fn build_authorize_url(
     code_challenge: Option<&str>,
     state: &str,
 ) -> Result<String, OAuthErrorClassification> {
+    build_authorize_url_for_client(provider_type, redirect_uri, code_challenge, state, None)
+}
+
+pub(super) fn build_authorize_url_for_client(
+    provider_type: ProviderType,
+    redirect_uri: Option<&str>,
+    code_challenge: Option<&str>,
+    state: &str,
+    agy_client: Option<&AgyOAuthClient>,
+) -> Result<String, OAuthErrorClassification> {
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     let authorize_url = spec
         .authorize_url
@@ -950,7 +1045,10 @@ pub fn build_authorize_url(
         authorize_url
     };
     validate_oauth_endpoint_url(provider_type, authorize_url)?;
-    let client_id = resolve_spec_client_id(&spec)?;
+    let client_id = match agy_client {
+        Some(client) => client.client_id.clone(),
+        None => resolve_spec_client_id(&spec)?,
+    };
 
     match spec.authorize_flow {
         OAuthAuthorizeFlow::AuthorizationCodePkce => {
@@ -1024,6 +1122,24 @@ pub fn build_authorization_code_request(
     code_verifier: Option<&str>,
     state: &str,
 ) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
+    build_code_request_for_client(
+        provider_type,
+        code,
+        redirect_uri,
+        code_verifier,
+        state,
+        None,
+    )
+}
+
+pub(super) fn build_code_request_for_client(
+    provider_type: ProviderType,
+    code: &str,
+    redirect_uri: &str,
+    code_verifier: Option<&str>,
+    state: &str,
+    agy_client: Option<&AgyOAuthClient>,
+) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     if !matches!(
         spec.authorize_flow,
@@ -1054,8 +1170,16 @@ pub fn build_authorization_code_request(
             .ok_or_else(|| unsupported(provider_type))?
     };
     validate_oauth_endpoint_url(provider_type, token_url)?;
-    let client_id = resolve_spec_client_id(&spec)?;
-    let client_secret = resolve_spec_client_secret(&spec);
+    let (client_id, client_secret) = match agy_client {
+        Some(client) => client.token_credentials()?,
+        None if provider_type == ProviderType::AgyOAuth => {
+            AgyOAuthClient::configured().token_credentials()?
+        }
+        None => (
+            resolve_spec_client_id(&spec)?,
+            resolve_spec_client_secret(&spec),
+        ),
+    };
 
     let mut headers = vec![
         (
@@ -1137,8 +1261,15 @@ pub fn build_refresh_request_for_token_url(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| missing_credential("refresh token is required"))?;
-    let client_id = resolve_client_id(&spec, account)?;
-    let client_secret = resolve_client_secret(&spec, account)?;
+    let (client_id, client_secret) = if provider_type == ProviderType::AgyOAuth {
+        let (id, secret) = AgyOAuthClient::for_refresh(account).token_credentials()?;
+        (Some(id), secret)
+    } else {
+        (
+            resolve_client_id(&spec, account)?,
+            resolve_client_secret(&spec, account)?,
+        )
+    };
 
     let mut headers = vec![(
         "Content-Type".to_string(),
@@ -1222,10 +1353,17 @@ pub fn build_profile_request(
 pub fn refresh_update_from_token_response(
     provider_type: ProviderType,
     response: &OAuthTokenResponse,
-    raw: Value,
+    mut raw: Value,
     now_ms: i64,
     quota_refresh_interval_ms: i64,
 ) -> AccountRefreshUpdate {
+    // A token response cannot change the registration that issued this account's grant.
+    if provider_type == ProviderType::AgyOAuth {
+        if let Some(fields) = raw.as_object_mut() {
+            fields.remove("clientId");
+            fields.remove("clientSecret");
+        }
+    }
     // OpenAI identity is populated only by callers that completed JWKS
     // verification. Token material still needs to be persisted here.
     let mut identity = if matches!(
@@ -2559,21 +2697,10 @@ fn quota_percent_from_value(value: &Value) -> Option<f64> {
 }
 
 fn resolve_spec_client_id(spec: &OAuthProviderSpec) -> Result<String, OAuthErrorClassification> {
-    if let Some(env_name) = spec.client_id_env {
-        if let Some(value) = std::env::var(env_name)
-            .ok()
-            .filter(|value| !value.trim().is_empty())
-        {
-            return Ok(value);
-        }
-    }
-    spec.client_id.map(str::to_string).ok_or_else(|| {
-        if spec.provider_type == ProviderType::AgyOAuth {
-            missing_credential("Agy OAuth client_id is required (TOKENSWITCH_CLIENT_AGY_CLIENT_ID)")
-        } else {
-            missing_credential("client_id is required")
-        }
-    })
+    spec.client_id_env
+        .and_then(nonempty_env)
+        .or_else(|| spec.client_id.map(str::to_string))
+        .ok_or_else(|| missing_credential("client_id is required"))
 }
 
 fn resolve_spec_client_secret(spec: &OAuthProviderSpec) -> Option<String> {
@@ -2831,9 +2958,9 @@ mod tests {
     }
 
     #[test]
-    fn google_style_provider_specs_require_external_client_credentials() {
+    fn agy_defaults_only_the_public_client_id_and_hub_keeps_its_own_configuration() {
         let gemini = oauth_provider_spec(ProviderType::AgyOAuth).unwrap();
-        assert_eq!(gemini.client_id, None);
+        assert_eq!(gemini.client_id, Some(AGY_OAUTH_CLIENT_ID));
         assert_eq!(
             gemini.client_id_env,
             Some("TOKENSWITCH_CLIENT_AGY_CLIENT_ID")

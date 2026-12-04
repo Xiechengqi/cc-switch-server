@@ -96,6 +96,8 @@
     "userCodeHint": "Amazon Q Developer デバイス確認コード："
   },
   "antigravityOauth": {
+    "clientSetup": "Agy のコード交換に必要な OAuth クライアントが未設定です。この環境で使用を許可され、https://antigravity.google/oauth-callback に対応するクライアントを入力してください。ログイン後、サーバーはトークン更新用の認証情報をこのアカウントに暗号化して保存します。",
+    "continueLogin": "Google 認証を続ける",
     "authMethod": "認証方法",
     "webPaste": "Agy ブラウザー認証（ワンタイムコードを貼り付け）",
     "hub": "IDE / Hub 認証（ローカルコールバック）",

@@ -367,7 +367,7 @@ pub(in crate::api) async fn start_account_login(
     Json(input): Json<StartAccountLoginRequest>,
 ) -> Result<Json<StartAccountLoginResponse>, ApiError> {
     let principal = require_web_admin_session(&state, &headers).await?;
-    if input.provider_type == ProviderType::CodexOAuth {
+    if input.provider_type == ProviderType::CodexOAuth || input.agy_oauth_client.is_some() {
         crate::api::invoke::handlers::require_secure_manual_cli_origin(&state, &headers).await?;
     }
     let redirect_uri = match input.provider_type {
@@ -390,9 +390,21 @@ pub(in crate::api) async fn start_account_login(
             .or_else(|| Some(default_account_login_redirect_uri(&state))),
     };
     let principal_id = principal.oauth_binding_id();
+    if input.agy_oauth_client.is_some()
+        && (input.provider_type != ProviderType::AgyOAuth
+            || redirect_uri.as_deref()
+                != Some(crate::domain::accounts::oauth::AGY_WEB_PASTE_REDIRECT_URI))
+    {
+        return Err(ApiError::bad_request(
+            "OAuth client configuration is only accepted for Agy browser code login",
+        ));
+    }
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let login = state
         .mutate_oauth_logins(|store| {
+            if let Some(client) = input.agy_oauth_client {
+                return store.start_with_agy_client(principal_id, client, now_ms() as i64);
+            }
             store.start_for_principal(
                 input.provider_type,
                 redirect_uri,
@@ -3124,6 +3136,13 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
             return Err(ApiError::bad_request(error.message));
         }
     };
+    if finish.provider_type == ProviderType::AgyOAuth {
+        let raw = input.raw.get_or_insert_with(|| json!({}));
+        raw["clientId"] = request.body["client_id"].clone();
+        if finish.uploaded_agy_client {
+            raw["clientSecret"] = request.body["client_secret"].clone();
+        }
+    }
     if let Some(verified) = verified_openai_identity {
         apply_verified_codex_identity(&mut input, verified, true);
     }

@@ -7,7 +7,7 @@ import i18n from "@/i18n";
 import { ProviderBundleEditor } from "./ProviderBundleEditor";
 
 const api = vi.hoisted(() => ({
-  start: vi.fn(), submit: vi.fn(), poll: vi.fn(), save: vi.fn(), cancel: vi.fn(),
+  start: vi.fn(), startWithClient: vi.fn(), submit: vi.fn(), poll: vi.fn(), save: vi.fn(), cancel: vi.fn(),
   accounts: [
     { provider: "agy_oauth", id: "old", login: "agy@example.org", authIdentityGeneration: 1, is_default: true },
     { provider: "antigravity_oauth", id: "hub", login: "hub@example.org", authIdentityGeneration: 9, is_default: true },
@@ -16,7 +16,7 @@ const api = vi.hoisted(() => ({
 vi.mock("@/lib/api", async (original) => ({
   ...await original<object>(),
   authApi: {
-    authStartLogin: api.start, authPollForAccount: api.poll, authCancelLogin: api.cancel, authSubmitOauthCode: api.submit,
+    authStartLogin: api.start, authStartAgyLoginWithClient: api.startWithClient, authPollForAccount: api.poll, authCancelLogin: api.cancel, authSubmitOauthCode: api.submit,
     authGetStatus: async (provider: string) => {
       const accounts = api.accounts.filter((account) => account.provider === provider);
       return { accounts, default_account_id: accounts[0]?.id };
@@ -133,6 +133,36 @@ it("defaults the remote Gemini wizard to code paste and binds the returned Agy a
     familyId: "family.antigravity_cli", managedAccount: { accountId: "returned", authIdentityGeneration: 7 },
   }));
   expect([...methodSelect()!.options].map((option) => option.value)).toEqual(["web_paste", "agy_localhost"]);
+});
+
+it("configures an unprovisioned Client before Google consent and keeps the secret out of the editor cache", async () => {
+  vi.spyOn(auth, "isRemoteWebMode").mockReturnValue(true);
+  api.start.mockResolvedValueOnce({
+    device_code: "setup", session_id: "setup-session", flow: "web_paste", expires_in: 300,
+    requires_agy_client_config: true, verification_uri: "https://accounts.google.com/o/oauth2/v2/auth?client_id=public-id",
+  });
+  api.startWithClient.mockResolvedValueOnce({
+    device_code: "configured", session_id: "ready-session", flow: "web_paste", expires_in: 300,
+    verification_uri: "https://accounts.google.com/o/oauth2/v2/auth?client_id=issued-client",
+  });
+  await openAntigravityConfig();
+  await click(i18n.t("antigravityOauth.loginWithGoogle"));
+  expect(container.querySelector('a[href*="accounts.google.com"]')).toBeNull();
+  const labels = [...container.querySelectorAll("label")];
+  const id = labels.find(el => el.textContent?.includes("OAuth Client ID"))!.querySelector("input")!;
+  const secret = labels.find(el => el.textContent?.includes("OAuth Client Secret"))!.querySelector("input")!;
+  expect(id.value).toBe("public-id");
+  await fill(id, "issued-client");
+  await fill(secret, "test-registration-secret");
+  await click(i18n.t("antigravityOauth.continueLogin"));
+  expect(api.cancel).toHaveBeenCalledWith("agy_oauth", "setup");
+  expect(api.startWithClient).toHaveBeenCalledWith({clientId: "issued-client", clientSecret: "test-registration-secret"});
+  expect(client.getMutationCache().getAll().some(m =>
+    JSON.stringify(m.state.variables).includes("test-registration-secret"))).toBe(false);
+  expect(container.querySelector<HTMLAnchorElement>('a[href*="accounts.google.com"]')!.href).toContain("client_id=issued-client");
+  await fill(container.querySelector<HTMLInputElement>('input[type="password"]')!, "4/code");
+  await click(i18n.t("antigravityOauth.complete"));
+  expect(api.submit).toHaveBeenCalledWith("agy_oauth", "configured", "4/code", "ready-session");
 });
 
 it("keeps the configuration while switching legacy callbacks and saves the Hub binding", async () => {

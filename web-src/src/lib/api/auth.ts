@@ -138,6 +138,7 @@ export interface ManagedAuthDeviceCodeResponse {
   provider: ManagedAuthProvider;
   flow?: "device" | "browser" | "cli_manual" | "web_paste";
   session_id?: string | null;
+  requires_agy_client_config?: boolean;
   device_code: string;
   user_code: string;
   verification_uri: string;
@@ -146,6 +147,25 @@ export interface ManagedAuthDeviceCodeResponse {
   state?: string | null;
   verification_uri_complete?: string | null;
   site?: QoderSite | CodeBuddySite | null;
+}
+
+export interface AgyOAuthClientInput {
+  clientId: string;
+  clientSecret: string;
+}
+
+export async function authStartAgyLoginWithClient(client: AgyOAuthClientInput) {
+  if (typeof window !== "undefined") {
+    const { protocol, hostname } = window.location;
+    if (protocol !== "https:" && !(protocol === "http:" && isSecureLoopbackHostname(hostname))) {
+      throw new Error("Agy OAuth client configuration requires HTTPS or a loopback management page.");
+    }
+  }
+  return invokeCommand<ManagedAuthDeviceCodeResponse>("auth_start_login", {
+    authProvider: "agy_oauth",
+    oauthFlowMode: "web_paste",
+    agyOAuthClient: client,
+  }, { cache: "no-store" });
 }
 
 export interface ImportGrokAuthJsonResponse {

@@ -536,6 +536,8 @@ pub(in crate::api) struct StartAccountLoginRequest {
     pub(in crate::api) oauth_flow_mode: Option<String>,
     #[serde(default)]
     pub(in crate::api) redirect_uri: Option<String>,
+    #[serde(default)]
+    pub(in crate::api) agy_oauth_client: Option<crate::domain::accounts::oauth::AgyOAuthClient>,
 }
 
 #[derive(Debug, Serialize)]

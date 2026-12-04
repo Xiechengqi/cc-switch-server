@@ -96,6 +96,8 @@
     "userCodeHint": "Amazon Q Developer 裝置驗證碼："
   },
   "antigravityOauth": {
+    "clientSetup": "部署尚未設定 Agy 換碼憑證。請輸入部署方獲准使用，且支援 https://antigravity.google/oauth-callback 回呼的 OAuth 用戶端。登入成功後，Server 會將憑證加密儲存在此帳號，供更新權杖使用。",
+    "continueLogin": "繼續 Google 授權",
     "authMethod": "授權類型",
     "webPaste": "Agy 瀏覽器授權（貼上一次性授權碼）",
     "hub": "IDE / Hub 授權（本機回呼）",

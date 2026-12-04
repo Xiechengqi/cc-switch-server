@@ -4,7 +4,11 @@
 
 ## 浏览器授权（2026-12-04）
 
-添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。打开 Google 授权链接后，从 `https://antigravity.google/oauth-callback` 复制一次性码，回到原页面粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。部署端使用支持该官方回调的 Agy OAuth client ID 和对应的 secret（如该 client 要求），配置项见下文。用户的 Client 子域名只承载管理页面和提交接口。
+添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。打开 Google 授权链接后，从 `https://antigravity.google/oauth-callback` 复制一次性码，回到原页面粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。各 Client 子域名使用同一个 Google 回调。
+
+Server 默认使用官方 Agy 1.5.23 登录界面公开的 Client ID。Google 换码和刷新都要求该注册对应的 Client Secret。部署方可用 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 预置获准使用的密钥，用 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 指定其他已支持该回调的注册。两项均留空时，若部署已显式配置了 IDE / Hub 的应用凭据，且 Client ID 与 Agy 的公开 ID 完全一致，Server 可使用这一对应用凭据。此检查只读取部署配置。
+
+缺少默认注册的密钥时，管理页会在打开 Google 前提示填写部署方获准使用的 OAuth Client ID 和 Client Secret。只在 HTTPS Client 管理页或本机管理页填写。Server 将这对凭据绑定到本次登录，成功后密钥随账号加密持久化，供后续刷新使用。只有个人 Google 账号而没有可用应用凭据时，当前 server-native 流程无法完成换码。
 
 Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
 
@@ -14,7 +18,7 @@ Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同�
 
 优先保证 Gemini 格式 API 的生成、流、模型目录和独立 `countTokens`；已有 Claude 兼容保留，本轮不新增 OpenAI API Surface。Gemini 格式也能承载上游目录授权的 Claude 模型，但不代表 Agy CLI 客户端菜单允许选择它；模型权限仍以精确绑定账号的目录为准。
 
-Agy 使用独立的 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` / `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 或显式导入的账号 OAuth client，不借 Hub 或已退役 Gemini CLI 的 client。授权使用 PKCE，scope 为 openid、cloud-platform、userinfo.email、userinfo.profile、cclog、experimentsandconfigs、aicode；刷新不追加 Hub scope。Server 不探测本机 CLI。`TOKENSWITCH_AGY_CLIENT_VERSION` 默认 `1.4.6`，User-Agent 为 `tokenswitch-client/<server-version> (antigravity/cli/<cli-version>)`；metadata 为 `{"ideType":"ANTIGRAVITY"}`。Hub 保持原身份与独立版本更新机制。
+Agy 刷新使用账号签发时的 Client ID，显式导入的账号可携带配套密钥。授权使用 PKCE，scope 为 openid、cloud-platform、userinfo.email、userinfo.profile、cclog、experimentsandconfigs、aicode。Server 独立生成 Agy 请求。`TOKENSWITCH_AGY_CLIENT_VERSION` 默认 `1.4.6`，User-Agent 为 `tokenswitch-client/<server-version> (antigravity/cli/<cli-version>)`，metadata 为 `{"ideType":"ANTIGRAVITY"}`。Hub 保持独立的账号绑定、刷新 scope 与版本更新机制。
 
 Agy 的项目和额度控制面使用 `daily-cloudcode-pa.googleapis.com`：先只读 `loadCodeAssist` 取得已有项目/资格，再读取 `retrieveUserQuotaSummary.groups[].buckets[]`。按 bucketId 保留独立额度窗口、剩余比例和重置时间；未知或坏窗口不猜成模型权限，冲突重复窗口或超过 256 个 bucket 失败关闭。Summary 不替代 `fetchAvailableModels` 模型目录。结构化不合资格直接失败，不因 paidTier、allowedTiers 或文本提示自动开通、切站或接受条款。Hub 仍读取原 `retrieveUserQuota`；两者不混用响应形状。
 

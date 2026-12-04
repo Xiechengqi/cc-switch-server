@@ -1,6 +1,7 @@
 mod agy_oauth {
     use super::*;
     use sha2::Digest;
+    use tokenswitch_client::domain::accounts::oauth::AGY_OAUTH_CLIENT_ID;
 
     const REDIRECT: &str = "https://antigravity.google/oauth-callback";
     const EMAIL: &str = "google-account@example.org";
@@ -88,6 +89,8 @@ mod agy_oauth {
             let url = url::Url::parse(login["verification_uri"].as_str().unwrap()).unwrap();
             let params: BTreeMap<_, _> = url.query_pairs().collect();
             assert_eq!(params["redirect_uri"], redirect);
+            assert_eq!(params["client_id"], "test-agy-client");
+            assert!(login.get("requires_agy_client_config").is_none());
         }
         let mut config = state.config_snapshot().await;
         config.router.domain = Some("example".into());
@@ -119,7 +122,7 @@ mod agy_oauth {
                         Some("4/denied") => (StatusCode::BAD_REQUEST, json!({"error":"invalid_grant","error_description":"4/denied"})),
                         Some("4/no-refresh") => (StatusCode::OK, json!({"access_token":"temporary-only","expires_in":3600})),
                         Some(_) => (StatusCode::OK, json!({"access_token":"test-access","refresh_token":"test-refresh","expires_in":3600})),
-                        None => (StatusCode::OK, json!({"access_token":"test-renewed","expires_in":3600})),
+                        None => (StatusCode::OK, json!({"access_token":"test-renewed","expires_in":3600,"clientId":"response-field","clientSecret":"response-field"})),
                     };
                     captured.lock().unwrap().push(form);
                     (response.0, Json(response.1))
@@ -128,22 +131,83 @@ mod agy_oauth {
             .route("/oauth2/v1/userinfo", get(|| async { Json(json!({"email":EMAIL})) }));
         let (proxy, tls_task, proxy_task) = spawn_fixed_endpoint_tls_mock(upstream).await;
         install_fixed_endpoint_test_client(&state, proxy).await;
-        let start = client_invoke(
+        let _empty_id = TestEnv::set("TOKENSWITCH_CLIENT_AGY_CLIENT_ID", "");
+        let _empty_secret = TestEnv::set("TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET", "");
+        let _hub_id = TestEnv::set(
+            "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID",
+            "different-hub-id",
+        );
+        let _hub_secret = TestEnv::set(
+            "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET",
+            "deployment-hub-secret",
+        );
+        let default = client_invoke(
             &app,
             "auth_start_login",
             json!({"authProvider":"agy_oauth"}),
         )
         .await;
+        assert_eq!(default.status(), StatusCode::OK);
+        let setup = json_body(default).await;
+        let default_url = url::Url::parse(setup["verification_uri"].as_str().unwrap()).unwrap();
+        let default_params: BTreeMap<_, _> = default_url.query_pairs().collect();
+        assert_eq!(default_params["client_id"], AGY_OAUTH_CLIENT_ID);
+        assert_eq!(default_params["redirect_uri"], REDIRECT);
+        assert_eq!(setup["requires_agy_client_config"], true);
+        assert!(!setup.to_string().contains("deployment-hub-secret"));
+        let missing = client_invoke(&app, "auth_submit_oauth_code", json!({
+            "authProvider":"agy_oauth", "sessionId":setup["session_id"], "state":setup["device_code"], "code":"4/unconfigured"
+        })).await;
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+        assert!(forms.lock().unwrap().is_empty());
+
+        let registration =
+            json!({"clientId":"issued-web-client","clientSecret":"test-client-secret"});
+        let mut insecure = json_request(
+            Method::POST,
+            "/web-api/invoke/auth_start_login",
+            json!({"authProvider":"agy_oauth", "agyOAuthClient":registration}),
+            None,
+        );
+        for (name, value) in [
+            ("x-forwarded-host", "client.example"),
+            ("x-forwarded-proto", "http"),
+            ("origin", "http://client.example"),
+        ] {
+            insecure.headers_mut().insert(name, value.parse().unwrap());
+        }
+        let insecure = app
+            .clone()
+            .oneshot(client_router_ingress_request(insecure, "auth_start_login").await)
+            .await
+            .unwrap();
+        assert_eq!(insecure.status(), StatusCode::FORBIDDEN);
+        let wrong_mode = client_invoke(
+            &app,
+            "auth_start_login",
+            json!({
+                "authProvider":"agy_oauth","oauthFlowMode":"localhost","agyOAuthClient":registration
+            }),
+        )
+        .await;
+        assert_eq!(wrong_mode.status(), StatusCode::BAD_REQUEST);
+        let start = client_invoke(
+            &app,
+            "auth_start_login",
+            json!({"authProvider":"agy_oauth", "agyOAuthClient":registration}),
+        )
+        .await;
         assert_eq!(start.status(), StatusCode::OK);
         let login = json_body(start).await;
         assert_eq!(login["flow"], "web_paste");
+        assert!(login.get("requires_agy_client_config").is_none());
         let url = url::Url::parse(login["verification_uri"].as_str().unwrap()).unwrap();
         let params: BTreeMap<_, _> = url.query_pairs().collect();
         assert_eq!(url.host_str(), Some("accounts.google.com"));
         assert_eq!(params["redirect_uri"], REDIRECT);
         assert_eq!(params["state"], login["device_code"].as_str().unwrap());
         assert_eq!(params["response_type"], "code");
-        assert_eq!(params["client_id"], "test-agy-client");
+        assert_eq!(params["client_id"], "issued-web-client");
         assert_eq!(params["code_challenge_method"], "S256");
         assert_eq!(params["access_type"], "offline");
         assert_eq!(params["prompt"], "consent");
@@ -196,11 +260,39 @@ mod agy_oauth {
             .await
             .unwrap();
         assert_eq!(refresh.status(), StatusCode::OK);
-        check_failed_exchange(&app, "4/denied").await;
-        check_failed_exchange(&app, "4/no-refresh").await;
+        {
+            let _same_hub_id = TestEnv::set(
+                "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID",
+                AGY_OAUTH_CLIENT_ID,
+            );
+            check_failed_exchange(&app, "4/denied").await;
+        }
+        {
+            let _agy_secret = TestEnv::set(
+                "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET",
+                "deployment-agy-secret",
+            );
+            check_failed_exchange(&app, "4/no-refresh").await;
+        }
         let saved = state.find_account_by_id(id).await.unwrap();
         assert_eq!(saved.access_token.as_deref(), Some("test-renewed"));
         assert_eq!(saved.refresh_token.as_deref(), Some("test-refresh"));
+        assert_eq!(saved.raw.as_ref().unwrap()["clientId"], "issued-web-client");
+        assert_eq!(
+            saved.raw.as_ref().unwrap()["clientSecret"],
+            "test-client-secret"
+        );
+        let on_disk = std::fs::read_to_string(state.config_dir.join("accounts.json")).unwrap();
+        assert!(!on_disk.contains("test-client-secret"));
+        let reloaded = tokenswitch_client::domain::accounts::store::AccountStore::load_or_default(
+            &state.config_dir,
+        )
+        .unwrap();
+        let restored = reloaded.accounts.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(
+            restored.raw.as_ref().unwrap()["clientSecret"],
+            "test-client-secret"
+        );
         assert_eq!(
             state
                 .find_account_by_id(EMAIL)
@@ -220,7 +312,13 @@ mod agy_oauth {
             URL_SAFE_NO_PAD.encode(Sha256::digest(requests[0]["code_verifier"].as_bytes())),
             params["code_challenge"]
         );
-        assert_eq!(requests[1]["client_id"], "test-agy-client");
+        assert_eq!(requests[0]["client_id"], "issued-web-client");
+        assert_eq!(requests[1]["client_id"], "issued-web-client");
+        assert_eq!(requests[1]["client_secret"], "test-client-secret");
+        assert_eq!(requests[2]["client_id"], AGY_OAUTH_CLIENT_ID);
+        assert_eq!(requests[2]["client_secret"], "deployment-hub-secret");
+        assert_eq!(requests[3]["client_id"], AGY_OAUTH_CLIENT_ID);
+        assert_eq!(requests[3]["client_secret"], "deployment-agy-secret");
         assert_eq!(requests[1]["grant_type"], "refresh_token");
         assert_eq!(requests[1]["refresh_token"], "test-refresh");
         assert!(!requests[1].contains_key("scope"));
