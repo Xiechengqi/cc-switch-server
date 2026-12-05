@@ -78,12 +78,7 @@ pub fn provider_matrix() -> ProviderMatrix {
     let provider_types: Vec<_> = all_provider_types()
         .iter()
         .copied()
-        .filter(|kind| {
-            !matches!(
-                kind,
-                ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-            )
-        })
+        .filter(|kind| *kind != ProviderType::AgyOAuth)
         .collect();
     let entries: Vec<_> = apps
         .iter()
@@ -172,6 +167,7 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::Nvidia,
             ProviderType::DeepSeekApi,
             ProviderType::GrokOAuth,
+            ProviderType::AntigravityOAuth,
         ],
         AppKind::Codex => &[
             ProviderType::Codex,
@@ -197,7 +193,7 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::ClaudeOAuth,
             ProviderType::Gemini,
         ],
-        AppKind::Gemini => &[ProviderType::Gemini],
+        AppKind::Gemini => &[ProviderType::Gemini, ProviderType::AntigravityOAuth],
     }
 }
 
@@ -300,7 +296,8 @@ fn provider_website_url(provider_type: ProviderType) -> Option<&'static str> {
         ProviderType::TraeSolo | ProviderType::TraeRaw => Some("https://www.trae.cn"),
         ProviderType::TraeIntl => Some("https://www.trae.ai"),
         ProviderType::CursorOAuth | ProviderType::CursorApiKey => Some("https://cursor.com"),
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => None,
+        ProviderType::AntigravityOAuth => Some("https://antigravity.google"),
+        ProviderType::AgyOAuth => None,
         ProviderType::OllamaCloud => Some("https://ollama.com"),
         ProviderType::AwsBedrock => Some("https://aws.amazon.com/bedrock"),
         ProviderType::Nvidia => Some("https://build.nvidia.com"),
@@ -486,7 +483,14 @@ fn provider_defaults(provider_type: ProviderType) -> ProviderDefaults {
             key: "ANTHROPIC_AUTH_TOKEN",
             aws_region: None,
         },
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => ProviderDefaults {
+        ProviderType::AntigravityOAuth => ProviderDefaults {
+            base_url: ProviderType::ANTIGRAVITY_OAUTH_ORIGIN,
+            api_format: "gemini_native",
+            model: "gemini-3.5-flash-medium",
+            key: "",
+            aws_region: None,
+        },
+        ProviderType::AgyOAuth => ProviderDefaults {
             base_url: "",
             api_format: "",
             model: "",
@@ -612,14 +616,16 @@ fn credential_mode(provider_type: ProviderType) -> &'static str {
         | ProviderType::TraeIntl
         | ProviderType::CursorOAuth
         | ProviderType::GrokOAuth => "oauth_or_manual_token",
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => "retired",
+        ProviderType::AntigravityOAuth => "oauth",
+        ProviderType::AgyOAuth => "retired",
     }
 }
 
 fn account_supported(provider_type: ProviderType) -> bool {
     matches!(
         provider_type,
-        ProviderType::ClaudeOAuth
+        ProviderType::AntigravityOAuth
+            | ProviderType::ClaudeOAuth
             | ProviderType::CodexOAuth
             | ProviderType::GeminiCli
             | ProviderType::GitHubCopilot
@@ -650,7 +656,8 @@ fn direct_config_supported(_provider_type: ProviderType) -> bool {
 fn managed_account_recommended(provider_type: ProviderType) -> bool {
     matches!(
         provider_type,
-        ProviderType::ClaudeOAuth
+        ProviderType::AntigravityOAuth
+            | ProviderType::ClaudeOAuth
             | ProviderType::CodexOAuth
             | ProviderType::GeminiCli
             | ProviderType::GitHubCopilot
@@ -674,6 +681,9 @@ fn provider_note(app: AppKind, provider_type: ProviderType, ui_visible: bool) ->
         return "diagnostic capability only; not offered by the Web provider form";
     }
     match (app, provider_type) {
+        (_, ProviderType::AntigravityOAuth) => {
+            "Antigravity OAuth uses one account authorized through the Google one-time code flow"
+        }
         (_, ProviderType::AwsBedrock) => {
             "SigV4 converse request generation is wired; real AWS Bedrock forwarding remains unvalidated"
         }

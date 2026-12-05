@@ -157,6 +157,17 @@ afterEach(async () => {
   client.clear(); container.remove(); vi.restoreAllMocks();
 });
 
+it("places Antigravity immediately after Grok OAuth", async () => {
+  await mount([
+    capability("agy_oauth", { inferenceBindingSupported: false, deprecatedForInference: true }),
+    capability("grok_oauth"),
+    capability("kiro_oauth"),
+  ]);
+
+  expect(Array.from(container.querySelectorAll("button h3"), (heading) => heading.textContent))
+    .toEqual(["Grok OAuth", "Antigravity", "Kiro OAuth"]);
+});
+
 describe.each(products)("%s in AuthCenter", (product) => {
   it.each(["cn", "intl"] as const)("allows first login at %s without a Provider", async (site) => {
     await mount();

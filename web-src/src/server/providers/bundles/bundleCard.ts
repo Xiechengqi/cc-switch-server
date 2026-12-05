@@ -8,7 +8,9 @@ export function isRetiredCursorBundle(bundle: ProviderBundleView): boolean {
 }
 
 export function isRetiredBundle(bundle: ProviderBundleView): boolean {
-  return isRetiredCursorBundle(bundle) || ["family.antigravity_cli", "family.antigravity_oauth", "family.google_oauth"].includes(bundle.familyId);
+  return isRetiredCursorBundle(bundle) ||
+    ["family.antigravity_cli", "family.google_oauth"].includes(bundle.familyId) ||
+    (bundle.familyId === "family.antigravity_oauth" && bundle.supportedApps.length === 0);
 }
 
 const DEFAULT_API_URLS: Partial<Record<string, string>> = {

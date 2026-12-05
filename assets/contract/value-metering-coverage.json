@@ -4,8 +4,8 @@
   "counts": {
     "families": 40,
     "profiles": 93,
-    "drivers": 29,
-    "pairs": 91
+    "drivers": 30,
+    "pairs": 93
   },
   "pairs": [
     {
@@ -183,6 +183,16 @@
     {
       "profileId": "claude.ollama_cloud",
       "driverId": "http.openai_chat",
+      "strategy": "http",
+      "transports": [
+        "http",
+        "sse"
+      ],
+      "acceptance": "live_pending"
+    },
+    {
+      "profileId": "claude.antigravity_oauth",
+      "driverId": "special.antigravity_oauth",
       "strategy": "http",
       "transports": [
         "http",
@@ -475,6 +485,16 @@
     {
       "profileId": "gemini.google_api_key",
       "driverId": "http.gemini_native",
+      "strategy": "http",
+      "transports": [
+        "http",
+        "sse"
+      ],
+      "acceptance": "live_pending"
+    },
+    {
+      "profileId": "gemini.antigravity_oauth",
+      "driverId": "special.antigravity_oauth",
       "strategy": "http",
       "transports": [
         "http",

@@ -1,6 +1,6 @@
 # Gemini CLI 退役兼容
 
-状态：权威。`gemini_cli` 已退役。原迁移目标 `agy_oauth` 的推理驱动仍处于退役状态。认证中心可以用内置注册独立登录新的 Agy 账号。[Antigravity / Agy 退役说明](antigravity-oauth.md)
+状态：权威。`gemini_cli` 已退役。需要使用 Antigravity 时，可在供应商向导创建 **Antigravity OAuth** 并绑定官方网页一次性码账号。[Antigravity OAuth](antigravity-oauth.md)
 
 旧账号、Provider 类型和隐藏的 `claude.google_oauth` / `gemini.google_oauth` Profile 保留只读识别，避免历史存储加载失败。旧记录可以查看和删除，但不能新建、导入登录、刷新 token/额度、发现模型或执行推理；后台也不会调度旧轨道。旧凭据不会自动转成 Agy 凭据。
 

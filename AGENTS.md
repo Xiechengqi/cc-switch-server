@@ -10,7 +10,7 @@
 
 Claude、Codex、Gemini 三类 App 必须覆盖 `assets/contract/server-provider-requirements.json` 声明的全部 ProviderType/App Surface。Rust `Provider Registry` 是 Provider 身份、Profile、Driver 与运行时策略权威；`provider-legacy-compatibility.json` 只服务于兼容窗口内的 S1/旧 Web reader。
 
-Antigravity 的反代驱动已退役。认证中心用发行时编译内置的 OAuth 注册支持 Agy 官方网页一次性码登录及刷新，授权与换码固定使用 `https://antigravity.google/oauth-callback`。发布方通过 Actions Secrets 配置 Client ID 和 Client Secret。保留历史 ID 供读取旧数据与核对证据。今后重开模型反代前，必须满足[架构中的四项重新准入条件](docs/architecture/overview.md#45-antigravity-oauth-退役决策)。
+Antigravity OAuth 的 Claude 和 Gemini 入口绑定通过官方网页一次性码授权的账号。授权与换码固定使用 `https://antigravity.google/oauth-callback`，发布方通过 Actions Secrets 配置 Client ID 和 Client Secret。Agy 本机回调和 IDE / Hub 本机回调只保留历史记录。[Antigravity OAuth](docs/architecture/overview.md#45-antigravity-oauth)
 
 ## 禁止默认迁移
 

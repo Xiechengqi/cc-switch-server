@@ -1555,7 +1555,7 @@ pub(super) async fn validate_router_share_surface(
         .providers
         .iter()
         .find(|p| p.app == app && p.provider.id == provider_id);
-    if let Some(error) = stored.and_then(|p| proxy::ProxyError::retired_provider(p.provider_type)) {
+    if let Some(error) = stored.and_then(proxy::ProxyError::retired_stored_provider) {
         return Err(error);
     }
     let provider_enabled = stored.is_some_and(|p| {
@@ -1619,7 +1619,8 @@ async fn proxy_models_in_store(
             && provider_id == Some(p.provider.id.as_str())
             && (p.provider_type == ProviderType::GitHubCopilot
                 || p.gemini_ingress()
-                    .is_some_and(|binding| binding.driver_id == "http.gemini_native"))
+                    .is_some_and(|binding| binding.driver_id == "http.gemini_native")
+                || p.provider_type == ProviderType::AntigravityOAuth)
     }) {
         return models::discovered_share_models(state, providers, provider)
             .await

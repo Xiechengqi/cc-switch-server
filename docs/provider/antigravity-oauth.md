@@ -1,6 +1,6 @@
 # Antigravity 网页一次性码与反代状态
 
-个人 Antigravity 订阅的两个内置推理驱动已退役。Agy 官方网页的一次性码用于认证中心的账号登录与刷新。[退役决策](../architecture/overview.md#45-antigravity-oauth-退役决策)
+Antigravity OAuth 支持将一次性码授权的账号用于 Claude 和 Gemini。新建供应商时选择 **Antigravity OAuth**，在配置页生成 Google 授权链接并粘贴一次性码。已有账号可直接选择。[架构](../architecture/overview.md#45-antigravity-oauth)
 
 ## 远程 Web 认证
 
@@ -16,10 +16,9 @@
 
 ## 推理与历史数据
 
-- 供应商向导与可调度目录不提供这两个推理驱动。只有通过当前网页授权新建、并与本发行包同一客户端绑定的账号支持刷新。
-- 从旧数据目录启动或恢复备份时，保留账号 ID、加密凭据、Provider 的 Family/Profile、Share 绑定和历史用量归属。仅包含这两类绑定的 Share 保留原容量池标识；重启与恢复备份时不会重新分配。旧供应商详情可查看配置与引用。旧 Share 不会自动改绑，调用它不会使用缓存模型或已有 token 访问上游。
+- 新版供应商沿用绑定账号的 Google 项目。Gemini Share 的签名目录使用 `gemini.antigravity_oauth` 与 `special.antigravity_oauth`。
+- 历史供应商、Share 和本机授权记录供查阅，原标识及用量归属保留。需要恢复推理时，新建 Antigravity OAuth 供应商并绑定一次性码账号。
 - 需要清理时，先移除引用该供应商的 Share 绑定，再删除 Provider 或供应商组合，最后删除账号。管理接口 `GET /api/accounts` 提供脱敏账号，`GET /api/accounts/:id/delete-preview` 列出阻止删除的引用，`DELETE /api/accounts/:id` 执行显式删除。移除 Share 的最后一个绑定会删除该 Share。历史用量仍归属原 ID。
-- 继续提供 Gemini 格式 API 时，可单独创建 Google Gemini API Key 或显式配置 Custom HTTP，并手动绑定自己的 Share。两类上游使用各自的凭据。
 
 
 退役前的协议、授权流程、参考项目及 R4–R6 记录保存在固定提交。[退役前实现说明](https://github.com/Xiechengqi/tokenswitch-client/blob/8aef7c25e69cceeb803778f6bf34ab8098a3c63e/docs/provider/antigravity-oauth.md) · [退役前协议证据](https://github.com/Xiechengqi/tokenswitch-client/blob/8aef7c25e69cceeb803778f6bf34ab8098a3c63e/PROTOCOL_EVIDENCE.md)

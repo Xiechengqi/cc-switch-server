@@ -95,7 +95,7 @@ Claude / Codex / Gemini client
 
 完整 provider 类型与 preset 覆盖见 [`docs/provider/coverage.md`](docs/provider/coverage.md)；运行时矩阵可通过 `GET /api/provider-matrix` 获取。
 
-旧 `gemini_cli` OAuth 仅供读取历史数据。Antigravity 推理驱动已退役，旧账号与 Share 保留历史归属。认证中心使用发行版内置的 OAuth 注册，通过官方网页一次性码登录和刷新 Agy 账号。需要 Gemini 入口的用户可独立配置 Google Gemini API Key 或自定义上游。[Antigravity OAuth 退役及升级说明](docs/provider/antigravity-oauth.md)
+Antigravity OAuth 提供 Claude 和 Gemini 入口。添加供应商时可使用 Google 官方网页的一次性码授权，或选择已通过该流程绑定的账号。旧 `gemini_cli`、Agy 本机回调和 IDE / Hub 本机回调保留历史数据。[Antigravity OAuth](docs/provider/antigravity-oauth.md)
 
 ## 快速开始
 

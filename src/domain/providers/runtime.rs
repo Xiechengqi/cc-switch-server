@@ -607,7 +607,9 @@ pub fn compile_runtime_plan_with_defaults(
     accounts: &AccountStore,
     defaults: &ProviderRuntimeDefaults,
 ) -> anyhow::Result<ProviderRuntimePlan> {
-    stored.provider_type.ensure_active()?;
+    if let Some((_, reason)) = stored.retirement() {
+        bail!(reason);
+    }
     anyhow::ensure!(
         stored.has_current_client_profile(),
         "This Provider does not support the Gemini API"
@@ -1062,6 +1064,13 @@ fn managed_account_auth_ref(
             account.provider_type.as_str(),
             account_provider_type.as_str()
         ));
+        return RuntimeAuthRef::Missing;
+    }
+    if account_provider_type == ProviderType::AgyOAuth
+        && !crate::domain::accounts::agy::issued_to_this_client(account)
+    {
+        warnings
+            .push("Antigravity requires an account authorized with a one-time code".to_string());
         return RuntimeAuthRef::Missing;
     }
     if account.auth_identity_generation != expected_generation {
@@ -1568,7 +1577,8 @@ fn default_base_url(provider_type: ProviderType) -> Option<&'static str> {
         ProviderType::CodexOAuth => Some("https://chatgpt.com/backend-api/codex"),
         ProviderType::Gemini => Some("https://generativelanguage.googleapis.com"),
         ProviderType::GeminiCli => Some("https://cloudcode-pa.googleapis.com"),
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => None,
+        ProviderType::AntigravityOAuth => Some(ProviderType::ANTIGRAVITY_OAUTH_ORIGIN),
+        ProviderType::AgyOAuth => None,
         ProviderType::OpenRouter => Some("https://openrouter.ai/api"),
         ProviderType::GitHubCopilot => Some("https://api.githubcopilot.com"),
         ProviderType::DeepSeekAccount => Some("https://chat.deepseek.com"),
@@ -1656,6 +1666,9 @@ fn provider_account_id(stored: &StoredProvider) -> Option<&str> {
 
 pub(crate) fn managed_account_provider_type(stored: &StoredProvider) -> Option<ProviderType> {
     if let Some(profile_id) = stored.resource.profile_id.as_ref() {
+        if stored.provider_type == ProviderType::AntigravityOAuth && stored.retirement().is_some() {
+            return Some(ProviderType::AntigravityOAuth);
+        }
         let profile = profile_by_id(profile_id.as_str())?;
         return match &profile.credential_policy {
             CredentialPolicy::ManagedAccount {

@@ -4183,7 +4183,7 @@ fn provider_bundle_views_from_store(
         // A retired provider preview includes every stored interface, including
         // a Gemini sibling that was removed from the active family earlier.
         if !is_explicit_bundle_surface(&stored.provider)
-            || (!stored.has_current_client_profile() && !stored.provider_type.is_retired())
+            || (!stored.has_current_client_profile() && stored.retirement().is_none())
         {
             continue;
         }
@@ -4423,7 +4423,7 @@ fn apply_provider_write_drafts_with_binding_mode(
                 });
             }
         }
-        if let Some((_, reason)) = existing.as_ref().and_then(|s| s.provider_type.retirement()) {
+        if let Some((_, reason)) = existing.as_ref().and_then(StoredProvider::retirement) {
             return Err(ProviderCommandError::Invalid(reason.to_string()));
         }
         merge_provider_credentials(
@@ -4473,7 +4473,7 @@ fn apply_provider_write_drafts_with_binding_mode(
             provider_type_id: provider_type.as_str().to_string(),
             resource: resource.clone(),
         };
-        if let Some((_, reason)) = candidate.provider_type.retirement() {
+        if let Some((_, reason)) = candidate.retirement() {
             return Err(ProviderCommandError::Invalid(reason.to_string()));
         }
         if !candidate.supports_client_app() {
@@ -4680,11 +4680,20 @@ fn validate_managed_provider_binding(
             account_provider_type.as_str(),
         )));
     }
+    if account_provider_type == ProviderType::AgyOAuth
+        && !crate::domain::accounts::agy::issued_to_this_client(account)
+    {
+        return Err(ProviderCommandError::Invalid(
+            "Antigravity requires an account authorized with a one-time code".to_string(),
+        ));
+    }
     let binding_unchanged = existing.and_then(provider_account_id) == Some(account_id);
     let expected_generation = if binding_unchanged {
         provider_auth_identity_generation(candidate)
             .or_else(|| existing.and_then(provider_auth_identity_generation))
             .unwrap_or(account.auth_identity_generation)
+    } else if account_provider_type == ProviderType::AgyOAuth {
+        provider_auth_identity_generation(candidate).unwrap_or(account.auth_identity_generation)
     } else {
         account.auth_identity_generation
     };
@@ -10024,9 +10033,7 @@ impl ServerStateInner {
         store
             .list(app)
             .iter()
-            .filter(|stored| {
-                stored.has_current_client_profile() || stored.provider_type.is_retired()
-            })
+            .filter(|stored| stored.has_current_client_profile() || stored.retirement().is_some())
             .map(|stored| {
                 ProviderView::from_stored_with_order_and_runtime(
                     stored,

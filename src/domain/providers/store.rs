@@ -85,6 +85,13 @@ pub struct StoredProvider {
     pub resource: ProviderResourceMetadata,
 }
 
+impl StoredProvider {
+    pub(crate) fn retirement(&self) -> Option<(Option<&'static str>, &'static str)> {
+        self.provider_type
+            .stored_retirement(self.resource.profile_schema_revision)
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderResourceMetadata {

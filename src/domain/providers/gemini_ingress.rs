@@ -22,11 +22,17 @@ pub(crate) fn native_model_id(name: &str) -> Option<&str> {
 
 impl GeminiIngress {
     pub fn allows_profile(profile: &str) -> bool {
-        matches!(profile, "gemini.google_api_key" | "gemini.custom_http")
+        matches!(
+            profile,
+            "gemini.antigravity_oauth" | "gemini.google_api_key" | "gemini.custom_http"
+        )
     }
 
     pub fn matches_provider(&self, provider_type: &str) -> bool {
         match (self.profile_id.as_str(), self.driver_id.as_str()) {
+            ("gemini.antigravity_oauth", ProviderType::ANTIGRAVITY_OAUTH_DRIVER) => {
+                provider_type == "antigravity_oauth"
+            }
             ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 provider_type == "gemini"
             }
@@ -42,6 +48,9 @@ impl GeminiIngress {
 
     pub fn generation_methods(&self) -> &'static [&'static str] {
         match (self.profile_id.as_str(), self.driver_id.as_str()) {
+            ("gemini.antigravity_oauth", ProviderType::ANTIGRAVITY_OAUTH_DRIVER) => {
+                &["generateContent", "streamGenerateContent", "countTokens"]
+            }
             ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 &["generateContent", "streamGenerateContent", "countTokens"]
             }
@@ -63,13 +72,30 @@ impl GeminiIngress {
 }
 
 use super::{
-    model::AppKind,
+    model::{AppKind, ProviderType},
     registry::{profile_by_id, resolve_custom_binding, DriverBinding},
     store::StoredProvider,
 };
 
 impl StoredProvider {
     pub fn has_current_client_profile(&self) -> bool {
+        if self.provider_type == ProviderType::AntigravityOAuth {
+            return self
+                .resource
+                .profile_id
+                .as_ref()
+                .and_then(|id| profile_by_id(id.as_str()))
+                .is_some_and(|profile| {
+                    profile.app == self.app
+                        && self.resource.profile_schema_revision
+                            == Some(profile.profile_schema_revision)
+                        && matches!(
+                            &profile.driver_binding,
+                            DriverBinding::Fixed { driver_id }
+                                if driver_id.as_str() == ProviderType::ANTIGRAVITY_OAUTH_DRIVER
+                        )
+                });
+        }
         self.app != AppKind::Gemini
             || self
                 .resource
@@ -80,12 +106,13 @@ impl StoredProvider {
 
     pub fn supports_client_app(&self) -> bool {
         !self.provider_type.is_retired()
+            && self.has_current_client_profile()
             && (self.app != AppKind::Gemini || self.gemini_ingress().is_some())
     }
 
     pub fn gemini_ingress(&self) -> Option<GeminiIngress> {
         let id = self.resource.profile_id.as_ref()?;
-        if self.app != AppKind::Gemini || !GeminiIngress::allows_profile(id.as_str()) {
+        if self.app != AppKind::Gemini || !self.has_current_client_profile() {
             return None;
         }
         let profile = profile_by_id(id.as_str())?;

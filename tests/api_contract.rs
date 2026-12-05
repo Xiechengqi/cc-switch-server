@@ -157,6 +157,7 @@ async fn spawn_fixed_endpoint_tls_mock(
                         | Some("api.githubcopilot.com:443")
                         | Some("oauth2.googleapis.com:443")
                         | Some("www.googleapis.com:443")
+                        | Some("cloudcode-pa.googleapis.com:443")
                 ) {
                     let _ = client
                         .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
@@ -10853,6 +10854,7 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
     };
 
     let state = test_state();
+    let agy_client_id = tokenswitch_client::domain::accounts::agy::client_id();
     let mut managed_types = provider_registry()
         .profiles
         .iter()
@@ -10868,10 +10870,14 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
     state
         .mutate_accounts_immediate(move |accounts| {
             for provider_type in managed_types {
-                accounts.upsert(test_account_input(
+                let mut account = test_account_input(
                     &format!("profile-account-{}", provider_type.as_str()),
                     provider_type,
-                ));
+                );
+                if provider_type == ProviderType::AgyOAuth {
+                    account.profile = agy_client_id.map(|id| json!({"agyWebClientId": id}));
+                }
+                accounts.upsert(account);
             }
         })
         .await
@@ -10952,6 +10958,17 @@ async fn every_create_allowed_provider_profile_has_a_working_creation_bridge() {
             .unwrap();
         let status = response.status();
         let body = json_body(response).await;
+        if agy_client_id.is_none()
+            && matches!(
+                &profile.credential_policy,
+                CredentialPolicy::ManagedAccount {
+                    account_provider_type: ProviderType::AgyOAuth,
+                }
+            )
+        {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+            continue;
+        }
         assert_eq!(
             status,
             StatusCode::OK,

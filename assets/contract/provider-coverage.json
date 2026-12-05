@@ -4,7 +4,7 @@
     "legacyCompatibility": "assets/contract/provider-legacy-compatibility.json",
     "serverProviderTypes": {
       "path": "src/domain/providers/model.rs",
-      "sha256": "cd5d7f8146aefaa920a880c745adcdd22592c44ffaa27a02b5abe4e89cefc0ad"
+      "sha256": "a824f0c09c9990bf48919b20e3f3c40b1011c46de9b99c8d81d283c35da56441"
     },
     "qoderOracle": "assets/contract/qoder-cli-oracle.json"
   },
@@ -290,10 +290,13 @@
     {
       "variant": "AntigravityOAuth",
       "id": "antigravity_oauth",
-      "label": "Retired Antigravity OAuth",
-      "apps": [],
-      "required": false,
-      "coverageClass": "legacy_reader",
+      "label": "Antigravity OAuth",
+      "apps": [
+        "claude",
+        "gemini"
+      ],
+      "required": true,
+      "coverageClass": "core",
       "presentInSource": true,
       "presentInServer": true
     },

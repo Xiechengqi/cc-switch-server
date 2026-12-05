@@ -354,7 +354,7 @@ fn validate_share_provider_reference(
         .iter()
         .find(|stored| stored.app == app && stored.provider.id == provider_id)
         .ok_or_else(|| ApiError::not_found("share Provider not found"))?;
-    if let Some((_, reason)) = stored.provider_type.retirement() {
+    if let Some((_, reason)) = stored.retirement() {
         return Err(ApiError::new(StatusCode::GONE, reason));
     }
     if !stored.supports_client_app() {

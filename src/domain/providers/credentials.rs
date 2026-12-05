@@ -300,7 +300,7 @@ fn cursor_account_view(stored: &StoredProvider) -> Option<ProviderCursorAccountV
 }
 
 fn provider_identity_view(stored: &StoredProvider) -> ProviderIdentityView {
-    if let Some((_, reason)) = stored.provider_type.retirement() {
+    if let Some((_, reason)) = stored.retirement() {
         return ProviderIdentityView {
             status: ProviderIdentityStatus::NeedsAttention,
             suggested_profile_id: None,

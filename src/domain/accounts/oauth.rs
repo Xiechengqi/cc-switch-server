@@ -555,6 +555,10 @@ pub fn oauth_quota_auth_provider_label(provider_type: ProviderType) -> &'static 
 }
 
 pub(crate) fn ensure_oauth_available(kind: ProviderType) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        kind != ProviderType::AntigravityOAuth,
+        "Antigravity OAuth requires the Antigravity one-time code account"
+    );
     if kind == ProviderType::AgyOAuth {
         anyhow::ensure!(
             super::agy::client_id().is_some(),

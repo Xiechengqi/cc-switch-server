@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const reviewed = new Map([
-  ["shared_core", { file: "r5-shared-core.json", digest: "28784e02c009539aef37d795afe9266019de2789ed0de33ea9f777b2063563b3" }],
+  ["shared_core", { file: "r5-shared-core.json", digest: "81ea317a41524a3e5295ad17bef4f12bb3c5ac1f1b6d68b9644e20815a30ac60" }],
   ["web_session", { file: "r5-web-sessions.json", digest: "899a0361ed4098073a111c9b6bb692e5cbd4f72a8622ee6f45e3f55886f7af2a" }],
   ["static_profiles", { file: "r5-static-profiles.json", digest: "72d958df3d3c8eeb930bc2edf06c37dae02ad1fe95877ec1e6ab21db63aabd8b" }],
   ["deepseek_account", { file: "r5-deepseek.json", digest: "d08a5450f0db6fa71c26bff3df1d7ea4644b9f4c7ae311a0eef83018b284c047" }],

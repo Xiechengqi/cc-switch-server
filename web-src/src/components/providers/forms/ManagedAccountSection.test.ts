@@ -21,8 +21,9 @@ describe("ManagedAccountSection", () => {
     }
   });
 
-  it.each(["antigravity_oauth", "agy_oauth"])("has no login entry for retired %s accounts", (type) => {
-    expect(resolveManagedAccountSectionProviderType(type)).toBeNull();
+  it("offers the hosted-code account and excludes the legacy Hub account", () => {
+    expect(resolveManagedAccountSectionProviderType("agy_oauth")).toBe("agy_oauth");
+    expect(resolveManagedAccountSectionProviderType("antigravity_oauth")).toBeNull();
   });
 
   it("rejects unknown managed account types", () => {

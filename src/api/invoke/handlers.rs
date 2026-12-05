@@ -3052,7 +3052,7 @@ pub(in crate::api) fn account_is_authenticated(account: &Account) -> bool {
             && !account.needs_relogin
             && crate::clients::oauth::refresh::account_has_refresh_token(account);
     }
-    if account.provider_type.is_retired() {
+    if account.provider_type.account_retirement().is_some() {
         return false;
     }
     account

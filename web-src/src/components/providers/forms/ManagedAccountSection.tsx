@@ -9,6 +9,7 @@ import {
   useAccountCapabilitiesQuery,
 } from "@/lib/query/accounts";
 import { AmazonQOAuthSection } from "./AmazonQOAuthSection";
+import { AntigravityOAuthSection } from "./AntigravityOAuthSection";
 import { ClaudeOAuthSection } from "./ClaudeOAuthSection";
 import { CodexOAuthSection } from "./CodexOAuthSection";
 import { CodeBuddyOAuthSection } from "./CodeBuddyOAuthSection";
@@ -31,6 +32,7 @@ export const MANAGED_ACCOUNT_SECTION_PROVIDER_TYPES = [
   "amazon_q_oauth",
   "kimi_code",
   "qoder_cosy",
+  "agy_oauth",
   "codebuddy_oauth",
   "workbuddy_oauth",
   "trae_solo",
@@ -57,7 +59,7 @@ export function resolveManagedAccountSectionProviderType(
 interface ManagedAccountSectionProps {
   providerType: string;
   selectedAccountId: string | null;
-  onAccountSelect: (accountId: string | null) => void;
+  onAccountSelect: (accountId: string | null, authIdentityGeneration?: number) => void;
   selectedAccountGeneration?: number;
   buddyLoginSite?: CodeBuddySite;
   onBuddyLoginSiteChange?: (site: CodeBuddySite) => void;
@@ -138,6 +140,11 @@ export function ManagedAccountSection({
   };
 
   switch (sectionProviderType) {
+    case "agy_oauth":
+      return <AntigravityOAuthSection
+        selectedAccountId={selectedAccountId ?? undefined}
+        onAccountSelect={(account) => onAccountSelect(account.id, account.authIdentityGeneration)}
+      />;
     case "claude_oauth":
       return <ClaudeOAuthSection {...common} />;
     case "codex_oauth":

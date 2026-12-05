@@ -4,7 +4,7 @@
   "capturedAt": "2026-08-30T00:00:00Z",
   "generatedFrom": {
     "providerRegistry": "assets/contract/provider-registry.json",
-    "providerRegistrySha256": "619bc4aac63d2c51e61d1ccb86548c0dfd31920ad70e632ba65689bb69c3ae7b",
+    "providerRegistrySha256": "bc896b6d9eb78637e5b4c44df98bd3471ef16a681076b54bae433775041c2e9d",
     "sourceBaseline": "assets/contract/coding-plan-source-baseline.json",
     "sourceBaselineSha256": "ce7e20e698f3dd1e455fe677a678983f1e3962637048519e562768640b178840",
     "sourceCommits": {

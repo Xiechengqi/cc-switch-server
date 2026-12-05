@@ -55,6 +55,14 @@
       }
     },
     {
+      "driverId": "special.antigravity_oauth",
+      "operations": {
+        "forward": {"verificationLevel":"fixture_verified","liveState":"live_pending","receipts":[]},
+        "test": {"verificationLevel":"unsupported","liveState":"not_applicable","receipts":[]},
+        "discovery": {"verificationLevel":"fixture_verified","liveState":"live_pending","receipts":[]}
+      }
+    },
+    {
       "driverId": "special.agy",
       "operations": {
         "forward": {

@@ -3157,6 +3157,85 @@ pub(in crate::api) async fn fetch_provider_models_inner(
     execution
         .ensure_operation_supported(proxy::provider_ops::ProviderOperation::Discovery)
         .map_err(ApiError::proxy)?;
+    if execution.driver_is(ProviderType::ANTIGRAVITY_OAUTH_DRIVER) {
+        ensure_provider_outbound_allowed(state, execution).await?;
+        let Some((ProviderType::AgyOAuth, account_id, generation)) =
+            execution.managed_account_identity_target()
+        else {
+            return Err(ApiError::bad_request(
+                "Antigravity requires a bound one-time code account",
+            ));
+        };
+        state
+            .refresh_managed_account_if_needed_for_generation(
+                ProviderType::AgyOAuth,
+                account_id,
+                generation,
+            )
+            .await
+            .map_err(map_managed_account_refresh_error)?;
+        let accounts = state
+            .accounts_snapshot_if_credentials_persisted()
+            .await
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "managed account credentials are waiting for durable persistence",
+                )
+            })?;
+        let auth = execution
+            .materialize_auth(&accounts)
+            .map_err(ApiError::proxy)?;
+        let mut headers = Vec::new();
+        let mut url = proxy::join_url(
+            &execution.plan.endpoint,
+            proxy::antigravity_oauth::MODELS_PATH,
+        );
+        execution
+            .apply_auth(&mut headers, &mut url, &auth)
+            .map_err(ApiError::proxy)?;
+        let bearer = headers
+            .iter()
+            .find_map(|(name, value)| {
+                name.eq_ignore_ascii_case("authorization")
+                    .then(|| value.strip_prefix("Bearer "))
+                    .flatten()
+            })
+            .ok_or_else(|| ApiError::unauthorized("Antigravity requires an OAuth access token"))?;
+        let timeout = timeout_ms
+            .filter(|ms| *ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or_else(|| execution.request_timeout());
+        let client = state.http_client().await;
+        let project =
+            proxy::antigravity_oauth::project(&client, &execution.plan.endpoint, bearer, timeout)
+                .await
+                .map_err(ApiError::proxy)?;
+        let models = proxy::antigravity_oauth::models(
+            &client,
+            &execution.plan.endpoint,
+            bearer,
+            &project,
+            timeout,
+        )
+        .await
+        .map_err(ApiError::proxy)?;
+        return Ok(ProviderModelsFetchResult {
+            url,
+            models: models
+                .into_iter()
+                .map(|(id, display_name)| FetchedProviderModel {
+                    raw: serde_json::json!({ "id": id }),
+                    upstream_model: id.clone(),
+                    id,
+                    display_name,
+                })
+                .collect(),
+            source: Some("antigravity_account_catalog".into()),
+            stale: Some(false),
+            fetched_at_ms: Some(now_ms() as i64),
+        });
+    }
     if stored.provider_type.is_buddy_oauth()
         || (execution.driver_is("special.codebuddy_oauth")
             || execution.driver_is("special.workbuddy_oauth"))

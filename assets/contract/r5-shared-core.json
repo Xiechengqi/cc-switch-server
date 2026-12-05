@@ -47,7 +47,7 @@
           "providerType": "antigravity_oauth",
           "driverBinding": {
             "kind": "fixed",
-            "driverId": "special.antigravity"
+            "driverId": "special.antigravity_oauth"
           },
           "timingLabel": "antigravity_oauth"
         },
@@ -717,7 +717,7 @@
           "providerType": "antigravity_oauth",
           "driverBinding": {
             "kind": "fixed",
-            "driverId": "special.antigravity"
+            "driverId": "special.antigravity_oauth"
           },
           "timingLabel": "antigravity_oauth"
         },

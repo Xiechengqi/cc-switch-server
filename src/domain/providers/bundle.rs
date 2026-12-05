@@ -491,9 +491,12 @@ impl ProviderBundleWriteDraft {
         if let Some(account) = self.managed_account.as_ref() {
             meta.auth_binding = Some(super::model::AuthBinding {
                 source: Some(super::model::MANAGED_ACCOUNT_AUTH_BINDING_SOURCE.to_string()),
-                auth_provider: profile
-                    .compatibility_provider_type
-                    .map(|provider_type| provider_type.as_str().to_string()),
+                auth_provider: match profile.credential_policy {
+                    CredentialPolicy::ManagedAccount {
+                        account_provider_type,
+                    } => Some(account_provider_type.as_str().to_string()),
+                    _ => None,
+                },
                 account_id: Some(account.account_id.clone()),
                 auth_identity_generation: Some(account.auth_identity_generation),
             });
@@ -1039,7 +1042,10 @@ impl ProviderBundleView {
         let id = bundle_id(&first.provider)
             .context("Provider Bundle Surface has no explicit Bundle identity")?
             .to_string();
-        let retired = first.provider_type.is_retired();
+        let retired = first
+            .provider_type
+            .stored_retirement(first.profile_schema_revision)
+            .is_some();
         // The retained Gemini row can predate edits to the other interfaces.
         let first = if retired {
             surface_views

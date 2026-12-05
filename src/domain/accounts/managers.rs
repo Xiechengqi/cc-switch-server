@@ -525,7 +525,7 @@ impl AccountManager for AccountProviderDriver {
 
     fn start_login(&self, provider_type: ProviderType) -> Result<LoginStart, AccountManagerError> {
         self.ensure_provider_type(provider_type)?;
-        if let Some((_, reason)) = provider_type.retirement() {
+        if let Some((_, reason)) = provider_type.account_retirement() {
             return Err(AccountManagerError::Unsupported(reason));
         }
         Err(AccountManagerError::Unsupported(match provider_type {
@@ -563,10 +563,11 @@ impl AccountManager for AccountProviderDriver {
         store: &mut AccountStore,
         input: UpsertAccountInput,
     ) -> Result<Account, AccountManagerError> {
-        input
-            .provider_type
-            .ensure_active()
-            .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
+        if let Some((_, reason)) = input.provider_type.account_retirement() {
+            return Err(AccountManagerError::CredentialUnavailable(
+                reason.to_string(),
+            ));
+        }
         self.persist_login(store, input)
     }
 
@@ -578,8 +579,7 @@ impl AccountManager for AccountProviderDriver {
         now_ms: i64,
     ) -> Result<AccountCredential, AccountManagerError> {
         self.ensure_provider_type(provider_type)?;
-        provider_type
-            .ensure_active()
+        super::oauth::ensure_oauth_available(provider_type)
             .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
         let account = store
             .find_for_provider(provider_type, account_id)
@@ -587,7 +587,18 @@ impl AccountManager for AccountProviderDriver {
                 AccountManagerError::NotFound(account_id.unwrap_or("<default>").into())
             })?;
 
-        if let Some(api_key) = account.api_key.as_ref().filter(|value| !value.is_empty()) {
+        if provider_type == ProviderType::AgyOAuth
+            && (account_id.is_none() || !super::agy::issued_to_this_client(account))
+        {
+            return Err(AccountManagerError::CredentialUnavailable(
+                "bind an Antigravity account authorized with a one-time code".to_string(),
+            ));
+        }
+        if let Some(api_key) = account
+            .api_key
+            .as_ref()
+            .filter(|value| provider_type != ProviderType::AgyOAuth && !value.is_empty())
+        {
             return Ok(AccountCredential {
                 account_id: account.id.clone(),
                 provider_type: account.provider_type,
@@ -644,9 +655,11 @@ impl AccountManager for AccountProviderDriver {
         account_id: &str,
         now_ms: i64,
     ) -> Result<Account, AccountManagerError> {
-        self.provider_type
-            .ensure_active()
-            .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
+        if let Some((_, reason)) = self.provider_type.account_retirement() {
+            return Err(AccountManagerError::CredentialUnavailable(
+                reason.to_string(),
+            ));
+        }
         let account = store
             .accounts
             .iter()
@@ -1070,7 +1083,8 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
     let refresh_capability = oauth_spec
         .map(|spec| spec.refresh_capability)
         .unwrap_or(OAuthRefreshCapability::Unavailable);
-    let quota_capability = if provider_type.is_retired() {
+    let retirement = provider_type.account_retirement();
+    let quota_capability = if retirement.is_some() {
         OAuthQuotaCapability::CachedOnly
     } else {
         oauth_spec.map_or(OAuthQuotaCapability::Unavailable, |spec| {
@@ -1083,17 +1097,22 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
     let supports_cached_quota = !matches!(quota_capability, OAuthQuotaCapability::Unavailable);
     let supports_live_quota_refresh = matches!(quota_capability, OAuthQuotaCapability::LiveRefresh);
     let credential_ownership = account_credential_ownership(provider_type);
-    let inference_binding_supported = !provider_type.is_retired()
-        && matches!(
-            credential_ownership,
-            AccountCredentialOwnership::ManagedAccount
-        );
+    let inference_binding_supported = if provider_type == ProviderType::AgyOAuth {
+        supports_start_login
+    } else {
+        retirement.is_none()
+            && matches!(
+                credential_ownership,
+                AccountCredentialOwnership::ManagedAccount
+            )
+    };
     let manager_kind = account_manager_kind_for(provider_type);
-    let deprecated_for_inference = provider_type.is_retired()
-        || matches!(
-            credential_ownership,
-            AccountCredentialOwnership::MetadataOnly
-        );
+    let deprecated_for_inference = !inference_binding_supported
+        && (retirement.is_some()
+            || matches!(
+                credential_ownership,
+                AccountCredentialOwnership::MetadataOnly
+            ));
     let native_oauth_planned = matches!(
         provider_type,
         ProviderType::ClaudeOAuth
@@ -1125,7 +1144,7 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         support: AccountManagerSupport::ManualTokenStore,
         status: if provider_type == ProviderType::AgyOAuth && supports_start_login {
             "native_login_refresh"
-        } else if provider_type.is_retired() {
+        } else if retirement.is_some() {
             "retired"
         } else if deprecated_for_inference {
             "metadata_only"
@@ -1142,7 +1161,7 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         },
         blocking_reason: if provider_type == ProviderType::AgyOAuth {
             (!supports_start_login).then_some(super::agy::MISSING_REGISTRATION)
-        } else if let Some((_, reason)) = provider_type.retirement() {
+        } else if let Some((_, reason)) = retirement {
             Some(reason)
         } else if deprecated_for_inference {
             Some(
@@ -1171,12 +1190,12 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         inference_binding_supported,
         credential_ownership,
         deprecated_for_inference,
-        migration_target: if let Some((target, _)) = provider_type.retirement() {
+        migration_target: if let Some((target, _)) = retirement {
             target
         } else {
             deprecated_for_inference.then_some("provider")
         },
-        supports_import: !provider_type.is_retired(),
+        supports_import: retirement.is_none(),
         supports_delete: true,
         server_native_stage: oauth_spec.map(|spec| spec.stage),
         profile_strategy: oauth_spec.map(|spec| spec.profile_strategy),
@@ -1897,7 +1916,7 @@ mod tests {
 
         assert_eq!(cases.map(|(kind, ..)| kind), account_provider_types());
         let agy_configured = crate::domain::accounts::agy::client_id().is_some();
-        let historical_only = [
+        let antigravity_accounts = [
             (
                 ProviderType::AntigravityOAuth,
                 OAuthRefreshCapability::Unavailable,
@@ -1912,11 +1931,11 @@ mod tests {
                     OAuthRefreshCapability::Unavailable
                 },
                 OAuthQuotaCapability::CachedOnly,
-                false,
+                agy_configured,
             ),
         ];
         for (provider_type, refresh, quota, binding_supported) in
-            cases.into_iter().chain(historical_only)
+            cases.into_iter().chain(antigravity_accounts)
         {
             let capability = capability_for(provider_type);
             assert_eq!(capability.refresh_capability, refresh, "{provider_type:?}");
@@ -1953,7 +1972,7 @@ mod tests {
             assert_eq!(capability.deprecated_for_inference, !binding_supported);
             assert_eq!(
                 capability.migration_target,
-                if let Some((target, _)) = provider_type.retirement() {
+                if let Some((target, _)) = provider_type.account_retirement() {
                     target
                 } else {
                     (!binding_supported).then_some("provider")

@@ -112,7 +112,10 @@ describe("familyCatalog", () => {
     );
     expect(familyCategoryId("family.deepseek_account")).toBe("api_key");
     expect(familyIsExperimental(familyById("family.kiro_oauth")!)).toBe(true);
-    for (const query of ["cursor", "antigravity", "agy"]) {
+    expect(familyCategoryId("family.antigravity_oauth")).toBe("subscription");
+    expect(filterFamilies(providerRegistry.families, "antigravity").map((family) => family.familyId))
+      .toEqual(["family.antigravity_oauth"]);
+    for (const query of ["cursor", "agy"]) {
       expect(filterFamilies(providerRegistry.families, query)).toEqual([]);
     }
     expect(familySupportedApps(familyById("family.openai_oauth")!)).toEqual([

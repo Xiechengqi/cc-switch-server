@@ -3199,10 +3199,9 @@ async fn verify_and_mark_managed_account_input(
     input: &mut UpsertAccountInput,
     replace_account_record_id: bool,
 ) -> Result<(), ApiError> {
-    input
-        .provider_type
-        .ensure_active()
-        .map_err(ApiError::bad_request)?;
+    if let Some((_, reason)) = input.provider_type.account_retirement() {
+        return Err(ApiError::bad_request(reason));
+    }
     match input.provider_type {
         ProviderType::CodexOAuth => {
             crate::domain::accounts::store::clear_codex_workspace_provenance(&mut input.profile);
@@ -3778,7 +3777,7 @@ pub(in crate::api) async fn account_quota(
         }));
     }
 
-    if let Some((_, reason)) = existing.provider_type.retirement() {
+    if let Some((_, reason)) = existing.provider_type.account_retirement() {
         return Err(ApiError::new(StatusCode::GONE, reason));
     }
     let force = query.force.unwrap_or(false);

@@ -99,6 +99,7 @@ pub fn value_metering_strategy(driver: &str) -> Option<&'static str> {
         | "oauth.gemini_native"
         | "oauth.gemini_code_assist"
         | "http.gemini_native"
+        | "special.antigravity_oauth"
         | "special.opencode_zen" => Some("http"),
         "special.qoder_cosy" => Some("qoder"),
         "special.codebuddy_oauth" | "special.workbuddy_oauth" => Some("buddy"),

@@ -463,10 +463,15 @@ pub fn capacity_pool_id_for_share(
     // New bindings still go through capacity_pool_id_for_bindings and require an active surface.
     if (1..=3).contains(&share.bindings.len())
         && share.bindings.iter().all(|binding| {
-            matches!(
-                binding.provider_type,
-                ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-            )
+            binding.provider_type == ProviderType::AgyOAuth
+                || (binding.provider_type == ProviderType::AntigravityOAuth
+                    && providers
+                        .providers
+                        .iter()
+                        .find(|stored| {
+                            stored.app == binding.app && stored.provider.id == binding.provider_id
+                        })
+                        .is_none_or(|stored| stored.retirement().is_some()))
         })
     {
         return Ok(share.capacity_pool_id.clone());

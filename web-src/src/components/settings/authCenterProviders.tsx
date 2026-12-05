@@ -41,14 +41,6 @@ export function getAuthCenterProviders(
 ): AuthCenterProviderEntry[] {
   return [
     {
-      providerType: "agy_oauth",
-      value: "antigravity",
-      icon: <ProviderIcon icon="gemini" name="Antigravity" size={24} />,
-      title: "Antigravity",
-      description: t("agyCode.description"),
-      content: <AntigravityOAuthSection />,
-    },
-    {
       providerType: "claude_oauth",
       value: "claude",
       icon: <ClaudeIcon size={20} />,
@@ -79,6 +71,14 @@ export function getAuthCenterProviders(
       title: "Grok OAuth",
       description: t("settings.authCenter.grokOauthDescription"),
       content: <GrokOAuthSection showLoggedInAccounts />,
+    },
+    {
+      providerType: "agy_oauth",
+      value: "antigravity",
+      icon: <ProviderIcon icon="gemini" name="Antigravity" size={24} />,
+      title: "Antigravity",
+      description: t("agyCode.description"),
+      content: <AntigravityOAuthSection />,
     },
     {
       providerType: "kiro_oauth",

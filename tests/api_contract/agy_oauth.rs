@@ -1,5 +1,6 @@
 mod agy_oauth {
     use super::*;
+    use axum::response::IntoResponse;
     use sha2::Digest;
     use tokenswitch_client::domain::accounts::agy;
 
@@ -23,6 +24,187 @@ mod agy_oauth {
             .oneshot(client_router_ingress_request(request, command).await)
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    async fn one_time_code_account_powers_the_antigravity_bundle() {
+        if agy::client_id().is_none() {
+            return;
+        }
+        let state = committed_test_state();
+        let app = app_router(state.clone());
+        let owner = setup_and_login(&app).await;
+        state
+            .mutate_accounts_immediate(|accounts| {
+                accounts.upsert(test_account_input("agy:old", ProviderType::AgyOAuth));
+            })
+            .await
+            .unwrap();
+
+        let upstream = Router::new()
+            .route("/token", post(|| async {
+                Json(json!({"access_token":"access-token","refresh_token":"refresh-token","expires_in":3600}))
+            }))
+            .route("/oauth2/v1/userinfo", get(|| async {
+                Json(json!({"id":"agy-verified","email":"agy-verified@example.org"}))
+            }))
+            .fallback_service(post(|uri: axum::http::Uri, headers: HeaderMap, Json(body): Json<Value>| async move {
+            assert_eq!(headers["authorization"], "Bearer access-token");
+            let generation = json!({"response": {
+                "candidates": [{"content":{"role":"model","parts":[{"text":"antigravity fixture"}]},"finishReason":"STOP"}],
+                "usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":3,"totalTokenCount":11}
+            }});
+            match uri.path() {
+                "/v1internal:loadCodeAssist" => {
+                    assert_eq!(body["metadata"]["ideType"], "ANTIGRAVITY");
+                    Json(json!({"cloudaicompanionProject":"authorized-project"})).into_response()
+                }
+                "/v1internal:fetchAvailableModels" => {
+                    assert_eq!(body["project"], "authorized-project");
+                    Json(json!({"models":{"fixture-model":{"displayName":"Fixture Model"}}})).into_response()
+                }
+                "/v1internal:countTokens" => {
+                    assert_eq!(body["request"]["model"], "models/fixture-model");
+                    assert!(body.get("project").is_none());
+                    Json(json!({"totalTokens": 8})).into_response()
+                }
+                "/v1internal:generateContent" | "/v1internal:streamGenerateContent" => {
+                    assert_eq!(body["project"], "authorized-project");
+                    assert_eq!(body["model"], "fixture-model");
+                    assert!(body["request"]["contents"].is_array());
+                    if uri.path().ends_with(":streamGenerateContent") {
+                        assert_eq!(uri.query(), Some("alt=sse"));
+                        ([("content-type", "text/event-stream")], format!("data: {generation}\n\n")).into_response()
+                    } else {
+                        Json(generation).into_response()
+                    }
+                }
+                path => panic!("unexpected Antigravity test path {path}"),
+            }
+        }));
+        let (proxy, tls, tunnel) = spawn_fixed_endpoint_tls_mock(upstream).await;
+        install_fixed_endpoint_test_client(&state, proxy).await;
+
+        let (status, session) = custom_share_api(
+            &app,
+            &owner,
+            Method::POST,
+            "/web-api/invoke/auth_start_login",
+            json!({"authProvider":"agy_oauth"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{session}");
+        assert_eq!(session["flow"], "web_paste");
+        let (status, account) = custom_share_api(
+            &app, &owner, Method::POST, "/web-api/invoke/auth_submit_oauth_code",
+            json!({"authProvider":"agy_oauth", "deviceCode":session["device_code"], "code":"4/bundle-fixture"}),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{account}");
+
+        let bundle = |account_id, generation| {
+            json!({
+                "id":"antigravity-code", "name":"Antigravity OAuth", "familyId":"family.antigravity_oauth",
+                "modelPolicy":"single", "upstreamModel":"fixture-model",
+                "managedAccount":{"accountId":account_id,"authIdentityGeneration":generation},
+                "surfaces":[
+                    {"app":"claude","profileId":"claude.antigravity_oauth","enabled":true},
+                    {"app":"gemini","profileId":"gemini.antigravity_oauth","enabled":true}
+                ]
+            })
+        };
+        let path = "/api/provider-bundles";
+        let (status, _) =
+            custom_share_api(&app, &owner, Method::POST, path, bundle("agy:old", 1)).await;
+        assert!(status.is_client_error());
+        let id = account["id"].as_str().unwrap();
+        let generation = account["authIdentityGeneration"].as_u64().unwrap();
+        let (status, stale) =
+            custom_share_api(&app, &owner, Method::POST, path, bundle(id, generation + 1)).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{stale}");
+        assert_eq!(stale["code"], "tokenswitch_provider_account_identity_stale");
+        let (status, result) =
+            custom_share_api(&app, &owner, Method::POST, path, bundle(id, generation)).await;
+        assert_eq!(status, StatusCode::OK, "{result}");
+        assert_eq!(result["bundle"]["enabledApps"], json!(["claude", "gemini"]));
+        let discovered = app
+            .clone()
+            .oneshot(json_request(
+                Method::POST,
+                "/api/providers/antigravity-code/fetch-models",
+                json!({"app":"gemini"}),
+                Some(&owner),
+            ))
+            .await
+            .unwrap();
+        let status = discovered.status();
+        let discovered = json_body(discovered).await;
+        assert_eq!(status, StatusCode::OK, "{discovered}");
+        assert_eq!(discovered["models"][0]["id"], "fixture-model");
+
+        let (status, share) = custom_share_api(
+            &app, &owner, Method::POST, "/web-api/invoke/save_provider_bundle_share",
+            json!({"params":{
+                "bundleId":"antigravity-code","enabled":true,"subdomain":"agy-code-share","freeAccess":true,
+                "tokenLimit":500,"parallelLimit":3,"expiresAt":"2099-01-01T00:00:00Z"
+            }}),
+        ).await;
+        assert_eq!(status, StatusCode::OK, "{share}");
+        assert_eq!(share["bindings"].as_array().unwrap().len(), 2);
+        let share_id = share["id"].as_str().unwrap();
+        configure_share_router_identity(&state).await;
+        // Replacing the Router configuration also rebuilds the HTTP client.
+        install_fixed_endpoint_test_client(&state, proxy).await;
+
+        let request = router_ingress_request(
+            json_request(Method::GET, "/v1beta/models", Value::Null, None),
+            Some(share_id),
+            "agy-code-models",
+        )
+        .await;
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let catalog = json_body(response).await;
+        assert_eq!(status, StatusCode::OK, "{catalog}");
+        assert_eq!(catalog["models"][0]["name"], "models/fixture-model");
+
+        for (path, body, text) in [
+            (
+                "/v1/messages",
+                json!({"model":"fixture-model","max_tokens":8,"messages":[{"role":"user","content":"hello"}]}),
+                "antigravity fixture",
+            ),
+            (
+                "/v1/messages/count_tokens",
+                json!({"model":"fixture-model","messages":[{"role":"user","content":"hello"}]}),
+                "input_tokens",
+            ),
+            (
+                "/v1beta/models/fixture-model:streamGenerateContent?alt=sse",
+                json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}]}),
+                "antigravity fixture",
+            ),
+            (
+                "/v1beta/models/fixture-model:countTokens",
+                json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}]}),
+                "totalTokens",
+            ),
+        ] {
+            let request = router_ingress_request(
+                json_request(Method::POST, path, body, None),
+                Some(share_id),
+                path,
+            )
+            .await;
+            let response = app.clone().oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = to_bytes(response.into_body(), 32_768).await.unwrap();
+            let value = String::from_utf8_lossy(&bytes);
+            assert_eq!(status, StatusCode::OK, "{path}: {value}");
+            assert!(value.contains(text), "{path}: {value}");
+            assert!(!value.contains("authorized-project"));
+        }
+        tls.abort();
+        tunnel.abort();
     }
 
     #[tokio::test]
@@ -88,6 +270,8 @@ mod agy_oauth {
         for args in [
             json!({"authProvider":"antigravity_oauth"}),
             json!({"authProvider":"agy_oauth","oauthFlowMode":"localhost"}),
+            json!({"authProvider":"agy_oauth","oauthFlowMode":"agy_localhost"}),
+            json!({"authProvider":"agy_oauth","oauthFlowMode":"hub_localhost"}),
             json!({"authProvider":"agy_oauth","redirectUri":"http://127.0.0.1:41234/callback"}),
             json!({"authProvider":"agy_oauth","redirectUri":"https://client.example/callback"}),
         ] {

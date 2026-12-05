@@ -80,7 +80,7 @@ impl ProviderExecution {
         store: &ProviderStore,
         stored: StoredProvider,
     ) -> Result<Self, ProxyError> {
-        if let Some(error) = ProxyError::retired_provider(stored.provider_type) {
+        if let Some(error) = ProxyError::retired_stored_provider(&stored) {
             return Err(error);
         }
         stored

@@ -426,6 +426,29 @@ impl GenericForwardingAdapter {
         route: ProxyRoute,
         gemini_path: Option<&str>,
     ) -> Result<(), ProxyError> {
+        if stored.provider_type == ProviderType::AntigravityOAuth {
+            let action = super::antigravity_oauth::route_action(
+                route,
+                gemini_path,
+                request.stream_requested,
+            )?;
+            request.gemini_action = Some(action);
+            request.stream_requested = action == GeminiRouteAction::StreamGenerateContent;
+            request.upstream_stream_requested = request.stream_requested;
+            if route == ProxyRoute::Gemini {
+                let model = gemini_model_from_path(gemini_path)
+                    .and_then(|model| {
+                        crate::domain::providers::gemini_ingress::native_model_id(&model)
+                            .map(str::to_string)
+                    })
+                    .ok_or_else(|| ProxyError::bad_request("invalid Antigravity model resource"))?;
+                request.requested_model = Some(model.clone());
+                request.model = Some(model.clone());
+                request.actual_model = Some(model);
+                request.actual_model_source = Some("route.model".into());
+            }
+            return Ok(());
+        }
         if route == ProxyRoute::Gemini
             && stored.provider_type == ProviderType::Gemini
             && matches!(
@@ -485,6 +508,21 @@ impl GenericForwardingAdapter {
         route: ProxyRoute,
         request: &AdapterRequest,
     ) -> Result<Bytes, ProxyError> {
+        if stored.provider_type == ProviderType::AntigravityOAuth
+            && route == ProxyRoute::ClaudeCountTokens
+        {
+            let input = serde_json::from_slice::<Value>(&body)
+                .map_err(|_| ProxyError::bad_gateway("invalid Antigravity token count response"))?;
+            let count = input
+                .get("totalTokens")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| {
+                    ProxyError::bad_gateway("Antigravity token count response lacks totalTokens")
+                })?;
+            return Ok(Bytes::from(
+                serde_json::json!({ "input_tokens": count }).to_string(),
+            ));
+        }
         if super::bedrock::is_profile(stored) {
             return super::bedrock::converse_json(
                 &body,
@@ -534,6 +572,12 @@ pub(super) fn resolve_runtime_endpoint_for_request(
     }
     if plan.driver_id.as_str() == "aws.bedrock_sigv4" {
         return Ok(plan.endpoint.clone());
+    }
+    if plan.driver_id.as_str() == ProviderType::ANTIGRAVITY_OAUTH_DRIVER {
+        let action = request
+            .gemini_action
+            .ok_or_else(|| ProxyError::bad_request("missing Antigravity route action"))?;
+        return Ok(super::antigravity_oauth::endpoint(&plan.endpoint, action));
     }
     let upstream_format = runtime_upstream_format(plan).ok_or_else(|| {
         ProxyError::bad_request(format!(
@@ -600,6 +644,7 @@ fn runtime_upstream_format(plan: &ProviderRuntimePlan) -> Option<UpstreamFormat>
         UpstreamProtocol::OpenAiResponses => Some(UpstreamFormat::OpenAiResponses),
         UpstreamProtocol::GeminiNative => Some(UpstreamFormat::GeminiNative),
         UpstreamProtocol::Special => match plan.driver_id.as_str() {
+            ProviderType::ANTIGRAVITY_OAUTH_DRIVER => Some(UpstreamFormat::GeminiNative),
             "special.copilot" | "special.qoder_cosy" => Some(UpstreamFormat::OpenAiChat),
             "oauth.kimi_code" => Some(match plan.provider_key.app {
                 AppKind::Claude => UpstreamFormat::AnthropicMessages,
@@ -766,16 +811,18 @@ fn adapter_capability(
     provider_type: ProviderType,
     profile: AdapterProfile,
 ) -> AdapterCapability {
+    let antigravity = provider_type == ProviderType::AntigravityOAuth
+        && matches!(app, AppKind::Claude | AppKind::Gemini);
     AdapterCapability {
         app,
         provider_type,
         adapter: profile.adapter,
         support: profile.support,
         native_format: native_format(app),
-        requires_transform: requires_transform(app, provider_type),
-        supports_stream_usage: supports_stream_usage(app, provider_type),
-        supports_oauth_refresh: false,
-        supports_model_list: supports_model_list(app, provider_type),
+        requires_transform: antigravity || requires_transform(app, provider_type),
+        supports_stream_usage: antigravity || supports_stream_usage(app, provider_type),
+        supports_oauth_refresh: antigravity,
+        supports_model_list: antigravity || supports_model_list(app, provider_type),
         upstream_responses_protocol: (provider_type == ProviderType::GrokOAuth)
             .then(super::protocol_compat::grok_responses_capability),
     }
@@ -783,9 +830,13 @@ fn adapter_capability(
 
 fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile {
     let (adapter, support) = match (app, provider_type) {
-        (_, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
-            ("retired_antigravity", AdapterSupport::Unsupported)
+        (AppKind::Claude | AppKind::Gemini, ProviderType::AntigravityOAuth) => {
+            ("antigravity_oauth", AdapterSupport::Native)
         }
+        (AppKind::Codex, ProviderType::AntigravityOAuth) => {
+            ("antigravity_oauth", AdapterSupport::Unsupported)
+        }
+        (_, ProviderType::AgyOAuth) => ("retired_antigravity", AdapterSupport::Unsupported),
         (_, ProviderType::CursorOAuth | ProviderType::CursorApiKey) => {
             ("retired_cursor", AdapterSupport::Unsupported)
         }
@@ -1747,6 +1798,9 @@ pub(super) fn upstream_format_for_route(
     route: Option<ProxyRoute>,
     body: &[u8],
 ) -> Option<UpstreamFormat> {
+    if stored.provider_type == ProviderType::AntigravityOAuth {
+        return Some(UpstreamFormat::GeminiNative);
+    }
     if stored.provider_type == ProviderType::GrokOAuth {
         if matches!(route, Some(ProxyRoute::CodexChatCompletions)) {
             return Some(UpstreamFormat::OpenAiResponses);

@@ -116,9 +116,9 @@ describe("Server Provider profile drafts", () => {
     expect(profileAllowsEndpointEditing(profile!)).toBe(false);
   });
 
-  it("only offers the four supported Gemini profiles for creation", () => {
+  it("offers the supported Gemini profiles for creation", () => {
     expect(creatable.filter((profile) => profile.app === "gemini").map((profile) => profile.profileId).sort()).toEqual([
-      "gemini.custom_http", "gemini.google_api_key",
+      "gemini.antigravity_oauth", "gemini.custom_http", "gemini.google_api_key",
     ]);
   });
 
