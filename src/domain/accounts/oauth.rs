@@ -299,15 +299,37 @@ impl std::fmt::Debug for AgyOAuthClient {
 
 impl AgyOAuthClient {
     pub(super) fn configured() -> Self {
-        let client_id = nonempty_env(AGY_ID_ENV).unwrap_or_else(|| AGY_OAUTH_CLIENT_ID.to_owned());
-        let mut secret = nonempty_env(AGY_SECRET_ENV);
-        // The two clients share this Google registration. An explicit Agy secret takes priority.
-        if secret.is_none()
-            && client_id == AGY_OAUTH_CLIENT_ID
-            && nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID").as_deref()
+        Self::resolve(None, None)
+    }
+
+    fn for_refresh(account: &Account) -> Self {
+        let raw = account.raw.as_ref().unwrap_or(&Value::Null);
+        Self::resolve(
+            string_at(raw, &["/clientId"]),
+            string_at(raw, &["/clientSecret"]),
+        )
+    }
+
+    fn resolve(issued_id: Option<String>, mut secret: Option<String>) -> Self {
+        let configured_id = nonempty_env(AGY_ID_ENV);
+        let configured_id = configured_id.as_deref().unwrap_or(AGY_OAUTH_CLIENT_ID);
+        let client_id = issued_id.unwrap_or_else(|| configured_id.to_owned());
+        if secret.is_none() && client_id == configured_id {
+            secret = nonempty_env(AGY_SECRET_ENV);
+        }
+        if secret.is_none() && client_id == AGY_OAUTH_CLIENT_ID {
+            if nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID").as_deref()
                 == Some(AGY_OAUTH_CLIENT_ID)
-        {
-            secret = nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET");
+            {
+                secret = nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET");
+            }
+            // This registration may be distributed with the binary. Deployment secrets are runtime-only.
+            secret = secret.or_else(|| {
+                option_env!("TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
         }
         Self {
             client_id,
@@ -342,21 +364,6 @@ impl AgyOAuthClient {
             ));
         }
         Ok((self.client_id.clone(), self.client_secret.clone()))
-    }
-
-    fn for_refresh(account: &Account) -> Self {
-        let mut client = Self::configured();
-        let raw = account.raw.as_ref().unwrap_or(&Value::Null);
-        if let Some(id) = string_at(raw, &["/clientId"]) {
-            if id != client.client_id {
-                client.client_id = id;
-                client.client_secret = None;
-            }
-        }
-        if let Some(secret) = string_at(raw, &["/clientSecret"]) {
-            client.client_secret = Some(secret);
-        }
-        client
     }
 }
 

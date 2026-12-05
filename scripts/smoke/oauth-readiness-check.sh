@@ -210,9 +210,7 @@ check_claude_max_external_gate "AB6 Claude Max 20x plan resolution" CLAUDE_OAUTH
 check_required_vars "AB6 Antigravity Hub OAuth" ANTIGRAVITY_OAUTH_TEST_ACCOUNT ANTIGRAVITY_OAUTH_CALLBACK_URL
 check_any_var "AB6 Antigravity Hub refresh/import fixture" ANTIGRAVITY_OAUTH_REFRESH_TOKEN_FIXTURE
 check_required_vars "AB6 Agy OAuth test account (antigravity.google code page)" AGY_OAUTH_TEST_ACCOUNT
-if ! env_present TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET; then
-  echo "[INFO] Agy code exchange with the default Google client requires a matching deployment registration or one supplied in the management page."
-fi
+echo "[INFO] Agy browser login uses the bundled or matching deployed application credential. The Client page accepts the one-time code."
 check_any_var "AB6 Agy CLI refresh/import fixture" AGY_OAUTH_REFRESH_TOKEN_FIXTURE
 check_grok_external_gate
 check_copilot_external_gate

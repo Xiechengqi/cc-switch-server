@@ -96,7 +96,7 @@
     "userCodeHint": "Amazon Q Developer device verification code:"
   },
   "antigravityOauth": {
-    "serverSetupRequired": "Ask the server administrator to set TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET before generating a sign-in link.",
+    "serverSetupRequired": "This server needs the Agy application credential to exchange a code. Ask the administrator to install a release that includes it or configure the matching credential on the server, then try again.",
     "invalidLink": "No valid Google sign-in link was returned. Cancel and try again.",
     "authMethod": "Authorization method",
     "webPaste": "Agy browser sign-in (paste a one-time code)",

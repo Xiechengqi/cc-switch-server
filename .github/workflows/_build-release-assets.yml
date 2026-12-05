@@ -7,6 +7,10 @@ on:
         description: Exact tokenswitch-client Git commit to build
         required: true
         type: string
+    secrets:
+      TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET:
+        description: Distributable credential for the official Agy OAuth client ID
+        required: false
 
 permissions:
   contents: read
@@ -127,6 +131,14 @@ jobs:
 
       - name: Validate Zen fetch process lifecycle
         run: TOKENSWITCH_ZEN_TEST_BUN="$(command -v bun)" cargo test --locked zen_bun_ --lib -- --include-ignored
+
+      - name: Test Agy browser login without a bundled registration
+        run: cargo test --locked --test api_contract agy_oauth::signed_client_pastes_google_code_imports_once_and_refreshes -- --exact
+
+      - name: Test Agy browser login with a bundled fixture
+        env:
+          TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET: synthetic-agy-release-test-only
+        run: cargo test --locked --test api_contract agy_oauth::signed_client_pastes_google_code_imports_once_and_refreshes -- --exact
 
   # The committed web-dist can lag web-src. Generate release assets once and
   # pass exactly those bytes to both architecture builds.
@@ -265,7 +277,13 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Build release binary
-        run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+        env:
+          TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET: ${{ secrets.TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET }}
+        run: |
+          if [[ -z "${TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET//[[:space:]]/}" ]]; then
+            echo "::warning::No Agy registration bundled. Agy browser login will need a matching deployment credential."
+          fi
+          cargo zigbuild --release --locked --target ${{ matrix.target }}
 
       - name: Prepare release asset
         run: |

@@ -96,7 +96,7 @@
     "userCodeHint": "Amazon Q Developer デバイス確認コード："
   },
   "antigravityOauth": {
-    "serverSetupRequired": "認証リンクを生成する前に、サーバー管理者が TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET を設定する必要があります。",
+    "serverSetupRequired": "このサーバーにはコード交換に必要な Agy の認証情報がありません。管理者が認証情報を含むリリースをインストールするか、対応するアプリの認証情報をサーバーに設定してから、再試行してください。",
     "invalidLink": "有効な Google 認証リンクを取得できませんでした。キャンセルしてやり直してください。",
     "authMethod": "認証方法",
     "webPaste": "Agy ブラウザー認証（ワンタイムコードを貼り付け）",

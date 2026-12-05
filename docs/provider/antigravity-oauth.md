@@ -2,17 +2,21 @@
 
 状态：权威。两条 rail 分别使用 `antigravity_oauth` / `special.antigravity` 和 `agy_oauth` / `special.agy`，每个 Provider 固定绑定一个 Account；账号、凭据和目录缓存互不借用。Claude 与 Gemini 为已登记入口，真实接受性继续按各 rail 的私有回执独立验收。
 
-## 浏览器授权（2026-12-04）
+## 浏览器授权
 
-添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。打开 Google 授权链接后，从 `https://antigravity.google/oauth-callback` 复制一次性码，回到原页面粘贴并完成授权。供应商编辑器会选中返回的 Agy 账号。各 Client 子域名使用同一个 Google 回调。
+添加供应商时，第一步选择 Antigravity，第二步「配置」在「上游连接」中选择授权类型。默认的「Agy 浏览器授权（粘贴一次性码）」适用于 Server 本地页和 Router 的 Client 管理页。
 
-Server 默认使用官方 Agy 1.5.23 登录界面公开的 Client ID。Google 换码和刷新都要求该注册对应的 Client Secret。部署方通过 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 一次配置匹配的应用密钥。如果当前使用 Agy 的官方 ID，且部署已为同一 ID 配置 IDE / Hub 应用凭据，Server 会在 Agy 专用密钥缺省时自动使用这对凭据。若使用其他已支持该回调的注册，可通过 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 指定其 ID。
+使用内含 Agy 应用凭据的发行版时，自部署用户只需操作浏览器。点击「生成 Google 授权链接」，页面会显示完整 URL，可点击或复制。完成 Google 授权后，从 `https://antigravity.google/oauth-callback` 复制一次性码，在原页面粘贴并点击「添加账号」。编辑器会选中返回的账号。家中电脑和 Server 都无需安装 agy，各 Client 域名共用该回调。
 
-点击「生成 Google 授权链接」后，管理页原地显示一行可点击的 URL。「复制链接」会复制完整地址。用户在 Google 授权后回到原页面，粘贴一次性授权码，点击「添加账号」。Server 使用原会话的 PKCE verifier 和部署凭据换码。默认注册缺少应用密钥时，管理页在展示链接前提示管理员配置并重试。通过旧版页面添加的账号仍可用各自原先保存的凭据刷新。
-
-Server 为每次登录生成 state 和 S256 verifier，授权与换码使用同一回调地址。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
+Server 为每次登录生成 state 和 PKCE verifier，在授权链接中使用 S256，并用相同的回调地址换码。会话有效期为五分钟，提交、取消和写入均校验管理身份。过期或换码失败后重新发起授权。成功后用同一会话重提会返回已导入账号。Google 身份在 Agy 和 IDE / Hub 分别绑定，已有账号记录保留原 ID。
 
 同一选择框也列出「Agy 授权（本机回调）」和「IDE / Hub 授权（本机回调）」。这两种方式在 Server 本地管理页可新增账号，远程管理页可选择已有账号。认证中心使用相同的授权选项。待真实账号在远程管理页完成授权、通过绑定的 Gemini Share 调用 `generateContent`、实际刷新 OAuth token 后再次生成成功，再单独清理旧登录方式。本轮真实验收状态为 `live_pending`。
+
+### 发布与部署
+
+发布方需取得可随产品分发、且与官方 Agy Client ID 匹配的应用密钥。该 ID 来自 Agy 1.5.23 的 Google 授权页。GitHub 发布时，在仓库 Settings → Secrets and variables → Actions 中设置一次 Repository secret `TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET`。下次构建的 `latest` 和指定提交版本均从 Rust 编译步骤取得该值。本地 Cargo 构建可向 `cargo build --release --locked` 传入同名环境变量。轮换密钥后需重新构建和分发。任何取得二进制或镜像的人都能恢复内含的值。[Docker 构建方式](../guide/deployment.md#docker)
+
+使用自行配置的注册时，在 Server 设置 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` 和对应的 `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET`。该注册须已支持官方回调。只设置运行时密钥会沿用官方 ID。Server 优先使用匹配的 Agy 部署密钥，其次是显式配置为同一官方 ID 的 IDE / Hub 密钥，最后才使用发行版内含的密钥。缺少官方注册的凭据时，管理页会在展示链接前提示管理员。刷新时依据账号签发时保存的 Client ID 选择凭据，通过旧版页面导入的账号优先使用其已加密保存的配套密钥。
 
 ## 当前增强合同（2026-11-16）
 

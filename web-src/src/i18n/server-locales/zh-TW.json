@@ -96,7 +96,7 @@
     "userCodeHint": "Amazon Q Developer 裝置驗證碼："
   },
   "antigravityOauth": {
-    "serverSetupRequired": "請管理員先在伺服器上設定 TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET，再產生授權連結。",
+    "serverSetupRequired": "此 Server 缺少 Agy 換碼憑證。請管理員安裝內含 Agy 憑證的發行版，或在伺服器上設定相符的應用程式密鑰，然後重試。",
     "invalidLink": "未收到有效的 Google 授權連結。請取消後重試。",
     "authMethod": "授權類型",
     "webPaste": "Agy 瀏覽器授權（貼上一次性授權碼）",

@@ -50,7 +50,7 @@
 
 | 领域 | 配置 |
 | --- | --- |
-| OAuth client | Gemini 浏览器登录需要 `TOKENSWITCH_CLIENT_GEMINI_CLIENT_ID` / `TOKENSWITCH_CLIENT_GEMINI_CLIENT_SECRET`；Antigravity/Agy 浏览器登录需要 `TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID` / `TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET` |
+| Antigravity OAuth | 内含 Agy 应用凭据的发行版可直接在浏览器粘贴一次性码。部署可用 `TOKENSWITCH_CLIENT_AGY_CLIENT_ID` / `TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET` 覆盖。IDE / Hub 使用 `TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID` / `TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET`。[发布与部署](../provider/antigravity-oauth.md#发布与部署) |
 | Managed OAuth 并发 | 每账号默认最多 8 个 in-flight 请求；provider 可设置 `ACCOUNT_MAX_CONCURRENT` / `MAX_CONCURRENT_REQUESTS`，全局可用 `TOKENSWITCH_ACCOUNT_MAX_CONCURRENT` 覆盖，设为 `0` 关闭 |
 | OAuth 重登隔离 | 连续 20 次 `invalid_grant` 后账号自动标记为需重登并退出其固定 Provider 内的账号调度；`TOKENSWITCH_REFRESH_FAILURES_BEFORE_RELOGIN` 可调整阈值 |
 | 凭据根密钥 | `accounts.key` 文件，或 `TOKENSWITCH_CLIENT_ACCOUNTS_ENCRYPTION_KEY`（32 字节 base64） |

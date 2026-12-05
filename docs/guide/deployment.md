@@ -168,6 +168,15 @@ docker run -d --name tokenswitch-client \
   tokenswitch-client
 ```
 
+需要把 Agy 换码凭据编入镜像的发布方可将已获分发许可的凭据存放在构建上下文外的文件中。BuildKit 将它挂载到 Rust 构建步骤，文件摘要使密钥轮换后的镜像重新编译。凭据可从发行二进制恢复。[Agy 发布配置](../provider/antigravity-oauth.md#发布与部署)
+
+```bash
+agy_secret_file=/path/to/distributable-agy-secret
+docker buildx build --load -t tokenswitch-client \
+  --secret "id=agy_client_secret,src=$agy_secret_file" \
+  --build-arg "AGY_BUNDLE_SHA256=$(sha256sum < "$agy_secret_file" | cut -d' ' -f1)" .
+```
+
 容器健康检查应访问宿主暴露的 `/health`，或在编排系统里配置 HTTP healthcheck：
 
 ```yaml
