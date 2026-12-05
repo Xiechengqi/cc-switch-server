@@ -1202,14 +1202,15 @@ fn connect_info_for_share(
         let Some(binding) = share.bindings.iter().find(|binding| binding.app == *app) else {
             return false;
         };
-        *app != AppKind::Gemini
-            || (crate::domain::sharing::shares::share_app_api_enabled(share, *app)
-                && providers.providers.iter().any(|p| {
-                    p.app == *app
-                        && p.provider.id == binding.provider_id
-                        && p.supports_client_app()
-                        && crate::domain::providers::bundle::surface_enabled(&p.provider)
-                }))
+        !binding.provider_type.is_retired()
+            && (*app != AppKind::Gemini
+                || (crate::domain::sharing::shares::share_app_api_enabled(share, *app)
+                    && providers.providers.iter().any(|p| {
+                        p.app == *app
+                            && p.provider.id == binding.provider_id
+                            && p.supports_client_app()
+                            && crate::domain::providers::bundle::surface_enabled(&p.provider)
+                    })))
     })
     .map(|(app, title, values)| {
         let env = values

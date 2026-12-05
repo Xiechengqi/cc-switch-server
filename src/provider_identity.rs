@@ -1,111 +1,10 @@
-use std::sync::OnceLock;
-use std::time::Duration;
-
-use anyhow::{bail, Context};
-use serde::Deserialize;
-use serde_json::{json, Value};
-
-use crate::domain::antigravity_identity::{
-    antigravity_client_identity, configured_antigravity_version, update_cached_antigravity_version,
-    valid_antigravity_version,
-};
-const ANTIGRAVITY_MANIFEST_URL: &str =
-    "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-mac.yml";
-const ANTIGRAVITY_CLIENT_METADATA_PLATFORM: i32 = 2;
-const ANTIGRAVITY_UPDATER_USER_AGENT: &str = "electron-builder";
-const ANTIGRAVITY_REFRESH_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
-const ANTIGRAVITY_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 pub const COPILOT_USER_AGENT: &str = "GitHubCopilotChat/0.54.0";
 pub const COPILOT_EDITOR_VERSION: &str = "vscode/1.126.0";
 pub const COPILOT_PLUGIN_VERSION: &str = "copilot-chat/0.54.0";
 pub const COPILOT_API_VERSION: &str = "2026-06-01";
 
-static ANTIGRAVITY_UPDATER_STARTED: OnceLock<()> = OnceLock::new();
-
-#[derive(Debug, Deserialize)]
-struct AntigravityManifest {
-    version: String,
-}
-
 pub fn server_user_agent() -> String {
     format!("tokenswitch-client/{}", env!("CARGO_PKG_VERSION"))
-}
-
-pub fn antigravity_version() -> String {
-    antigravity_client_identity().version
-}
-
-pub fn antigravity_user_agent() -> String {
-    antigravity_client_identity().user_agent
-}
-
-pub fn antigravity_client_metadata() -> Value {
-    json!({
-        "ideType": 9,
-        "platform": ANTIGRAVITY_CLIENT_METADATA_PLATFORM,
-        "pluginType": 2,
-    })
-}
-
-pub fn antigravity_client_metadata_for(
-    provider_type: crate::domain::providers::model::ProviderType,
-) -> Value {
-    if provider_type == crate::domain::providers::model::ProviderType::AgyOAuth {
-        json!({"ideType": "ANTIGRAVITY"})
-    } else {
-        antigravity_client_metadata()
-    }
-}
-
-pub fn spawn_antigravity_version_updater() {
-    if configured_antigravity_version().is_some() || ANTIGRAVITY_UPDATER_STARTED.set(()).is_err() {
-        return;
-    }
-    tokio::spawn(async move {
-        loop {
-            match fetch_antigravity_version().await {
-                Ok(version) => {
-                    update_cached_antigravity_version(&version);
-                    tracing::debug!(version, "refreshed Antigravity client version");
-                }
-                Err(error) => {
-                    tracing::debug!(error = %error, "Antigravity version refresh failed; keeping cached version");
-                }
-            }
-            tokio::time::sleep(ANTIGRAVITY_REFRESH_INTERVAL).await;
-        }
-    });
-}
-
-async fn fetch_antigravity_version() -> anyhow::Result<String> {
-    let client = crate::infra::http::direct_client_builder()
-        .user_agent(server_user_agent())
-        .build()
-        .context("build Antigravity version client")?;
-    let manifest = client
-        .get(ANTIGRAVITY_MANIFEST_URL)
-        .header(reqwest::header::USER_AGENT, ANTIGRAVITY_UPDATER_USER_AGENT)
-        .header(reqwest::header::CACHE_CONTROL, "no-cache")
-        .timeout(ANTIGRAVITY_FETCH_TIMEOUT)
-        .send()
-        .await
-        .context("fetch Antigravity version manifest")?
-        .error_for_status()
-        .context("Antigravity version manifest returned an error")?
-        .text()
-        .await
-        .context("read Antigravity version manifest")?;
-    parse_antigravity_manifest(&manifest)
-}
-
-fn parse_antigravity_manifest(manifest: &str) -> anyhow::Result<String> {
-    let parsed: AntigravityManifest =
-        serde_yaml::from_str(manifest).context("parse Antigravity version manifest")?;
-    let version = parsed.version.trim();
-    if !valid_antigravity_version(version) {
-        bail!("Antigravity manifest contains an invalid version");
-    }
-    Ok(version.to_string())
 }
 
 #[cfg(test)]
@@ -113,32 +12,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_structured_antigravity_manifest() {
-        assert_eq!(
-            parse_antigravity_manifest("version: 2.3.4\nfiles: []\n").unwrap(),
-            "2.3.4"
-        );
-        assert!(parse_antigravity_manifest("version: 'bad value'\n").is_err());
-    }
-
-    #[test]
     fn server_identity_contains_the_package_version() {
         assert_eq!(
             server_user_agent(),
             format!("tokenswitch-client/{}", env!("CARGO_PKG_VERSION"))
         );
-    }
-
-    #[test]
-    fn antigravity_hub_identity_and_metadata_use_the_same_platform() {
-        let user_agent = antigravity_user_agent();
-        assert!(user_agent.starts_with("antigravity/hub/"));
-        assert!(user_agent.ends_with(" darwin/arm64"));
-
-        let metadata = antigravity_client_metadata();
-        assert_eq!(metadata["ideType"], 9);
-        assert_eq!(metadata["pluginType"], 2);
-        assert_eq!(metadata["platform"], ANTIGRAVITY_CLIENT_METADATA_PLATFORM);
     }
 
     #[test]

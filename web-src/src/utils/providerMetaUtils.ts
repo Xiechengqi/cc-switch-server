@@ -47,10 +47,12 @@ export function isGoogleGeminiOfficialWithManagedAuth(
   );
 }
 
-function isRetiredCursor(
+function isRetiredProvider(
   provider: Pick<Provider, "meta">,
 ): boolean {
   return (
+    provider.meta?.providerType === PROVIDER_TYPES.ANTIGRAVITY_OAUTH ||
+    provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.CURSOR_APIKEY ||
     provider.meta?.providerType === PROVIDER_TYPES.CURSOR_OAUTH ||
     hasManagedAuthBinding(provider.meta, PROVIDER_TYPES.CURSOR_OAUTH)
@@ -68,9 +70,6 @@ export function isManagedOauthProvider(
   provider: Pick<Provider, "category" | "meta">,
   appId: AppId,
 ): boolean {
-  const isAntigravityFamily =
-    provider.meta?.providerType === PROVIDER_TYPES.ANTIGRAVITY_OAUTH ||
-    provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH;
 
   return (
     provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
@@ -78,7 +77,6 @@ export function isManagedOauthProvider(
     provider.meta?.providerType === PROVIDER_TYPES.GROK_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.CLAUDE_OAUTH ||
     isGoogleGeminiOauthProviderType(provider.meta?.providerType) ||
-    isAntigravityFamily ||
     provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.CODEBUDDY_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.KIMI_CODE ||
@@ -92,10 +90,7 @@ export function canTestModelProvider(
   provider: Pick<Provider, "category" | "meta">,
   appId: AppId,
 ): boolean {
-  if (isRetiredCursor(provider)) return false;
-  const isAntigravityFamily =
-    provider.meta?.providerType === PROVIDER_TYPES.ANTIGRAVITY_OAUTH ||
-    provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH;
+  if (isRetiredProvider(provider)) return false;
 
   if (provider.meta?.providerType === PROVIDER_TYPES.CLAUDE_OAUTH) {
     return true;
@@ -112,7 +107,6 @@ export function canTestModelProvider(
   if (
     provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT ||
     isOpenAIOAuthProviderType(provider.meta?.providerType) ||
-    isAntigravityFamily ||
     provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH ||
     provider.meta?.providerType === PROVIDER_TYPES.KIMI_CODE
   ) {
@@ -128,7 +122,6 @@ export function canTestModelProvider(
 
   if (
     isGoogleGeminiOauthProviderType(provider.meta?.providerType) ||
-    isAntigravityFamily ||
     (appId === "gemini" && isGoogleGeminiOfficialWithManagedAuth(provider))
   ) {
     return true;
@@ -148,7 +141,7 @@ export function canTestLinkProvider(
   provider: Pick<Provider, "category" | "meta">,
   _appId: AppId,
 ): boolean {
-  return !isRetiredCursor(provider) && provider.category !== "official";
+  return !isRetiredProvider(provider) && provider.category !== "official";
 }
 
 /** @deprecated Use [`canTestModelProvider`] for model tests or [`canTestLinkProvider`] for link tests. */
@@ -166,8 +159,6 @@ export type ProviderQuotaSource =
   | "kimi_code"
   | "claude_oauth"
   | "google_gemini_oauth"
-  | "antigravity_oauth"
-  | "agy_oauth"
   | "kiro_oauth"
   | "codebuddy_oauth"
   | "workbuddy_oauth"
@@ -179,7 +170,7 @@ export function getProviderQuotaSource(
   provider: Pick<Provider, "category" | "meta">,
   appId: AppId,
 ): ProviderQuotaSource {
-  if (isRetiredCursor(provider)) return "none";
+  if (isRetiredProvider(provider)) return "none";
   if (provider.meta?.providerType === PROVIDER_TYPES.GITHUB_COPILOT) {
     return "copilot";
   }
@@ -207,13 +198,7 @@ export function getProviderQuotaSource(
     return "google_gemini_oauth";
   }
 
-  if (provider.meta?.providerType === PROVIDER_TYPES.ANTIGRAVITY_OAUTH) {
-    return "antigravity_oauth";
-  }
 
-  if (provider.meta?.providerType === PROVIDER_TYPES.AGY_OAUTH) {
-    return "agy_oauth";
-  }
 
   if (provider.meta?.providerType === PROVIDER_TYPES.KIRO_OAUTH) {
     return "kiro_oauth";

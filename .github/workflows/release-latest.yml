@@ -11,10 +11,11 @@ permissions:
 jobs:
   build:
     uses: ./.github/workflows/_build-release-assets.yml
-    secrets:
-      TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET: ${{ secrets.TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET }}
     with:
       ref: ${{ github.sha }}
+    secrets:
+      TOKENSWITCH_BUNDLED_AGY_CLIENT_ID: ${{ secrets.TOKENSWITCH_BUNDLED_AGY_CLIENT_ID }}
+      TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET: ${{ secrets.TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET }}
 
   release:
     name: Publish latest release

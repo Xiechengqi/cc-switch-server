@@ -16,13 +16,13 @@ function provider(providerType: string): Pick<Provider, "category" | "meta"> {
 }
 
 describe("provider quota source", () => {
-  it("keeps Agy independent from Antigravity", () => {
+  it("does not fetch quota for retired Antigravity accounts", () => {
     expect(getProviderQuotaSource(provider("agy_oauth"), "gemini")).toBe(
-      "agy_oauth",
+      "none",
     );
     expect(
       getProviderQuotaSource(provider("antigravity_oauth"), "gemini"),
-    ).toBe("antigravity_oauth");
+    ).toBe("none");
   });
 
   it("routes CodeBuddy OAuth to its managed quota source", () => {

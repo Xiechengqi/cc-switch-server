@@ -41,8 +41,6 @@ export const SUBSCRIPTION_FAMILY_IDS = [
   "family.claude_oauth",
   "family.openai_oauth",
   "family.google_oauth",
-  "family.antigravity_oauth",
-  "family.antigravity_cli",
   "family.grok_oauth",
   "family.ollama_cloud",
   "family.kiro_oauth",
@@ -127,7 +125,6 @@ export function familyLabel(
  * would otherwise find nothing by typing it.
  */
 const FAMILY_SEARCH_ALIASES: Record<string, string[]> = {
-  "family.antigravity_cli": ["antigravity oauth", "antigravity_oauth", "antigravity cli (agy)", "ide / hub"],
   "family.custom_http": ["custom http", "自定义", "自訂", "カスタム"],
   "family.kimi_code": ["kimi code oauth", "kimi code"],
   "family.kimi_coding_api_key": ["kimi code api key"],
@@ -203,8 +200,6 @@ export function filterFamilies(
 ): ProviderFamilySpec[] {
   const normalizedQuery = query.trim().toLowerCase();
   return families.filter((family) => {
-    // The Antigravity picker selects the Hub family via its authorization method.
-    if (family.familyId === "family.antigravity_oauth") return false;
     // Reader-only families still resolve existing bundles but cannot be picked.
     if (!family.surfaces.every((surface) => {
       const profile = profileById(surface.profileId);

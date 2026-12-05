@@ -184,6 +184,8 @@ function audit() {
   const capabilityApps = extractCapabilityApps(adapters);
   const providerTypesByApp = matrixProviderTypesByApp;
 
+  const requirements = JSON.parse(read(path.join(repoRoot, "assets/contract/server-provider-requirements.json")));
+  const retiredTypes = new Set(requirements.providerTypes.filter((row) => row.coverageClass === "legacy_reader").map((row) => row.id));
   const serverTypeSet = new Set(matrixProviderTypes);
   const capabilityAppSet = new Set(capabilityApps);
   const uiTypes = new Set(Object.values(providerTypesByApp).flat());
@@ -275,7 +277,7 @@ function audit() {
     const readerOnly = family.surfaces.length > 0 && family.surfaces.every((surface) => {
       const profile = profileById.get(surface.profileId);
       return profile?.visibility === "hidden" && profile.creationPolicy === "existing_only"
-        && ["gemini_cli", "cursor_oauth", "cursor_apikey"].includes(profile.compatibilityProviderType);
+        && retiredTypes.has(profile.compatibilityProviderType);
     });
     const surfaceProfileIds = new Set(
       family.surfaces.map((surface) => surface.profileId),
@@ -397,7 +399,6 @@ function audit() {
     "ProviderType::ClaudeOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
     "ProviderType::GeminiCli => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::ManualImportOnly",
     "ProviderType::CursorOAuth | ProviderType::CursorApiKey => None",
-    "ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => Some(OAuthProviderSpec {\n            provider_type,\n            stage: OAuthSupportStage::NativeRefreshProfile",
   ]) {
     if (!oauthClients.includes(snippet)) {
       errors.push("OAuth native refresh/profile provider marker is missing or moved");

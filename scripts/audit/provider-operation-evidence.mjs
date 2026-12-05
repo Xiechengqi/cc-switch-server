@@ -14,8 +14,6 @@ const receiptHarnesses = {
   "special.codebuddy_oauth": ["scripts/smoke/codebuddy-real-receipt.mjs", "codebuddy-reference-delta.json"],
   "special.workbuddy_oauth": ["scripts/smoke/workbuddy-real-receipt.mjs", "codebuddy-reference-delta.json"],
   "special.qoder_cosy": ["scripts/smoke/qoder-real.mjs", "qoder-cli-oracle.json"],
-  "special.antigravity": ["scripts/smoke/antigravity-real.mjs", "antigravity-reference-delta.json"],
-  "special.agy": ["scripts/smoke/antigravity-real.mjs", "antigravity-reference-delta.json"],
 };
 const assert = (condition, message) => {
   if (!condition) throw new Error(`operation evidence: ${message}`);

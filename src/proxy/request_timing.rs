@@ -813,14 +813,7 @@ impl ForwardTiming {
                 .get("finishReason")
                 .or_else(|| candidate.get("finish_reason"))
                 .and_then(Value::as_str)
-                .is_some_and(|reason| {
-                    reason == "MAX_TOKENS"
-                        || (reason == "CONTINUATION"
-                            && matches!(
-                                self.request.0.provider_type,
-                                "antigravity_oauth" | "agy_oauth"
-                            ))
-                })
+                == Some("MAX_TOKENS")
         }) {
             self.attempt
                 .state

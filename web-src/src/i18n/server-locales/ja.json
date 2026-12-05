@@ -1,4 +1,19 @@
 {
+  "agyCode": {
+    "generate": "Google 認証リンクを生成",
+    "regenerate": "認証リンクを再生成",
+    "invalidLink": "Google 認証リンクが無効です。",
+    "copyFailed": "コピーできませんでした。リンクを選択してコピーしてください。",
+    "code": "ワンタイム認証コード",
+    "add": "アカウントを追加",
+    "reauthorize": "再認証してください",
+    "description": "Google で認証した後、ワンタイムコードをここに貼り付けてください。"
+  },
+  "providerRetirement": {
+    "status": "プロバイダーは提供終了しました",
+    "details": "履歴",
+    "instructions": "既存のアカウントと Share の参照を確認できます。削除する前に Share の紐付けを解除してください。利用履歴は元のアカウントに残ります。"
+  },
   "cursorRetirement": {
     "status": "Cursor は提供終了",
     "preview": "移行プレビュー",
@@ -94,23 +109,6 @@
     "loginWithAmazonQ": "Amazon Q Developer でログイン",
     "title": "Amazon Q Developer",
     "userCodeHint": "Amazon Q Developer デバイス確認コード："
-  },
-  "antigravityOauth": {
-    "serverSetupRequired": "このサーバーにはコード交換に必要な Agy の認証情報がありません。管理者が認証情報を含むリリースをインストールするか、対応するアプリの認証情報をサーバーに設定してから、再試行してください。",
-    "invalidLink": "有効な Google 認証リンクを取得できませんでした。キャンセルしてやり直してください。",
-    "authMethod": "認証方法",
-    "webPaste": "Agy ブラウザー認証（ワンタイムコードを貼り付け）",
-    "hub": "IDE / Hub 認証（ローカルコールバック）",
-    "code": "ワンタイム認証コード",
-    "codeOnly": "Google に表示されたワンタイムコードだけを貼り付けてください。",
-    "addAccount": "アカウントを追加",
-    "restart": "認証リンクを再生成",
-    "local": "Agy 認証（ローカルコールバック）",
-    "localOnly": "この方法では Server 上でコールバックを受け取ります。ここで既存のアカウントを選択するか、Server のローカル管理画面で追加してください。",
-    "openGoogle": "Google 認証ページを開く",
-    "waitLocal": "ブラウザーで認証を完了し、ローカルコールバックを待ってください。",
-    "authStatus": "Antigravity 認証",
-    "loginWithGoogle": "Google 認証リンクを生成"
   },
   "apiKeyInput": {
     "hide": "API Key を隠す",
@@ -934,9 +932,6 @@
     "authCenter": {
       "codeBuddyOauthDescription": "中国・国際サイトの CodeBuddy アカウントを管理",
       "workBuddyOauthDescription": "中国・国際サイトの WorkBuddy アカウントを管理",
-      "agyOauthDescription": "Agy サブスクリプションアカウントを管理します",
-      "agyOauthTitle": "Agy OAuth",
-      "antigravityOauthDescription": "Antigravity サブスクリプションアカウントを管理",
       "capabilityLoadFailed": "アカウント機能を読み込めません。認証操作を一時停止しました。",
       "capabilityLoading": "アカウント機能を読み込んでいます...",
       "claudeOauthDescription": "Claude 公式サブスクリプションアカウントを管理",

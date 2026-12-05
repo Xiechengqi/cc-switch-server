@@ -628,14 +628,6 @@ pub fn record_kimi_thinking_replay(outcome: &'static str, count: u64) {
     .increment(count);
 }
 
-pub fn record_antigravity_reasoning_replay(outcome: &'static str, count: u64) {
-    metrics::counter!(
-        "tokenswitch_antigravity_reasoning_replay_total",
-        "outcome" => outcome
-    )
-    .increment(count);
-}
-
 pub fn record_grok_reasoning_replay(outcome: &'static str, count: u64) {
     metrics::counter!(
         "tokenswitch_grok_reasoning_replay_total",
@@ -670,15 +662,6 @@ pub fn set_kiro_prompt_cache_persistence_degraded(degraded: bool) {
     } else {
         0.0
     });
-}
-
-pub fn record_antigravity_transport(mode: &'static str, event: &'static str) {
-    metrics::counter!(
-        "tokenswitch_antigravity_transport_total",
-        "mode" => mode,
-        "event" => event
-    )
-    .increment(1);
 }
 
 pub fn record_proxy_semantic_guard(surface: &'static str, observation: &'static str) {
@@ -1022,10 +1005,6 @@ fn describe() {
         "Kimi signed-thinking replay cache outcomes without tenant identifiers"
     );
     metrics::describe_counter!(
-        "tokenswitch_antigravity_reasoning_replay_total",
-        "Antigravity opaque reasoning replay outcomes without tenant identifiers"
-    );
-    metrics::describe_counter!(
         "tokenswitch_grok_reasoning_replay_total",
         "Grok opaque reasoning replay outcomes without tenant identifiers"
     );
@@ -1044,10 +1023,6 @@ fn describe() {
     metrics::describe_gauge!(
         "tokenswitch_kiro_prompt_cache_persistence_degraded",
         "Whether Kiro prompt-cache durability is currently degraded"
-    );
-    metrics::describe_counter!(
-        "tokenswitch_antigravity_transport_total",
-        "Antigravity HTTP/1.1 short-connection and credential-scoped pool outcomes"
     );
     metrics::describe_counter!(
         "tokenswitch_proxy_semantic_guard_total",

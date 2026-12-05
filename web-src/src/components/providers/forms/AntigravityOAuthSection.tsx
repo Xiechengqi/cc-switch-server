@@ -1,412 +1,67 @@
-import React from "react";
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
-import { isRemoteWebMode } from "@/lib/api/auth";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Copy, User, X, LogOut } from "lucide-react";
 import { copyText } from "@/lib/clipboard";
-import { useAntigravityOauth } from "./hooks/useAntigravityOauth";
-import {
-  logoutAccountsAndClearSelection,
-  removeAccountAndUpdateSelection,
-} from "./accountSelectionActions";
-import { ManagedAuthStatusNotice } from "./ManagedAuthStatusNotice";
+import { useManagedAuth } from "./hooks/useManagedAuth";
 
-export type AntigravityAuthProvider = "agy_oauth" | "antigravity_oauth";
-
-const loginMethods = [
-  ["web_paste", "antigravityOauth.webPaste"],
-  ["agy_localhost", "antigravityOauth.local"],
-  ["hub_localhost", "antigravityOauth.hub"],
-] as const;
-export type AntigravityLoginMethod = (typeof loginMethods)[number][0];
-
-export function antigravityProviderForMethod(method: AntigravityLoginMethod): AntigravityAuthProvider {
-  return method === "hub_localhost" ? "antigravity_oauth" : "agy_oauth";
-}
-
-export function AntigravityAuthMethod({
-  value, providers, onChange,
-}: {
-  value: AntigravityLoginMethod;
-  providers?: readonly AntigravityAuthProvider[];
-  onChange: (method: AntigravityLoginMethod) => void;
-}) {
-  const { t } = useTranslation();
-  const options = loginMethods.filter(
-    ([method]) => !providers || providers.includes(antigravityProviderForMethod(method)),
-  );
-  return (
-    <label className="flex flex-col gap-1.5 text-sm font-medium">
-      {t("antigravityOauth.authMethod")}
-      <select
-        className="h-9 w-full rounded-md border bg-background px-3 text-sm font-normal"
-        value={value}
-        disabled={options.length === 1}
-        onChange={(event) => {
-          const option = options.find(([method]) => method === event.target.value);
-          if (option) onChange(option[0]);
-        }}
-      >
-        {options.map(([method, label]) => (
-          <option key={method} value={method}>{t(label)}</option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
-function googleAuthorizationUrl(value?: string): URL | null {
-  if (!value) return null;
+function googleCodeLink(value: string): string | undefined {
   try {
     const url = new URL(value);
-    return url.origin === "https://accounts.google.com" && !url.username && !url.password ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-function GoogleAuthorizationCode({
-  submitting, onSubmit, onCancel,
-}: {
-  submitting: boolean;
-  onSubmit: (code: string) => void;
-  onCancel: () => void;
-}) {
-  const { t } = useTranslation();
-  const id = React.useId();
-  const [input, setInput] = React.useState("");
-  const code = input.trim();
-  const invalid = /:\/\/|^code=|\s/.test(code);
-  const disabled = submitting || !code || invalid;
-  const submit = () => {
-    if (disabled) return;
-    setInput("");
-    onSubmit(code);
-  };
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id}>{t("antigravityOauth.code")}</Label>
-      <Input id={id} value={input} type="password" autoComplete="off" spellCheck={false}
-        aria-invalid={invalid} disabled={submitting} onChange={(event) => setInput(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key === "Enter") { event.preventDefault(); submit(); }
-        }}
-      />
-      {invalid && <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.codeOnly")}</p>}
-      <div className="flex gap-2">
-        <Button type="button" onClick={submit} disabled={disabled}>{t("antigravityOauth.addAccount")}</Button>
-        <Button type="button" variant="outline" onClick={onCancel}>{t("common.cancel")}</Button>
-      </div>
-    </div>
-  );
-}
-
-interface AntigravityOAuthSectionProps {
-  className?: string;
-  selectedAccountId?: string | null;
-  onAccountSelect?: (accountId: string | null, generation?: number) => void;
-  showLoggedInAccounts?: boolean;
-  allowDefaultAccountOption?: boolean;
-  method: AntigravityLoginMethod;
-}
-
-export const AntigravityOAuthSection: React.FC<
-  AntigravityOAuthSectionProps
-> = ({
-  className,
-  selectedAccountId,
-  onAccountSelect,
-  showLoggedInAccounts = false,
-  allowDefaultAccountOption = true,
-  method,
-}) => {
-  const { t } = useTranslation();
-  const paste = method === "web_paste";
-  const remote = isRemoteWebMode();
-  const {
-    accounts,
-    hasAnyAccount,
-    isLoadingStatus,
-    isFetchingStatus,
-    isStatusError,
-    pollingState,
-    deviceCode,
-    error,
-    isPolling,
-    isAddingAccount,
-    isRemovingAccount,
-    isSettingDefaultAccount,
-    defaultAccountId,
-    addAccountWithMode,
-    submitPasteCode,
-    isSubmittingCode,
-    cancelAuth,
-    logoutAsync,
-    removeAccountAsync,
-    setDefaultAccount,
-    refetchStatus,
-  } = useAntigravityOauth(antigravityProviderForMethod(method));
-
-  const authorizeUrl = googleAuthorizationUrl(deviceCode?.verification_uri);
-
-  const handleAccountSelect = (value: string) => {
-    onAccountSelect?.(value === "none" ? null : value);
-  };
-
-  const handleRemoveAccount = async (
-    accountId: string,
-    e: React.MouseEvent,
-  ) => {
-    e.stopPropagation();
-    e.preventDefault();
-    try {
-      await removeAccountAndUpdateSelection({
-        accountId,
-        selectedAccountId,
-        removeAccount: removeAccountAsync,
-        onAccountSelect,
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+    if (url.origin === "https://accounts.google.com" && !url.username && !url.password &&
+        url.pathname === "/o/oauth2/v2/auth" &&
+        url.searchParams.get("redirect_uri") === "https://antigravity.google/oauth-callback") {
+      return url.href;
     }
-  };
+  } catch { /* The server must supply an absolute Google authorization URL. */ }
+}
 
-  const handleLogout = async () => {
-    try {
-      await logoutAccountsAndClearSelection({
-        logout: logoutAsync,
-        onAccountSelect,
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
-    }
-  };
-
-  if (isLoadingStatus || isStatusError) {
-    return (
-      <ManagedAuthStatusNotice
-        className={className}
-        title={t("antigravityOauth.authStatus", {
-          defaultValue: "Antigravity 认证",
-        })}
-        error={error}
-        isError={isStatusError}
-        isFetching={isFetchingStatus}
-        onRetry={() => void refetchStatus()}
-      />
-    );
-  }
-
+export function AntigravityOAuthSection() {
+  const { t } = useTranslation();
+  const id = useId();
+  const auth = useManagedAuth("agy_oauth");
+  const session = auth.deviceCode;
+  const link = session && googleCodeLink(session.verification_uri);
   return (
-    <div className={`space-y-4 ${className || ""}`}>
-      <div className="flex items-center justify-between">
-        <Label>
-          {t("antigravityOauth.authStatus", {
-            defaultValue: "Antigravity 认证",
-          })}
-        </Label>
-        <Badge
-          variant={hasAnyAccount ? "default" : "secondary"}
-          className={hasAnyAccount ? "bg-green-500 hover:bg-green-600" : ""}
-        >
-          {hasAnyAccount
-            ? t("antigravityOauth.accountCount", {
-                count: accounts.length,
-                defaultValue: `${accounts.length} 个账号`,
-              })
-            : t("antigravityOauth.notAuthenticated", {
-                defaultValue: "未认证",
-              })}
-        </Badge>
-      </div>
-
-      {hasAnyAccount && showLoggedInAccounts && (
-        <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">
-            {t("antigravityOauth.loggedInAccounts", {
-              defaultValue: "已登录账号",
-            })}
-          </Label>
-          <div className="space-y-1">
-            {accounts.map((account) => (
-              <div
-                key={account.id}
-                className="flex items-center justify-between rounded-md border bg-muted/30 p-2"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <User className="h-5 w-5 shrink-0 text-muted-foreground" />
-                  <span className="truncate text-sm font-medium">
-                    {account.login}
-                  </span>
-                  {defaultAccountId === account.id && (
-                    <Badge variant="secondary" className="text-xs">
-                      {t("antigravityOauth.defaultAccount", {
-                        defaultValue: "默认",
-                      })}
-                    </Badge>
-                  )}
-                  {selectedAccountId === account.id && (
-                    <Badge variant="outline" className="text-xs">
-                      {t("antigravityOauth.selected", {
-                        defaultValue: "已选中",
-                      })}
-                    </Badge>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1">
-                  {defaultAccountId !== account.id && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs text-muted-foreground"
-                      onClick={() => setDefaultAccount(account.id)}
-                      disabled={isSettingDefaultAccount || isAddingAccount}
-                    >
-                      {t("antigravityOauth.setAsDefault", {
-                        defaultValue: "设为默认",
-                      })}
-                    </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-red-500"
-                    onClick={(e) => handleRemoveAccount(account.id, e)}
-                    disabled={isRemovingAccount || isAddingAccount}
-                    title={t("antigravityOauth.removeAccount", {
-                      defaultValue: "移除账号",
-                    })}
-                  >
-                    <X className="h-4 w-4" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {hasAnyAccount && onAccountSelect && (
-        <div className="space-y-2">
-          <Label className="text-sm text-muted-foreground">
-            {t("antigravityOauth.selectAccount", {
-              defaultValue: "选择账号",
-            })}
-          </Label>
-          <Select
-            disabled={isAddingAccount}
-            value={
-              selectedAccountId ??
-              (allowDefaultAccountOption ? "none" : undefined)
-            }
-            onValueChange={handleAccountSelect}
-          >
-            <SelectTrigger>
-              <SelectValue
-                placeholder={t("antigravityOauth.selectAccountPlaceholder", {
-                  defaultValue: "选择一个 Antigravity 账号",
-                })}
-              />
-            </SelectTrigger>
-            <SelectContent>
-              {allowDefaultAccountOption && (
-                <SelectItem value="none">
-                  <span className="text-muted-foreground">
-                    {t("antigravityOauth.useDefaultAccount", {
-                      defaultValue: "使用默认账号",
-                    })}
-                  </span>
-                </SelectItem>
-              )}
-              {accounts.map((account) => (
-                <SelectItem key={account.id} value={account.id}>
-                  <div className="flex items-center gap-2">
-                    <User className="h-4 w-4 text-muted-foreground" />
-                    <span>{account.login}</span>
-                  </div>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      )}
-
-      {remote && !paste && (
-        <p className="text-sm text-muted-foreground">{t("antigravityOauth.localOnly")}</p>
-      )}
-      {(paste || !remote) && (pollingState === "idle" || pollingState === "error") && (
-        <Button type="button" variant="outline" className="w-full" disabled={isAddingAccount}
-          onClick={() => addAccountWithMode(paste ? "web_paste" : "localhost")}>
-          {pollingState === "error"
-            ? t("antigravityOauth.restart")
-            : t("antigravityOauth.loginWithGoogle")}
-        </Button>
-      )}
-
-      {isPolling && deviceCode && (
-        <div className="space-y-3 rounded-lg border border-border bg-muted/50 p-4">
-          {authorizeUrl ? (
-            <div className="flex min-w-0 items-center gap-2">
-              <a href={authorizeUrl.href} target="_blank" rel="noopener noreferrer"
-                aria-label={t("antigravityOauth.openGoogle")} title={authorizeUrl.href}
-                className="min-w-0 flex-1 select-text truncate text-sm text-primary underline underline-offset-2">
-                {authorizeUrl.href}
-              </a>
-              <Button type="button" variant="outline" size="sm" className="shrink-0"
-                onClick={() => void copyText(authorizeUrl.href)
-                  .then(() => toast.success(t("common.copied")))
-                  .catch((e: Error) => toast.error(e.message))}>
-                <Copy className="h-4 w-4" /> {t("accountAuth.copyLink")}
-              </Button>
-            </div>
-          ) : <p role="alert" className="text-sm text-destructive">{t("antigravityOauth.invalidLink")}</p>}
-          {authorizeUrl && deviceCode.flow === "web_paste" ? (
-            <GoogleAuthorizationCode key={deviceCode.device_code} submitting={isSubmittingCode}
-              onSubmit={code => void submitPasteCode(code, account => {
-                onAccountSelect?.(account.id, account.authIdentityGeneration);
-              })}
-              onCancel={cancelAuth}
-            />
-          ) : (
-            <>
-              {authorizeUrl && <p role="status" className="text-sm">{t("antigravityOauth.waitLocal")}</p>}
-              <Button type="button" variant="outline" onClick={cancelAuth}>{t("common.cancel")}</Button>
-            </>
+    <div className="space-y-3">
+      {auth.accounts.map((account) => (
+        <div className="flex items-center gap-2" key={account.id}>
+          <span>{account.email || account.login || account.id}</span>
+          {account.requiresReauthorization && (
+            <span className="text-sm text-muted-foreground">{t("agyCode.reauthorize")}</span>
           )}
+          <Button type="button" variant="ghost" size="sm" disabled={auth.isRemovingAccount}
+            onClick={() => auth.removeAccount(account.id)}>{t("common.delete")}</Button>
         </div>
+      ))}
+      <Button type="button" variant="outline" disabled={(!session && auth.isAddingAccount) || auth.isSubmittingOauthCallback}
+        onClick={() => auth.addAccountWithMode("web_paste")}>
+        {t(session ? "agyCode.regenerate" : "agyCode.generate")}
+      </Button>
+      {session && !link && <p role="alert">{t("agyCode.invalidLink")}</p>}
+      {session && link && (
+        <form key={session.device_code} className="space-y-2" onSubmit={(event) => {
+          event.preventDefault();
+          const input = new FormData(event.currentTarget).get("code");
+          if (typeof input === "string" && input.trim()) {
+            void auth.submitOauthCallback(input.trim()).catch(() => {});
+          }
+        }}>
+          <div className="flex items-start gap-2">
+            <a href={link} target="_blank" rel="noopener noreferrer" className="min-w-0 break-all text-primary underline">{link}</a>
+            <Button type="button" size="sm" variant="outline"
+              onClick={() => void copyText(link).catch(() => toast.error(t("agyCode.copyFailed")))}>{t("accountAuth.copyLink")}</Button>
+          </div>
+          <label htmlFor={id}>{t("agyCode.code")}</label>
+          <Input id={id} name="code" type="password" required maxLength={4096} autoComplete="off" spellCheck={false} />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={auth.isSubmittingOauthCallback || !auth.isPolling}>{t("agyCode.add")}</Button>
+            <Button type="button" variant="outline" onClick={auth.cancelAuth}>{t("common.cancel")}</Button>
+          </div>
+        </form>
       )}
-
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-
-      {hasAnyAccount && (
-        <Button
-          type="button"
-          variant="outline"
-          className="w-full"
-          onClick={() => void handleLogout()}
-          disabled={isAddingAccount}
-        >
-          <LogOut className="mr-2 h-4 w-4" />
-          {t("antigravityOauth.logoutAll", {
-            defaultValue: "退出所有账号",
-          })}
-        </Button>
-      )}
+      {auth.error && <p role="alert" className="text-destructive">{auth.error}</p>}
     </div>
   );
-};
-
-export default AntigravityOAuthSection;
+}

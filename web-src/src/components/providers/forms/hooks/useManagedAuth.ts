@@ -1,6 +1,5 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import i18n from "@/i18n";
 import { authApi } from "@/lib/api";
 import type {
   ManagedAuthProvider,
@@ -11,6 +10,7 @@ import type {
   CodeBuddySite,
 } from "@/lib/api";
 import { oauthQuotaRootKey } from "@/lib/query/oauthQuotaKeys";
+import { HttpResponseError } from "@/lib/runtime";
 
 type PollingState = "idle" | "polling" | "success" | "error";
 
@@ -26,6 +26,7 @@ interface ManagedAuthStartParams {
 interface ManagedAuthCallbackParams {
   operationGeneration: number;
   deviceCode: string;
+  sessionId?: string | null;
   callbackUrl: string;
   inFlightPoll: Promise<ManagedAuthAccount | null> | null;
 }
@@ -41,9 +42,6 @@ export function useManagedAuth(
   const [deviceCode, setDeviceCode] =
     useState<ManagedAuthDeviceCodeResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isSubmittingCode, setIsSubmittingCode] = useState(false);
-  const cancelOnUnmountRef = useRef<ManagedAuthDeviceCodeResponse | null>(null);
-  const submittingPasteRef = useRef(false);
 
   const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(
     null,
@@ -115,14 +113,10 @@ export function useManagedAuth(
 
   const cancelRemoteLogin = useCallback(
     async (activeDeviceCode: string) => {
-      if (cancelOnUnmountRef.current?.device_code === activeDeviceCode) {
-        cancelOnUnmountRef.current = null;
-        submittingPasteRef.current = false;
-      }
       try {
         await authApi.authCancelLogin(authProvider, activeDeviceCode);
-      } catch {
-        console.warn("[ManagedAuth] Failed to cancel remote auth session");
+      } catch (e) {
+        console.warn("[ManagedAuth] Failed to cancel remote auth session:", e);
       }
     },
     [authProvider],
@@ -132,17 +126,12 @@ export function useManagedAuth(
     return () => {
       operationGenerationRef.current += 1;
       stopPolling();
-      if (cancelOnUnmountRef.current) {
-        void cancelRemoteLogin(cancelOnUnmountRef.current.device_code);
-      }
     };
-  }, [cancelRemoteLogin, stopPolling]);
+  }, [stopPolling]);
 
   const startLoginMutation = useMutation({
-    retry: false,
-    mutationFn: async (params: ManagedAuthStartParams) => {
-      if (!isCurrentOperation(params.operationGeneration)) throw new Error("OAuth session is not active.");
-      return authApi.authStartLogin(
+    mutationFn: (params: ManagedAuthStartParams) =>
+      authApi.authStartLogin(
         authProvider,
         githubDomain,
         params.oauthFlowMode,
@@ -150,38 +139,21 @@ export function useManagedAuth(
         params.qoderSite,
         params.codeBuddySite,
         params.accountId,
-      );
-    },
+      ),
     onSuccess: async (response, params) => {
       const generation = params.operationGeneration;
       if (!isCurrentOperation(generation)) {
         void cancelRemoteLogin(response.device_code);
         return;
       }
-      if (authProvider === "agy_oauth" && response.requires_agy_client_config) {
-        void cancelRemoteLogin(response.device_code);
-        setPollingState("error");
-        setError(i18n.t("antigravityOauth.serverSetupRequired"));
-        return;
-      }
       setDeviceCode(response);
       setPollingState("polling");
       setError(null);
 
-      if (response.flow === "web_paste" || authProvider === "agy_oauth" || authProvider === "antigravity_oauth") {
-        // Switching Antigravity methods retires the old callback as well as a pending code paste.
-        cancelOnUnmountRef.current = response;
-        setIsSubmittingCode(false);
-      }
       if (response.flow === "cli_manual" || response.flow === "web_paste") {
         pollingTimeoutRef.current = setTimeout(() => {
           if (retireOperation(generation) === null) return;
           stopPolling();
-          if (response.flow === "web_paste") {
-            void cancelRemoteLogin(response.device_code);
-            setDeviceCode(null);
-            setIsSubmittingCode(false);
-          }
           setPollingState("error");
           setError("OAuth session expired. Please try again.");
         }, response.expires_in * 1000);
@@ -220,7 +192,6 @@ export function useManagedAuth(
           if (newAccount) {
             const completionGeneration = retireOperation(generation);
             if (completionGeneration === null) return;
-            cancelOnUnmountRef.current = null;
             stopPolling();
             setPollingState("success");
             await invalidateManagedAccountViews();
@@ -277,6 +248,14 @@ export function useManagedAuth(
         throw new Error("OAuth session is not active.");
       }
       if (polledAccount) return polledAccount;
+      if (authProvider === "agy_oauth") {
+        return authApi.authSubmitOauthCode(
+          authProvider,
+          params.deviceCode,
+          params.callbackUrl,
+          params.sessionId,
+        );
+      }
       return authApi.authSubmitOauthCallback(
         authProvider,
         params.deviceCode,
@@ -298,6 +277,13 @@ export function useManagedAuth(
     onError: (e, params) => {
       if (!isCurrentOperation(params.operationGeneration)) return;
       setError(e instanceof Error ? e.message : String(e));
+      if (e instanceof HttpResponseError && e.code === "agy_login_restart_required") {
+        retireOperation(params.operationGeneration);
+        stopPolling();
+        setDeviceCode(null);
+        setPollingState("error");
+        return;
+      }
       resumePollingRef.current?.();
     },
   });
@@ -413,7 +399,6 @@ export function useManagedAuth(
       });
     },
     [
-      authProvider,
       beginOperation,
       cancelRemoteLogin,
       deviceCode?.device_code,
@@ -424,54 +409,12 @@ export function useManagedAuth(
 
   const startDefaultAuth = useCallback(() => startAuth(), [startAuth]);
 
-  // Keep the single-use code out of the query/mutation cache. Only the live
-  // operation may bind the returned account, including after a view switch.
-  async function submitPasteCode(
-    code: string,
-    onAccount?: (account: ManagedAuthAccount) => void,
-  ) {
-    const session = cancelOnUnmountRef.current;
-    if (session?.flow !== "web_paste" || submittingPasteRef.current) return;
-    const generation = operationGenerationRef.current;
-    submittingPasteRef.current = true;
-    setIsSubmittingCode(true);
-    let account: ManagedAuthAccount;
-    try {
-      account = await authApi.authSubmitOauthCode(
-        authProvider, session.device_code, code.trim(), session.session_id,
-      );
-    } catch (e) {
-      if (retireOperation(generation) === null) return;
-      stopPolling();
-      void cancelRemoteLogin(session.device_code);
-      setDeviceCode(null);
-      setIsSubmittingCode(false);
-      setPollingState("error");
-      setError(e instanceof Error ? e.message : String(e));
-      // A lost response may follow a successful import.
-      void invalidateManagedAccountViews();
-      return;
-    }
-    if (retireOperation(generation) !== null) {
-      stopPolling();
-      cancelOnUnmountRef.current = null;
-      submittingPasteRef.current = false;
-      setIsSubmittingCode(false);
-      setDeviceCode(null);
-      setError(null);
-      setPollingState("idle");
-      onAccount?.(account);
-    }
-    await invalidateManagedAccountViews();
-  }
-
   const cancelAuth = useCallback(() => {
     const activeDeviceCode = deviceCode?.device_code;
     beginOperation();
     stopPolling();
     setPollingState("idle");
     setDeviceCode(null);
-    setIsSubmittingCode(false);
     setError(null);
     if (activeDeviceCode) {
       void cancelRemoteLogin(activeDeviceCode);
@@ -495,11 +438,12 @@ export function useManagedAuth(
       return submitOauthCallbackMutation.mutateAsync({
         operationGeneration: operationGenerationRef.current,
         deviceCode: activeDeviceCode,
+        sessionId: deviceCode?.session_id,
         callbackUrl,
         inFlightPoll: pollRequestRef.current,
       });
     },
-    [deviceCode?.device_code, submitOauthCallbackMutation],
+    [deviceCode?.device_code, deviceCode?.session_id, submitOauthCallbackMutation],
   );
 
   const logout = useCallback(() => {
@@ -597,8 +541,6 @@ export function useManagedAuth(
     startAuth: startDefaultAuth,
     addAccount: startDefaultAuth,
     addAccountWithMode: startAuth,
-    isSubmittingCode,
-    submitPasteCode,
     cancelAuth,
     logout,
     logoutAsync,

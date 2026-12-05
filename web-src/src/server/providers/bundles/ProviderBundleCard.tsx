@@ -15,7 +15,6 @@ import type {
   DraggableSyntheticListeners,
 } from "@dnd-kit/core";
 
-import AntigravityOauthQuotaFooter from "@/components/AntigravityOauthQuotaFooter";
 import ClaudeOauthQuotaFooter from "@/components/ClaudeOauthQuotaFooter";
 import CodeBuddyOauthQuotaFooter from "@/components/CodeBuddyOauthQuotaFooter";
 import CodexOauthQuotaFooter from "@/components/CodexOauthQuotaFooter";
@@ -30,7 +29,6 @@ import { ProviderHealthBadge } from "@/components/providers/ProviderHealthBadge"
 import { ProviderShareStatusTag } from "@/components/providers/ProviderShareStatusTag";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { PROVIDER_TYPES } from "@/config/constants";
 import type { ManagedAuthAccount } from "@/lib/api/auth";
 import type { ProviderBundleView, ProviderResource } from "@/lib/api/providers";
 import type { ShareRecord } from "@/lib/api/share";
@@ -50,6 +48,7 @@ import {
 } from "@/utils/providerMetaUtils";
 import { getProviderSharePhase } from "@/utils/shareUtils";
 import {
+  isRetiredBundle,
   isRetiredCursorBundle,
   providerBundleDisplayTarget,
   providerBundlePrimaryResource,
@@ -83,19 +82,6 @@ function BundleQuotaSummary({ resource }: { resource?: ProviderResource }) {
   }
   if (quotaSource === "google_gemini_oauth") {
     return <GeminiOauthQuotaFooter meta={provider.meta} inline />;
-  }
-  if (quotaSource === "antigravity_oauth" || quotaSource === "agy_oauth") {
-    return (
-      <AntigravityOauthQuotaFooter
-        meta={provider.meta}
-        authProvider={
-          quotaSource === "agy_oauth"
-            ? PROVIDER_TYPES.AGY_OAUTH
-            : PROVIDER_TYPES.ANTIGRAVITY_OAUTH
-        }
-        inline
-      />
-    );
   }
   if (quotaSource === "kiro_oauth") {
     return <KiroOauthQuotaFooter meta={provider.meta} inline />;
@@ -165,7 +151,7 @@ export function ProviderBundleCard({
   dragHandleProps,
 }: ProviderBundleCardProps) {
   const { t } = useTranslation();
-  const retired = isRetiredCursorBundle(bundle);
+  const retired = isRetiredBundle(bundle);
   const primaryResource = providerBundlePrimaryResource(bundle);
   const connectivityResource = operationResource(bundle, supportsConnectivity);
   const configuredModelResource = providerBundleTestResource(bundle);
@@ -278,11 +264,11 @@ export function ProviderBundleCard({
       <article className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-4">
         <div>
           <h2 className="font-semibold">{bundle.name}</h2>
-          <p className="text-sm text-muted-foreground">{t("cursorRetirement.status")}</p>
+          <p className="text-sm text-muted-foreground">{t(isRetiredCursorBundle(bundle) ? "cursorRetirement.status" : "providerRetirement.status")}</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={onEdit}>
-            {t("cursorRetirement.preview")}
+            {t(isRetiredCursorBundle(bundle) ? "cursorRetirement.preview" : "providerRetirement.details")}
           </Button>
           {share && (
             <Button

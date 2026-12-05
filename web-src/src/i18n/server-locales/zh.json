@@ -1,4 +1,19 @@
 {
+  "agyCode": {
+    "generate": "生成 Google 授权链接",
+    "regenerate": "重新生成授权链接",
+    "invalidLink": "Google 授权链接无效。",
+    "copyFailed": "复制失败，请选中链接复制。",
+    "code": "一次性授权码",
+    "add": "添加账号",
+    "reauthorize": "请重新授权",
+    "description": "在 Google 完成授权后，将一次性码粘贴到这里。"
+  },
+  "providerRetirement": {
+    "status": "供应商已退役",
+    "details": "历史记录",
+    "instructions": "旧账号与 Share 引用可查看。删除供应商前请先解除 Share 绑定，历史用量继续归属原账号。"
+  },
   "cursorRetirement": {
     "status": "Cursor 已退役",
     "preview": "迁移预览",
@@ -94,23 +109,6 @@
     "loginWithAmazonQ": "使用 Amazon Q Developer 登录",
     "title": "Amazon Q Developer",
     "userCodeHint": "Amazon Q Developer 设备验证码："
-  },
-  "antigravityOauth": {
-    "serverSetupRequired": "此 Server 缺少 Agy 换码凭据。请管理员安装内含 Agy 凭据的发行版，或在服务器上配置匹配的应用密钥，然后重试。",
-    "invalidLink": "未收到有效的 Google 授权链接。请取消后重试。",
-    "authMethod": "授权类型",
-    "webPaste": "Agy 浏览器授权（粘贴一次性码）",
-    "hub": "IDE / Hub 授权（本机回调）",
-    "code": "一次性授权码",
-    "codeOnly": "请只粘贴 Google 显示的一次性授权码。",
-    "addAccount": "添加账号",
-    "restart": "重新生成授权链接",
-    "local": "Agy 授权（本机回调）",
-    "localOnly": "此方式需要 Server 本机回调。你可以在此选择已有账号，或在 Server 本地管理页添加账号。",
-    "openGoogle": "打开 Google 授权页",
-    "waitLocal": "在浏览器中完成授权，等待 Server 接收本机回调。",
-    "authStatus": "Antigravity 认证",
-    "loginWithGoogle": "生成 Google 授权链接"
   },
   "apiKeyInput": {
     "hide": "隐藏API Key",
@@ -934,9 +932,6 @@
     "authCenter": {
       "codeBuddyOauthDescription": "管理 CodeBuddy 账号，支持中国站和国际站",
       "workBuddyOauthDescription": "管理 WorkBuddy 账号，支持中国站和国际站",
-      "agyOauthDescription": "管理 Agy 订阅账号",
-      "agyOauthTitle": "Agy OAuth",
-      "antigravityOauthDescription": "管理 Antigravity 订阅账号",
       "capabilityLoadFailed": "无法加载账号能力，认证入口已暂停。",
       "capabilityLoading": "正在加载账号能力...",
       "claudeOauthDescription": "管理 Claude 官方订阅账号",

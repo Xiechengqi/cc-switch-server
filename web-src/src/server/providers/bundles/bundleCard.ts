@@ -7,6 +7,10 @@ export function isRetiredCursorBundle(bundle: ProviderBundleView): boolean {
   return bundle.familyId === "family.cursor_oauth" || bundle.familyId === "family.cursor_api_key";
 }
 
+export function isRetiredBundle(bundle: ProviderBundleView): boolean {
+  return isRetiredCursorBundle(bundle) || ["family.antigravity_cli", "family.antigravity_oauth", "family.google_oauth"].includes(bundle.familyId);
+}
+
 const DEFAULT_API_URLS: Partial<Record<string, string>> = {
   "codex.openai_api_key": "https://api.openai.com",
   "gemini.google_api_key": "https://generativelanguage.googleapis.com",

@@ -15,11 +15,6 @@ pub fn driver_implements(plan: &ProviderRuntimePlan, op: ShareOperation) -> bool
     if driver == "oauth.grok_responses" {
         return matches!(op, ImageGenerate | ImageEdit | VideoGenerate | WebSearch);
     }
-    // The v1internal adapter translates Google Search for both App surfaces,
-    // including its model fallback. Other Gemini tools are not implied by it.
-    if matches!(driver, "special.antigravity" | "special.agy") {
-        return op == WebSearch;
-    }
     if driver == "special.kiro" {
         return op == WebSearch;
     }

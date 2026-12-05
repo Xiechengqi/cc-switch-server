@@ -533,11 +533,7 @@ pub(in crate::api) struct ImportKiroCredentialsResponse {
 pub(in crate::api) struct StartAccountLoginRequest {
     pub(in crate::api) provider_type: crate::domain::providers::model::ProviderType,
     #[serde(default)]
-    pub(in crate::api) oauth_flow_mode: Option<String>,
-    #[serde(default)]
     pub(in crate::api) redirect_uri: Option<String>,
-    #[serde(default)]
-    pub(in crate::api) agy_oauth_client: Option<crate::domain::accounts::oauth::AgyOAuthClient>,
 }
 
 #[derive(Debug, Serialize)]
@@ -964,8 +960,6 @@ pub(in crate::api) struct FinishAccountLoginRequest {
     pub(in crate::api) code: Option<String>,
     #[serde(default)]
     pub(in crate::api) execute_token_exchange: Option<bool>,
-    #[serde(default)]
-    pub(in crate::api) agy_oauth_client: Option<crate::domain::accounts::oauth::AgyOAuthClient>,
     #[serde(skip)]
     pub(in crate::api) expected_provider_type: Option<ProviderType>,
 }

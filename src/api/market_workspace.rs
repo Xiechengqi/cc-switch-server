@@ -454,7 +454,6 @@ fn tenant_path(route: &str, path: &str) -> bool {
             | "/api/accounts/:id/refresh"
             | "/api/accounts/:id/refresh-plan"
             | "/api/accounts/:id/quota"
-            | "/api/accounts/:id/antigravity/access/reset"
             | "/api/accounts/:id/checkin"
             | "/api/providers/:id/limits"
             | "/api/shares"

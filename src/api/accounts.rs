@@ -5,27 +5,6 @@ use std::path::PathBuf;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(in crate::api) struct ResetAntigravityServiceRequest {
-    auth_identity_generation: u64,
-    service: crate::domain::accounts::antigravity_access::AntigravityService,
-}
-
-pub(in crate::api) async fn reset_antigravity_service(
-    State(state): State<ServerState>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Json(input): Json<ResetAntigravityServiceRequest>,
-) -> Result<Json<Value>, ApiError> {
-    require_web_admin_session(&state, &headers).await?;
-    let changed = state
-        .reset_antigravity_service(&id, input.auth_identity_generation, input.service)
-        .await
-        .map_err(ApiError::bad_request)?;
-    Ok(Json(json!({"ok": true, "changed": changed})))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::api) struct CheckinAccountRequest {
     pub auth_identity_generation: u64,
 }
@@ -165,7 +144,6 @@ pub(in crate::api) async fn upsert_account(
         .await
         .map_err(map_account_write_error)??;
     drop(managed_auth_operation);
-    state.schedule_gemini_v1internal_project_enrichment(account.provider_type, &account.id);
     Ok(Json(UpsertAccountResponse {
         ok: true,
         account: account.into(),
@@ -367,18 +345,13 @@ pub(in crate::api) async fn start_account_login(
     Json(input): Json<StartAccountLoginRequest>,
 ) -> Result<Json<StartAccountLoginResponse>, ApiError> {
     let principal = require_web_admin_session(&state, &headers).await?;
-    if input.provider_type == ProviderType::CodexOAuth || input.agy_oauth_client.is_some() {
+    crate::domain::accounts::oauth::ensure_oauth_available(input.provider_type)
+        .map_err(ApiError::bad_request)?;
+    if input.provider_type == ProviderType::CodexOAuth {
         crate::api::invoke::handlers::require_secure_manual_cli_origin(&state, &headers).await?;
     }
     let redirect_uri = match input.provider_type {
-        ProviderType::AgyOAuth => Some(
-            crate::domain::accounts::oauth::agy_login_redirect_uri(
-                input.oauth_flow_mode.as_deref(),
-                input.redirect_uri.as_deref(),
-                &default_account_login_redirect_uri(&state),
-            )
-            .map_err(ApiError::bad_request)?,
-        ),
+        ProviderType::AgyOAuth => input.redirect_uri,
         ProviderType::CodexOAuth => {
             Some(crate::domain::accounts::oauth::CODEX_CLI_REDIRECT_URI.to_string())
         }
@@ -389,22 +362,10 @@ pub(in crate::api) async fn start_account_login(
             .redirect_uri
             .or_else(|| Some(default_account_login_redirect_uri(&state))),
     };
-    let principal_id = principal.oauth_binding_id();
-    if input.agy_oauth_client.is_some()
-        && (input.provider_type != ProviderType::AgyOAuth
-            || redirect_uri.as_deref()
-                != Some(crate::domain::accounts::oauth::AGY_WEB_PASTE_REDIRECT_URI))
-    {
-        return Err(ApiError::bad_request(
-            "OAuth client configuration is only accepted for Agy browser code login",
-        ));
-    }
+    let principal_id = principal.oauth_login_binding_id(input.provider_type, &state, &headers);
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let login = state
         .mutate_oauth_logins(|store| {
-            if let Some(client) = input.agy_oauth_client {
-                return store.start_with_agy_client(principal_id, client, now_ms() as i64);
-            }
             store.start_for_principal(
                 input.provider_type,
                 redirect_uri,
@@ -424,23 +385,22 @@ pub(in crate::api) async fn cancel_account_login(
     Json(input): Json<CancelAccountLoginRequest>,
 ) -> Result<Json<CancelAccountLoginResponse>, ApiError> {
     let principal = require_web_admin_session(&state, &headers).await?;
-    let principal_id = principal.oauth_binding_id();
+    let binding_id = |kind| principal.oauth_login_binding_id(kind, &state, &headers);
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let login = state
-        .mutate_oauth_logins(|store| match input.expected_provider_type {
-            Some(expected_provider_type) => store.cancel_for_principal_with_expected_provider(
-                input.session_id.as_deref(),
-                input.state.as_deref(),
-                &principal_id,
-                expected_provider_type,
-                now_ms() as i64,
-            ),
-            None => store.cancel_for_principal(
-                input.session_id.as_deref(),
-                input.state.as_deref(),
-                &principal_id,
-                now_ms() as i64,
-            ),
+        .mutate_oauth_logins(|store| {
+            let session_id = input.session_id.as_deref();
+            let oauth_state = input.state.as_deref();
+            let now = now_ms() as i64;
+            let kind =
+                store.provider_type_for_principal(session_id, oauth_state, binding_id, now)?;
+            store.cancel_for_principal_with_expected_provider(
+                session_id,
+                oauth_state,
+                &binding_id(kind),
+                input.expected_provider_type.unwrap_or(kind),
+                now,
+            )
         })
         .await
         .map_err(oauth_login_api_error)?;
@@ -1027,27 +987,28 @@ pub(in crate::api) async fn finish_account_login(
     Json(input): Json<FinishAccountLoginRequest>,
 ) -> Result<Json<FinishAccountLoginResponse>, ApiError> {
     let principal = require_web_admin_session(&state, &headers).await?;
-    let principal_id = principal.oauth_binding_id();
+    let binding_id = |kind| principal.oauth_login_binding_id(kind, &state, &headers);
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let provider_type = state
         .mutate_oauth_logins(|store| {
             store.provider_type_for_principal(
                 input.session_id.as_deref(),
                 input.state.as_deref(),
-                &principal_id,
+                binding_id,
                 now_ms() as i64,
             )
         })
         .await
         .map_err(oauth_login_api_error)?;
     drop(managed_auth_operation);
-    if provider_type == ProviderType::CodexOAuth || input.agy_oauth_client.is_some() {
+    if provider_type == ProviderType::CodexOAuth {
         crate::api::invoke::handlers::require_secure_manual_cli_origin(&state, &headers).await?;
     }
+    let principal_id = binding_id(provider_type);
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let mut finish = state
-        .mutate_oauth_logins(|store| {
-            store.finish_for_principal_with_client(
+        .mutate_oauth_logins(|store| match input.expected_provider_type {
+            Some(expected_provider_type) => store.finish_for_principal_with_expected_provider(
                 OAuthLoginFinishAttempt {
                     session_id: input.session_id.as_deref(),
                     state: input.state.as_deref(),
@@ -1055,10 +1016,17 @@ pub(in crate::api) async fn finish_account_login(
                     execute_token_exchange: input.execute_token_exchange.unwrap_or(false),
                 },
                 &principal_id,
-                input.expected_provider_type,
-                input.agy_oauth_client.as_ref(),
+                expected_provider_type,
                 now_ms() as i64,
-            )
+            ),
+            None => store.finish_for_principal(
+                input.session_id.as_deref(),
+                input.state.as_deref(),
+                input.code.as_deref(),
+                input.execute_token_exchange.unwrap_or(false),
+                &principal_id,
+                now_ms() as i64,
+            ),
         })
         .await
         .map_err(oauth_login_api_error)?;
@@ -1070,14 +1038,21 @@ pub(in crate::api) async fn finish_account_login(
                 .as_deref()
                 .ok_or_else(|| ApiError::conflict("completed oauth login has no account id"))?;
             let account = state
-                .find_account_for_provider(finish.provider_type, account_id)
+                .find_account_by_id(account_id)
                 .await
                 .ok_or_else(|| ApiError::not_found("completed oauth account not found"))?;
             Some(AccountLoginAccountSummary::from_account(&account))
         } else {
+            let owner = Some((principal_id.as_str(), &headers));
             Some(
-                execute_account_login_token_exchange(&state, &mut finish, Some(&principal_id))
-                    .await?,
+                execute_account_login_token_exchange(&state, &mut finish, owner)
+                    .await
+                    .map_err(|mut error| {
+                        if provider_type == ProviderType::AgyOAuth {
+                            error.code = Some("agy_login_restart_required");
+                        }
+                        error
+                    })?,
             )
         }
     } else {
@@ -1919,7 +1894,6 @@ async fn persist_completed_device_login(
         )
         .await;
     drop(managed_auth_operation);
-    state.schedule_gemini_v1internal_project_enrichment(account.provider_type, &account.id);
     if account.provider_type == ProviderType::GitHubCopilot {
         state
             .record_copilot_auth_evidence_if_current(
@@ -3010,11 +2984,9 @@ pub(in crate::api) async fn import_qoder_pat(
 pub(in crate::api) async fn execute_account_login_token_exchange(
     state: &ServerState,
     finish: &mut OAuthLoginFinish,
-    principal_id: Option<&str>,
+    owner: Option<(&str, &HeaderMap)>,
 ) -> Result<AccountLoginAccountSummary, ApiError> {
-    finish
-        .provider_type
-        .ensure_active()
+    crate::domain::accounts::oauth::ensure_oauth_available(finish.provider_type)
         .map_err(ApiError::bad_request)?;
     let request = finish
         .token_request
@@ -3129,13 +3101,6 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
             return Err(ApiError::bad_request(error.message));
         }
     };
-    if finish.provider_type == ProviderType::AgyOAuth {
-        let raw = input.raw.get_or_insert_with(|| json!({}));
-        raw["clientId"] = request.body["client_id"].clone();
-        if finish.uploaded_agy_client {
-            raw["clientSecret"] = request.body["client_secret"].clone();
-        }
-    }
     if let Some(verified) = verified_openai_identity {
         apply_verified_codex_identity(&mut input, verified, true);
     }
@@ -3143,12 +3108,43 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
         apply_verified_grok_identity(&mut input, verified);
     }
 
+    // Serialize the Agy commit with workspace transitions and recheck the
+    // authenticated owner after the upstream round trips.
+    let agy_owner = if finish.provider_type == ProviderType::AgyOAuth {
+        Some(owner.ok_or_else(|| {
+            ApiError::forbidden("Antigravity login requires an active administrator session")
+        })?)
+    } else {
+        None
+    };
+    let _workspace = if agy_owner.is_some() {
+        Some(state.market_workspace.commands.lock().await)
+    } else {
+        None
+    };
     let managed_auth_operation = state.lock_managed_auth_operations().await;
+    if let Some((binding, headers)) = agy_owner {
+        let still_authorized =
+            require_web_admin_session(state, headers)
+                .await
+                .is_ok_and(|principal| {
+                    principal.oauth_login_binding_id(ProviderType::AgyOAuth, state, headers)
+                        == binding
+                });
+        if !still_authorized {
+            state
+                .mutate_oauth_logins(|store| store.mark_exchange_failed(&finish.session_id))
+                .await;
+            return Err(ApiError::forbidden(
+                "Antigravity authorization session is no longer active",
+            ));
+        }
+    }
     state
         .mutate_oauth_logins(|store| {
             store.ensure_exchange_commit_allowed(
                 &finish.session_id,
-                principal_id,
+                owner.map(|(binding, _)| binding),
                 finish.provider_type,
                 now_ms() as i64,
             )
@@ -3160,26 +3156,7 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
             if let Some(subject) = verified_openai_subject.as_deref() {
                 reuse_existing_codex_subject_account(store, &mut input, subject);
             }
-            // Google can return the same identity to both OAuth clients. Keep
-            // existing bindings by their original ID and scope new records.
-            if matches!(
-                input.provider_type,
-                ProviderType::AgyOAuth | ProviderType::AntigravityOAuth
-            ) {
-                if let Some(id) = input.id.as_deref() {
-                    if store
-                        .find_for_provider(input.provider_type, Some(id))
-                        .is_none()
-                    {
-                        input.id = Some(format!(
-                            "{}_{:x}",
-                            input.provider_type.as_str(),
-                            Sha256::digest(id.as_bytes())
-                        ));
-                    }
-                }
-            }
-            manager_for(input.provider_type).finish_login(store, input)
+            manager_for(input.provider_type).finish_browser_login(store, input)
         })
         .await
     {
@@ -3203,7 +3180,6 @@ pub(in crate::api) async fn execute_account_login_token_exchange(
         .await
         .map_err(oauth_login_api_error)?;
     drop(managed_auth_operation);
-    state.schedule_gemini_v1internal_project_enrichment(account.provider_type, &account.id);
 
     finish.status = OAuthLoginStatus::TokenExchanged;
     finish.account_id = Some(account.id.clone());
@@ -3379,7 +3355,7 @@ pub(in crate::api) async fn execute_account_login_profile_request(
 
     if !matches!(
         provider_type,
-        ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
+        ProviderType::GeminiCli | ProviderType::AgyOAuth
     ) {
         return Ok(None);
     }
@@ -3457,7 +3433,7 @@ pub(in crate::api) async fn delete_account(
                 .cancel_managed_auth_for_principal_under_operation_guard(
                     &managed_auth_operation,
                     provider_type,
-                    &principal.oauth_binding_id(),
+                    &principal.oauth_login_binding_id(provider_type, &state, &headers),
                     now_ms() as i64,
                 )
                 .await;
@@ -3534,6 +3510,13 @@ pub(in crate::api) async fn refresh_account(
         .find_account_by_id(&id)
         .await
         .ok_or_else(|| ApiError::not_found("account not found"))?;
+    if existing.provider_type == ProviderType::AgyOAuth
+        && !crate::domain::accounts::agy::issued_to_this_client(&existing)
+    {
+        return Err(ApiError::bad_request(
+            "Antigravity account requires a new web authorization",
+        ));
+    }
 
     if existing.provider_type == ProviderType::GitHubCopilot {
         ensure_managed_account_outbound_allowed(&state, &existing).await?;
@@ -4195,80 +4178,6 @@ mod tests {
             )),
         )
         .unwrap()
-    }
-
-    #[tokio::test]
-    async fn antigravity_service_reset_requires_admin_and_current_identity() {
-        use crate::domain::accounts::antigravity_access::{
-            service_blocked, AntigravityService as Service,
-        };
-        let state = account_api_test_state("antigravity-service-reset");
-        let account = state.mutate_accounts_immediate(|accounts| accounts.upsert(
-            serde_json::from_value(json!({"id":"reset-agy","providerType":"agy_oauth","accessToken":"private-bearer"})).unwrap()
-        )).await.unwrap();
-        let incarnation = state
-            .accounts_snapshot()
-            .await
-            .account_incarnation(&account.id)
-            .unwrap();
-        let fence = crate::state::AntigravityServiceFence::capture(
-            &account,
-            incarnation,
-            crate::domain::antigravity_identity::antigravity_client_identity_for(
-                account.provider_type,
-            ),
-        )
-        .unwrap();
-        state
-            .block_antigravity_service(&fence, Service::Inference)
-            .await
-            .unwrap();
-        let input = |generation| {
-            Json(ResetAntigravityServiceRequest {
-                auth_identity_generation: generation,
-                service: Service::Inference,
-            })
-        };
-        let error = reset_antigravity_service(
-            State(state.clone()),
-            HeaderMap::new(),
-            Path(account.id.clone()),
-            input(account.auth_identity_generation),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.status, StatusCode::UNAUTHORIZED);
-        assert!(service_blocked(
-            &state.find_account_by_id(&account.id).await.unwrap(),
-            Service::Inference
-        ));
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-tokenswitch-web-user-email",
-            HeaderValue::from_static("owner@example.com"),
-        );
-        assert!(reset_antigravity_service(
-            State(state.clone()),
-            headers.clone(),
-            Path(account.id.clone()),
-            input(account.auth_identity_generation + 1)
-        )
-        .await
-        .is_err());
-        let Json(response) = reset_antigravity_service(
-            State(state.clone()),
-            headers,
-            Path(account.id.clone()),
-            input(account.auth_identity_generation),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response, json!({"ok":true,"changed":true}));
-        assert!(!service_blocked(
-            &state.find_account_by_id(&account.id).await.unwrap(),
-            Service::Inference
-        ));
-        assert!(!response.to_string().contains("private-bearer"));
     }
 
     #[test]
@@ -5286,172 +5195,6 @@ mod tests {
         assert_eq!(
             account.refresh_token.as_deref(),
             Some("quota-commit-state-refresh")
-        );
-
-        server.abort();
-        drop(state);
-        std::fs::remove_dir_all(config_dir).unwrap();
-    }
-
-    #[tokio::test]
-    async fn antigravity_quota_401_refreshes_the_same_account_and_replays_once() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let token_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let load_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let quota_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let token_requests_for_route = std::sync::Arc::clone(&token_requests);
-        let load_requests_for_route = std::sync::Arc::clone(&load_requests);
-        let quota_requests_for_route = std::sync::Arc::clone(&quota_requests);
-        let upstream = axum::Router::new().fallback(axum::routing::post(
-            move |uri: axum::http::Uri, headers: HeaderMap, body: bytes::Bytes| {
-                let token_requests = std::sync::Arc::clone(&token_requests_for_route);
-                let load_requests = std::sync::Arc::clone(&load_requests_for_route);
-                let quota_requests = std::sync::Arc::clone(&quota_requests_for_route);
-                async move {
-                    let authorization = headers
-                        .get("authorization")
-                        .and_then(|value| value.to_str().ok());
-                    match uri.path() {
-                        "/token" => {
-                            assert_eq!(
-                                token_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
-                                0
-                            );
-                            let body = std::str::from_utf8(&body).unwrap();
-                            assert!(body.contains("grant_type=refresh_token"), "{body}");
-                            assert!(body.contains("refresh_token=gemini-old-refresh"), "{body}");
-                            assert!(body.contains("client_id=gemini-test-client"), "{body}");
-                            assert!(body.contains("client_secret=gemini-test-secret"), "{body}");
-                            (
-                                StatusCode::OK,
-                                Json(json!({
-                                    "access_token": "gemini-new-access",
-                                    "refresh_token": "gemini-new-refresh",
-                                    "token_type": "Bearer",
-                                    "expires_in": 3600
-                                })),
-                            )
-                        }
-                        "/v1internal:loadCodeAssist" => {
-                            let request = load_requests
-                                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                                + 1;
-                            match request {
-                                1 => {
-                                    assert_eq!(authorization, Some("Bearer gemini-old-access"));
-                                    (
-                                        StatusCode::UNAUTHORIZED,
-                                        Json(json!({"error": {"message": "expired"}})),
-                                    )
-                                }
-                                2 => {
-                                    assert_eq!(authorization, Some("Bearer gemini-new-access"));
-                                    (
-                                        StatusCode::OK,
-                                        Json(json!({
-                                            "cloudaicompanionProject": {"id": "gemini-test-project"},
-                                            "currentTier": {"name": "PRO"}
-                                        })),
-                                    )
-                                }
-                                _ => panic!("unexpected loadCodeAssist replay {request}"),
-                            }
-                        }
-                        "/v1internal:retrieveUserQuota" => {
-                            assert_eq!(
-                                quota_requests
-                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst),
-                                0
-                            );
-                            assert_eq!(authorization, Some("Bearer gemini-new-access"));
-                            let body: Value = serde_json::from_slice(&body).unwrap();
-                            assert_eq!(body["project"], "gemini-test-project");
-                            (
-                                StatusCode::OK,
-                                Json(json!({
-                                    "buckets": [{
-                                        "modelId": "gemini-2.5-pro",
-                                        "remainingFraction": 0.75
-                                    }]
-                                })),
-                            )
-                        }
-                        path => panic!("unexpected Gemini quota test request: {path}"),
-                    }
-                }
-            },
-        ));
-        let server = tokio::spawn(async move {
-            axum::serve(listener, upstream).await.unwrap();
-        });
-
-        let state = account_api_test_state("gemini-quota-401-replay");
-        let config_dir = state.config_dir.clone();
-        let account_id = "gemini-quota-401-account";
-        let token_url = format!("http://{address}/token");
-        let code_assist_base_url = format!("http://{address}");
-        state
-            .mutate_accounts_immediate(move |accounts| {
-                accounts.upsert(
-                    serde_json::from_value(json!({
-                        "id": account_id,
-                        "providerType": "antigravity_oauth",
-                        "accessToken": "gemini-old-access",
-                        "refreshToken": "gemini-old-refresh",
-                        "tokenType": "Bearer",
-                        "expiresAt": i64::MAX,
-                        "raw": {
-                            "clientId": "gemini-test-client",
-                            "clientSecret": "gemini-test-secret",
-                            "testOAuthTokenUrl": token_url,
-                            "testGeminiCodeAssistBaseUrl": code_assist_base_url
-                        }
-                    }))
-                    .unwrap(),
-                )
-            })
-            .await
-            .unwrap();
-
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "x-tokenswitch-web-user-email",
-            HeaderValue::from_static("owner@example.com"),
-        );
-        let Json(response) = account_quota(
-            State(state.clone()),
-            headers,
-            Path(account_id.to_string()),
-            Query(AccountQuotaQuery {
-                refresh: Some(true),
-                force: Some(true),
-            }),
-        )
-        .await
-        .unwrap();
-
-        assert!(response.ok);
-        assert!(response.refreshed);
-        let quota = response.quota.unwrap();
-        assert!(quota.success);
-        assert_eq!(quota.tiers.len(), 1);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert_eq!(quota_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        let live = state.find_account_by_id(account_id).await.unwrap();
-        assert_eq!(live.access_token.as_deref(), Some("gemini-new-access"));
-        assert_eq!(live.refresh_token.as_deref(), Some("gemini-new-refresh"));
-        let persisted =
-            crate::domain::accounts::store::AccountStore::load_or_default(&config_dir).unwrap();
-        let persisted = persisted
-            .find_for_provider(ProviderType::AntigravityOAuth, Some(account_id))
-            .unwrap();
-        assert_eq!(persisted.access_token.as_deref(), Some("gemini-new-access"));
-        assert_eq!(
-            persisted.refresh_token.as_deref(),
-            Some("gemini-new-refresh")
         );
 
         server.abort();

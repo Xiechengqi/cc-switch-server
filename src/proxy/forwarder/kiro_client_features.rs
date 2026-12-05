@@ -264,7 +264,7 @@ async fn execute_kiro_hosted_search(
         .execution
         .managed_account_identity_target()
         .ok_or_else(|| ProxyError::bad_request("Kiro search requires a bound account"))?;
-    let http = forward_http_client(&options.state, &options.execution).await?;
+    let http = options.state.http_client().await;
     let version = kiro_provider::runtime_client_version(&options.state, provider_type).await;
     for attempt in 0..2 {
         let accounts = revalidate_execution_before_account_lease(

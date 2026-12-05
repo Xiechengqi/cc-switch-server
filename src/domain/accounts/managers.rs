@@ -33,7 +33,6 @@ pub enum AccountManagerSupport {
 pub enum AccountLoginFlowKind {
     #[serde(rename = "browser_oauth")]
     BrowserOAuth,
-    WebPaste,
     DeviceCode,
     CliManualCallback,
 }
@@ -437,61 +436,23 @@ impl AccountProviderDriver {
             provider_type.as_str()
         )))
     }
-}
 
-impl AccountManager for AccountProviderDriver {
-    fn capability(&self, _provider_type: ProviderType) -> AccountManagerCapability {
-        manual_capability(self.provider_type)
+    pub(crate) fn finish_browser_login(
+        &self,
+        store: &mut AccountStore,
+        input: UpsertAccountInput,
+    ) -> Result<Account, AccountManagerError> {
+        super::oauth::ensure_oauth_available(input.provider_type)
+            .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
+        self.persist_login(store, input)
     }
 
-    fn start_login(&self, provider_type: ProviderType) -> Result<LoginStart, AccountManagerError> {
-        self.ensure_provider_type(provider_type)?;
-        if let Some((_, reason)) = provider_type.retirement() {
-            return Err(AccountManagerError::Unsupported(reason));
-        }
-        Err(AccountManagerError::Unsupported(match provider_type {
-            ProviderType::ClaudeOAuth => {
-                "claude oauth browser login is disabled until real account validation; use login exchange/import preview"
-            }
-            ProviderType::CodexOAuth => {
-                "codex oauth browser login is disabled until real account validation; use login exchange/import preview"
-            }
-            ProviderType::GeminiCli => {
-                "gemini oauth browser login is disabled until real account validation; use login exchange/import preview"
-            }
-            ProviderType::GitHubCopilot => {
-                "github copilot device import is available via /api/accounts/copilot/device/start|poll; native login remains disabled until real proxy validation"
-            }
-            ProviderType::DeepSeekAccount => {
-                "deepseek account password login is disabled; import an access token/session snapshot"
-            }
-            ProviderType::KiroOAuth => {
-                "kiro device import is available via /api/accounts/kiro/device/start|poll; native login remains disabled until real proxy validation"
-            }
-            ProviderType::AmazonQOAuth => {
-                "Amazon Q device import is available via /api/accounts/amazon-q/device/start|poll; native login remains live-pending"
-            }
-            ProviderType::CursorOAuth => "Cursor OAuth is retired",
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-                "antigravity oauth browser login is disabled until real account validation; use login exchange/import preview"
-            }
-            ProviderType::CursorApiKey | ProviderType::OllamaCloud => {
-                "api key providers use direct account upsert"
-            }
-            _ => "account login flow is not implemented for this provider type",
-        }))
-    }
-
-    fn finish_login(
+    fn persist_login(
         &self,
         store: &mut AccountStore,
         mut input: UpsertAccountInput,
     ) -> Result<Account, AccountManagerError> {
         self.ensure_provider_type(input.provider_type)?;
-        input
-            .provider_type
-            .ensure_active()
-            .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
         validate_required_account_credential(&input)?;
         if let Some(account_id) = input.id.as_deref() {
             if let Some(existing) = store
@@ -554,6 +515,59 @@ impl AccountManager for AccountProviderDriver {
             input.raw = Some(raw);
         }
         Ok(store.upsert(input))
+    }
+}
+
+impl AccountManager for AccountProviderDriver {
+    fn capability(&self, _provider_type: ProviderType) -> AccountManagerCapability {
+        manual_capability(self.provider_type)
+    }
+
+    fn start_login(&self, provider_type: ProviderType) -> Result<LoginStart, AccountManagerError> {
+        self.ensure_provider_type(provider_type)?;
+        if let Some((_, reason)) = provider_type.retirement() {
+            return Err(AccountManagerError::Unsupported(reason));
+        }
+        Err(AccountManagerError::Unsupported(match provider_type {
+            ProviderType::ClaudeOAuth => {
+                "claude oauth browser login is disabled until real account validation; use login exchange/import preview"
+            }
+            ProviderType::CodexOAuth => {
+                "codex oauth browser login is disabled until real account validation; use login exchange/import preview"
+            }
+            ProviderType::GeminiCli => {
+                "gemini oauth browser login is disabled until real account validation; use login exchange/import preview"
+            }
+            ProviderType::GitHubCopilot => {
+                "github copilot device import is available via /api/accounts/copilot/device/start|poll; native login remains disabled until real proxy validation"
+            }
+            ProviderType::DeepSeekAccount => {
+                "deepseek account password login is disabled; import an access token/session snapshot"
+            }
+            ProviderType::KiroOAuth => {
+                "kiro device import is available via /api/accounts/kiro/device/start|poll; native login remains disabled until real proxy validation"
+            }
+            ProviderType::AmazonQOAuth => {
+                "Amazon Q device import is available via /api/accounts/amazon-q/device/start|poll; native login remains live-pending"
+            }
+            ProviderType::CursorOAuth => "Cursor OAuth is retired",
+            ProviderType::CursorApiKey | ProviderType::OllamaCloud => {
+                "api key providers use direct account upsert"
+            }
+            _ => "account login flow is not implemented for this provider type",
+        }))
+    }
+
+    fn finish_login(
+        &self,
+        store: &mut AccountStore,
+        input: UpsertAccountInput,
+    ) -> Result<Account, AccountManagerError> {
+        input
+            .provider_type
+            .ensure_active()
+            .map_err(|error| AccountManagerError::CredentialUnavailable(error.to_string()))?;
+        self.persist_login(store, input)
     }
 
     fn get_valid_token(
@@ -696,7 +710,8 @@ pub fn manager_registration_for(provider_type: ProviderType) -> AccountManagerRe
 
 fn account_manager_kind_for(provider_type: ProviderType) -> AccountManagerKind {
     match provider_type {
-        ProviderType::ClaudeOAuth
+        ProviderType::AgyOAuth
+        | ProviderType::ClaudeOAuth
         | ProviderType::CodexOAuth
         | ProviderType::GrokOAuth
         | ProviderType::GitHubCopilot
@@ -709,10 +724,10 @@ fn account_manager_kind_for(provider_type: ProviderType) -> AccountManagerKind {
         | ProviderType::TraeSolo
         | ProviderType::TraeRaw
         | ProviderType::TraeIntl
-        | ProviderType::CursorOAuth
-        | ProviderType::AntigravityOAuth
-        | ProviderType::AgyOAuth => AccountManagerKind::NativeOAuth,
-        ProviderType::GeminiCli | ProviderType::DeepSeekAccount => AccountManagerKind::ImportOnly,
+        | ProviderType::CursorOAuth => AccountManagerKind::NativeOAuth,
+        ProviderType::AntigravityOAuth
+        | ProviderType::GeminiCli
+        | ProviderType::DeepSeekAccount => AccountManagerKind::ImportOnly,
         ProviderType::Claude
         | ProviderType::ClaudeAuth
         | ProviderType::Codex
@@ -1000,6 +1015,7 @@ fn validate_fixed_oauth_token_pair(
 pub fn registered_account_managers() -> Vec<AccountManagerRegistration> {
     account_provider_types()
         .into_iter()
+        .chain([ProviderType::AgyOAuth])
         .map(manager_registration_for)
         .collect()
 }
@@ -1007,6 +1023,7 @@ pub fn registered_account_managers() -> Vec<AccountManagerRegistration> {
 pub fn all_capabilities() -> Vec<AccountManagerCapability> {
     account_provider_types()
         .into_iter()
+        .chain([ProviderType::AgyOAuth])
         .map(capability_for)
         .collect()
 }
@@ -1019,7 +1036,7 @@ pub fn account_import_templates() -> Vec<AccountImportTemplate> {
         .collect()
 }
 
-fn account_provider_types() -> [ProviderType; 23] {
+fn account_provider_types() -> [ProviderType; 21] {
     [
         ProviderType::ClaudeOAuth,
         ProviderType::CodexOAuth,
@@ -1038,8 +1055,6 @@ fn account_provider_types() -> [ProviderType; 23] {
         ProviderType::TraeIntl,
         ProviderType::CursorOAuth,
         ProviderType::CursorApiKey,
-        ProviderType::AntigravityOAuth,
-        ProviderType::AgyOAuth,
         ProviderType::OllamaCloud,
         ProviderType::AwsBedrock,
         ProviderType::Nvidia,
@@ -1108,7 +1123,9 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         },
         manager_kind,
         support: AccountManagerSupport::ManualTokenStore,
-        status: if provider_type.is_retired() {
+        status: if provider_type == ProviderType::AgyOAuth && supports_start_login {
+            "native_login_refresh"
+        } else if provider_type.is_retired() {
             "retired"
         } else if deprecated_for_inference {
             "metadata_only"
@@ -1123,7 +1140,9 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         } else {
             "manual_api_key_available"
         },
-        blocking_reason: if let Some((_, reason)) = provider_type.retirement() {
+        blocking_reason: if provider_type == ProviderType::AgyOAuth {
+            (!supports_start_login).then_some(super::agy::MISSING_REGISTRATION)
+        } else if let Some((_, reason)) = provider_type.retirement() {
             Some(reason)
         } else if deprecated_for_inference {
             Some(
@@ -1153,7 +1172,7 @@ fn manual_capability(provider_type: ProviderType) -> AccountManagerCapability {
         credential_ownership,
         deprecated_for_inference,
         migration_target: if let Some((target, _)) = provider_type.retirement() {
-            Some(target)
+            target
         } else {
             deprecated_for_inference.then_some("provider")
         },
@@ -1171,6 +1190,7 @@ pub(crate) fn account_credential_ownership(
 ) -> AccountCredentialOwnership {
     match provider_type {
         ProviderType::ClaudeOAuth
+        | ProviderType::AgyOAuth
         | ProviderType::CodexOAuth
         | ProviderType::GrokOAuth
         | ProviderType::GitHubCopilot
@@ -1183,10 +1203,9 @@ pub(crate) fn account_credential_ownership(
         | ProviderType::WorkBuddyOAuth
         | ProviderType::TraeSolo
         | ProviderType::TraeRaw
-        | ProviderType::TraeIntl
-        | ProviderType::AntigravityOAuth
-        | ProviderType::AgyOAuth => AccountCredentialOwnership::ManagedAccount,
-        ProviderType::CursorOAuth
+        | ProviderType::TraeIntl => AccountCredentialOwnership::ManagedAccount,
+        ProviderType::AntigravityOAuth
+        | ProviderType::CursorOAuth
         | ProviderType::GeminiCli
         | ProviderType::CursorApiKey
         | ProviderType::OllamaCloud
@@ -1204,14 +1223,6 @@ pub(crate) fn account_credential_ownership(
 
 fn login_flows_for(provider_type: ProviderType) -> Vec<AccountLoginFlowCapability> {
     let mut flows = Vec::new();
-    if provider_type == ProviderType::AgyOAuth {
-        flows.push(AccountLoginFlowCapability {
-            kind: AccountLoginFlowKind::WebPaste,
-            supports_callback: false,
-            supports_poll: false,
-            supports_cancel: true,
-        });
-    }
     if provider_type.is_buddy_oauth() {
         flows.push(AccountLoginFlowCapability {
             kind: AccountLoginFlowKind::BrowserOAuth,
@@ -1231,8 +1242,8 @@ fn login_flows_for(provider_type: ProviderType) -> Vec<AccountLoginFlowCapabilit
     if provider_login_request_shape_available(provider_type) {
         flows.push(AccountLoginFlowCapability {
             kind: AccountLoginFlowKind::BrowserOAuth,
-            supports_callback: true,
-            supports_poll: true,
+            supports_callback: provider_type != ProviderType::AgyOAuth,
+            supports_poll: provider_type != ProviderType::AgyOAuth,
             supports_cancel: true,
         });
     }
@@ -1698,8 +1709,6 @@ mod tests {
             ProviderType::GitHubCopilot,
             ProviderType::KiroOAuth,
             ProviderType::DeepSeekAccount,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
             ProviderType::OllamaCloud,
             ProviderType::AwsBedrock,
             ProviderType::Nvidia,
@@ -1713,18 +1722,12 @@ mod tests {
             assert!(!capability.status.is_empty());
             let expected_login = matches!(
                 provider_type,
-                ProviderType::GitHubCopilot
-                    | ProviderType::KiroOAuth
-                    | ProviderType::AntigravityOAuth
-                    | ProviderType::AgyOAuth
+                ProviderType::GitHubCopilot | ProviderType::KiroOAuth
             );
             assert_eq!(capability.supports_start_login, expected_login);
             if matches!(
                 provider_type,
-                ProviderType::GitHubCopilot
-                    | ProviderType::KiroOAuth
-                    | ProviderType::AntigravityOAuth
-                    | ProviderType::AgyOAuth
+                ProviderType::GitHubCopilot | ProviderType::KiroOAuth
             ) {
                 assert!(capability.supports_refresh);
             } else {
@@ -1867,18 +1870,6 @@ mod tests {
                 false,
             ),
             (
-                ProviderType::AntigravityOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::LiveRefresh,
-                true,
-            ),
-            (
-                ProviderType::AgyOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::LiveRefresh,
-                true,
-            ),
-            (
                 ProviderType::OllamaCloud,
                 OAuthRefreshCapability::Unavailable,
                 OAuthQuotaCapability::LiveRefresh,
@@ -1904,8 +1895,29 @@ mod tests {
             ),
         ];
 
-        assert_eq!(cases.len(), account_provider_types().len());
-        for (provider_type, refresh, quota, binding_supported) in cases {
+        assert_eq!(cases.map(|(kind, ..)| kind), account_provider_types());
+        let agy_configured = crate::domain::accounts::agy::client_id().is_some();
+        let historical_only = [
+            (
+                ProviderType::AntigravityOAuth,
+                OAuthRefreshCapability::Unavailable,
+                OAuthQuotaCapability::CachedOnly,
+                false,
+            ),
+            (
+                ProviderType::AgyOAuth,
+                if agy_configured {
+                    OAuthRefreshCapability::OAuthRequest
+                } else {
+                    OAuthRefreshCapability::Unavailable
+                },
+                OAuthQuotaCapability::CachedOnly,
+                false,
+            ),
+        ];
+        for (provider_type, refresh, quota, binding_supported) in
+            cases.into_iter().chain(historical_only)
+        {
             let capability = capability_for(provider_type);
             assert_eq!(capability.refresh_capability, refresh, "{provider_type:?}");
             assert_eq!(capability.quota_capability, quota, "{provider_type:?}");
@@ -1932,7 +1944,7 @@ mod tests {
             assert_eq!(capability.inference_binding_supported, binding_supported);
             assert_eq!(
                 capability.credential_ownership,
-                if binding_supported {
+                if binding_supported || provider_type == ProviderType::AgyOAuth {
                     AccountCredentialOwnership::ManagedAccount
                 } else {
                     AccountCredentialOwnership::MetadataOnly
@@ -1942,12 +1954,19 @@ mod tests {
             assert_eq!(
                 capability.migration_target,
                 if let Some((target, _)) = provider_type.retirement() {
-                    Some(target)
+                    target
                 } else {
                     (!binding_supported).then_some("provider")
                 }
             );
         }
+
+        let agy = capability_for(ProviderType::AgyOAuth);
+        assert_eq!(agy.supports_start_login, agy_configured);
+        assert_eq!(
+            agy.blocking_reason,
+            (!agy_configured).then_some(crate::domain::accounts::agy::MISSING_REGISTRATION)
+        );
 
         let kiro = serde_json::to_value(capability_for(ProviderType::KiroOAuth)).unwrap();
         assert_eq!(kiro["supportsRefresh"], true);
@@ -1973,12 +1992,16 @@ mod tests {
         assert_eq!(codex.provider_type, ProviderType::CodexOAuth);
         assert_eq!(codex.kind, AccountManagerKind::NativeOAuth);
         assert_eq!(codex.manager, "native_oauth_account");
+        assert!(registrations.iter().any(|item| {
+            item.provider_type == ProviderType::AgyOAuth
+                && item.kind == AccountManagerKind::NativeOAuth
+        }));
         assert_eq!(
             registrations
                 .iter()
                 .filter(|item| item.kind == AccountManagerKind::NativeOAuth)
                 .count(),
-            16
+            15
         );
         assert_eq!(
             registrations

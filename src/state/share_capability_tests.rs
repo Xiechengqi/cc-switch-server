@@ -677,7 +677,7 @@ async fn capability_display_separates_driver_configuration_account_and_price_evi
     assert!(!implemented(&plan, VideoGenerate));
     for driver in ["special.antigravity", "special.agy"] {
         plan.driver_id = DriverId::parse(driver).unwrap();
-        assert!(implemented(&plan, WebSearch));
+        assert!(!implemented(&plan, WebSearch));
         assert!(!implemented(&plan, ImageGenerate));
     }
 }

@@ -92,8 +92,6 @@ pub fn value_metering_strategy(driver: &str) -> Option<&'static str> {
         | "oauth.grok_responses"
         | "oauth.kimi_code"
         | "http.openai_chat"
-        | "special.antigravity"
-        | "special.agy"
         | "special.copilot"
         | "aws.bedrock_sigv4"
         | "http.bedrock_bearer"
@@ -1299,7 +1297,14 @@ mod tests {
                             driver.as_str(),
                             coding_plan
                         ),
-                        driver.as_str() != "special.cursor",
+                        registry
+                            .drivers
+                            .iter()
+                            .find(|entry| &entry.driver_id == driver)
+                            .unwrap()
+                            .operations
+                            .forward
+                            != crate::domain::providers::registry::OperationSupport::Unsupported,
                         "{} / {}",
                         profile.profile_id,
                         driver

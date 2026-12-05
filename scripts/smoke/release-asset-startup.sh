@@ -78,6 +78,16 @@ for _ in $(seq 1 20); do
   if curl -fsS "http://127.0.0.1:${PORT}/version" >/dev/null 2>&1; then
     curl -fsS "http://127.0.0.1:${PORT}/" >"${CONFIG_DIR}/served-index.html"
     cmp web-dist/index.html "${CONFIG_DIR}/served-index.html"
+    curl -fsS "http://127.0.0.1:${PORT}/api/accounts/capabilities" | node -e '
+let raw = "";
+process.stdin.on("data", (chunk) => raw += chunk);
+process.stdin.on("end", () => {
+  const capability = JSON.parse(raw).capabilities.find((entry) => entry.providerType === "agy_oauth");
+  if (!capability?.supportsStartLogin || !capability.supportsRefresh || capability.inferenceBindingSupported !== false) {
+    throw new Error("release asset did not advertise the built-in Antigravity account login and refresh");
+  }
+});
+'
     sleep 2
     kill -0 "$PID"
     exit 0

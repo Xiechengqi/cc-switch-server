@@ -8,17 +8,6 @@ import {
 } from "./oauthQuotaKeys";
 
 describe("OAuth quota query keys", () => {
-  it("keeps Agy and Antigravity account caches independent", () => {
-    expect(oauthQuotaAccountKey("agy_oauth", "agy-account")).toEqual([
-      "agy_oauth",
-      "quota",
-      "agy-account",
-    ]);
-    expect(
-      oauthQuotaAccountKey("antigravity_oauth", "antigravity-account"),
-    ).toEqual(["antigravity_oauth", "quota", "antigravity-account"]);
-  });
-
   it("maps GitHub Copilot account caches to the footer query root", () => {
     expect(
       oauthQuotaAccountKey("github_copilot", "copilot-account", 7),

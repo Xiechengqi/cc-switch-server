@@ -1,4 +1,19 @@
 {
+  "agyCode": {
+    "generate": "Generate Google sign-in link",
+    "regenerate": "Generate a new link",
+    "invalidLink": "Invalid Google sign-in link.",
+    "copyFailed": "Copy failed. Select the link to copy it.",
+    "code": "One-time authorization code",
+    "add": "Add account",
+    "reauthorize": "Sign in again",
+    "description": "Sign in with Google and paste the one-time code here."
+  },
+  "providerRetirement": {
+    "status": "Provider retired",
+    "details": "Historical records",
+    "instructions": "Existing accounts and Share references are read-only. Unlink Shares before deleting the provider. Usage stays with the original account."
+  },
   "cursorRetirement": {
     "status": "Cursor is retired",
     "preview": "Migration preview",
@@ -94,23 +109,6 @@
     "loginWithAmazonQ": "Sign in with Amazon Q Developer",
     "title": "Amazon Q Developer",
     "userCodeHint": "Amazon Q Developer device verification code:"
-  },
-  "antigravityOauth": {
-    "serverSetupRequired": "This server needs the Agy application credential to exchange a code. Ask the administrator to install a release that includes it or configure the matching credential on the server, then try again.",
-    "invalidLink": "No valid Google sign-in link was returned. Cancel and try again.",
-    "authMethod": "Authorization method",
-    "webPaste": "Agy browser sign-in (paste a one-time code)",
-    "hub": "IDE / Hub (localhost callback)",
-    "code": "One-time authorization code",
-    "codeOnly": "Paste only the one-time code displayed by Google.",
-    "addAccount": "Add account",
-    "restart": "Generate a new authorization link",
-    "local": "Agy (localhost callback)",
-    "localOnly": "This method uses a callback on the Server machine. Select an existing account here or add one from the Server’s local management page.",
-    "openGoogle": "Open Google authorization page",
-    "waitLocal": "Complete authorization in the browser and wait for the local callback.",
-    "authStatus": "Antigravity authentication",
-    "loginWithGoogle": "Generate Google authorization link"
   },
   "apiKeyInput": {
     "hide": "Hide API Key",
@@ -934,9 +932,6 @@
     "authCenter": {
       "codeBuddyOauthDescription": "Manage CodeBuddy accounts for China and International sites",
       "workBuddyOauthDescription": "Manage WorkBuddy accounts for China and International sites",
-      "agyOauthDescription": "Manage Agy subscription accounts",
-      "agyOauthTitle": "Agy OAuth",
-      "antigravityOauthDescription": "Manage Antigravity subscription accounts",
       "capabilityLoadFailed": "Account capabilities could not be loaded. Authentication actions are paused.",
       "capabilityLoading": "Loading account capabilities...",
       "claudeOauthDescription": "Manage Claude official subscription accounts",

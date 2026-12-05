@@ -89,7 +89,6 @@ struct Candidate {
 /// Usage, role-only shells and opaque signatures are not generated output.
 #[derive(Debug, Default)]
 pub(super) struct GeminiTerminal {
-    v1internal_route: Option<super::ProxyRoute>,
     failed: bool,
     output_counts: GeminiOutputCounts,
     candidates: BTreeMap<i64, Candidate>,
@@ -98,13 +97,6 @@ pub(super) struct GeminiTerminal {
 }
 
 impl GeminiTerminal {
-    pub(super) fn for_v1internal_route(route: super::ProxyRoute) -> Self {
-        Self {
-            v1internal_route: Some(route),
-            ..Default::default()
-        }
-    }
-
     pub(super) fn retained_bytes(&self) -> usize {
         self.candidates
             .values()
@@ -151,9 +143,9 @@ impl GeminiTerminal {
                 .reported_usage(response, InputTokenSemantics::Inclusive),
             InputTokenSemantics::Inclusive,
         );
-        let object = response.as_object().ok_or_else(|| {
-            ProxyError::bad_gateway("Gemini v1internal response must be a JSON object")
-        })?;
+        let object = response
+            .as_object()
+            .ok_or_else(|| ProxyError::bad_gateway("Gemini response must be a JSON object"))?;
         self.blocked |= response
             .pointer("/promptFeedback/blockReason")
             .or_else(|| response.pointer("/prompt_feedback/block_reason"))
@@ -162,13 +154,13 @@ impl GeminiTerminal {
                 !reason.trim().is_empty() && reason.trim() != "BLOCK_REASON_UNSPECIFIED"
             });
         if let Some(candidates) = object.get("candidates") {
-            let candidates = candidates.as_array().ok_or_else(|| {
-                ProxyError::bad_gateway("Gemini v1internal candidates must be an array")
-            })?;
+            let candidates = candidates
+                .as_array()
+                .ok_or_else(|| ProxyError::bad_gateway("Gemini candidates must be an array"))?;
             for (position, candidate) in candidates.iter().enumerate() {
                 if !candidate.is_object() {
                     return Err(ProxyError::bad_gateway(
-                        "Gemini v1internal candidate must be a JSON object",
+                        "Gemini candidate must be a JSON object",
                     ));
                 }
                 let index = candidate_index(candidate, position)?;
@@ -211,12 +203,6 @@ impl GeminiTerminal {
                             return Err(ProxyError::bad_gateway(
                                 "Gemini CONTINUATION has no checkpoint for its candidate",
                             ));
-                        }
-                        if self
-                            .v1internal_route
-                            .is_some_and(|route| route != super::ProxyRoute::Gemini)
-                        {
-                            return Err(ProxyError::bad_gateway("Gemini generation requires a continuation that this client protocol cannot represent"));
                         }
                         state.output = true;
                     }
@@ -413,20 +399,11 @@ mod tests {
             assert!(terminal.observe(&late).is_err());
             assert!(!terminal.incomplete());
         }
-        let mut aggregate = super::super::streaming::GeminiV1InternalSseAggregator::new(
-            crate::proxy::ProxyRoute::Gemini,
-        );
+        let mut terminal = GeminiTerminal::default();
         for document in std::iter::once(&initial).chain(&valid) {
-            for part in format!("data: {document}\r\n\r\n").as_bytes().chunks(3) {
-                aggregate.push(part).unwrap();
-            }
+            terminal.observe(document).unwrap();
         }
-        let whole = aggregate.finish().unwrap();
-        assert_eq!(whole["candidates"][0]["finishReason"], "STOP");
-        assert!(whole["candidates"][0]["citationMetadata"].is_object());
-        assert!(whole["candidates"][0]["groundingMetadata"].is_object());
-        assert_eq!(whole["candidates"][1]["finishReason"], "MAX_TOKENS");
-        assert_eq!(whole["usageMetadata"]["promptTokenCount"], 9);
+        terminal.validate().unwrap();
     }
 
     #[test]

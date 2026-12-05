@@ -1,13 +1,10 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { Github, Sparkles } from "lucide-react";
 import { ClaudeIcon, CodexIcon, DeepSeekIcon } from "@/components/BrandIcons";
 import { ProviderIcon } from "@/components/ProviderIcon";
-import {
-  AntigravityAuthMethod, AntigravityOAuthSection, antigravityProviderForMethod,
-  type AntigravityAuthProvider, type AntigravityLoginMethod,
-} from "@/components/providers/forms/AntigravityOAuthSection";
 import { AmazonQOAuthSection } from "@/components/providers/forms/AmazonQOAuthSection";
+import { AntigravityOAuthSection } from "@/components/providers/forms/AntigravityOAuthSection";
 import { ClaudeOAuthSection } from "@/components/providers/forms/ClaudeOAuthSection";
 import { CodeBuddyOAuthSection } from "@/components/providers/forms/CodeBuddyOAuthSection";
 import { CodexOAuthSection } from "@/components/providers/forms/CodexOAuthSection";
@@ -23,7 +20,7 @@ import type { CodeBuddySite } from "@/lib/api/auth";
 import type { BuddyProviderType } from "@/lib/api/providers";
 
 interface AuthCenterProviderEntry {
-  providerType: ManagedAccountSectionProviderType;
+  providerType: ManagedAccountSectionProviderType | "agy_oauth";
   value: string;
   icon: ReactNode;
   title: string;
@@ -36,30 +33,21 @@ interface BuddyLoginOptions {
   onSiteChange: (product: BuddyProviderType, site: CodeBuddySite) => void;
 }
 
-function AntigravityAccounts({ providers }: { providers: AntigravityAuthProvider[] }) {
-  const [selected, setSelected] = useState<AntigravityLoginMethod>("web_paste");
-  const defaultMethod = providers.includes("agy_oauth") ? "web_paste" : "hub_localhost";
-  const active = providers.includes(antigravityProviderForMethod(selected)) ? selected : defaultMethod;
-  return (
-    <div className="space-y-4">
-      <AntigravityAuthMethod value={active} providers={providers} onChange={setSelected} />
-      <AntigravityOAuthSection key={active} method={active} showLoggedInAccounts />
-    </div>
-  );
-}
-
 // Capabilities decide eligibility; this registry supplies the product-specific
 // renderer. audit-ui-provider-matrix checks it against Rust account ownership.
 export function getAuthCenterProviders(
   t: TFunction,
   buddy: BuddyLoginOptions,
-  canShow: (providerType: string) => boolean,
 ): AuthCenterProviderEntry[] {
-  const antigravity = ([
-    { providerType: "agy_oauth" },
-    { providerType: "antigravity_oauth" },
-  ] as const).filter((entry) => canShow(entry.providerType));
   return [
+    {
+      providerType: "agy_oauth",
+      value: "antigravity",
+      icon: <ProviderIcon icon="gemini" name="Antigravity" size={24} />,
+      title: "Antigravity",
+      description: t("agyCode.description"),
+      content: <AntigravityOAuthSection />,
+    },
     {
       providerType: "claude_oauth",
       value: "claude",
@@ -174,14 +162,6 @@ export function getAuthCenterProviders(
       description: t("settings.authCenter.trae_raw_chat_intl", { defaultValue: "国际站聊天账号，使用独立凭据并指定上游模型。" }),
       content: <TraeOAuthSection authProvider="trae_raw_chat_intl" showLoggedInAccounts />,
     },
-    ...(antigravity.length ? [{
-      providerType: antigravity[0].providerType,
-      value: "antigravity",
-      icon: <Sparkles className="h-5 w-5" />,
-      title: "Antigravity",
-      description: t("settings.authCenter.antigravityOauthDescription"),
-      content: <AntigravityAccounts providers={antigravity.map((entry) => entry.providerType)} />,
-    }] : []),
     {
       providerType: "deepseek_account",
       value: "deepseek",

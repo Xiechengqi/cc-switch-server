@@ -3047,6 +3047,14 @@ pub(in crate::api) fn managed_auth_provider_label(provider_type: ProviderType) -
 }
 
 pub(in crate::api) fn account_is_authenticated(account: &Account) -> bool {
+    if account.provider_type == ProviderType::AgyOAuth {
+        return crate::domain::accounts::agy::issued_to_this_client(account)
+            && !account.needs_relogin
+            && crate::clients::oauth::refresh::account_has_refresh_token(account);
+    }
+    if account.provider_type.is_retired() {
+        return false;
+    }
     account
         .access_token
         .as_deref()
@@ -3319,7 +3327,7 @@ pub(in crate::api) fn map_managed_auth_account(
         })
         .flatten()
         .map(|profile| json!({ "site": profile.site }));
-    json!({
+    let mut summary = json!({
         "id": account.id,
         "provider": provider_label,
         "authIdentityGeneration": account.auth_identity_generation,
@@ -3346,7 +3354,11 @@ pub(in crate::api) fn map_managed_auth_account(
             "source": expiry_source,
             "kind": expiry_kind,
         }
-    })
+    });
+    if account.provider_type == ProviderType::AgyOAuth {
+        summary["requiresReauthorization"] = json!(!account_is_authenticated(account));
+    }
+    summary
 }
 
 pub(in crate::api) fn managed_auth_is_cli_oauth_flow(oauth_flow_mode: Option<&str>) -> bool {
@@ -3433,15 +3445,8 @@ pub(in crate::api) fn map_managed_auth_browser_login(
     } else {
         login.state.clone()
     };
-    let flow = if login.method == "web_paste" {
-        "web_paste"
-    } else if cli_prefix {
-        "cli_manual"
-    } else {
-        "browser"
-    };
-    let mut response = json!({
-        "flow": flow,
+    json!({
+        "flow": if login.provider_type == ProviderType::AgyOAuth { "web_paste" } else if cli_prefix { "cli_manual" } else { "browser" },
         "session_id": login.session_id,
         "provider": provider_label,
         "device_code": device_code,
@@ -3449,11 +3454,7 @@ pub(in crate::api) fn map_managed_auth_browser_login(
         "verification_uri": login.authorize_url,
         "expires_in": expires_in,
         "interval": interval,
-    });
-    if login.requires_agy_client_config {
-        response["requires_agy_client_config"] = json!(true);
-    }
-    response
+    })
 }
 
 pub(in crate::api) async fn web_managed_auth_account_by_id(
@@ -3478,33 +3479,39 @@ pub(in crate::api) async fn web_managed_auth_account_by_id(
     ))
 }
 
-pub(in crate::api) fn web_agy_oauth_client(
-    args: &Value,
-    provider_type: ProviderType,
-) -> Result<Option<crate::domain::accounts::oauth::AgyOAuthClient>, ApiError> {
-    let Some(value) = args.get("agyOAuthClient").filter(|value| !value.is_null()) else {
-        return Ok(None);
-    };
-    if provider_type != ProviderType::AgyOAuth {
-        return Err(ApiError::bad_request(
-            "OAuth client configuration is only accepted for Agy browser code login",
-        ));
-    }
-    serde_json::from_value(value.clone())
-        .map(Some)
-        .map_err(|_| ApiError::bad_request("Invalid Agy OAuth client configuration"))
-}
-
 pub(in crate::api) async fn web_managed_auth_start_login(
     state: ServerState,
     headers: HeaderMap,
     args: &Value,
 ) -> Result<Value, ApiError> {
     let provider_type = web_auth_provider_type(args)?;
-    let agy_oauth_client = web_agy_oauth_client(args, provider_type)?;
+    crate::domain::accounts::oauth::ensure_oauth_available(provider_type)
+        .map_err(ApiError::bad_request)?;
     let provider_label = managed_auth_provider_label(provider_type);
     let oauth_flow_mode = web_optional_string_any(args, &["oauthFlowMode", "oauth_flow_mode"]);
     let oauth_flow_mode_ref = oauth_flow_mode.as_deref();
+    if provider_type == ProviderType::AgyOAuth {
+        if oauth_flow_mode_ref.is_some_and(|mode| mode != "web_paste") {
+            return Err(ApiError::bad_request("Antigravity supports only web_paste"));
+        }
+        let response = start_account_login(
+            State(state),
+            headers,
+            Json(StartAccountLoginRequest {
+                provider_type,
+                redirect_uri: web_optional_string_any(args, &["redirectUri", "redirect_uri"]),
+            }),
+        )
+        .await?
+        .0;
+        return Ok(map_managed_auth_browser_login(
+            provider_label,
+            &response.login,
+            false,
+            300,
+            0,
+        ));
+    }
     if provider_type == ProviderType::CodexOAuth
         && managed_auth_is_cli_oauth_flow(oauth_flow_mode_ref)
     {
@@ -3698,28 +3705,19 @@ pub(in crate::api) async fn web_managed_auth_start_login(
             ))
         }
         _ => {
-            // Only the legacy Agy loopback flow derives its callback from the browser's host/port.
-            let redirect_uri = if provider_type == ProviderType::AgyOAuth
-                && oauth_flow_mode_ref != Some("localhost")
-            {
-                web_optional_string_any(args, &["redirectUri", "redirect_uri"])
-            } else {
-                Some(web_managed_auth_redirect_uri(
-                    &state,
-                    &headers,
-                    args,
-                    provider_type,
-                    oauth_flow_mode_ref,
-                ))
-            };
+            let redirect_uri = Some(web_managed_auth_redirect_uri(
+                &state,
+                &headers,
+                args,
+                provider_type,
+                oauth_flow_mode_ref,
+            ));
             let response = start_account_login(
                 State(state),
                 headers,
                 Json(StartAccountLoginRequest {
                     provider_type,
                     redirect_uri,
-                    oauth_flow_mode: oauth_flow_mode.clone(),
-                    agy_oauth_client,
                 }),
             )
             .await?
@@ -3969,7 +3967,6 @@ pub(in crate::api) async fn web_managed_auth_poll_for_account(
                     session_id: manual_session_id.map(str::to_string),
                     code: None,
                     execute_token_exchange: Some(true),
-                    agy_oauth_client: None,
                     expected_provider_type: Some(provider_type),
                 }),
             )
@@ -4244,6 +4241,9 @@ pub(in crate::api) async fn web_managed_auth_set_default_account(
 ) -> Result<Value, ApiError> {
     require_session(&state, &headers).await?;
     let provider_type = web_auth_provider_type(args)?;
+    provider_type
+        .ensure_active()
+        .map_err(ApiError::bad_request)?;
     let account_id = web_arg_string_any(args, &["accountId", "account_id"])?;
     if provider_type == ProviderType::CodexOAuth {
         state
@@ -4456,6 +4456,9 @@ pub(in crate::api) async fn web_managed_auth_logout(
 ) -> Result<Value, ApiError> {
     let principal = require_web_admin_session(&state, &headers).await?;
     let provider_type = web_auth_provider_type(args)?;
+    provider_type
+        .ensure_active()
+        .map_err(ApiError::bad_request)?;
     let managed_auth_operation = state.lock_managed_auth_operations().await;
     let reference_guard = state.lock_reference_mutations().await;
     let account_ids = state

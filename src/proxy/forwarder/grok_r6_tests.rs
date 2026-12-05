@@ -715,21 +715,15 @@ async fn grok_two_shares_retry_service_errors_but_observe_the_same_real_account_
             ("first", first),
             ("second", if limited { first } else { StatusCode::OK }),
         ] {
-            install_antigravity_test_share(
-                &state,
-                share,
-                AppKind::Codex,
-                ProviderType::GrokOAuth,
-                id,
-            )
-            .await;
+            install_bound_test_share(&state, share, AppKind::Codex, ProviderType::GrokOAuth, id)
+                .await;
             let (_, body) = r5_timing_input(ProxyRoute::CodexResponses, "grok-4.6", false);
             let result = Box::pin(forward_for_test_surface(
                 state.clone(),
                 ProxyRoute::CodexResponses,
                 id.clone(),
                 None,
-                antigravity_share_headers(share),
+                test_share_headers(share),
                 body,
             ))
             .await;

@@ -350,6 +350,7 @@ pub(in crate::api) async fn web_password_logout(
 ) -> Result<Json<Value>, ApiError> {
     let token = bearer_token(&headers)
         .ok_or_else(|| ApiError::unauthorized("authorization bearer token is required"))?;
+    let _operation = state.lock_managed_auth_operations().await;
     state.web_auth.logout(token).map_err(map_web_auth_error)?;
     Ok(Json(json!({ "ok": true })))
 }

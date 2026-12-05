@@ -309,54 +309,6 @@ export const serverProviderPresets: Readonly<
     "category": "third_party",
     "icon": "ollama"
   },
-  "claude.antigravity_oauth": {
-    "name": "Antigravity OAuth",
-    "websiteUrl": "https://antigravity.google",
-    "notes": "",
-    "settingsConfig": {
-      "env": {
-        "ANTHROPIC_BASE_URL": "https://daily-cloudcode-pa.googleapis.com",
-        "ANTHROPIC_MODEL": "claude-sonnet-4-6",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gemini-3.5-flash-low",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Gemini 3.5 Flash (Low)",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-6",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "Claude Sonnet 4.6",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-6-thinking",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "Claude Opus 4.6 (Thinking)"
-      },
-      "modelMapping": {
-        "mode": "single",
-        "upstreamModel": "claude-sonnet-4-6"
-      }
-    },
-    "category": "official",
-    "icon": "gemini",
-    "iconColor": "#1A73E8"
-  },
-  "claude.antigravity_cli": {
-    "name": "Antigravity CLI (agy)",
-    "websiteUrl": "https://antigravity.google",
-    "notes": "",
-    "settingsConfig": {
-      "env": {
-        "ANTHROPIC_BASE_URL": "https://daily-cloudcode-pa.googleapis.com",
-        "ANTHROPIC_MODEL": "claude-sonnet-4-6",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "gemini-3.5-flash-low",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL_NAME": "Gemini 3.5 Flash (Low)",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "claude-sonnet-4-6",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL_NAME": "Claude Sonnet 4.6",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "claude-opus-4-6-thinking",
-        "ANTHROPIC_DEFAULT_OPUS_MODEL_NAME": "Claude Opus 4.6 (Thinking)"
-      },
-      "modelMapping": {
-        "mode": "single",
-        "upstreamModel": "claude-sonnet-4-6"
-      }
-    },
-    "category": "official",
-    "icon": "gemini",
-    "iconColor": "#111827"
-  },
   "claude.github_copilot": {
     "name": "GitHub Copilot",
     "websiteUrl": "https://github.com/features/copilot",
@@ -906,52 +858,6 @@ export const serverProviderPresets: Readonly<
     "category": "official",
     "icon": "gemini",
     "iconColor": "#4285F4"
-  },
-  "gemini.antigravity_oauth": {
-    "name": "Antigravity OAuth",
-    "websiteUrl": "https://antigravity.google",
-    "notes": "Antigravity OAuth",
-    "settingsConfig": {
-      "env": {
-        "GOOGLE_GEMINI_BASE_URL": "https://daily-cloudcode-pa.googleapis.com",
-        "GEMINI_MODEL": "gemini-3.5-flash-medium"
-      },
-      "config": {
-        "general": {
-          "previewFeatures": true
-        }
-      },
-      "modelMapping": {
-        "mode": "single",
-        "upstreamModel": "gemini-3.5-flash-medium"
-      }
-    },
-    "category": "official",
-    "icon": "gemini",
-    "iconColor": "#1A73E8"
-  },
-  "gemini.antigravity_cli": {
-    "name": "Antigravity CLI (agy)",
-    "websiteUrl": "https://antigravity.google",
-    "notes": "Antigravity CLI (agy)",
-    "settingsConfig": {
-      "env": {
-        "GOOGLE_GEMINI_BASE_URL": "https://daily-cloudcode-pa.googleapis.com",
-        "GEMINI_MODEL": "gemini-3.5-flash-medium"
-      },
-      "config": {
-        "general": {
-          "previewFeatures": true
-        }
-      },
-      "modelMapping": {
-        "mode": "single",
-        "upstreamModel": "gemini-3.5-flash-medium"
-      }
-    },
-    "category": "official",
-    "icon": "gemini",
-    "iconColor": "#111827"
   },
   "claude.kimi_coding_api_key": {
     "name": "Kimi API Key",

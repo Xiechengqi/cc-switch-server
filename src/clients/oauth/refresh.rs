@@ -205,6 +205,8 @@ pub fn account_has_refresh_token(account: &Account) -> bool {
 
 pub fn account_needs_native_refresh(account: &Account, now_ms: i64) -> bool {
     !account.needs_relogin
+        && (account.provider_type != ProviderType::AgyOAuth
+            || crate::domain::accounts::agy::issued_to_this_client(account))
         && provider_native_refresh_available(account.provider_type)
         && account_has_refresh_token(account)
         && (account
@@ -244,9 +246,7 @@ pub async fn execute_native_account_refresh_with_receipt_hook<F>(
 where
     F: FnMut(&AccountRefreshUpdate) -> Result<(), AccountRefreshFailure>,
 {
-    account
-        .provider_type
-        .ensure_active()
+    crate::domain::accounts::oauth::ensure_oauth_available(account.provider_type)
         .map_err(|error| AccountRefreshFailure::bad_request(error.to_string()))?;
     if let Some(failure) = refresh_guard.coalesced_native_failure_for(account) {
         return Err(AccountRefreshFailure {
@@ -496,7 +496,11 @@ where
             }
         };
         if !response.status.is_success() {
-            let classified = classify_oauth_error(Some(response.status.as_u16()), &response.body);
+            let classified = classify_oauth_response(
+                account.provider_type,
+                response.status.as_u16(),
+                &response.body,
+            );
             let failure = AccountRefreshFailure::from_classification(
                 Some(response.status.as_u16()),
                 classified,
@@ -518,10 +522,19 @@ where
         })?;
         let token_response: OAuthTokenResponse =
             serde_json::from_value(raw.clone()).map_err(|error| {
+                if account.provider_type == ProviderType::AgyOAuth {
+                    return AccountRefreshFailure::outcome_unknown(
+                        "Google returned invalid Antigravity refresh fields",
+                    );
+                }
                 AccountRefreshFailure::outcome_unknown(format!(
                     "OAuth refresh response is missing token fields: {error}"
                 ))
             })?;
+        if account.provider_type == ProviderType::AgyOAuth {
+            crate::domain::accounts::agy::validate_token_response(&token_response, false)
+                .map_err(AccountRefreshFailure::outcome_unknown)?;
+        }
         let receipt = refresh_update_from_token_response(
             account.provider_type,
             &token_response,
@@ -543,9 +556,7 @@ pub async fn validate_native_account_refresh_receipt(
     account: &Account,
     mut update: AccountRefreshUpdate,
 ) -> Result<AccountRefreshUpdate, AccountRefreshFailure> {
-    account
-        .provider_type
-        .ensure_active()
+    crate::domain::accounts::oauth::ensure_oauth_available(account.provider_type)
         .map_err(|e| AccountRefreshFailure::bad_request(e.to_string()))?;
     let raw = update.raw.clone().unwrap_or(serde_json::Value::Null);
     if account.provider_type == ProviderType::CodexOAuth {
@@ -979,8 +990,14 @@ pub async fn execute_oauth_token_request(
     context: impl Into<String>,
 ) -> Result<(OAuthTokenResponse, serde_json::Value), AccountRefreshFailure> {
     let context = context.into();
-    provider_type
-        .ensure_active()
+    if provider_type == ProviderType::AgyOAuth
+        && request.url != crate::domain::accounts::agy::TOKEN_URL
+    {
+        return Err(AccountRefreshFailure::bad_request(
+            "Invalid Antigravity token endpoint",
+        ));
+    }
+    crate::domain::accounts::oauth::ensure_oauth_available(provider_type)
         .map_err(|e| AccountRefreshFailure::bad_request(e.to_string()))?;
     let requests = oauth_token_request_fallbacks(provider_type, request);
     let mut last_error = None;
@@ -1004,6 +1021,38 @@ pub async fn execute_oauth_token_request(
     }))
 }
 
+fn classify_oauth_response(
+    provider_type: ProviderType,
+    status: u16,
+    body: &str,
+) -> OAuthErrorClassification {
+    if provider_type != ProviderType::AgyOAuth {
+        return classify_oauth_error(Some(status), body);
+    }
+    let response = serde_json::from_str::<serde_json::Value>(body).ok();
+    let code = response.as_ref().and_then(|value| value["error"].as_str());
+    // Use structured Google error codes. Descriptions may echo request data.
+    let mut error = classify_oauth_error(Some(status), code.unwrap_or_default());
+    error.message = match code {
+        Some("invalid_client" | "unauthorized_client") => {
+            error.kind = OAuthErrorKind::ProviderRejected;
+            error.retryable = false;
+            error.immediate_relogin = false;
+            error.refresh_token_may_have_rotated = false;
+            "Google rejected the built-in Antigravity OAuth registration".into()
+        }
+        Some("invalid_grant") => {
+            error.immediate_relogin = true;
+            "Google rejected the Antigravity authorization grant".into()
+        }
+        _ => format!(
+            "Google rejected the Antigravity OAuth request ({:?})",
+            error.kind
+        ),
+    };
+    error
+}
+
 pub async fn execute_oauth_json_request(
     http: &reqwest::Client,
     provider_type: ProviderType,
@@ -1015,7 +1064,8 @@ pub async fn execute_oauth_json_request(
         .await
         .map_err(|error| AccountRefreshFailure::request_failed(context.clone(), error))?;
     if !response.status.is_success() {
-        let classified = classify_oauth_error(Some(response.status.as_u16()), &response.body);
+        let classified =
+            classify_oauth_response(provider_type, response.status.as_u16(), &response.body);
         return Err(AccountRefreshFailure::from_classification(
             Some(response.status.as_u16()),
             classified,
@@ -1041,7 +1091,8 @@ async fn execute_single_oauth_token_request(
         .await
         .map_err(|error| AccountRefreshFailure::request_failed(context.to_string(), error))?;
     if !response.status.is_success() {
-        let classified = classify_oauth_error(Some(response.status.as_u16()), &response.body);
+        let classified =
+            classify_oauth_response(provider_type, response.status.as_u16(), &response.body);
         return Err(AccountRefreshFailure::from_classification(
             Some(response.status.as_u16()),
             classified,
@@ -1055,11 +1106,20 @@ async fn execute_single_oauth_token_request(
     })?;
     let token_response: OAuthTokenResponse =
         serde_json::from_value(raw.clone()).map_err(|error| {
+            if provider_type == ProviderType::AgyOAuth {
+                return AccountRefreshFailure::parse(
+                    "Google returned invalid Antigravity token fields",
+                );
+            }
             AccountRefreshFailure::parse(format!(
                 "{context} response is missing token fields for {}: {error}",
                 provider_type.as_str()
             ))
         })?;
+    if provider_type == ProviderType::AgyOAuth {
+        crate::domain::accounts::agy::validate_token_response(&token_response, true)
+            .map_err(AccountRefreshFailure::parse)?;
+    }
     Ok((token_response, raw))
 }
 
@@ -1776,103 +1836,6 @@ mod tests {
         assert_eq!(requests.load(Ordering::SeqCst), 2);
         assert_ne!(second_error.message, first_error.message);
         assert!(second_error.message.contains("attempt 2"));
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn google_refresh_preserves_imported_client_credentials_across_rotations() {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = Arc::new(AtomicUsize::new(0));
-        let requests_for_route = Arc::clone(&requests);
-        let bodies = Arc::new(StdMutex::new(Vec::new()));
-        let bodies_for_route = Arc::clone(&bodies);
-        let upstream = Router::new().route(
-            "/token",
-            post(move |body: String| {
-                let requests = Arc::clone(&requests_for_route);
-                let bodies = Arc::clone(&bodies_for_route);
-                async move {
-                    let request = requests.fetch_add(1, Ordering::SeqCst) + 1;
-                    bodies.lock().unwrap().push(body);
-                    Json(serde_json::json!({
-                        "access_token": format!("google-access-{request}"),
-                        "token_type": "Bearer",
-                        "expires_in": 3600
-                    }))
-                }
-            }),
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, upstream).await.unwrap();
-        });
-        let token_url = format!("http://{address}/token");
-
-        for (index, provider_type) in [ProviderType::AgyOAuth, ProviderType::AntigravityOAuth]
-            .into_iter()
-            .enumerate()
-        {
-            let mut account = account(
-                provider_type,
-                Some("expired-google-access"),
-                Some("manual-google-refresh"),
-                Some(1),
-            );
-            account.id = format!("google-import-refresh-{index}");
-            account.raw = Some(serde_json::json!({
-                "clientId": "manual-google-client",
-                "clientSecret": "manual-google-secret",
-                "testOAuthTokenUrl": token_url.clone(),
-                "profile": {"email": "google@example.com"},
-                "token": {
-                    "access_token": "expired-google-access",
-                    "refresh_token": "manual-google-refresh"
-                }
-            }));
-            let locks = AccountRefreshLocks::default();
-
-            for refresh_index in 0..2 {
-                let mut guard = locks.lock(provider_type, &account.id).await;
-                let update = execute_native_account_refresh(
-                    &reqwest::Client::new(),
-                    &account,
-                    1_000_000 + refresh_index,
-                    60_000,
-                    &mut guard,
-                )
-                .await
-                .unwrap();
-                if let Some(access_token) = update.access_token {
-                    account.access_token = Some(access_token);
-                }
-                if let Some(refresh_token) = update.refresh_token {
-                    account.refresh_token = Some(refresh_token);
-                }
-                if let Some(expires_at) = update.expires_at {
-                    account.expires_at = Some(expires_at);
-                }
-                if let Some(raw) = update.raw {
-                    account.raw = Some(raw);
-                }
-            }
-
-            let raw = account.raw.as_ref().unwrap();
-            assert_eq!(raw["clientId"], "manual-google-client");
-            assert_eq!(raw["clientSecret"], "manual-google-secret");
-            assert_eq!(raw["profile"]["email"], "google@example.com");
-            assert!(raw["token"]["access_token"]
-                .as_str()
-                .is_some_and(|value| value.starts_with("google-access-")));
-        }
-
-        assert_eq!(requests.load(Ordering::SeqCst), 4);
-        for body in bodies.lock().unwrap().iter() {
-            assert!(body.contains("client_id=manual-google-client"));
-            assert!(body.contains("client_secret=manual-google-secret"));
-            assert!(body.contains("refresh_token=manual-google-refresh"));
-        }
         server.abort();
     }
 

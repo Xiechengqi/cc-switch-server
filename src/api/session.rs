@@ -1,7 +1,9 @@
 use axum::http::HeaderMap;
 use rand::RngCore;
+use sha2::{Digest, Sha256};
 
 use crate::api::error::ApiError;
+use crate::domain::providers::model::ProviderType;
 use crate::state::ServerState;
 
 pub(crate) async fn require_session(
@@ -46,6 +48,7 @@ pub(crate) async fn resolve_web_admin_principal(
             source,
             user_email,
             role: router_web_role(headers),
+            session_id: None,
         }));
     }
 
@@ -62,6 +65,7 @@ pub(crate) async fn resolve_web_admin_principal(
             source: WebPrincipalSource::LocalOwner,
             user_email: principal.user_email,
             role: principal.role,
+            session_id: Some(principal.session_id),
         }));
     }
 
@@ -81,6 +85,7 @@ pub(crate) async fn resolve_web_admin_principal(
                 .clone()
                 .unwrap_or_else(|| "local-admin@tokenswitch.local".to_string()),
             role: "admin".to_string(),
+            session_id: None,
         }));
     }
 
@@ -94,6 +99,7 @@ pub(crate) async fn resolve_web_admin_principal(
                 .clone()
                 .unwrap_or_else(|| "local-admin@tokenswitch.local".to_string()),
             role: "admin".to_string(),
+            session_id: None,
         }));
     }
 
@@ -147,6 +153,7 @@ pub(crate) struct WebAdminPrincipal {
     pub(crate) source: WebPrincipalSource,
     user_email: String,
     role: String,
+    session_id: Option<String>,
 }
 
 impl WebAdminPrincipal {
@@ -165,6 +172,49 @@ impl WebAdminPrincipal {
             self.user_email.trim().to_ascii_lowercase(),
             self.role.trim().to_ascii_lowercase()
         )
+    }
+
+    pub(crate) fn oauth_login_binding_id(
+        &self,
+        provider_type: ProviderType,
+        state: &ServerState,
+        headers: &HeaderMap,
+    ) -> String {
+        let principal = self.oauth_binding_id();
+        if provider_type != ProviderType::AgyOAuth {
+            return principal;
+        }
+        let binding = match self.source {
+            WebPrincipalSource::LocalOwner => {
+                // The persistent session ID survives rotation of its access token.
+                serde_json::json!([
+                    "local",
+                    principal,
+                    self.session_id,
+                    self.session_id
+                        .is_none()
+                        .then(|| bearer_token(headers))
+                        .flatten()
+                ])
+            }
+            WebPrincipalSource::Router | WebPrincipalSource::LeaseTenant => {
+                // Ingress middleware sets these fields only after verifying the signature.
+                let host = headers
+                    .get("x-tokenswitch-client-tunnel-host")
+                    .and_then(|value| value.to_str().ok());
+                let installation = headers
+                    .get("x-tokenswitch-installation-id")
+                    .and_then(|value| value.to_str().ok());
+                serde_json::json!([
+                    "router",
+                    principal,
+                    installation,
+                    host,
+                    state.market_workspace.boot_lease
+                ])
+            }
+        };
+        format!("{:x}", Sha256::digest(binding.to_string()))
     }
 }
 

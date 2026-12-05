@@ -64,7 +64,6 @@ async fn serve(cli: Cli, log_capture: Arc<LogCapture>) -> anyhow::Result<()> {
     }
     let _startup = tokenswitch_client::infra::startup::StartupGuard::begin(&config_dir);
     tokenswitch_client::metrics::init()?;
-    tokenswitch_client::provider_identity::spawn_antigravity_version_updater();
     tokenswitch_client::state::enable_fresh_install_sqlite_authority();
     let state =
         ServerStateInner::load(cli.clone(), log_capture).context("initialize server state")?;

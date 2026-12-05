@@ -49,7 +49,7 @@ Claude / Codex / Gemini client
 
 - **管理面**：setup、password / API token 登录和 router 邮箱验证码登录；Web UI 覆盖 provider、account、share、usage、router、backup、diagnostics。
 - **多协议反代**：Claude Messages、Codex Chat Completions / Responses（双向互转）、Gemini `/v1beta/*`、OpenAI-compatible `/v1/models`；已接入 OpenRouter、Ollama、Nvidia、DeepSeek、SubRouter、OpenCode Go 等 preset。
-- **Server-native OAuth**：Claude / Codex（Device + CLI PKCE）/ Gemini / Antigravity / Copilot / Kiro / Grok / Kimi / Qoder 的登录、刷新、profile 与 quota，全部在 Server 侧完成，无桌面依赖。
+- **Server-native OAuth** 支持 Claude、Codex（Device + CLI PKCE）、Copilot、Kiro、Grok、Kimi、Qoder 等供应商的登录、刷新、profile 与 quota。
 - **显式绑定，不做故障转移**：Managed OAuth Provider Bundle 必须显式绑定账号；请求不按占用、quota、cooldown、并发或错误切换账号，首个 401 只在原账号强刷并重放一次。
 - **Router 集成**：installation register、client tunnel、share tunnel、share batch sync、Router Share request log sync、pending share edit pull/ack/事件监听；ingress 新鲜度采用非对称窗口（≤30s 前签发、≤5s 未来）。
 - **用量计量**：记录完整 request lifecycle、Provider Bundle/Surface、Share/用户、实际上游模型、重试、延迟与 Token 观测状态，通过 Server-native REST 提供聚合、筛选、明细和 cursor 分页。不计算 Provider 账单或操作钱包。显式协商 Share v10 后，可用 Router 冻结价目执行纯 USD 等值配额；必须使用已提交的 SQLite 权威库，缺价／缺用量拒绝金额模式。详见 [金额额度边界](docs/share/value-quotas.md)。
@@ -66,7 +66,6 @@ Claude / Codex / Gemini client
 | **Codex CLI** | `POST /v1/responses`、`GET /v1/responses` (WebSocket)、`POST /v1/chat/completions`、`POST /v1/images/generations`、`POST /v1/images/edits` | ✅ Native | Responses/Chat 互转；Device + CLI OAuth；Images/Responses Cloudflare 心跳与持久化 capability URL；有界 WS cache 与提交前 HTTP/SSE fallback |
 | **Gemini 格式 API** | `POST /v1beta/*` | ✅ Native | Gemini Generative API 与 `GET /v1beta/models`；Agy CLI 客户端的真实接受性仍待独立验收 |
 | **OpenAI-compatible** | `GET /v1/models`、`GET /models` | ✅ Native | 模型列表与 OpenAI-compatible 探测 |
-| **Antigravity IDE** | 经 provider 预设映射到 Claude/Gemini 接口 | 🧪 Experimental | OAuth、模型、tier/search contract 已接入；无独立 `/antigravity/v1*` 路由组，待真实验收 |
 | **Grok Build** | Claude / Codex | ✅ Native | Grok OAuth 账号目录、固定模型或透传、Composer Fast 工具续轮 |
 | **GitHub Copilot** | 作为 Claude/Codex/Gemini 上游桥 | 🧪 Experimental | token exchange、model/quota 与三 Surface bridge 已 fixture-verified，github.com/GHES 待真实验收 |
 | **Kiro** | 作为 Claude/Codex 上游桥 | 🧪 Experimental | CodeWhisperer、profile/region、model/quota、EventStream 已 fixture-verified，待真实验收 |
@@ -86,7 +85,6 @@ Claude / Codex / Gemini client
 | Codex / OpenAI OAuth | ✅ | ✅ | — | Native |
 | Gemini API Key | ✅ | ✅ | ✅ | Native |
 | OpenRouter / Ollama / Nvidia / DeepSeek API | ✅ | ✅ | ✅ | Native |
-| Antigravity / Agy OAuth | 🧪 | — | 🧪 | Experimental（经预设映射，live-unverified） |
 | Grok OAuth / Grok Build | ✅ | ✅ | — | 旧 Cursor OAuth / SDK Key 可在供应商列表查看迁移预览 |
 | AWS Bedrock | ⚠️ | ⚠️ | ⚠️ | Planned（SigV4 合同已生成） |
 | GitHub Copilot | 🧪 | 🧪 | 🧪 | Experimental（三 Surface fixture-verified，live-unverified） |
@@ -97,7 +95,7 @@ Claude / Codex / Gemini client
 
 完整 provider 类型与 preset 覆盖见 [`docs/provider/coverage.md`](docs/provider/coverage.md)；运行时矩阵可通过 `GET /api/provider-matrix` 获取。
 
-旧 `gemini_cli` OAuth 已退役，只保留历史数据读取，不再创建、导入、登录、刷新或推理；使用 Agy 需显式创建 `agy_oauth` 账号并重新绑定，不自动迁移旧凭据。Antigravity/Agy 增强优先 Gemini 原生 API，保留已有 Claude 兼容，不新增 OpenAI 入口，见 [当前合同](docs/provider/antigravity-oauth.md)。
+旧 `gemini_cli` OAuth 仅供读取历史数据。Antigravity 推理驱动已退役，旧账号与 Share 保留历史归属。认证中心使用发行版内置的 OAuth 注册，通过官方网页一次性码登录和刷新 Agy 账号。需要 Gemini 入口的用户可独立配置 Google Gemini API Key 或自定义上游。[Antigravity OAuth 退役及升级说明](docs/provider/antigravity-oauth.md)
 
 ## 快速开始
 

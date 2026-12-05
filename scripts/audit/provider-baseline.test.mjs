@@ -104,16 +104,16 @@ test("first-class Server Profiles are committed additions, not candidates", () =
 
 test("every required Provider type/app pair has a creatable Profile or recipe", () => {
   const registry = contract("provider-registry.json");
-  assert.equal(requiredProviderProfilePairs().length, 45);
+  assert.equal(requiredProviderProfilePairs().length, 41);
   assert.doesNotThrow(() => assertRequiredProviderCoverage(registry));
 
   const missing = structuredClone(registry);
   missing.profiles = missing.profiles.filter(
-    (profile) => profile.profileId !== "gemini.antigravity_cli",
+    (profile) => profile.profileId !== "gemini.google_api_key",
   );
   assert.throws(
     () => assertRequiredProviderCoverage(missing),
-    /Missing visible create_allowed Provider Profile or Custom HTTP recipe for gemini:agy_oauth/,
+    /Missing visible create_allowed Provider Profile or Custom HTTP recipe for gemini:gemini/,
   );
 
   const missingRecipe = structuredClone(registry);

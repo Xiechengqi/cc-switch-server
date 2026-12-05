@@ -116,7 +116,7 @@ Provider 展示身份由 Registry + 本地 presentation 契约派生，作为协
 
 ### 3.4 clients/
 
-- `oauth/`：Claude / Codex / Gemini / Antigravity / Copilot / Cursor / Grok / Kimi / Kiro / Amazon Q / Qoder / CodeBuddy / Trae 的设备流、JWKS、刷新、模型目录与配额查询（26 个文件）。
+- `oauth/`：Claude、Codex、Copilot、Grok、Kimi、Kiro、Amazon Q、Qoder、CodeBuddy 和 Trae 的设备流、JWKS、刷新、模型目录与配额查询。
 - `router/`：`client.rs`、`tunnel.rs`、`ingress.rs`、`control_store.rs`、`email_auth.rs`。
 - `deepseek/`：含 `pow.rs`。
 - 顶层：`coding_plan_quota.rs`、`ollama_cloud.rs`。
@@ -175,6 +175,12 @@ Router 主调度 UTC 半小时槽，Server 本地 scheduler 兜底：同一 App/
 手动验证与周期统计分层：受认证的 `/_share-router/share-runtime` 根响应可额外返回 `manualModelHealth`（最新真实手动结果及有效期内最新非正常结果，最多两条）和 Server 当前 `modelHealthDegradedThresholdMs`。证据来自当前代表 App、Provider、测试模型及 health fingerprint 完全匹配的已接受 `tokenswitch-manual` 检查日志，有效期 65 分钟；保留原始检查状态和耗时，不用调度的容错可用状态替代，也不传出错误正文或账号。Router 用它更新独立 `liveModelHealthStatus` 卡片投影，不改写周期槽、热力图、信誉、service readiness、调度或结算。最新非正常结果随同交付，避免断线期间多次成功点击掩盖先前失败。该扩展仅在控制响应根对象，不改变 descriptor 签名或旧契约结构，支持新旧版本交错升级。
 
 检查结果、调度资格和隧道连通性是独立信号。Share runtime 保留真实的 Healthy／Degraded／Unhealthy 观测；即使首个瞬态失败仍暂时允许调度，HTTP 429 也不能显示为成功。Router 以当前代表 App 和当前配置的固定周期证据统一卡片颜色：检查异常先黄，最近三次全失败红，证据缺失或过期灰，恢复需逐步排出最近失败；不据此改动 Server 的瞬态容错或市场资金结算。
+
+### 4.5 Antigravity OAuth 退役决策
+
+2026-12-05 退役个人 Antigravity 订阅的两个推理驱动，包括 IDE / Hub（`antigravity_oauth`）和 Agy（`agy_oauth`）。旧标识用于读取账号、配置、Share 引用和历史账本。运行时不再编译这两个供应商的执行计划。[推理与历史数据](../provider/antigravity-oauth.md#推理与历史数据)
+
+Agy 官方网页可以让远程管理员把授权码粘回管理页。认证中心用编译时内置的 OAuth 注册完成 PKCE 换码，保存 Google 账号及其签发的 Client ID，并刷新与当前注册匹配的凭据。AntigravityManager 的账号授权使用本机回调。Server 的固定 HTTPS 流程由本地 TLS fixture 验证，真实 Google 首绑和刷新待验收。[协议证据](../../PROTOCOL_EVIDENCE.md#2026-12-05--agy-hosted-authorization-code) · [认证与发行](../provider/antigravity-oauth.md)
 
 ## 5. 相关文档
 

@@ -320,32 +320,17 @@ async fn r5_timing_static_provider_types_observe_all_four_protocols_in_real_forw
 }
 
 #[tokio::test]
-async fn r5_timing_kimi_and_agy_cover_all_declared_app_surfaces() {
+async fn r5_timing_kimi_cover_all_declared_app_surfaces() {
     let (endpoint, calls, server) = r5_timing_protocol_fixture().await;
     let mut expected = 0;
-    for kind in [ProviderType::KimiCode, ProviderType::AgyOAuth] {
+    {
+        let kind = ProviderType::KimiCode;
         let state = forwarder_test_state(&format!("r5-timing-{}", kind.as_str()));
-        let id = if kind == ProviderType::KimiCode {
-            install_kimi_replay_test_provider(&state, "r5-timing-kimi", endpoint.clone())
-                .await
-                .0
-        } else {
-            install_gemini_v1internal_test_provider(
-                &state,
-                "r5-timing",
-                endpoint.clone(),
-                "http://127.0.0.1:9/token".into(),
-                true,
-            )
+        let id = install_kimi_replay_test_provider(&state, "r5-timing-kimi", endpoint.clone())
             .await
-            .0
-        };
+            .0;
         let base = state.providers.read().await.providers[0].clone();
-        let apps: &[AppKind] = if kind == ProviderType::KimiCode {
-            &[AppKind::Claude, AppKind::Codex]
-        } else {
-            &[AppKind::Claude, AppKind::Gemini]
-        };
+        let apps: &[AppKind] = &[AppKind::Claude, AppKind::Codex];
         let profiles: Vec<_> = apps
             .iter()
             .map(|&app| {
@@ -355,11 +340,7 @@ async fn r5_timing_kimi_and_agy_cover_all_declared_app_surfaces() {
                     crate::domain::providers::registry::ProfileId::parse(format!(
                         "{}.{}",
                         app.as_str(),
-                        if kind == ProviderType::KimiCode {
-                            "kimi_code"
-                        } else {
-                            "antigravity_cli"
-                        }
+                        "kimi_code"
                     ))
                     .unwrap(),
                 );
@@ -386,15 +367,7 @@ async fn r5_timing_kimi_and_agy_cover_all_declared_app_surfaces() {
             };
             for &route in routes {
                 for streaming in [false, true] {
-                    let (path, body) = r5_timing_input(
-                        route,
-                        if kind == ProviderType::KimiCode {
-                            "kimi-for-coding"
-                        } else {
-                            "gemini-2.5-pro"
-                        },
-                        streaming,
-                    );
+                    let (path, body) = r5_timing_input(route, "kimi-for-coding", streaming);
                     let (response, timing) = r5_timing_forward(
                         state.clone(),
                         route,
@@ -526,7 +499,7 @@ async fn r5_timing_deepseek_completion_observes_json_and_sse_with_existing_pow_a
         )
         .await;
         let share = "r5-timing-deepseek-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share,
             AppKind::Claude,
@@ -662,34 +635,6 @@ fn r5_resource_runtime_capacity_is_503_and_never_authentication_recovery() {
         deepseek_upstream_error_to_proxy_error(DeepSeekUpstreamError::RuntimeCapacity).status,
         StatusCode::SERVICE_UNAVAILABLE
     );
-}
-
-#[tokio::test]
-async fn r5_timing_agy_native_count_tokens_is_semantic_without_discovery() {
-    let (address, _, loads, server) = spawn_gemini_count_tokens_upstream(0, false).await;
-    let state = forwarder_test_state("r5-timing-gemini-cli-count");
-    let (id, _) = install_gemini_v1internal_test_provider(
-        &state,
-        "r5-timing-count",
-        format!("http://{address}"),
-        "http://127.0.0.1:9/token".into(),
-        false,
-    )
-    .await;
-    let (response, timing) = r5_timing_forward(
-        state,
-        ProxyRoute::Gemini,
-        id,
-        Some("models/gemini-2.5-pro:countTokens".into()),
-        HeaderMap::new(),
-        Bytes::from_static(br#"{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}"#),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    drop(collect_response_body(response).await);
-    r5_timing_assert_delivery(&timing, "agy_oauth", "complete").await;
-    assert_eq!(loads.load(Ordering::SeqCst), 0);
-    server.abort();
 }
 
 #[tokio::test]
@@ -1160,6 +1105,35 @@ async fn install_native_gemini_fixture(
 }
 
 #[tokio::test]
+async fn named_and_custom_gemini_count_tokens_reach_the_public_api() {
+    for custom in [false, true] {
+        let (endpoint, calls, upstream) = r5_timing_protocol_fixture().await;
+        let state = forwarder_test_state("native-gemini-count");
+        let id = install_native_gemini_fixture(&state, endpoint, custom).await;
+        let response = forward_for_test_surface(
+            state,
+            ProxyRoute::Gemini,
+            id,
+            Some("models/fixture-model:countTokens".into()),
+            HeaderMap::new(),
+            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"test"}]}]}"#),
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap()["totalTokens"],
+            0
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        upstream.abort();
+    }
+}
+
+#[tokio::test]
 async fn public_gemini_delivers_prefix_before_abnormal_finish_or_missing_terminal() {
     for (reason, prefix_ending, late_lf) in [
         (Some("NO_IMAGE"), "\n\n", ""),
@@ -1321,7 +1295,7 @@ async fn sse_line_endings_preserve_static_provider_output_and_usage() {
             let state =
                 forwarder_test_state(&format!("static-lines-{ending:?}-{profile}-{route:?}"));
             let id = install_static_timing_provider(&state, kind, app, profile, &endpoint).await;
-            install_antigravity_test_share(&state, "lines", app, kind, &id).await;
+            install_bound_test_share(&state, "lines", app, kind, &id).await;
             let before = calls.load(Ordering::SeqCst);
             let (path, body) = r5_timing_input(route, "fixture-model", true);
             let response = Box::pin(forward_for_test_surface(
@@ -1329,7 +1303,7 @@ async fn sse_line_endings_preserve_static_provider_output_and_usage() {
                 route,
                 id,
                 path,
-                antigravity_share_headers("lines"),
+                test_share_headers("lines"),
                 body,
             ))
             .await
@@ -1409,8 +1383,7 @@ async fn gemini_finished_candidate_rejects_late_content_on_four_ingresses() {
             true,
         ),
     ] {
-        for profile in ["key", "custom", "ide", "agy"] {
-            let internal = matches!(profile, "ide" | "agy");
+        for profile in ["key", "custom"] {
             let gate = Arc::new(tokio::sync::Notify::new());
             let release = gate.clone();
             let calls = Arc::new(AtomicUsize::new(0));
@@ -1421,7 +1394,7 @@ async fn gemini_finished_candidate_rejects_late_content_on_four_ingresses() {
             let gate = gate.clone();
             let late = late.clone();
             async move {
-                let envelope = move |v: Value| if internal { json!({"response":v}) } else { v };
+                let envelope = |v: Value| v;
                 let wire = async_stream::stream! {
                     let first = envelope(json!({"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"delivered-prefix"}]},"finishReason":"STOP"}]}));
                     yield Ok::<Bytes,std::io::Error>(Bytes::from(format!("data: {first}\n\n")));
@@ -1436,24 +1409,8 @@ async fn gemini_finished_candidate_rejects_late_content_on_four_ingresses() {
             let origin = format!("http://{}", listener.local_addr().unwrap());
             let task = tokio::spawn(async move { axum::serve(listener, server).await.unwrap() });
             let state = forwarder_test_state(&format!("candidate-late-{profile}"));
-            let (id, model) = if internal {
-                let rail = if profile == "ide" {
-                    ProviderType::AntigravityOAuth
-                } else {
-                    ProviderType::AgyOAuth
-                };
-                (
-                    install_antigravity_r5_provider(&state, profile, AppKind::Gemini, rail, origin)
-                        .await
-                        .0,
-                    "gemini-3.5-flash-medium",
-                )
-            } else {
-                (
-                    install_native_gemini_fixture(&state, origin, profile == "custom").await,
-                    "fixture-model",
-                )
-            };
+            let id = install_native_gemini_fixture(&state, origin, profile == "custom").await;
+            let model = "fixture-model";
             let (path, input) = r5_timing_input(ProxyRoute::Gemini, model, true);
             let response = Box::pin(forward_for_test_surface(
                 state.clone(),

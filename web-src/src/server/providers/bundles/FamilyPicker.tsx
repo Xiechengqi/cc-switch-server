@@ -105,9 +105,8 @@ export function FamilyPicker({
     () => groupFamilies(visibleFamilies),
     [visibleFamilies],
   );
-  const cardId = selectedFamilyId === "family.antigravity_oauth" ? "family.antigravity_cli" : selectedFamilyId;
   const selectedFamily =
-    visibleFamilies.find((family) => family.familyId === cardId) ??
+    visibleFamilies.find((family) => family.familyId === selectedFamilyId) ??
     visibleFamilies.find(
       (family) => family.familyId === recommendedFamilyId(visibleFamilies),
     ) ??
@@ -116,12 +115,12 @@ export function FamilyPicker({
   useEffect(() => {
     if (
       visibleFamilies.length === 0 ||
-      visibleFamilies.some((family) => family.familyId === cardId)
+      visibleFamilies.some((family) => family.familyId === selectedFamilyId)
     ) {
       return;
     }
     (onAutoSelect ?? onSelect)(recommendedFamilyId(visibleFamilies));
-  }, [onAutoSelect, onSelect, cardId, visibleFamilies]);
+  }, [onAutoSelect, onSelect, selectedFamilyId, visibleFamilies]);
 
   return (
     <div className="space-y-4">
@@ -195,7 +194,7 @@ export function FamilyPicker({
                   className="grid grid-cols-1 gap-2 sm:grid-cols-2"
                 >
                   {group.families.map((family) => {
-                    const selected = family.familyId === cardId;
+                    const selected = family.familyId === selectedFamilyId;
                     const supported = familySupportedApps(family);
                     const label = familyLabel(family, t);
                     // Same rule one level down: the auth badge is there to say how you
@@ -209,7 +208,7 @@ export function FamilyPicker({
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        onClick={() => onSelect(selected ? selectedFamilyId : family.familyId)}
+                        onClick={() => onSelect(family.familyId)}
                         className={cn(
                           "flex min-h-[4.5rem] w-full flex-col gap-2 rounded-lg border px-3 py-2.5 text-left transition-colors",
                           selected

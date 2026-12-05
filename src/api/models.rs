@@ -295,21 +295,11 @@ fn visible_catalog_rows<'a>(
             .map(|m| (m.id.clone(), m))
             .collect();
     }
-    let google_oauth = matches!(
-        execution.stored.provider_type,
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    );
     let mut rows = BTreeMap::new();
-    if let Some(model) = models.iter().find(|model| {
-        model.id == *upstream_model
-            || model.upstream_model == *upstream_model
-            || (google_oauth
-                && model.raw["deprecatedAliases"]
-                    .as_array()
-                    .is_some_and(|aliases| {
-                        aliases.iter().any(|a| a.as_str() == Some(upstream_model))
-                    }))
-    }) {
+    if let Some(model) = models
+        .iter()
+        .find(|model| model.id == *upstream_model || model.upstream_model == *upstream_model)
+    {
         let id = if model.upstream_model == *upstream_model {
             &model.id
         } else {

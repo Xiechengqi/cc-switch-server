@@ -580,7 +580,6 @@ mod tests {
         ProviderExecution {
             quota_source_fence: None,
             codex_quota_target: None,
-            antigravity_client_identity: None,
             stored,
             plan: Arc::new(ProviderRuntimePlan {
                 provider_key: crate::domain::providers::registry::ProviderKey::new(

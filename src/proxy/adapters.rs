@@ -11,13 +11,10 @@ use super::copilot_optimizer::{
 };
 use super::request_governance::{govern_request_body, RequestGovernanceConfig};
 use super::thinking::{apply_thinking_pipeline, ThinkingPipelineConfig};
-use super::tool_schema::{normalize_antigravity_request_schemas, normalize_gemini_tool_schemas};
+
 use super::{join_url, setting, transforms, ProxyError, ProxyRoute};
-use crate::domain::accounts::capability_evidence::{
-    antigravity_model_search_dimension, AccountCapabilityObservationState,
-};
 use crate::domain::accounts::managers::{manager_for, AccountManager, CredentialKind};
-use crate::domain::accounts::store::{Account, AccountStore};
+use crate::domain::accounts::store::AccountStore;
 use crate::domain::providers::model::{AppKind, ProviderType};
 use crate::domain::providers::model_routing::{policy_from_settings, ModelRoutingMode};
 use crate::domain::providers::registry::UpstreamProtocol;
@@ -30,7 +27,6 @@ use crate::domain::usage::store::{
 };
 use bytes::Bytes;
 use hmac::{Hmac, Mac};
-use rand::RngCore;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -430,7 +426,6 @@ impl GenericForwardingAdapter {
         route: ProxyRoute,
         gemini_path: Option<&str>,
     ) -> Result<(), ProxyError> {
-        prepare_gemini_v1internal_route_request(request, stored, route, gemini_path)?;
         if route == ProxyRoute::Gemini
             && stored.provider_type == ProviderType::Gemini
             && matches!(
@@ -458,11 +453,6 @@ impl GenericForwardingAdapter {
                     request.body = ensure_stream_enabled(request.body.clone(), upstream_format)?;
                 }
             }
-        }
-        if is_gemini_v1internal_provider_type(stored.provider_type) {
-            let count_tokens = request.is_gemini_count_tokens();
-            request.stream_requested &= !count_tokens;
-            request.upstream_stream_requested = !count_tokens;
         }
         apply_bedrock_forward_contract(stored, request)
     }
@@ -495,19 +485,6 @@ impl GenericForwardingAdapter {
         route: ProxyRoute,
         request: &AdapterRequest,
     ) -> Result<Bytes, ProxyError> {
-        if has_antigravity_v1internal_identity(stored.provider_type)
-            && !request.is_gemini_count_tokens()
-        {
-            let value: Value = serde_json::from_slice(&body).map_err(|_| {
-                ProxyError::bad_gateway("Antigravity generation response is not valid JSON")
-            })?;
-            if google_embedded_error(&value).is_none() && !looks_like_error_response(&value) {
-                let mut terminal =
-                    super::gemini_semantics::GeminiTerminal::for_v1internal_route(route);
-                terminal.observe(&unwrap_gemini_v1internal_value(value))?;
-                terminal.validate()?;
-            }
-        }
         if super::bedrock::is_profile(stored) {
             return super::bedrock::converse_json(
                 &body,
@@ -546,16 +523,6 @@ pub(super) fn resolve_runtime_endpoint_for_request(
 ) -> Result<String, ProxyError> {
     if let Some(endpoint) = request.upstream_endpoint.as_ref() {
         return Ok(endpoint.clone());
-    }
-    if is_gemini_v1internal_provider_type(stored.provider_type) {
-        if request.is_gemini_count_tokens() {
-            let model = gemini_v1internal_model(request)?;
-            return Ok(gemini_ai_studio_count_tokens_endpoint(
-                GEMINI_AI_STUDIO_BASE_URL,
-                model,
-            ));
-        }
-        return Ok(gemini_v1internal_endpoint(&plan.endpoint));
     }
     if plan.upstream_protocol == UpstreamProtocol::Legacy {
         return adapter_for(stored.app, stored.provider_type).resolve_endpoint_for_request(
@@ -634,7 +601,6 @@ fn runtime_upstream_format(plan: &ProviderRuntimePlan) -> Option<UpstreamFormat>
         UpstreamProtocol::GeminiNative => Some(UpstreamFormat::GeminiNative),
         UpstreamProtocol::Special => match plan.driver_id.as_str() {
             "special.copilot" | "special.qoder_cosy" => Some(UpstreamFormat::OpenAiChat),
-            "special.antigravity" | "special.agy" => Some(UpstreamFormat::GeminiNative),
             "oauth.kimi_code" => Some(match plan.provider_key.app {
                 AppKind::Claude => UpstreamFormat::AnthropicMessages,
                 AppKind::Codex | AppKind::Gemini => UpstreamFormat::OpenAiChat,
@@ -817,6 +783,9 @@ fn adapter_capability(
 
 fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile {
     let (adapter, support) = match (app, provider_type) {
+        (_, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
+            ("retired_antigravity", AdapterSupport::Unsupported)
+        }
         (_, ProviderType::CursorOAuth | ProviderType::CursorApiKey) => {
             ("retired_cursor", AdapterSupport::Unsupported)
         }
@@ -850,9 +819,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         }
         (AppKind::Claude, ProviderType::AmazonQOAuth) => {
             ("claude_amazon_q_codewhisperer", AdapterSupport::Native)
-        }
-        (AppKind::Claude, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
-            ("claude_antigravity_gemini_native", AdapterSupport::Native)
         }
         (AppKind::Claude, ProviderType::OllamaCloud) => {
             ("claude_ollama_openai_chat", AdapterSupport::Native)
@@ -916,9 +882,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         (AppKind::Codex, ProviderType::AmazonQOAuth) => {
             ("codex_to_amazon_q_anthropic", AdapterSupport::Native)
         }
-        (AppKind::Codex, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
-            ("codex_antigravity_gemini_native", AdapterSupport::Native)
-        }
         (AppKind::Codex, ProviderType::AwsBedrock) => planned("codex_bedrock_planned"),
         (AppKind::Codex, ProviderType::Nvidia | ProviderType::DeepSeekApi) => {
             ("codex_openai_chat_compatible", AdapterSupport::Native)
@@ -941,9 +904,6 @@ fn adapter_profile(app: AppKind, provider_type: ProviderType) -> AdapterProfile 
         (AppKind::Gemini, ProviderType::Gemini) => ("gemini_api_key", AdapterSupport::Native),
         (AppKind::Gemini, ProviderType::GeminiCli) => {
             ("gemini_cli_oauth_native", AdapterSupport::Native)
-        }
-        (AppKind::Gemini, ProviderType::AntigravityOAuth | ProviderType::AgyOAuth) => {
-            ("gemini_antigravity_native", AdapterSupport::Native)
         }
         (AppKind::Gemini, ProviderType::OpenRouter) => {
             ("gemini_openrouter_openai_chat", AdapterSupport::Native)
@@ -1021,8 +981,6 @@ fn requires_transform(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::KiroOAuth
                 | ProviderType::AmazonQOAuth
                 | ProviderType::DeepSeekAccount
-                | ProviderType::AntigravityOAuth
-                | ProviderType::AgyOAuth
                 | ProviderType::OllamaCloud
                 | ProviderType::Nvidia
                 | ProviderType::GrokOAuth
@@ -1042,8 +1000,6 @@ fn requires_transform(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::GeminiCli
                 | ProviderType::GitHubCopilot
                 | ProviderType::OllamaCloud
-                | ProviderType::AntigravityOAuth
-                | ProviderType::AgyOAuth
                 | ProviderType::Nvidia
                 | ProviderType::DeepSeekApi
                 | ProviderType::GrokOAuth
@@ -1092,8 +1048,6 @@ fn supports_stream_usage(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::Gemini
                 | ProviderType::GeminiCli
                 | ProviderType::OpenRouter
-                | ProviderType::AntigravityOAuth
-                | ProviderType::AgyOAuth
                 | ProviderType::OllamaCloud
                 | ProviderType::Nvidia
                 | ProviderType::KiroOAuth
@@ -1118,8 +1072,6 @@ fn supports_stream_usage(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::GeminiCli
                 | ProviderType::OpenRouter
                 | ProviderType::OllamaCloud
-                | ProviderType::AntigravityOAuth
-                | ProviderType::AgyOAuth
                 | ProviderType::Nvidia
                 | ProviderType::DeepSeekApi
                 | ProviderType::GrokOAuth
@@ -1141,8 +1093,6 @@ fn supports_stream_usage(app: AppKind, provider_type: ProviderType) -> bool {
                 | ProviderType::ClaudeOAuth
                 | ProviderType::Codex
                 | ProviderType::CodexOAuth
-                | ProviderType::AntigravityOAuth
-                | ProviderType::AgyOAuth
                 | ProviderType::OpenRouter
                 | ProviderType::OllamaCloud
                 | ProviderType::Nvidia
@@ -1345,17 +1295,6 @@ fn transform_body_for_upstream(
     {
         super::providers::qoder::responses_previous_id(&input)?;
     }
-    let antigravity = super::providers::antigravity::is_provider(stored.provider_type);
-    if antigravity && stored.app != AppKind::Gemini {
-        super::providers::antigravity::validate_source_tool_choice(&input)
-            .map_err(ProxyError::bad_request)?;
-    }
-    let antigravity_responses_reasoning = (antigravity
-        && stored.app == AppKind::Codex
-        && upstream_format == UpstreamFormat::GeminiNative
-        && input.get("messages").is_none())
-    .then(|| input.get("reasoning").cloned())
-    .flatten();
     let mut output = match (stored.app, upstream_format) {
         (AppKind::Claude, UpstreamFormat::OpenAiResponses) => {
             if stored.provider_type == ProviderType::CodexOAuth {
@@ -1476,14 +1415,6 @@ fn transform_body_for_upstream(
         output["reasoning_effort"] = Value::String(effort);
     }
 
-    if let Some(reasoning) = antigravity_responses_reasoning {
-        super::providers::antigravity::apply_responses_reasoning_summary(
-            &json!({"reasoning": reasoning}),
-            &mut output,
-        )
-        .map_err(ProxyError::bad_request)?;
-    }
-
     serde_json::to_vec(&output)
         .map(Bytes::from)
         .map_err(|error| {
@@ -1523,13 +1454,12 @@ fn transform_response_for_downstream(
             Ok(body)
         };
     };
-    let unwrap_v1internal = is_gemini_v1internal_provider_type(stored.provider_type);
     let cross_protocol = upstream_format != downstream_format;
     let restore_grok_tools = stored.provider_type == ProviderType::GrokOAuth
         && upstream_format == UpstreamFormat::OpenAiResponses
         && downstream_format == UpstreamFormat::OpenAiResponses
         && responses_tool_context.requires_grok_emulation();
-    if upstream_format == downstream_format && !unwrap_v1internal && !restore_grok_tools {
+    if upstream_format == downstream_format && !restore_grok_tools {
         return if downstream_format == UpstreamFormat::OpenAiChat {
             super::openai_chat_compat::normalize_chat_completion_bytes(body, "passthrough")
         } else {
@@ -1538,11 +1468,6 @@ fn transform_response_for_downstream(
     }
     let mut input = match serde_json::from_slice::<Value>(&body) {
         Ok(input) => input,
-        Err(error) if unwrap_v1internal => {
-            return Err(ProxyError::bad_gateway(format!(
-                "Gemini upstream returned invalid JSON: {error}"
-            )));
-        }
         Err(error) if cross_protocol => {
             return Err(ProxyError::bad_gateway(format!(
                 "cross-protocol upstream returned invalid JSON: {error}"
@@ -1550,16 +1475,7 @@ fn transform_response_for_downstream(
         }
         Err(_) => return Ok(body),
     };
-    if unwrap_v1internal {
-        input = unwrap_gemini_v1internal_value(input);
-    }
-    let fallback_body = if unwrap_v1internal {
-        serde_json::to_vec(&input)
-            .map(Bytes::from)
-            .unwrap_or_else(|_| body.clone())
-    } else {
-        body.clone()
-    };
+    let fallback_body = body.clone();
     if looks_like_error_response(&input) {
         if cross_protocol {
             return Err(ProxyError::bad_gateway(
@@ -1673,8 +1589,7 @@ fn transform_stream_event_for_downstream(
         return chunk;
     };
     let downstream_format = downstream_format_for_route(route);
-    let unwrap_v1internal = is_gemini_v1internal_provider_type(stored.provider_type);
-    if upstream_format == downstream_format && !unwrap_v1internal {
+    if upstream_format == downstream_format {
         return chunk;
     }
     let Ok(text) = std::str::from_utf8(&chunk) else {
@@ -1692,12 +1607,9 @@ fn transform_stream_event_for_downstream(
             converted = true;
             continue;
         }
-        let Ok(mut value) = serde_json::from_str::<Value>(payload) else {
+        let Ok(value) = serde_json::from_str::<Value>(payload) else {
             continue;
         };
-        if unwrap_v1internal {
-            value = unwrap_gemini_v1internal_value(value);
-        }
         let frames = if upstream_format == downstream_format {
             vec![transforms::StreamFrame::json(value)]
         } else {
@@ -1835,9 +1747,6 @@ pub(super) fn upstream_format_for_route(
     route: Option<ProxyRoute>,
     body: &[u8],
 ) -> Option<UpstreamFormat> {
-    if is_gemini_v1internal_provider_type(stored.provider_type) {
-        return Some(UpstreamFormat::GeminiNative);
-    }
     if stored.provider_type == ProviderType::GrokOAuth {
         if matches!(route, Some(ProxyRoute::CodexChatCompletions)) {
             return Some(UpstreamFormat::OpenAiResponses);
@@ -1877,9 +1786,6 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
             | ProviderType::TraeRaw
             | ProviderType::TraeIntl => Some(UpstreamFormat::OpenAiChat),
             ProviderType::Gemini | ProviderType::GeminiCli => Some(UpstreamFormat::GeminiNative),
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-                Some(UpstreamFormat::GeminiNative)
-            }
             _ => None,
         },
         AppKind::Codex => match stored.provider_type {
@@ -1902,9 +1808,6 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
                 Some(UpstreamFormat::AnthropicMessages)
             }
             ProviderType::Gemini | ProviderType::GeminiCli => Some(UpstreamFormat::GeminiNative),
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-                Some(UpstreamFormat::GeminiNative)
-            }
             _ => None,
         },
         AppKind::Gemini => match stored.provider_type {
@@ -1924,9 +1827,7 @@ fn upstream_format_for(stored: &StoredProvider, body: &[u8]) -> Option<UpstreamF
             | ProviderType::TraeRaw
             | ProviderType::TraeIntl => Some(UpstreamFormat::OpenAiChat),
             ProviderType::Codex | ProviderType::CodexOAuth => Some(UpstreamFormat::OpenAiResponses),
-            ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-                Some(UpstreamFormat::GeminiNative)
-            }
+            ProviderType::GeminiCli => Some(UpstreamFormat::GeminiNative),
             _ => {
                 let _ = body;
                 None
@@ -2147,11 +2048,6 @@ fn upstream_path_for_provider(
     gemini_path: Option<String>,
     request: &AdapterRequest,
 ) -> String {
-    if is_gemini_v1internal_provider_type(stored.provider_type)
-        && upstream_format == UpstreamFormat::GeminiNative
-    {
-        return gemini_v1internal_path();
-    }
     if stored.provider_type == ProviderType::GitHubCopilot
         && upstream_format == UpstreamFormat::OpenAiChat
     {
@@ -2295,9 +2191,6 @@ fn default_base_url(provider_type: ProviderType) -> Option<String> {
         ProviderType::CodexOAuth => Some("https://chatgpt.com/backend-api/codex".to_string()),
         ProviderType::Gemini => Some("https://generativelanguage.googleapis.com".to_string()),
         ProviderType::GeminiCli => Some("https://cloudcode-pa.googleapis.com".to_string()),
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-            Some("https://daily-cloudcode-pa.googleapis.com".to_string())
-        }
         ProviderType::OpenRouter => Some("https://openrouter.ai/api".to_string()),
         ProviderType::GitHubCopilot => Some("https://api.githubcopilot.com".to_string()),
         ProviderType::OllamaCloud => Some("https://ollama.com".to_string()),
@@ -2365,11 +2258,6 @@ pub(super) fn finalize_runtime_request(
     if plan.driver_id.as_str() == "http.bedrock_bearer" {
         apply_bedrock_bearer_forward_contract(plan, request)?;
     }
-    if is_gemini_v1internal_provider_type(stored.provider_type) {
-        let count_tokens = request.is_gemini_count_tokens();
-        request.stream_requested &= !count_tokens;
-        request.upstream_stream_requested = !count_tokens;
-    }
     Ok(())
 }
 
@@ -2418,7 +2306,6 @@ fn normalize_coding_plan_request(
     Ok(())
 }
 
-#[cfg(test)]
 pub(super) fn finalize_runtime_protocol_auth(
     plan: &ProviderRuntimePlan,
     stored: &StoredProvider,
@@ -2427,37 +2314,12 @@ pub(super) fn finalize_runtime_protocol_auth(
     endpoint: &mut String,
     headers: &mut Vec<(String, String)>,
 ) -> Result<(), ProxyError> {
-    let identity =
-        crate::domain::antigravity_identity::antigravity_client_identity_for(stored.provider_type);
-    finalize_runtime_protocol_auth_for_antigravity_identity(
-        plan,
-        stored,
-        accounts,
-        request,
-        endpoint,
-        headers,
-        Some(&identity),
-    )
-}
-
-pub(super) fn finalize_runtime_protocol_auth_for_antigravity_identity(
-    plan: &ProviderRuntimePlan,
-    stored: &StoredProvider,
-    accounts: &AccountStore,
-    request: &mut AdapterRequest,
-    endpoint: &mut String,
-    headers: &mut Vec<(String, String)>,
-    identity: Option<&crate::domain::antigravity_identity::AntigravityClientIdentity>,
-) -> Result<(), ProxyError> {
     stored
         .provider_type
         .ensure_active()
         .map_err(|error| ProxyError::bad_request(error.to_string()))?;
     if stored.provider_type == ProviderType::KimiCode {
         super::kimi::finalize_account_identity(plan, accounts, headers)?;
-    }
-    if is_gemini_v1internal_provider_type(stored.provider_type) {
-        apply_gemini_v1internal_contract(plan, stored, accounts, request, endpoint, identity)?;
     }
     if plan.driver_id.as_str() != "aws.bedrock_sigv4" {
         return Ok(());
@@ -2486,45 +2348,7 @@ pub(super) fn finalize_runtime_protocol_auth_for_antigravity_identity(
     Ok(())
 }
 
-pub(super) fn is_gemini_v1internal_provider_type(provider_type: ProviderType) -> bool {
-    matches!(
-        provider_type,
-        ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    )
-}
-
-fn has_antigravity_v1internal_identity(provider_type: ProviderType) -> bool {
-    matches!(
-        provider_type,
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    )
-}
-
-pub(super) fn unwrap_gemini_v1internal_value(value: Value) -> Value {
-    match value {
-        Value::Object(mut wrapper) => match wrapper.remove("response") {
-            Some(Value::Object(mut response)) => {
-                for (key, value) in wrapper {
-                    response.entry(key).or_insert(value);
-                }
-                Value::Object(response)
-            }
-            Some(response) => response,
-            None => Value::Object(wrapper),
-        },
-        value => value,
-    }
-}
-
 pub(super) fn google_embedded_error(value: &Value) -> Option<ProxyError> {
-    if crate::domain::accounts::antigravity_access::is_tos_violation(value) {
-        return Some(ProxyError {
-            status: axum::http::StatusCode::FORBIDDEN,
-            message:
-                "Antigravity service denied with TOS_VIOLATION; resolve eligibility before retrying"
-                    .to_string(),
-        });
-    }
     let error = value
         .get("error")
         .filter(|error| super::response_semantics::error_value_is_substantive(error))
@@ -2562,479 +2386,6 @@ pub(super) fn google_embedded_error(value: &Value) -> Option<ProxyError> {
         "Google upstream embedded error{}: {message}",
         identity.as_deref().unwrap_or_default()
     )))
-}
-
-fn prepare_gemini_v1internal_route_request(
-    request: &mut AdapterRequest,
-    stored: &StoredProvider,
-    route: ProxyRoute,
-    gemini_path: Option<&str>,
-) -> Result<(), ProxyError> {
-    if !is_gemini_v1internal_provider_type(stored.provider_type) || route != ProxyRoute::Gemini {
-        return Ok(());
-    }
-    if let Some(path) = gemini_path {
-        let action = path
-            .rsplit_once(':')
-            .map(|(_, action)| action.split('?').next().unwrap_or(action))
-            .unwrap_or_default();
-        request.gemini_action = Some(match action {
-            "generateContent" => GeminiRouteAction::GenerateContent,
-            "streamGenerateContent" => GeminiRouteAction::StreamGenerateContent,
-            "countTokens" => GeminiRouteAction::CountTokens,
-            _ => {
-                return Err(ProxyError::bad_request(format!(
-                    "Gemini v1internal does not support action {action}"
-                )))
-            }
-        });
-    }
-    if let Some(model) = gemini_model_from_path(gemini_path) {
-        request.requested_model.get_or_insert_with(|| model.clone());
-        request.model.get_or_insert(model);
-    }
-    Ok(())
-}
-
-fn apply_gemini_v1internal_contract(
-    plan: &ProviderRuntimePlan,
-    stored: &StoredProvider,
-    accounts: &AccountStore,
-    request: &mut AdapterRequest,
-    endpoint: &mut String,
-    identity: Option<&crate::domain::antigravity_identity::AntigravityClientIdentity>,
-) -> Result<(), ProxyError> {
-    let expected_provider_type = match plan.driver_id.as_str() {
-        "oauth.gemini_code_assist" => ProviderType::GeminiCli,
-        "special.antigravity" => ProviderType::AntigravityOAuth,
-        "special.agy" => ProviderType::AgyOAuth,
-        _ if plan.upstream_protocol == UpstreamProtocol::Legacy => stored.provider_type,
-        _ => {
-            return Err(ProxyError::bad_request(format!(
-                "driver {} cannot execute {} v1internal protocol",
-                plan.driver_id,
-                stored.provider_type.as_str()
-            )))
-        }
-    };
-    if stored.provider_type != expected_provider_type {
-        return Err(ProxyError::bad_request(format!(
-            "driver {} requires {} account identity, not {}",
-            plan.driver_id,
-            expected_provider_type.as_str(),
-            stored.provider_type.as_str()
-        )));
-    }
-    let antigravity_identity = has_antigravity_v1internal_identity(stored.provider_type);
-    let (account_id, expected_auth_identity_generation) = match &plan.auth_ref {
-        crate::domain::providers::runtime::RuntimeAuthRef::ManagedAccount {
-            account_id,
-            expected_provider_type: bound_provider_type,
-            auth_identity_generation,
-        } if *bound_provider_type == expected_provider_type => {
-            (account_id.as_str(), Some(*auth_identity_generation))
-        }
-        crate::domain::providers::runtime::RuntimeAuthRef::Legacy {
-            account_id: Some(account_id),
-            ..
-        } if !antigravity_identity => (account_id.as_str(), None),
-        _ => {
-            return Err(ProxyError::bad_request(format!(
-                "{} v1internal requires one fixed managed account",
-                stored.provider_type.as_str()
-            )))
-        }
-    };
-    let account = accounts
-        .accounts
-        .iter()
-        .find(|account| account.id == account_id && account.provider_type == expected_provider_type)
-        .ok_or_else(|| {
-            ProxyError::bad_request(format!(
-                "bound {} account {account_id} is unavailable",
-                expected_provider_type.as_str()
-            ))
-        })?;
-    if expected_auth_identity_generation
-        .is_some_and(|expected| account.auth_identity_generation != expected)
-    {
-        return Err(ProxyError::conflict(format!(
-            "bound {} account identity changed before v1internal request finalization",
-            expected_provider_type.as_str()
-        )));
-    }
-    let mut model = gemini_v1internal_model(request)?.to_string();
-    let mut inner = serde_json::from_slice::<Value>(&request.body).map_err(|error| {
-        ProxyError::bad_request(format!(
-            "Gemini v1internal request must be valid JSON: {error}"
-        ))
-    })?;
-    if request.is_gemini_count_tokens() {
-        sanitize_gemini_v1internal_request(&mut inner, false)?;
-        request.body = serde_json::to_vec(&inner)
-            .map(Bytes::from)
-            .map_err(|error| {
-                ProxyError::bad_request(format!(
-                    "Gemini countTokens request encode failed: {error}"
-                ))
-            })?;
-        request.stream_requested = false;
-        request.upstream_stream_requested = false;
-        *endpoint =
-            gemini_ai_studio_count_tokens_endpoint(gemini_ai_studio_base_url(account), &model);
-        return Ok(());
-    }
-    let project_id = crate::domain::accounts::store::gemini_v1internal_project_id(account)
-        .ok_or_else(|| {
-        ProxyError::bad_request(format!(
-            "bound {} account {account_id} has no projectId; refresh account quota or import project metadata",
-            expected_provider_type.as_str()
-        ))
-    })?;
-    sanitize_gemini_v1internal_request(&mut inner, antigravity_identity)?;
-    let web_search = antigravity_identity && gemini_request_has_google_search(&inner);
-    if web_search {
-        let identity = identity.cloned().unwrap_or_else(|| {
-            crate::domain::antigravity_identity::antigravity_client_identity_for(
-                expected_provider_type,
-            )
-        });
-        let selected_model = select_antigravity_web_search_model_for_identity(
-            account,
-            &model,
-            chrono::Utc::now().timestamp_millis(),
-            &identity,
-        )?;
-        if selected_model != model {
-            model = selected_model;
-            request.model = Some(model.clone());
-            request.actual_model = Some(model.clone());
-            request.actual_model_source =
-                Some("antigravity_web_search_capability_fallback".to_string());
-        }
-    }
-    let mut envelope = serde_json::Map::from_iter([
-        ("project".to_string(), Value::String(project_id)),
-        ("model".to_string(), Value::String(model)),
-        ("request".to_string(), inner),
-    ]);
-    if antigravity_identity {
-        envelope.insert(
-            "requestId".to_string(),
-            Value::String(format!("agent-{}", random_uuid_like())),
-        );
-        envelope.insert(
-            "userAgent".to_string(),
-            Value::String("antigravity".to_string()),
-        );
-        envelope.insert(
-            "requestType".to_string(),
-            Value::String(if web_search { "web_search" } else { "agent" }.to_string()),
-        );
-    }
-    let mut envelope = Value::Object(envelope);
-    if antigravity_identity {
-        super::providers::antigravity::drop_final_gemini_thought_tail(&mut envelope);
-    }
-    request.body = serde_json::to_vec(&envelope)
-        .map(Bytes::from)
-        .map_err(|error| {
-            ProxyError::bad_request(format!("Gemini v1internal request encode failed: {error}"))
-        })?;
-    request.upstream_stream_requested = true;
-    *endpoint = gemini_v1internal_endpoint(&plan.endpoint);
-    if antigravity_identity {
-        select_antigravity_inference_endpoint(endpoint, account);
-    }
-    Ok(())
-}
-
-const GEMINI_AI_STUDIO_BASE_URL: &str = "https://generativelanguage.googleapis.com";
-const ANTIGRAVITY_PRODUCTION_BASE_URL: &str = "https://cloudcode-pa.googleapis.com";
-const ANTIGRAVITY_DAILY_BASE_URL: &str = "https://daily-cloudcode-pa.googleapis.com";
-const ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL: &str = "gemini-2.5-flash";
-const ANTIGRAVITY_IDENTITY_PATCH: &str = "<identity>\nYou are Antigravity, a powerful agentic AI coding assistant designed by the Google Deepmind team working on Advanced Agentic Coding.\nYou are pair programming with a USER to solve their coding task. The task may require creating a new codebase, modifying or debugging an existing codebase, or simply answering a question.\nThe USER will send you requests, which you must always prioritize addressing. Along with each USER request, we will attach additional metadata about their current state, such as what files they have open and where their cursor is.\nThis information may or may not be relevant to the coding task, it is up for you to decide.\n</identity>\n<communication_style>\n- **Proactiveness**. As an agent, you are allowed to be proactive, but only in the course of completing the user's task. For example, if the user asks you to add a new component, you can edit the code, verify build and test statuses, and take any other obvious follow-up actions, such as performing additional research. However, avoid surprising the user. For example, if the user asks HOW to approach something, you should answer their question and instead of jumping into editing a file.</communication_style>";
-
-fn gemini_v1internal_model(request: &AdapterRequest) -> Result<&str, ProxyError> {
-    request
-        .actual_model
-        .as_deref()
-        .or(request.model.as_deref())
-        .or(request.requested_model.as_deref())
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| ProxyError::bad_request("Gemini v1internal requires a model"))
-}
-
-fn gemini_request_has_google_search(value: &Value) -> bool {
-    value
-        .get("tools")
-        .and_then(Value::as_array)
-        .is_some_and(|tools| {
-            tools.iter().any(|tool| {
-                tool.get("googleSearch")
-                    .or_else(|| tool.get("google_search"))
-                    .is_some_and(Value::is_object)
-            })
-        })
-}
-
-#[cfg(test)]
-fn select_antigravity_web_search_model(
-    account: &Account,
-    requested_model: &str,
-    now_ms: i64,
-) -> Result<String, ProxyError> {
-    select_antigravity_web_search_model_for_identity(
-        account,
-        requested_model,
-        now_ms,
-        &crate::domain::antigravity_identity::antigravity_client_identity_for(
-            account.provider_type,
-        ),
-    )
-}
-
-fn select_antigravity_web_search_model_for_identity(
-    account: &Account,
-    requested_model: &str,
-    now_ms: i64,
-    identity: &crate::domain::antigravity_identity::AntigravityClientIdentity,
-) -> Result<String, ProxyError> {
-    let state = crate::domain::accounts::capability_evidence::fresh_antigravity_observation_state(
-        account,
-        &antigravity_model_search_dimension(requested_model),
-        now_ms,
-        identity,
-    );
-    if state == Some(AccountCapabilityObservationState::Supported) {
-        return Ok(requested_model.to_string());
-    }
-
-    let fallback_state =
-        crate::domain::accounts::capability_evidence::fresh_antigravity_observation_state(
-            account,
-            &antigravity_model_search_dimension(ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL),
-            now_ms,
-            identity,
-        );
-    if fallback_state == Some(AccountCapabilityObservationState::Unsupported) {
-        return Err(ProxyError {
-            status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
-            message: "Antigravity web search fallback is explicitly unsupported by the bound account catalog"
-                .to_string(),
-        });
-    }
-
-    Ok(ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL.to_string())
-}
-
-fn gemini_ai_studio_base_url(_account: &Account) -> &str {
-    #[cfg(test)]
-    if let Some(base_url) = _account
-        .raw
-        .as_ref()
-        .and_then(|raw| raw.get("testGeminiAiStudioBaseUrl"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return base_url;
-    }
-    GEMINI_AI_STUDIO_BASE_URL
-}
-
-fn gemini_ai_studio_count_tokens_endpoint(base_url: &str, model: &str) -> String {
-    join_upstream_url(
-        base_url,
-        &format!(
-            "/v1beta/models/{}:countTokens",
-            percent_encode_path_segment(model)
-        ),
-    )
-}
-
-fn sanitize_gemini_v1internal_request(
-    value: &mut Value,
-    inject_antigravity_identity: bool,
-) -> Result<(), ProxyError> {
-    if !value.is_object() {
-        return Err(ProxyError::bad_request(
-            "Gemini v1internal request must be a JSON object",
-        ));
-    }
-    if inject_antigravity_identity {
-        super::providers::antigravity::normalize_wire_request(value)
-            .map_err(ProxyError::bad_request)?;
-        normalize_antigravity_request_schemas(value);
-    } else {
-        normalize_gemini_tool_schemas(value);
-    }
-    let object = value.as_object_mut().ok_or_else(|| {
-        ProxyError::bad_request("Gemini v1internal request must be a JSON object")
-    })?;
-    for field in ["model", "project", "projectId", "project_id", "stream"] {
-        object.remove(field);
-    }
-    if !inject_antigravity_identity {
-        return Ok(());
-    }
-    object.remove("safetySettings");
-    enable_antigravity_mixed_tool_invocations(object);
-    let identity_present = object
-        .get("systemInstruction")
-        .and_then(|value| value.get("parts"))
-        .and_then(Value::as_array)
-        .is_some_and(|parts| {
-            parts.iter().any(|part| {
-                part.get("text")
-                    .and_then(Value::as_str)
-                    .is_some_and(|text| text.contains("You are Antigravity"))
-            })
-        });
-    if identity_present {
-        return Ok(());
-    }
-    let system_instruction = object
-        .entry("systemInstruction".to_string())
-        .or_insert_with(|| json!({"parts": []}));
-    if !system_instruction.is_object() {
-        *system_instruction = json!({"parts": []});
-    }
-    let system_instruction = system_instruction
-        .as_object_mut()
-        .expect("systemInstruction was normalized to an object");
-    let parts = system_instruction
-        .entry("parts".to_string())
-        .or_insert_with(|| Value::Array(Vec::new()));
-    if !parts.is_array() {
-        *parts = Value::Array(Vec::new());
-    }
-    parts
-        .as_array_mut()
-        .expect("systemInstruction.parts was normalized to an array")
-        .insert(0, json!({"text": ANTIGRAVITY_IDENTITY_PATCH}));
-    Ok(())
-}
-
-fn enable_antigravity_mixed_tool_invocations(request: &mut serde_json::Map<String, Value>) {
-    let mut has_google_search = false;
-    let mut has_function_declarations = false;
-    if let Some(tools) = request.get("tools").and_then(Value::as_array) {
-        for tool in tools {
-            has_google_search |= tool
-                .get("googleSearch")
-                .or_else(|| tool.get("google_search"))
-                .is_some_and(Value::is_object);
-            has_function_declarations |= tool
-                .get("functionDeclarations")
-                .or_else(|| tool.get("function_declarations"))
-                .and_then(Value::as_array)
-                .is_some_and(|declarations| !declarations.is_empty());
-        }
-    }
-    if !has_google_search || !has_function_declarations {
-        return;
-    }
-
-    let tool_config = request
-        .entry("toolConfig".to_string())
-        .or_insert_with(|| json!({}));
-    if !tool_config.is_object() {
-        *tool_config = json!({});
-    }
-    let tool_config = tool_config
-        .as_object_mut()
-        .expect("toolConfig was normalized to an object");
-    tool_config.remove("include_server_side_tool_invocations");
-    tool_config.insert(
-        "includeServerSideToolInvocations".to_string(),
-        Value::Bool(true),
-    );
-}
-
-fn select_antigravity_inference_endpoint(endpoint: &mut String, account: &Account) {
-    let Ok(parsed) = url::Url::parse(endpoint) else {
-        return;
-    };
-    if !matches!(
-        parsed.host_str(),
-        Some("cloudcode-pa.googleapis.com" | "daily-cloudcode-pa.googleapis.com")
-    ) {
-        return;
-    }
-    let base_url = if antigravity_account_has_paid_tier(account) {
-        ANTIGRAVITY_DAILY_BASE_URL
-    } else {
-        ANTIGRAVITY_PRODUCTION_BASE_URL
-    };
-    *endpoint = gemini_v1internal_endpoint(base_url);
-}
-
-fn antigravity_account_has_paid_tier(account: &Account) -> bool {
-    if account
-        .profile
-        .as_ref()
-        .and_then(|profile| profile.get("selectedTierSource"))
-        .and_then(Value::as_str)
-        .is_some_and(|source| source.eq_ignore_ascii_case("paidTier"))
-    {
-        return true;
-    }
-
-    std::iter::once(account.subscription_level.as_deref())
-        .chain(account.profile.as_ref().into_iter().map(|profile| {
-            ["/tier", "/subscriptionTier", "/selectedTier", "/planType"]
-                .into_iter()
-                .find_map(|pointer| profile.pointer(pointer).and_then(Value::as_str))
-        }))
-        .flatten()
-        .any(antigravity_tier_is_paid)
-}
-
-fn antigravity_tier_is_paid(value: &str) -> bool {
-    matches!(
-        value
-            .trim()
-            .to_ascii_lowercase()
-            .replace(['-', '_'], " ")
-            .as_str(),
-        "pro" | "ultra" | "google ai pro" | "google ai ultra"
-    )
-}
-
-fn gemini_v1internal_endpoint(base_url: &str) -> String {
-    join_upstream_url(base_url, &gemini_v1internal_path())
-}
-
-fn gemini_v1internal_path() -> String {
-    "/v1internal:streamGenerateContent?alt=sse".to_string()
-}
-
-fn random_uuid_like() -> String {
-    let mut bytes = [0_u8; 16];
-    rand::thread_rng().fill_bytes(&mut bytes);
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        bytes[0],
-        bytes[1],
-        bytes[2],
-        bytes[3],
-        bytes[4],
-        bytes[5],
-        bytes[6],
-        bytes[7],
-        bytes[8],
-        bytes[9],
-        bytes[10],
-        bytes[11],
-        bytes[12],
-        bytes[13],
-        bytes[14],
-        bytes[15]
-    )
 }
 
 fn apply_bedrock_bearer_forward_contract(
@@ -5853,12 +5204,6 @@ mod tests {
                 true,
             ),
             (
-                AppKind::Claude,
-                ProviderType::AntigravityOAuth,
-                "claude_antigravity_gemini_native",
-                true,
-            ),
-            (
                 AppKind::Codex,
                 ProviderType::ClaudeOAuth,
                 "codex_to_claude_messages",
@@ -5869,18 +5214,6 @@ mod tests {
                 ProviderType::GeminiCli,
                 "codex_to_gemini_native",
                 true,
-            ),
-            (
-                AppKind::Codex,
-                ProviderType::AntigravityOAuth,
-                "codex_antigravity_gemini_native",
-                true,
-            ),
-            (
-                AppKind::Gemini,
-                ProviderType::AntigravityOAuth,
-                "gemini_antigravity_native",
-                false,
             ),
             (
                 AppKind::Gemini,
@@ -5910,1396 +5243,6 @@ mod tests {
             assert!(capability.supports_stream_usage);
             assert!(!capability.supports_oauth_refresh);
         }
-    }
-
-    fn gemini_v1internal_runtime_plan(
-        provider_type: ProviderType,
-        account_id: &str,
-    ) -> ProviderRuntimePlan {
-        let (profile_id, driver_id, driver_contract_revision, endpoint, upstream_protocol) =
-            match provider_type {
-                ProviderType::GeminiCli => (
-                    "gemini.google_oauth",
-                    "oauth.gemini_code_assist",
-                    1,
-                    "https://cloudcode-pa.googleapis.com",
-                    UpstreamProtocol::GeminiNative,
-                ),
-                ProviderType::AntigravityOAuth => (
-                    "gemini.antigravity_oauth",
-                    "special.antigravity",
-                    2,
-                    "https://daily-cloudcode-pa.googleapis.com",
-                    UpstreamProtocol::Special,
-                ),
-                ProviderType::AgyOAuth => (
-                    "gemini.antigravity_cli",
-                    "special.agy",
-                    2,
-                    "https://daily-cloudcode-pa.googleapis.com",
-                    UpstreamProtocol::Special,
-                ),
-                _ => unreachable!(),
-            };
-        let outbound_identity_policy = match provider_type {
-            ProviderType::GeminiCli => {
-                crate::domain::providers::registry::OutboundIdentityPolicy::ManagedIdentity {
-                    family: crate::domain::providers::registry::ManagedIdentityFamily::GeminiCli,
-                }
-            }
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-                crate::domain::providers::registry::OutboundIdentityPolicy::ManagedVersion {
-                    family: crate::domain::providers::registry::ManagedVersionFamily::Antigravity,
-                }
-            }
-            _ => unreachable!(),
-        };
-        ProviderRuntimePlan {
-            provider_key: crate::domain::providers::registry::ProviderKey::new(
-                AppKind::Gemini,
-                format!("{}-fixture", provider_type.as_str()),
-            )
-            .unwrap(),
-            provider_revision: 1,
-            profile_id: crate::domain::providers::registry::ProfileId::parse(profile_id).unwrap(),
-            profile_schema_revision: 1,
-            driver_id: crate::domain::providers::registry::DriverId::parse(driver_id).unwrap(),
-            driver_contract_revision,
-            endpoint: endpoint.to_string(),
-            upstream_protocol,
-            outbound_identity_policy,
-            auth_ref: crate::domain::providers::runtime::RuntimeAuthRef::ManagedAccount {
-                account_id: account_id.to_string(),
-                expected_provider_type: provider_type,
-                auth_identity_generation: 1,
-            },
-            model_policy: crate::domain::providers::runtime::RuntimeModelPolicy::Passthrough,
-            coding_plan: None,
-            reasoning_policy: None,
-            test_model: None,
-            probe_policy_fingerprint: "fixture".to_string(),
-            aws_region: None,
-            media_policy: None,
-            transport_policy: Default::default(),
-            extra_headers: Vec::new(),
-            driver_options: Default::default(),
-            configuration_state:
-                crate::domain::providers::runtime::RuntimeConfigurationState::Ready,
-            warnings: Vec::new(),
-            runtime_fingerprint: "gemini-v1internal-fixture".to_string(),
-        }
-    }
-
-    #[test]
-    fn gemini_v1internal_providers_wrap_exact_bound_project_and_separate_identity() {
-        for (provider_type, project_evidence, expected_project, antigravity_identity) in [
-            (
-                ProviderType::AntigravityOAuth,
-                json!({"profile": {"projectId": "antigravity-project"}}),
-                "antigravity-project",
-                true,
-            ),
-            (
-                ProviderType::AgyOAuth,
-                json!({
-                    "quota": {
-                        "success": true,
-                        "extraUsage": {
-                            "loadCodeAssist": {
-                                "cloudaicompanionProject": {"id": "agy-project"}
-                            }
-                        }
-                    }
-                }),
-                "agy-project",
-                true,
-            ),
-        ] {
-            let account_id = format!("{}-account", provider_type.as_str());
-            let mut account = json!({
-                "id": account_id,
-                "providerType": provider_type.as_str(),
-                "authIdentityGeneration": 1,
-                "accessToken": "access-token"
-            });
-            for (key, value) in project_evidence.as_object().unwrap() {
-                account[key] = value.clone();
-            }
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(account).unwrap()],
-                ..Default::default()
-            };
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-            let mut request = adapter
-                .transform_request_for_route(
-                    Bytes::from_static(
-                        br#"{"contents":[{"role":"user","parts":[{"text":"ping"}]}],"model":"client-model","project":"client-project","stream":false,"safetySettings":[{}]}"#,
-                    ),
-                    &stored,
-                    ProxyRoute::Gemini,
-                    Some("models/gemini-3.5-flash-medium:generateContent"),
-                )
-                .unwrap();
-            request.actual_model = Some("gemini-3.5-flash-medium".to_string());
-            assert!(!request.stream_requested);
-            assert!(request.upstream_stream_requested);
-
-            let mut endpoint = resolve_runtime_endpoint_for_request(
-                &plan,
-                ProxyRoute::Gemini,
-                Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-                &stored,
-                &request,
-            )
-            .unwrap();
-            let mut headers = Vec::new();
-            finalize_runtime_protocol_auth(
-                &plan,
-                &stored,
-                &accounts,
-                &mut request,
-                &mut endpoint,
-                &mut headers,
-            )
-            .unwrap();
-
-            let expected_base = if antigravity_identity {
-                ANTIGRAVITY_PRODUCTION_BASE_URL
-            } else {
-                plan.endpoint.as_str()
-            };
-            assert_eq!(endpoint, gemini_v1internal_endpoint(expected_base));
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert_eq!(body["project"], expected_project);
-            assert_eq!(body["model"], "gemini-3.5-flash-medium");
-            assert!(body.pointer("/request/model").is_none());
-            assert!(body.pointer("/request/project").is_none());
-            assert!(body.pointer("/request/stream").is_none());
-            if antigravity_identity {
-                assert_eq!(body["userAgent"], "antigravity");
-                assert_eq!(body["requestType"], "agent");
-                assert!(body["requestId"]
-                    .as_str()
-                    .is_some_and(|value| value.starts_with("agent-") && value.len() == 42));
-                assert!(body.pointer("/request/safetySettings").is_none());
-                assert!(body
-                    .pointer("/request/systemInstruction/parts/0/text")
-                    .and_then(Value::as_str)
-                    .is_some_and(|text| text.contains("You are Antigravity")));
-            } else {
-                assert_eq!(body.as_object().unwrap().len(), 3);
-                assert!(body.get("requestId").is_none());
-                assert!(body.get("userAgent").is_none());
-                assert!(body.get("requestType").is_none());
-                assert_eq!(body.pointer("/request/safetySettings"), Some(&json!([{}])));
-                assert!(body.pointer("/request/systemInstruction").is_none());
-            }
-        }
-    }
-
-    #[test]
-    fn gemini_v1internal_count_tokens_uses_direct_ai_studio_contract() {
-        let account_id = "gemini-count-tokens-account";
-        let accounts = AccountStore {
-            accounts: vec![serde_json::from_value(json!({
-                "id": account_id,
-                "providerType": "agy_oauth",
-                "accessToken": "access-token",
-                "raw": {"testGeminiAiStudioBaseUrl": "http://127.0.0.1:43210"}
-            }))
-            .unwrap()],
-            ..Default::default()
-        };
-        let stored = stored_provider(AppKind::Gemini, ProviderType::AgyOAuth, json!({}));
-        let plan = gemini_v1internal_runtime_plan(ProviderType::AgyOAuth, account_id);
-        let adapter = adapter_for(AppKind::Gemini, ProviderType::AgyOAuth);
-        let mut request = adapter
-            .transform_request_for_route(
-                Bytes::from_static(
-                    br#"{"contents":[{"parts":[{"text":"count me"}]}],"model":"client-model","project":"client-project","stream":true}"#,
-                ),
-                &stored,
-                ProxyRoute::Gemini,
-                Some("models/gemini-2.5-pro:countTokens"),
-            )
-            .unwrap();
-        request.actual_model = Some("gemini-2.5-pro".to_string());
-        assert!(request.is_gemini_count_tokens());
-        assert!(!request.stream_requested);
-        assert!(!request.upstream_stream_requested);
-
-        let mut endpoint = resolve_runtime_endpoint_for_request(
-            &plan,
-            ProxyRoute::Gemini,
-            Some("models/gemini-2.5-pro:countTokens".to_string()),
-            &stored,
-            &request,
-        )
-        .unwrap();
-        finalize_runtime_protocol_auth(
-            &plan,
-            &stored,
-            &accounts,
-            &mut request,
-            &mut endpoint,
-            &mut Vec::new(),
-        )
-        .unwrap();
-
-        assert_eq!(
-            endpoint,
-            "http://127.0.0.1:43210/v1beta/models/gemini-2.5-pro:countTokens"
-        );
-        let body: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(
-            body.pointer("/contents/0/parts/0/text"),
-            Some(&json!("count me"))
-        );
-        assert!(body.get("request").is_none());
-        assert!(body.get("project").is_none());
-        assert!(body.get("model").is_none());
-        assert!(body.get("stream").is_none());
-    }
-
-    #[test]
-    fn antigravity_web_search_uses_fallback_model_and_preserves_function_tools() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account_id = format!("{}-web-search-account", provider_type.as_str());
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(json!({
-                    "id": account_id,
-                    "providerType": provider_type.as_str(),
-                    "accessToken": "access-token",
-                    "profile": {"projectId": "web-search-project"}
-                }))
-                .unwrap()],
-                ..Default::default()
-            };
-            let stored = stored_provider(AppKind::Claude, provider_type, json!({}));
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let adapter = adapter_for(AppKind::Claude, provider_type);
-            let mut request = adapter
-                .transform_request_for_route(
-                    Bytes::from_static(
-                        br#"{"model":"claude-sonnet-4-6","messages":[{"role":"user","content":"search"}],"tools":[{"name":"lookup","description":"Lookup","input_schema":{"type":"object"}},{"type":"web_search_20250305","name":"web_search"}]}"#,
-                    ),
-                    &stored,
-                    ProxyRoute::ClaudeMessages,
-                    None,
-                )
-                .unwrap();
-            request.actual_model = Some("claude-sonnet-4-6".to_string());
-            let mut endpoint = plan.endpoint.clone();
-            finalize_runtime_protocol_auth(
-                &plan,
-                &stored,
-                &accounts,
-                &mut request,
-                &mut endpoint,
-                &mut Vec::new(),
-            )
-            .unwrap();
-
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert_eq!(body["requestType"], "web_search");
-            assert_eq!(body["model"], ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL);
-            assert_eq!(
-                request.actual_model.as_deref(),
-                Some(ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL)
-            );
-            assert_eq!(
-                request.actual_model_source.as_deref(),
-                Some("antigravity_web_search_capability_fallback")
-            );
-            assert_eq!(
-                body.pointer("/request/tools/0/functionDeclarations/0/name"),
-                Some(&json!("lookup"))
-            );
-            assert!(body.pointer("/request/tools/1/googleSearch").is_some());
-            assert_eq!(body["request"]["tools"].as_array().unwrap().len(), 2);
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_r4_search_consumes_only_the_captured_client_generation() {
-        use crate::domain::accounts::capability_evidence::{
-            record_observation_drafts, AccountCapabilityObservationDraft,
-        };
-        use crate::domain::antigravity_identity::{
-            antigravity_client_identity, TestAntigravityIdentity,
-        };
-        let versions = TestAntigravityIdentity::new("2.2.1");
-        versions.scope(async {
-            let mut account: Account = serde_json::from_value(json!({"id":"r4-search","providerType":"antigravity_oauth","authIdentityGeneration":1})).unwrap();
-            let captured = antigravity_client_identity();
-            record_observation_drafts(&mut account,[AccountCapabilityObservationDraft::antigravity_feature(
-                &antigravity_model_search_dimension("gemini-search-native"),AccountCapabilityObservationState::Supported,
-                "fetch_available_models",None,100,Some(10_000)
-            ).with_antigravity_client_identity(&captured)]);
-            versions.update("2.3.4");
-            assert_eq!(select_antigravity_web_search_model(&account,"gemini-search-native",1_000).unwrap(),ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL);
-            assert_eq!(select_antigravity_web_search_model_for_identity(&account,"gemini-search-native",1_000,&captured).unwrap(),"gemini-search-native");
-        }).await;
-    }
-
-    #[test]
-    fn antigravity_web_search_model_selection_uses_fresh_per_model_evidence() {
-        use crate::domain::accounts::capability_evidence::{
-            record_observation_drafts, AccountCapabilityObservationDraft,
-        };
-
-        let mut account: Account = serde_json::from_value(json!({
-            "id": "antigravity-search-capability",
-            "providerType": "antigravity_oauth",
-            "authIdentityGeneration": 7
-        }))
-        .unwrap();
-        let observation = |model: &str,
-                           state: AccountCapabilityObservationState,
-                           observed_at_ms: i64,
-                           expires_at_ms: i64| {
-            AccountCapabilityObservationDraft::antigravity_feature(
-                &antigravity_model_search_dimension(model),
-                state,
-                "fetch_available_models",
-                None,
-                observed_at_ms,
-                Some(expires_at_ms),
-            )
-            .with_antigravity_client_identity(
-                &crate::domain::antigravity_identity::antigravity_client_identity(),
-            )
-        };
-
-        record_observation_drafts(
-            &mut account,
-            [
-                observation(
-                    "gemini-search-native",
-                    AccountCapabilityObservationState::Supported,
-                    100,
-                    10_000,
-                ),
-                observation(
-                    "gemini-search-disabled",
-                    AccountCapabilityObservationState::Unsupported,
-                    100,
-                    10_000,
-                ),
-                observation(
-                    "gemini-search-unknown",
-                    AccountCapabilityObservationState::Unknown,
-                    100,
-                    10_000,
-                ),
-                observation(
-                    "gemini-search-stale",
-                    AccountCapabilityObservationState::Supported,
-                    100,
-                    500,
-                ),
-                observation(
-                    ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL,
-                    AccountCapabilityObservationState::Supported,
-                    100,
-                    10_000,
-                ),
-            ],
-        );
-
-        assert_eq!(
-            select_antigravity_web_search_model(&account, "gemini-search-native", 1_000).unwrap(),
-            "gemini-search-native"
-        );
-        for model in [
-            "gemini-search-disabled",
-            "gemini-search-unknown",
-            "gemini-search-missing",
-            "gemini-search-stale",
-        ] {
-            assert_eq!(
-                select_antigravity_web_search_model(&account, model, 1_000).unwrap(),
-                ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL
-            );
-        }
-
-        record_observation_drafts(
-            &mut account,
-            [observation(
-                ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL,
-                AccountCapabilityObservationState::Unsupported,
-                200,
-                10_000,
-            )],
-        );
-        let error = select_antigravity_web_search_model(&account, "gemini-search-missing", 1_000)
-            .unwrap_err();
-        assert_eq!(error.status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
-    }
-
-    #[test]
-    fn gemini_v1internal_rejects_runtime_auth_generation_drift() {
-        let account_id = "antigravity-generation-drift";
-        let accounts = AccountStore {
-            accounts: vec![serde_json::from_value(json!({
-                "id": account_id,
-                "providerType": "antigravity_oauth",
-                "authIdentityGeneration": 2,
-                "accessToken": "new-generation-token",
-                "profile": {"projectId": "new-generation-project"}
-            }))
-            .unwrap()],
-            ..Default::default()
-        };
-        let stored = stored_provider(AppKind::Gemini, ProviderType::AntigravityOAuth, json!({}));
-        let plan = gemini_v1internal_runtime_plan(ProviderType::AntigravityOAuth, account_id);
-        let adapter = adapter_for(AppKind::Gemini, ProviderType::AntigravityOAuth);
-        let mut request = adapter
-            .transform_request_for_route(
-                Bytes::from_static(br#"{"contents":[{"parts":[{"text":"ping"}]}]}"#),
-                &stored,
-                ProxyRoute::Gemini,
-                Some("models/gemini-2.5-flash:generateContent"),
-            )
-            .unwrap();
-        request.actual_model = Some("gemini-2.5-flash".to_string());
-        let mut endpoint = plan.endpoint.clone();
-
-        let error = finalize_runtime_protocol_auth(
-            &plan,
-            &stored,
-            &accounts,
-            &mut request,
-            &mut endpoint,
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-
-        assert_eq!(error.status, axum::http::StatusCode::CONFLICT);
-        assert!(error.message.contains("identity changed"));
-    }
-
-    #[test]
-    fn antigravity_r4_delegated_claude_keeps_its_gemini_tool_contract() {
-        for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let accounts = AccountStore {
-                accounts:vec![serde_json::from_value(json!({"id":"r4-delegated","providerType":rail.as_str(),"authIdentityGeneration":1,"accessToken":"bound-token","raw":{"projectId":"bound-project"}})).unwrap()],..Default::default()
-            };
-            let stored = stored_provider(AppKind::Claude, rail, json!({}));
-            let plan = gemini_v1internal_runtime_plan(rail, "r4-delegated");
-            for (choice, mode) in [
-                (json!({"type":"any"}), "ANY"),
-                (json!({"type":"tool","name":"lookup"}), "ANY"),
-                (json!({"type":"none"}), "NONE"),
-            ] {
-                let input = json!({"model":"claude-opus-5-5","max_tokens":4096,"thinking":{"type":"enabled","budget_tokens":1024},
-                    "messages":[{"role":"user","content":"look up"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":choice
-                });
-                let mut request = adapter_for(AppKind::Claude, rail)
-                    .transform_request_for_route(
-                        Bytes::from(input.to_string()),
-                        &stored,
-                        ProxyRoute::ClaudeMessages,
-                        None,
-                    )
-                    .unwrap();
-                let mut endpoint = plan.endpoint.clone();
-                finalize_runtime_protocol_auth(
-                    &plan,
-                    &stored,
-                    &accounts,
-                    &mut request,
-                    &mut endpoint,
-                    &mut Vec::new(),
-                )
-                .unwrap();
-                let wire: Value = serde_json::from_slice(&request.body).unwrap();
-                assert_eq!(wire["model"], "claude-opus-5-5");
-                assert_eq!(
-                    wire["request"]["toolConfig"]["functionCallingConfig"]["mode"],
-                    mode
-                );
-                assert_eq!(
-                    wire["request"]["generationConfig"]["thinkingConfig"]["thinkingBudget"],
-                    1024
-                );
-                assert_eq!(
-                    wire["request"]["tools"][0]["functionDeclarations"][0]["name"],
-                    "lookup"
-                );
-                if choice["type"] == "tool" {
-                    assert_eq!(
-                        wire["request"]["toolConfig"]["functionCallingConfig"]
-                            ["allowedFunctionNames"],
-                        json!(["lookup"])
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn antigravity_request_type_matrix_keeps_current_wire_without_live_receipt() {
-        let cases = [
-            (
-                "plain_text",
-                json!({"contents": [{"role": "user", "parts": [{"text": "ping"}]}]}),
-                "agent",
-                false,
-            ),
-            (
-                "function_tools",
-                json!({
-                    "contents": [{"role": "user", "parts": [{"text": "lookup"}]}],
-                    "tools": [{"functionDeclarations": [{
-                        "name": "lookup",
-                        "parameters": {"type": "object"}
-                    }]}]
-                }),
-                "agent",
-                false,
-            ),
-            (
-                "function_history",
-                json!({
-                    "contents": [
-                        {"role": "user", "parts": [{"text": "lookup"}]},
-                        {"role": "model", "parts": [{"functionCall": {
-                            "name": "lookup",
-                            "args": {"query": "rust"}
-                        }}]},
-                        {"role": "user", "parts": [{"functionResponse": {
-                            "name": "lookup",
-                            "response": {"result": "ok"}
-                        }}]}
-                    ]
-                }),
-                "agent",
-                false,
-            ),
-            (
-                "web_search",
-                json!({
-                    "contents": [{"role": "user", "parts": [{"text": "search"}]}],
-                    "tools": [{"googleSearch": {}}]
-                }),
-                "web_search",
-                true,
-            ),
-            (
-                "mixed_function_and_web_search",
-                json!({
-                    "contents": [{"role": "user", "parts": [{"text": "search and lookup"}]}],
-                    "tools": [
-                        {"functionDeclarations": [{
-                            "name": "lookup",
-                            "parameters": {"type": "object"}
-                        }]},
-                        {"googleSearch": {}}
-                    ]
-                }),
-                "web_search",
-                true,
-            ),
-        ];
-
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account_id = format!("{}-request-type-matrix", provider_type.as_str());
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(json!({
-                    "id": account_id,
-                    "providerType": provider_type.as_str(),
-                    "authIdentityGeneration": 1,
-                    "accessToken": "matrix-token",
-                    "profile": {"projectId": "matrix-project"}
-                }))
-                .unwrap()],
-                ..Default::default()
-            };
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-
-            for (name, body, expected_request_type, expects_search_fallback) in &cases {
-                let mut request = adapter
-                    .transform_request_for_route(
-                        Bytes::from(serde_json::to_vec(body).unwrap()),
-                        &stored,
-                        ProxyRoute::Gemini,
-                        Some("models/gemini-3.5-flash-medium:generateContent"),
-                    )
-                    .unwrap();
-                request.actual_model = Some("gemini-3.5-flash-medium".to_string());
-                let mut endpoint = plan.endpoint.clone();
-                finalize_runtime_protocol_auth(
-                    &plan,
-                    &stored,
-                    &accounts,
-                    &mut request,
-                    &mut endpoint,
-                    &mut Vec::new(),
-                )
-                .unwrap_or_else(|error| panic!("{name} failed: {error}"));
-
-                let envelope: Value = serde_json::from_slice(&request.body).unwrap();
-                assert_eq!(
-                    envelope["requestType"],
-                    json!(expected_request_type),
-                    "{name}"
-                );
-                assert_eq!(
-                    envelope["model"],
-                    json!(if *expects_search_fallback {
-                        ANTIGRAVITY_WEB_SEARCH_FALLBACK_MODEL
-                    } else {
-                        "gemini-3.5-flash-medium"
-                    }),
-                    "{name}"
-                );
-                if *name == "mixed_function_and_web_search" {
-                    assert!(envelope
-                        .pointer("/request/tools")
-                        .and_then(Value::as_array)
-                        .is_some_and(|tools| tools.len() == 2));
-                }
-                if *name == "function_history" {
-                    assert!(envelope
-                        .pointer("/request/contents/1/parts/0/functionCall")
-                        .is_some());
-                    assert!(envelope
-                        .pointer("/request/contents/2/parts/0/functionResponse")
-                        .is_some());
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn agy_v1internal_never_falls_back_to_antigravity_account_identity() {
-        let stored = stored_provider(AppKind::Gemini, ProviderType::AgyOAuth, json!({}));
-        let plan = gemini_v1internal_runtime_plan(ProviderType::AgyOAuth, "shared-account-id");
-        let accounts = AccountStore {
-            accounts: vec![serde_json::from_value(json!({
-                "id": "shared-account-id",
-                "providerType": "antigravity_oauth",
-                "accessToken": "wrong-token",
-                "profile": {"projectId": "wrong-project"}
-            }))
-            .unwrap()],
-            ..Default::default()
-        };
-        let mut request = AdapterRequest {
-            body: Bytes::from_static(br#"{"contents":[]}"#),
-            upstream_endpoint: None,
-            upstream_headers: Vec::new(),
-            model: Some("gemini-3.5-flash-medium".to_string()),
-            requested_model: Some("gemini-3.5-flash-medium".to_string()),
-            actual_model: Some("gemini-3.5-flash-medium".to_string()),
-            actual_model_source: None,
-            gemini_action: None,
-            stream_requested: false,
-            upstream_stream_requested: true,
-            downstream_include_usage: false,
-            custom_tool_names: Default::default(),
-            responses_tool_context: Default::default(),
-            claude_tool_name_map: Default::default(),
-        };
-        let mut endpoint = plan.endpoint.clone();
-        let error = finalize_runtime_protocol_auth(
-            &plan,
-            &stored,
-            &accounts,
-            &mut request,
-            &mut endpoint,
-            &mut Vec::new(),
-        )
-        .unwrap_err();
-        assert!(error
-            .message
-            .contains("agy_oauth account shared-account-id"));
-        assert!(error.message.contains("unavailable"));
-    }
-
-    #[test]
-    fn antigravity_identity_patch_is_idempotent() {
-        let mut request = json!({
-            "systemInstruction": {
-                "parts": [
-                    {"text": "You are Antigravity. Existing official identity."},
-                    {"text": "Keep this user system instruction."}
-                ]
-            },
-            "contents": []
-        });
-        sanitize_gemini_v1internal_request(&mut request, true).unwrap();
-        sanitize_gemini_v1internal_request(&mut request, true).unwrap();
-        assert_eq!(
-            request
-                .pointer("/systemInstruction/parts")
-                .and_then(Value::as_array)
-                .unwrap()
-                .len(),
-            2
-        );
-    }
-
-    #[test]
-    fn antigravity_responses_reasoning_summary_controls_visibility_without_disabling_effort() {
-        let stored = stored_provider(AppKind::Codex, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Codex, ProviderType::AntigravityOAuth);
-        for (reasoning, expected) in [
-            (json!({"effort": "high"}), true),
-            (json!({"effort": "high", "summary": "auto"}), true),
-            (
-                json!({"effort": "high", "generate_summary": "detailed"}),
-                true,
-            ),
-            (json!({"effort": "high", "summary": "none"}), false),
-            (json!({"effort": "high", "summary": null}), false),
-        ] {
-            let request = adapter
-                .transform_request_for_route(
-                    Bytes::from(
-                        serde_json::to_vec(&json!({
-                            "model": "gemini-3.5-pro",
-                            "input": "ping",
-                            "reasoning": reasoning
-                        }))
-                        .unwrap(),
-                    ),
-                    &stored,
-                    ProxyRoute::CodexResponses,
-                    None,
-                )
-                .unwrap();
-            let body: Value = serde_json::from_slice(&request.body).unwrap();
-            assert_eq!(
-                body.pointer("/generationConfig/thinkingConfig/includeThoughts"),
-                Some(&json!(expected))
-            );
-            assert!(body
-                .pointer("/generationConfig/thinkingConfig/thinkingBudget")
-                .is_some());
-        }
-
-        let request = adapter
-            .transform_request_for_route(
-                Bytes::from_static(br#"{"model":"gemini-3.5-pro","input":"ping"}"#),
-                &stored,
-                ProxyRoute::CodexResponses,
-                None,
-            )
-            .unwrap();
-        let body: Value = serde_json::from_slice(&request.body).unwrap();
-        assert!(body.pointer("/generationConfig/thinkingConfig").is_none());
-    }
-
-    #[test]
-    fn antigravity_codex_responses_drops_trailing_signed_thought_only_turn() {
-        let reasoning =
-            crate::proxy::reasoning_bridge::responses_reasoning_item_from_anthropic_block(
-                "rs_tail",
-                &json!({"type":"thinking","thinking":"private tail","signature":"signed-tail"}),
-            )
-            .unwrap();
-        let stored = stored_provider(AppKind::Codex, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Codex, ProviderType::AntigravityOAuth);
-        let mut request = adapter
-            .transform_request_for_route(
-                Bytes::from(
-                    json!({
-                        "model":"gemini-3.5-pro",
-                        "input":[{"role":"user","content":"hello"}, reasoning]
-                    })
-                    .to_string(),
-                ),
-                &stored,
-                ProxyRoute::CodexResponses,
-                None,
-            )
-            .unwrap();
-        let transformed: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(transformed["contents"][1]["role"], "model");
-        assert_eq!(transformed["contents"][1]["parts"][0]["thought"], true);
-        request.actual_model = Some("gemini-3.5-pro".to_string());
-        let accounts = AccountStore {
-            accounts: vec![serde_json::from_value(json!({
-                "id":"thought-tail-account",
-                "providerType":"antigravity_oauth",
-                "authIdentityGeneration":1,
-                "accessToken":"test-token",
-                "profile":{"projectId":"test-project"}
-            }))
-            .unwrap()],
-            ..Default::default()
-        };
-        let plan =
-            gemini_v1internal_runtime_plan(ProviderType::AntigravityOAuth, "thought-tail-account");
-        let mut endpoint = plan.endpoint.clone();
-        finalize_runtime_protocol_auth(
-            &plan,
-            &stored,
-            &accounts,
-            &mut request,
-            &mut endpoint,
-            &mut Vec::new(),
-        )
-        .unwrap();
-        let envelope: Value = serde_json::from_slice(&request.body).unwrap();
-        assert_eq!(
-            envelope["request"]["contents"],
-            json!([
-                {"role":"user","parts":[{"text":"hello"}]}
-            ])
-        );
-    }
-
-    #[test]
-    fn antigravity_raw_gemini_media_tool_result_gets_a_trailing_user_on_both_rails() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account_id = format!("{}-media-tool-result", provider_type.as_str());
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-            let mut request = adapter
-                .transform_request_for_route(
-                    Bytes::from(
-                        json!({"contents":[
-                            {"role":"model","parts":[{"functionCall":{"id":"call_1","name":"view_image","args":{}}}]},
-                            {"role":"model","parts":[{"functionResponse":{
-                                "id":"call_1","name":"view_image","response":{"result":""},
-                                "parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]
-                            }}]}
-                        ]})
-                        .to_string(),
-                    ),
-                    &stored,
-                    ProxyRoute::Gemini,
-                    Some("models/gemini-3.5-flash:generateContent"),
-                )
-                .unwrap();
-            request.actual_model = Some("gemini-3.5-flash".to_string());
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(json!({
-                    "id":account_id,
-                    "providerType":provider_type.as_str(),
-                    "authIdentityGeneration":1,
-                    "accessToken":"test-token",
-                    "profile":{"projectId":"test-project"}
-                }))
-                .unwrap()],
-                ..Default::default()
-            };
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let mut endpoint = plan.endpoint.clone();
-            finalize_runtime_protocol_auth(
-                &plan,
-                &stored,
-                &accounts,
-                &mut request,
-                &mut endpoint,
-                &mut Vec::new(),
-            )
-            .unwrap();
-            let envelope: Value = serde_json::from_slice(&request.body).unwrap();
-            let contents = envelope
-                .pointer("/request/contents")
-                .unwrap()
-                .as_array()
-                .unwrap();
-            assert_eq!(contents.len(), 3, "{provider_type:?}");
-            assert_eq!(contents[1]["role"], "model");
-            assert!(contents[1]
-                .pointer("/parts/0/functionResponse/parts/0/inlineData")
-                .is_some());
-            assert_eq!(contents[2], json!({"role":"user","parts":[{"text":""}]}));
-        }
-    }
-
-    #[test]
-    fn antigravity_nonstream_openai_usage_preserves_thought_breakdown_on_both_rails() {
-        let payload = Bytes::from(
-            json!({"response": {
-                "responseId": "gemini-usage",
-                "modelVersion": "gemini-3.5-flash",
-                "candidates": [{
-                    "content": {"role": "model", "parts": [{"text": "ok"}]},
-                    "finishReason": "STOP"
-                }],
-                "usageMetadata": {
-                    "promptTokenCount": 8,
-                    "candidatesTokenCount": 3,
-                    "thoughtsTokenCount": 2,
-                    "totalTokenCount": 13
-                }
-            }})
-            .to_string(),
-        );
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let stored = stored_provider(AppKind::Codex, provider_type, json!({}));
-            let adapter = adapter_for(AppKind::Codex, provider_type);
-            for (route, usage_path, detail_path) in [
-                (
-                    ProxyRoute::CodexChatCompletions,
-                    "/usage/completion_tokens",
-                    "/usage/completion_tokens_details/reasoning_tokens",
-                ),
-                (
-                    ProxyRoute::CodexResponses,
-                    "/usage/output_tokens",
-                    "/usage/output_tokens_details/reasoning_tokens",
-                ),
-            ] {
-                let response = adapter
-                    .transform_response(payload.clone(), &stored, route)
-                    .unwrap();
-                let response: Value = serde_json::from_slice(&response).unwrap();
-                assert_eq!(response.pointer(usage_path), Some(&json!(5)));
-                assert_eq!(response.pointer(detail_path), Some(&json!(2)));
-            }
-
-            let claude_stored = stored_provider(AppKind::Claude, provider_type, json!({}));
-            let claude_adapter = adapter_for(AppKind::Claude, provider_type);
-            let claude = claude_adapter
-                .transform_response(payload.clone(), &claude_stored, ProxyRoute::ClaudeMessages)
-                .unwrap();
-            let claude: Value = serde_json::from_slice(&claude).unwrap();
-            assert_eq!(claude["usage"]["output_tokens"], 5);
-            assert!(claude["usage"].get("output_tokens_details").is_none());
-        }
-    }
-
-    #[test]
-    fn antigravity_unknown_tool_choice_fails_before_wire_finalization() {
-        let stored = stored_provider(AppKind::Codex, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Codex, ProviderType::AntigravityOAuth);
-        for choice in [
-            json!("future_permission"),
-            json!({"type": "function", "name": ""}),
-            json!({"type": "function", "name": "undeclared"}),
-        ] {
-            let error = adapter
-                .transform_request_for_route(
-                    Bytes::from(
-                        serde_json::to_vec(&json!({
-                            "model": "gemini-3.5-pro",
-                            "input": "ping",
-                            "tools": [{
-                                "type": "function",
-                                "name": "lookup",
-                                "parameters": {"type": "object"}
-                            }],
-                            "tool_choice": choice
-                        }))
-                        .unwrap(),
-                    ),
-                    &stored,
-                    ProxyRoute::CodexResponses,
-                    None,
-                )
-                .err()
-                .expect("invalid Antigravity tool choice must fail");
-            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
-            assert!(error.message.contains("tool_choice"));
-        }
-    }
-
-    #[test]
-    fn antigravity_claude_tool_results_are_normalized_at_the_final_wire_boundary() {
-        let stored = stored_provider(AppKind::Claude, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Claude, ProviderType::AntigravityOAuth);
-        let request = adapter
-            .transform_request_for_route(
-                Bytes::from_static(
-                    br##"{
-                        "model":"gemini-3.5-pro",
-                        "messages":[
-                            {"role":"assistant","content":[
-                                {"type":"thinking","thinking":"private","signature":"sig"},
-                                {"type":"tool_use","id":"call_a|b","name":"lookup","input":{}}
-                            ]},
-                            {"role":"user","content":[
-                                {"type":"text","text":"continue after result"},
-                                {"type":"tool_result","tool_use_id":"call_a|b","content":{
-                                    "schema":{"$ref":"#/components/schemas/Error"}
-                                }}
-                            ]}
-                        ]
-                    }"##,
-                ),
-                &stored,
-                ProxyRoute::ClaudeMessages,
-                None,
-            )
-            .unwrap();
-        let mut body: Value = serde_json::from_slice(&request.body).unwrap();
-        sanitize_gemini_v1internal_request(&mut body, true).unwrap();
-
-        assert_eq!(
-            body.pointer("/contents/0/parts/1/functionCall/id"),
-            Some(&json!("call_a_b"))
-        );
-        assert_eq!(
-            body.pointer("/contents/1/parts/0/functionResponse/id"),
-            Some(&json!("call_a_b"))
-        );
-        assert!(body
-            .pointer("/contents/1/parts/0/functionResponse/response/result")
-            .and_then(Value::as_str)
-            .is_some_and(|value| value.contains("#/components/schemas/Error")));
-        assert_eq!(
-            body.pointer("/contents/2/parts/0/text"),
-            Some(&json!("continue after result"))
-        );
-        assert_eq!(
-            body.pointer("/contents/0/parts/0/thoughtSignature"),
-            Some(&json!("sig"))
-        );
-    }
-
-    #[test]
-    fn antigravity_gemini_tool_choice_fails_closed_at_the_final_wire_boundary() {
-        let cases = [
-            json!({
-                "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
-                "tools": [{"functionDeclarations": [{"name": "lookup"}]}],
-                "toolConfig": {"functionCallingConfig": {"mode": "FUTURE"}}
-            }),
-            json!({
-                "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
-                "tools": [{"functionDeclarations": [{"name": "lookup"}]}],
-                "toolConfig": {"functionCallingConfig": {
-                    "mode": "ANY",
-                    "allowedFunctionNames": []
-                }}
-            }),
-        ];
-
-        for mut request in cases {
-            let error = sanitize_gemini_v1internal_request(&mut request, true)
-                .expect_err("invalid native Gemini tool choice must fail closed");
-            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
-            assert!(
-                error.message.contains("mode") || error.message.contains("allowedFunctionNames")
-            );
-        }
-    }
-
-    #[test]
-    fn antigravity_final_wire_boundary_rejects_padded_tool_names() {
-        for mut request in [
-            json!({
-                "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
-                "tools": [{"functionDeclarations": [{"name": " lookup "}]}]
-            }),
-            json!({
-                "contents": [{"role": "model", "parts": [{"functionCall": {
-                    "id": "call_1", "name": " lookup ", "args": {}
-                }}]}],
-                "tools": [{"functionDeclarations": [{"name": "lookup"}]}]
-            }),
-        ] {
-            let error = sanitize_gemini_v1internal_request(&mut request, true)
-                .expect_err("padded tool names must be rejected before outbound Gemini wire");
-            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
-        }
-    }
-
-    #[test]
-    fn antigravity_both_rails_reject_competing_tool_field_spellings() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account_id = format!("{}-alias-conflict", provider_type.as_str());
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-            let mut request = adapter
-                .transform_request_for_route(
-                    Bytes::from(
-                        json!({"contents":[{"role":"model","parts":[{
-                            "functionCall":{"id":"call-a","name":"lookup","args":{}},
-                            "function_call":{"id":"call-b","name":"lookup","args":{}}
-                        }]}]})
-                        .to_string(),
-                    ),
-                    &stored,
-                    ProxyRoute::Gemini,
-                    Some("models/gemini-3.5-flash:generateContent"),
-                )
-                .unwrap();
-            request.actual_model = Some("gemini-3.5-flash".to_string());
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(json!({
-                    "id": account_id,
-                    "providerType": provider_type.as_str(),
-                    "authIdentityGeneration": 1,
-                    "accessToken": "test-token",
-                    "profile": {"projectId": "test-project"},
-                    "quota": {"success": true, "extraUsage": {"loadCodeAssist": {
-                        "cloudaicompanionProject": {"id": "test-project"}
-                    }}}
-                }))
-                .unwrap()],
-                ..Default::default()
-            };
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let mut endpoint = plan.endpoint.clone();
-            let error = finalize_runtime_protocol_auth(
-                &plan,
-                &stored,
-                &accounts,
-                &mut request,
-                &mut endpoint,
-                &mut Vec::new(),
-            )
-            .expect_err("ambiguous tool identity must fail before upstream send");
-            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
-            assert!(error.message.contains("functionCall"));
-        }
-    }
-
-    #[test]
-    fn antigravity_both_rails_reject_competing_tool_configs_before_send() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account_id = format!("{}-config-alias-conflict", provider_type.as_str());
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-            let mut request = adapter
-                .transform_request_for_route(
-                    Bytes::from(
-                        json!({
-                            "contents": [{"role":"user","parts":[{"text":"ping"}]}],
-                            "tools": [{"functionDeclarations":[{"name":"lookup"}]}],
-                            "toolConfig": {"functionCallingConfig":{"mode":"AUTO"}},
-                            "tool_config": {"function_calling_config":{"mode":"ANY","allowed_function_names":["lookup"]}}
-                        })
-                        .to_string(),
-                    ),
-                    &stored,
-                    ProxyRoute::Gemini,
-                    Some("models/gemini-3.5-flash:generateContent"),
-                )
-                .unwrap();
-            request.actual_model = Some("gemini-3.5-flash".to_string());
-            let accounts = AccountStore {
-                accounts: vec![serde_json::from_value(json!({
-                    "id": account_id,
-                    "providerType": provider_type.as_str(),
-                    "authIdentityGeneration": 1,
-                    "accessToken": "test-token",
-                    "profile": {"projectId": "test-project"},
-                    "quota": {"success": true, "extraUsage": {"loadCodeAssist": {
-                        "cloudaicompanionProject": {"id": "test-project"}
-                    }}}
-                }))
-                .unwrap()],
-                ..Default::default()
-            };
-            let plan = gemini_v1internal_runtime_plan(provider_type, &account_id);
-            let mut endpoint = plan.endpoint.clone();
-            let error = finalize_runtime_protocol_auth(
-                &plan,
-                &stored,
-                &accounts,
-                &mut request,
-                &mut endpoint,
-                &mut Vec::new(),
-            )
-            .expect_err("ambiguous tool config must fail before upstream send");
-            assert_eq!(error.status, axum::http::StatusCode::BAD_REQUEST);
-            assert!(error.message.contains("toolConfig"));
-            assert!(!error.message.contains("test-token"));
-        }
-    }
-
-    #[test]
-    fn antigravity_mixed_tools_enable_server_side_invocations_without_losing_config() {
-        let mut request = json!({
-            "contents": [],
-            "tools": [
-                {"functionDeclarations": [{"name": "lookup", "parameters": {"type": "object"}}]},
-                {"googleSearch": {}}
-            ],
-            "toolConfig": {
-                "functionCallingConfig": {"mode": "AUTO"},
-                "include_server_side_tool_invocations": false
-            }
-        });
-        sanitize_gemini_v1internal_request(&mut request, true).unwrap();
-
-        assert_eq!(
-            request.pointer("/toolConfig/includeServerSideToolInvocations"),
-            Some(&json!(true))
-        );
-        assert_eq!(
-            request.pointer("/toolConfig/functionCallingConfig/mode"),
-            Some(&json!("AUTO"))
-        );
-        assert!(request
-            .pointer("/toolConfig/include_server_side_tool_invocations")
-            .is_none());
-    }
-
-    #[test]
-    fn antigravity_single_tool_kind_does_not_invent_mixed_tool_config() {
-        for tools in [
-            json!([{"functionDeclarations": [{"name": "lookup"}]}]),
-            json!([{"googleSearch": {}}]),
-        ] {
-            let mut request = json!({"contents": [], "tools": tools});
-            sanitize_gemini_v1internal_request(&mut request, true).unwrap();
-            assert!(request.get("toolConfig").is_none());
-        }
-    }
-
-    #[test]
-    fn antigravity_endpoint_uses_paid_tier_authority_and_preserves_test_origins() {
-        let account = |profile: Value, subscription_level: Option<&str>| Account {
-            id: "antigravity-endpoint-account".to_string(),
-            provider_type: ProviderType::AntigravityOAuth,
-            profile: Some(profile),
-            subscription_level: subscription_level.map(str::to_string),
-            ..serde_json::from_value(json!({
-                "id": "antigravity-endpoint-account",
-                "providerType": "antigravity_oauth"
-            }))
-            .unwrap()
-        };
-
-        let mut unknown = gemini_v1internal_endpoint(ANTIGRAVITY_DAILY_BASE_URL);
-        select_antigravity_inference_endpoint(&mut unknown, &account(json!({}), None));
-        assert_eq!(
-            unknown,
-            gemini_v1internal_endpoint(ANTIGRAVITY_PRODUCTION_BASE_URL)
-        );
-
-        for paid in [
-            account(json!({}), Some("Pro")),
-            account(
-                json!({"selectedTier": {"name": "custom-paid"}, "selectedTierSource": "paidTier"}),
-                None,
-            ),
-        ] {
-            let mut endpoint = gemini_v1internal_endpoint(ANTIGRAVITY_PRODUCTION_BASE_URL);
-            select_antigravity_inference_endpoint(&mut endpoint, &paid);
-            assert_eq!(
-                endpoint,
-                gemini_v1internal_endpoint(ANTIGRAVITY_DAILY_BASE_URL)
-            );
-        }
-
-        let mut test_endpoint =
-            "http://127.0.0.1:43210/v1internal:streamGenerateContent?alt=sse".to_string();
-        select_antigravity_inference_endpoint(
-            &mut test_endpoint,
-            &account(json!({}), Some("Ultra")),
-        );
-        assert_eq!(
-            test_endpoint,
-            "http://127.0.0.1:43210/v1internal:streamGenerateContent?alt=sse"
-        );
-    }
-
-    #[test]
-    fn gemini_v1internal_response_wrapper_is_removed_for_all_account_types() {
-        for provider_type in [
-            ProviderType::GeminiCli,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
-        ] {
-            let stored = stored_provider(AppKind::Gemini, provider_type, json!({}));
-            let adapter = adapter_for(AppKind::Gemini, provider_type);
-            let response = adapter
-                .transform_response(
-                    Bytes::from_static(
-                        br#"{"response":{"candidates":[{"content":{"role":"model","parts":[{"text":"pong"}]}}],"usageMetadata":{"promptTokenCount":1,"candidatesTokenCount":1}}}"#,
-                    ),
-                    &stored,
-                    ProxyRoute::Gemini,
-                )
-                .unwrap();
-            let response: Value = serde_json::from_slice(&response).unwrap();
-            assert_eq!(
-                response.pointer("/candidates/0/content/parts/0/text"),
-                Some(&json!("pong")),
-                "provider_type={}",
-                provider_type.as_str()
-            );
-            assert!(response.get("response").is_none());
-        }
-    }
-
-    #[test]
-    fn gemini_v1internal_response_preserves_wrapper_metadata_without_overwriting_inner_values() {
-        let response = unwrap_gemini_v1internal_value(json!({
-            "responseId": "wrapper-response-id",
-            "modelVersion": "wrapper-model",
-            "response": {
-                "responseId": "inner-response-id",
-                "candidates": [{"finishReason": "STOP"}]
-            }
-        }));
-
-        assert_eq!(response["responseId"], "inner-response-id");
-        assert_eq!(response["modelVersion"], "wrapper-model");
-        assert_eq!(response["candidates"][0]["finishReason"], "STOP");
-        assert!(response.get("response").is_none());
-    }
-
-    #[test]
-    fn gemini_v1internal_blocked_prompt_transforms_to_claude_refusal() {
-        let stored = stored_provider(AppKind::Claude, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Claude, ProviderType::AntigravityOAuth);
-        let response = adapter
-            .transform_response(
-                Bytes::from_static(
-                    br#"{"response":{"responseId":"blocked","modelVersion":"gemini-2.5-flash","promptFeedback":{"blockReason":"SAFETY"},"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":0}}}"#,
-                ),
-                &stored,
-                ProxyRoute::ClaudeMessages,
-            )
-            .unwrap();
-        let response: Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["type"], "message");
-        assert_eq!(response["content"], json!([]));
-        assert_eq!(response["stop_reason"], "refusal");
-        assert_eq!(response["usage"]["input_tokens"], 4);
-    }
-
-    #[test]
-    fn gemini_v1internal_candidate_safety_transforms_to_claude_refusal() {
-        let stored = stored_provider(AppKind::Claude, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Claude, ProviderType::AntigravityOAuth);
-        let response = adapter
-            .transform_response(
-                Bytes::from_static(
-                    br#"{"response":{"responseId":"candidate-blocked","modelVersion":"gemini-2.5-flash","candidates":[{"finishReason":"SAFETY"}],"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":0}}}"#,
-                ),
-                &stored,
-                ProxyRoute::ClaudeMessages,
-            )
-            .unwrap();
-        let response: Value = serde_json::from_slice(&response).unwrap();
-        assert_eq!(response["type"], "message");
-        assert_eq!(response["content"], json!([]));
-        assert_eq!(response["stop_reason"], "refusal");
-    }
-
-    #[test]
-    fn managed_gemini_bridge_fails_closed_on_malformed_success_payload() {
-        let stored = stored_provider(AppKind::Claude, ProviderType::AntigravityOAuth, json!({}));
-        let adapter = adapter_for(AppKind::Claude, ProviderType::AntigravityOAuth);
-        let error = adapter
-            .transform_response(
-                Bytes::from_static(
-                    br#"{"response":{"candidates":[{"content":{"parts":{}},"finishReason":"STOP"}]}}"#,
-                ),
-                &stored,
-                ProxyRoute::ClaudeMessages,
-            )
-            .unwrap_err();
-
-        assert_eq!(error.status, axum::http::StatusCode::BAD_GATEWAY);
-        assert!(error.message.contains("response bridge failed"));
     }
 
     #[test]
@@ -7363,9 +5306,9 @@ mod tests {
             2 * all_provider_types().count()
                 + crate::domain::providers::matrix::ui_provider_types(AppKind::Gemini).len()
         );
-        assert!(capabilities.iter().any(|item| {
-            item.app == AppKind::Gemini && item.provider_type == ProviderType::AntigravityOAuth
-        }));
+        assert!(capabilities
+            .iter()
+            .all(|item| !item.provider_type.is_retired()));
         assert!(capabilities.iter().any(|item| {
             item.app == AppKind::Codex && item.provider_type == ProviderType::GrokOAuth
         }));

@@ -8,7 +8,6 @@ import {
   resolveManagedAccountCapabilityState,
   useAccountCapabilitiesQuery,
 } from "@/lib/query/accounts";
-import { AntigravityOAuthSection, type AntigravityLoginMethod } from "./AntigravityOAuthSection";
 import { AmazonQOAuthSection } from "./AmazonQOAuthSection";
 import { ClaudeOAuthSection } from "./ClaudeOAuthSection";
 import { CodexOAuthSection } from "./CodexOAuthSection";
@@ -27,8 +26,6 @@ export const MANAGED_ACCOUNT_SECTION_PROVIDER_TYPES = [
   "grok_oauth",
   "github_copilot",
   "gemini_cli",
-  "antigravity_oauth",
-  "agy_oauth",
   "cursor_oauth",
   "kiro_oauth",
   "amazon_q_oauth",
@@ -60,9 +57,8 @@ export function resolveManagedAccountSectionProviderType(
 interface ManagedAccountSectionProps {
   providerType: string;
   selectedAccountId: string | null;
-  onAccountSelect: (accountId: string | null, generation?: number) => void;
+  onAccountSelect: (accountId: string | null) => void;
   selectedAccountGeneration?: number;
-  agyLoginMethod?: Exclude<AntigravityLoginMethod, "hub_localhost">;
   buddyLoginSite?: CodeBuddySite;
   onBuddyLoginSiteChange?: (site: CodeBuddySite) => void;
 }
@@ -72,7 +68,6 @@ export function ManagedAccountSection({
   selectedAccountId,
   onAccountSelect,
   selectedAccountGeneration,
-  agyLoginMethod = "web_paste",
   buddyLoginSite,
   onBuddyLoginSiteChange,
 }: ManagedAccountSectionProps) {
@@ -152,12 +147,7 @@ export function ManagedAccountSection({
     case "github_copilot":
       return <CopilotAuthSection {...common} />;
     case "gemini_cli":
-      return <p role="status">Gemini CLI is retired. Create an Agy account and bind it explicitly; old credentials are read-only.</p>;
-    case "antigravity_oauth":
-    case "agy_oauth": {
-      const method = sectionProviderType === "antigravity_oauth" ? "hub_localhost" : agyLoginMethod;
-      return <AntigravityOAuthSection key={method} {...common} method={method} />;
-    }
+      return <p role="status">{t("providerRetirement.status")}</p>;
     case "cursor_oauth":
       return <p role="status">{t("cursorRetirement.instructions")}</p>;
     case "kiro_oauth":

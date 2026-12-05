@@ -240,7 +240,7 @@ async fn r7_web_session_share_and_pinned_compressed_input_are_budgeted_before_de
             );
             let config_dir = state.config_dir.clone();
             let execution = web_r7_install(&state, app, driver, &origin).await;
-            install_antigravity_test_share(
+            install_bound_test_share(
                 &state,
                 "web-r7-share",
                 app,

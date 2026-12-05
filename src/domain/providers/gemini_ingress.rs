@@ -22,21 +22,11 @@ pub(crate) fn native_model_id(name: &str) -> Option<&str> {
 
 impl GeminiIngress {
     pub fn allows_profile(profile: &str) -> bool {
-        matches!(
-            profile,
-            "gemini.antigravity_oauth"
-                | "gemini.antigravity_cli"
-                | "gemini.google_api_key"
-                | "gemini.custom_http"
-        )
+        matches!(profile, "gemini.google_api_key" | "gemini.custom_http")
     }
 
     pub fn matches_provider(&self, provider_type: &str) -> bool {
         match (self.profile_id.as_str(), self.driver_id.as_str()) {
-            ("gemini.antigravity_oauth", "special.antigravity") => {
-                provider_type == "antigravity_oauth"
-            }
-            ("gemini.antigravity_cli", "special.agy") => provider_type == "agy_oauth",
             ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 provider_type == "gemini"
             }
@@ -51,17 +41,23 @@ impl GeminiIngress {
     }
 
     pub fn generation_methods(&self) -> &'static [&'static str] {
-        match self.driver_id.as_str() {
-            "special.antigravity" | "special.agy" | "http.gemini_native" => {
+        match (self.profile_id.as_str(), self.driver_id.as_str()) {
+            ("gemini.google_api_key" | "gemini.custom_http", "http.gemini_native") => {
                 &["generateContent", "streamGenerateContent", "countTokens"]
             }
-            _ => &["generateContent", "streamGenerateContent"],
+            (
+                "gemini.custom_http",
+                "http.openai_chat" | "http.openai_responses" | "http.anthropic_messages",
+            ) => &["generateContent", "streamGenerateContent"],
+            _ => &[],
         }
     }
 
     pub fn accepts_action(&self, action: &str) -> bool {
-        self.generation_methods().contains(&action)
-            || (self.driver_id == "http.gemini_native"
+        let methods = self.generation_methods();
+        methods.contains(&action)
+            || (!methods.is_empty()
+                && self.driver_id == "http.gemini_native"
                 && matches!(action, "embedContent" | "batchEmbedContents"))
     }
 }
@@ -163,14 +159,22 @@ mod tests {
             ),
             ("gemini.google_api_key", "http.openai_chat", "codex"),
             ("gemini.custom_http", "special.agy", "agy_oauth"),
+            (
+                "gemini.antigravity_oauth",
+                "special.antigravity",
+                "antigravity_oauth",
+            ),
+            ("gemini.antigravity_cli", "special.agy", "agy_oauth"),
             ("gemini.grok_oauth", "http.gemini_native", "gemini"),
             ("gemini.legacy_compat", "http.openai_chat", "codex"),
         ] {
-            assert!(!GeminiIngress {
+            let binding = GeminiIngress {
                 profile_id: profile.into(),
-                driver_id: driver.into()
-            }
-            .matches_provider(provider_type));
+                driver_id: driver.into(),
+            };
+            assert!(!binding.matches_provider(provider_type));
+            assert!(binding.generation_methods().is_empty());
+            assert!(!binding.accepts_action("embedContent"));
         }
     }
 }

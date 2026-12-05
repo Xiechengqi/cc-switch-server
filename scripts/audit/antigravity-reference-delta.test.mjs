@@ -23,10 +23,6 @@ function auditFixture(edit = () => {}) {
       auditPath,
       evidencePath,
       "assets/contract/antigravity-r4-wire-delta.json",
-      "src/proxy/antigravity_replay/resident_tests.rs",
-      "src/clients/oauth/antigravity_models/resident_tests.rs",
-      ...evidence.capabilities.flatMap((entry) => entry.contracts.map((contract) => contract.path)),
-      ...evidence.r4Reviews.flatMap((entry) => entry.target.contracts.map((contract) => contract.path)),
     ]);
     for (const file of files) {
       const target = path.join(root, file);
@@ -50,8 +46,6 @@ function editEvidence(root, edit) {
 }
 
 test("Antigravity immutable evidence survives replay admission relocation without external sources", () => {
-  const source = fs.readFileSync(path.join(repoRoot, "src/proxy/providers/antigravity/mod.rs"), "utf8");
-  assert.equal(source.includes("snapshot.retained_bytes()"), false);
   const result = auditFixture();
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /22 immutable observations/);
@@ -65,14 +59,6 @@ test("Antigravity immutable evidence rejects a mismatched committed target tree"
   assert.match(result.stderr, /committed target tree drifted/);
 });
 
-test("Antigravity historical proof cannot satisfy the current accounted replay contract", () => {
-  const result = auditFixture((root) => {
-    const file = path.join(root, "src/proxy/providers/antigravity/mod.rs");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("get_accounted", "unaccounted_lookup"));
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /resident review current contract is unavailable/);
-});
 
 test("Antigravity historical observations remain immutable after target lookup correction", () => {
   const result = auditFixture((root) => editEvidence(root, (value) => {
@@ -80,23 +66,4 @@ test("Antigravity historical observations remain immutable after target lookup c
   }));
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /AG-OBS-0001 changed after it was recorded/);
-});
-
-
-test("Antigravity current request admission remains required after exact Driver scope relocation", () => {
-  const result = auditFixture((root) => {
-    const file = path.join(root, "src/proxy/forwarder.rs");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll("request_memory_enabled_for_request", "unbudgeted_request"));
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /missing local anchor request_memory_provider_type_for_request/);
-});
-
-test("Antigravity shared bridge memory remains charged after transforming a chunk", () => {
-  const result = auditFixture((root) => {
-    const file = path.join(root, "src/proxy/forwarder.rs");
-    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replaceAll(".resize(self.stream_transform.retained_bytes())", ".resize(0)"));
-  });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /missing local anchor retained_antigravity_bytes/);
 });

@@ -181,16 +181,10 @@ if [[ -z "$API_TOKEN" ]]; then
 else
   accounts="$(curl -fsS -H "Authorization: Bearer $API_TOKEN" "$SERVER_URL/api/accounts/capabilities")"
   proxy="$(curl -fsS -H "Authorization: Bearer $API_TOKEN" "$SERVER_URL/api/proxy/capabilities")"
-  if jq -e 'all(.capabilities[]; .support != "native_oauth" and .supportsStartLogin == ((.loginFlows | length) > 0))' <<<"$accounts" >/dev/null; then
-    pass "account login capabilities match their declared flows and support level"
+  if printf '%s' "$accounts" | jq -e '.capabilities[] | select(.support == "native_oauth" or .supportsStartLogin == true)' >/dev/null; then
+    fail "account capability prematurely exposes native OAuth browser login"
   else
-    fail "account login declaration disagrees with its flows or advertises unverified native OAuth support"
-  fi
-  if jq -e 'any(.capabilities[]; .providerType == "agy_oauth" and
-    (.loginFlows[0] | .kind == "web_paste" and .supportsCancel == true and .supportsPoll == false and .supportsCallback == false))' <<<"$accounts" >/dev/null; then
-    pass "Agy advertises browser code paste as its default login"
-  else
-    fail "Agy browser code paste capability is missing or inconsistent"
+    pass "account capabilities remain manual-login before real OAuth browser validation"
   fi
   if printf '%s' "$proxy" | jq -e '.capabilities[] | select(.supportsOauthRefresh == true)' >/dev/null; then
     fail "proxy capability prematurely exposes OAuth refresh"
@@ -207,11 +201,6 @@ check_required_vars "AB6 Claude OAuth" CLAUDE_OAUTH_TEST_ACCOUNT CLAUDE_OAUTH_CA
 check_any_var "AB6 Claude refresh/import fixture" CLAUDE_OAUTH_REFRESH_TOKEN_FIXTURE CLAUDE_OAUTH_REFRESH_TOKEN
 check_claude_max_external_gate "AB6 Claude Max 5x plan resolution" CLAUDE_OAUTH_MAX_5X_TEST_ACCOUNT CLAUDE_MAX_5X_GATE_STATUS
 check_claude_max_external_gate "AB6 Claude Max 20x plan resolution" CLAUDE_OAUTH_MAX_20X_TEST_ACCOUNT CLAUDE_MAX_20X_GATE_STATUS
-check_required_vars "AB6 Antigravity Hub OAuth" ANTIGRAVITY_OAUTH_TEST_ACCOUNT ANTIGRAVITY_OAUTH_CALLBACK_URL
-check_any_var "AB6 Antigravity Hub refresh/import fixture" ANTIGRAVITY_OAUTH_REFRESH_TOKEN_FIXTURE
-check_required_vars "AB6 Agy OAuth test account (antigravity.google code page)" AGY_OAUTH_TEST_ACCOUNT
-echo "[INFO] Agy browser login uses the bundled or matching deployed application credential. The Client page accepts the one-time code."
-check_any_var "AB6 Agy CLI refresh/import fixture" AGY_OAUTH_REFRESH_TOKEN_FIXTURE
 check_grok_external_gate
 check_copilot_external_gate
 check_required_vars "AB7 Kiro device flow" KIRO_TEST_ACCOUNT KIRO_REGION KIRO_START_URL

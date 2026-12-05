@@ -75,7 +75,16 @@ pub struct ProviderMatrixSummary {
 
 pub fn provider_matrix() -> ProviderMatrix {
     let apps = all_apps();
-    let provider_types = all_provider_types();
+    let provider_types: Vec<_> = all_provider_types()
+        .iter()
+        .copied()
+        .filter(|kind| {
+            !matches!(
+                kind,
+                ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
+            )
+        })
+        .collect();
     let entries: Vec<_> = apps
         .iter()
         .flat_map(|app| {
@@ -158,8 +167,6 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::TraeSolo,
             ProviderType::TraeRaw,
             ProviderType::TraeIntl,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
             ProviderType::OllamaCloud,
             ProviderType::AwsBedrock,
             ProviderType::Nvidia,
@@ -190,11 +197,7 @@ pub fn ui_provider_types(app: AppKind) -> &'static [ProviderType] {
             ProviderType::ClaudeOAuth,
             ProviderType::Gemini,
         ],
-        AppKind::Gemini => &[
-            ProviderType::Gemini,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
-        ],
+        AppKind::Gemini => &[ProviderType::Gemini],
     }
 }
 
@@ -297,9 +300,7 @@ fn provider_website_url(provider_type: ProviderType) -> Option<&'static str> {
         ProviderType::TraeSolo | ProviderType::TraeRaw => Some("https://www.trae.cn"),
         ProviderType::TraeIntl => Some("https://www.trae.ai"),
         ProviderType::CursorOAuth | ProviderType::CursorApiKey => Some("https://cursor.com"),
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-            Some("https://antigravity.google")
-        }
+        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => None,
         ProviderType::OllamaCloud => Some("https://ollama.com"),
         ProviderType::AwsBedrock => Some("https://aws.amazon.com/bedrock"),
         ProviderType::Nvidia => Some("https://build.nvidia.com"),
@@ -486,10 +487,10 @@ fn provider_defaults(provider_type: ProviderType) -> ProviderDefaults {
             aws_region: None,
         },
         ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => ProviderDefaults {
-            base_url: "https://daily-cloudcode-pa.googleapis.com",
-            api_format: "gemini_native",
-            model: "gemini-3.5-flash-medium",
-            key: "GEMINI_API_KEY",
+            base_url: "",
+            api_format: "",
+            model: "",
+            key: "",
             aws_region: None,
         },
         ProviderType::OllamaCloud => ProviderDefaults {
@@ -568,9 +569,7 @@ fn provider_template_env(provider_type: ProviderType) -> &'static [&'static str]
         ProviderType::CursorOAuth | ProviderType::CursorApiKey => {
             &["OPENAI_BASE_URL", "ANTHROPIC_AUTH_TOKEN"]
         }
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-            &["GOOGLE_GEMINI_BASE_URL", "GEMINI_API_KEY", "GEMINI_MODEL"]
-        }
+        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => &[],
         ProviderType::OllamaCloud => &["OPENAI_BASE_URL", "OPENAI_API_KEY"],
         ProviderType::AwsBedrock => &[
             "AWS_REGION",
@@ -612,9 +611,8 @@ fn credential_mode(provider_type: ProviderType) -> &'static str {
         | ProviderType::TraeRaw
         | ProviderType::TraeIntl
         | ProviderType::CursorOAuth
-        | ProviderType::AntigravityOAuth
-        | ProviderType::AgyOAuth
         | ProviderType::GrokOAuth => "oauth_or_manual_token",
+        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => "retired",
     }
 }
 
@@ -637,8 +635,6 @@ fn account_supported(provider_type: ProviderType) -> bool {
             | ProviderType::TraeIntl
             | ProviderType::CursorOAuth
             | ProviderType::CursorApiKey
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth
             | ProviderType::OllamaCloud
             | ProviderType::AwsBedrock
             | ProviderType::Nvidia
@@ -669,8 +665,6 @@ fn managed_account_recommended(provider_type: ProviderType) -> bool {
             | ProviderType::TraeRaw
             | ProviderType::TraeIntl
             | ProviderType::CursorOAuth
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth
             | ProviderType::GrokOAuth
     )
 }
@@ -724,9 +718,7 @@ fn provider_note(app: AppKind, provider_type: ProviderType, ui_visible: bool) ->
             ProviderType::ClaudeOAuth
             | ProviderType::CodexOAuth
             | ProviderType::GrokOAuth
-            | ProviderType::GeminiCli
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth,
+            | ProviderType::GeminiCli,
         ) => {
             "static adapter contract is available; import refresh credentials to enable native refresh/profile; browser login remains disabled"
         }

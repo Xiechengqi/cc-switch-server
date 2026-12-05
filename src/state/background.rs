@@ -1370,9 +1370,6 @@ pub(super) fn account_quota_refresh_candidate(accounts: &AccountStore, account: 
     match account.provider_type {
         ProviderType::CodexOAuth
         | ProviderType::ClaudeOAuth
-        | ProviderType::GeminiCli
-        | ProviderType::AntigravityOAuth
-        | ProviderType::AgyOAuth
         | ProviderType::GitHubCopilot
         | ProviderType::KiroOAuth
         | ProviderType::AmazonQOAuth

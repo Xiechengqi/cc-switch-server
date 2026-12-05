@@ -27,6 +27,9 @@ const canonical = (value) => {
   return value;
 };
 const objectDigest = (value) => sha256(JSON.stringify(canonical(value)));
+// Historical contracts are checked against the last build that implemented these providers.
+const lastImplementation = "8aef7c25e69cceeb803778f6bf34ab8098a3c63e";
+const archived = file => targetGitObject("blob", lastImplementation, file);
 const commitPattern = /^[a-f0-9]{40}$/;
 const digestPattern = /^[a-f0-9]{64}$/;
 
@@ -314,7 +317,7 @@ function hasCurrentContractAnchor(source, contractPath, anchor) {
   if (contractPath === "src/proxy/stream_transforms.rs" && anchor === "retained_antigravity_bytes") {
     // R8 also accounts for Chat bridges. Require the accounting sum and the
     // live Antigravity reservation at admission and after transformation.
-    const forwarder = fs.readFileSync(path.join(root, "src/proxy/forwarder.rs"), "utf8");
+    const forwarder = archived("src/proxy/forwarder.rs");
     return [
       "pub(super) fn retained_bytes(&self) -> usize",
       ".map_or(0, StreamBridgeState::retained_bytes)",
@@ -338,8 +341,8 @@ for (const capability of baseline.capabilities ?? []) {
   expectedCapabilities.delete(capability.id);
   for (const contract of capability.contracts ?? []) {
     const localPath = path.resolve(root, contract.path);
-    assert(localPath.startsWith(`${root}${path.sep}`) && fs.existsSync(localPath), `${capability.id} path is unavailable`);
-    const source = fs.readFileSync(localPath, "utf8");
+    assert(localPath.startsWith(`${root}${path.sep}`), `${capability.id} path is unavailable`);
+    const source = archived(contract.path);
     for (const anchor of contract.anchors ?? []) {
       assert(hasCurrentContractAnchor(source, contract.path, anchor), `${capability.id} is missing local anchor ${anchor}`);
     }
@@ -479,7 +482,7 @@ for (const review of baseline.r4Reviews ?? []) {
   );
   for (const contract of review.target.contracts) {
     assert(contract.path && !path.isAbsolute(contract.path) && !contract.path.split("/").includes(".."), `${review.id} target path is unsafe`);
-    const content = fs.readFileSync(path.join(root, contract.path), "utf8");
+    const content = archived(contract.path);
     assert(Array.isArray(contract.anchors) && contract.anchors.length > 0 && contract.anchors.every((anchor) => hasCurrentContractAnchor(content, contract.path, anchor)), `${review.id} fixture anchor is unavailable`);
   }
 }
@@ -503,7 +506,7 @@ const residentReviewContracts = [
   ]],
 ];
 for (const [filePath, anchors] of residentReviewContracts) {
-  const content = fs.readFileSync(path.join(root, filePath), "utf8");
+  const content = archived(filePath);
   assert(
     anchors.every((anchor) => content.includes(anchor)),
     `Antigravity resident review current contract is unavailable: ${filePath}`,

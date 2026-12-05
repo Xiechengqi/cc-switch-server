@@ -299,34 +299,13 @@ TOKENSWITCH_CODEX_REAL_OPERATION=ws_prewarm node scripts/smoke/codex-real-receip
 23. 对同一账号建立两个 Share 和两个模型。普通 model-capacity/未知 Codex 429 只让当前 `(Share,runtime,model)` 冷却五分钟，另一个 Share/模型仍可用；`usage_limit_reached` 或明确耗尽 window 只冷却固定账号，不切换账号、Provider 或模型。随后开启 previous-response cache：HTTP JSON 聚合、任意 chunk 切分 SSE、text/binary WS 和 WS→HTTP fallback 的 completed 均可续接 function/custom/shell/MCP call/output；message、reasoning/encrypted content、image/web-search 不得进入缓存，server item id 必须删除，重复 `(type,call_id)` 不注入。更换 Share、签名用户、runtime、workspace、账号代际或 response id 均 miss；缺 principal、TTL 到期、failed/incomplete/error、超 8 MiB、超 200 items 均不写入。普通 continuation miss 保持既有上游清洗行为；只有 `previous_response_id` 加当前未配对 tool output 的必需上下文 miss 返回精确 409，body 必须含 `type=invalid_request_error`、`code=response_context_unavailable`、`param=previous_response_id`，当前已有完整 call/output pairing 时不得误报。
 24. 上述 Share 策略保存、Bundle Share 保存和 Router descriptor 同步均检查 camelCase/snake_case 兼容、默认值、10..10080 reset lead 校验、revision/fingerprint 变化和重启持久化。账号中心 active account 改变不得影响 Referral 的 Provider 身份或任一 Share 的 credits/reset/cooldown/cache namespace。
 
-Gemini CLI 退役专项补充：
+### Agy 网页一次性码专项
 
-1. 启动包含旧 `gemini_cli` Account/Provider 的历史存储，确认仍可读取、展示退役原因和删除；不能新建、登录导入、刷新、模型发现或推理，后台与手动调用均不得向上游发送请求。
-2. 旧凭据、Provider 和 Share 不自动迁移。明确建立新的 `agy_oauth` 登录及 Provider 绑定；普通 Gemini API Key 保持可用。
-3. Agy 使用独立 PKCE/scopes、CLI 身份及 daily `retrieveUserQuotaSummary`，Hub 保持原 client 和 `retrieveUserQuota`。Summary 的 5h/weekly 窗口不充当模型目录。旧 GM-01 证据只作历史，不再要求旧 Gemini CLI 真实凭据。
-4. 生成 API 优先验收 Gemini native（含工具、思考、图片、grounding、流/非流和 countTokens）；已有 Claude 兼容仍需回归。usage/空签名/空 STOP、异常 finishReason 不得伪装成功；输出后失败不重放或续写。
-5. 精确结构化 TOS 分别测试 HTTP、SSE prelude、midstream 和 EOF tail；只阻断对应账号及 inference/count_tokens 服务，不置 needsRelogin、不泄露 appeal metadata。管理员用当前 authIdentityGeneration 显式 reset 后可再试，旧请求晚到不能重新封禁；普通刷新和重启不自动解除。真实结果仍须逐 rail 的脱敏回执，缺输入保持 live_pending。
-
-Antigravity / Agy 单账号模型目录专项补充：
-
-两条 rail 必须分别运行以下命令，receipt 路径不得相同；fixture 或另一条 rail 的 receipt 不能提升当前 rail：
-
-~~~bash
-RUN_REAL=1 node scripts/smoke/antigravity-real.mjs --rail antigravity_oauth
-RUN_REAL=1 node scripts/smoke/antigravity-real.mjs --rail agy_oauth
-~~~
-
-脚本先在任何控制面请求前限量读取仓库外私有 receipt 快照，再核对 Account、Claude/Gemini 两个 Provider、Share binding、fresh catalog、目标 commit 和 generation scope；接受结束前还重读 receipt 完整字节并复核路径。Share 控制面投影的 `bindings` 已包含主 App 条目，所选两个 App 各须恰好一条精确绑定，主字段须与对应条目一致，Share 必须 enabled 且 active；重复、冲突或停用时在目录发网前失败。receipt 必须覆盖普通文本、function tools、历史工具轮次、Google Search、mixed tools 的 `requestType`，以及两 Surface 的 stream/non-stream/tool/usage/terminal、401/429、reasoning/session、decoy 与 secret scan。当前合同要求普通请求为 `agent`、搜索请求为 `web_search`；若真实结果与其冲突，脚本失败并保持 `live_pending`，不能人工改 receipt 绕过。compaction 在独立真实证据和专属 executor 完成前必须记录 `runtime_disabled`。
-
-两个 Provider 的控制面真实投影都同时含顶层 `revision` 与 runtime `providerRevision`；两值必须明确为非负安全整数且一致，runtime fingerprint 必须是非空白字符串，Share `configRevision` 也必须明确为非负安全整数。仅有旧 mock 使用的顶层 `providerRevision`、真实字段缺失或两值冲突时，脚本在双目录发网前拒绝；不能以虚构字段或 `0` 填补 receipt 作用域。
-
-双 rail 的私有验收在末次 Account、Claude/Gemini Provider 与 Share 绑定复核后，还会通过同一签名 Share/对应 Provider 栅栏重读两份模型目录。初次和末次目录都必须保持权威来源、非 stale，完整 `data` 中所有模型 ID 为非空字符串、无首尾空白且唯一，选定模型恰好出现一次。完整 `data` 按 ID 确定性排序后计算摘要，末次摘要分别等于 receipt 绑定的初次摘要；纯行重排不算漂移，能力字段等内容变化仍拒绝。初次与末次共四份目录时间戳在同一接受时刻复核新鲜性。模型撤下或添加、目录失效、来源漂移或超前时间均拒绝接受。分次读取不是跨控制面与上游的原子快照，本地 fixture 不证明真实 Google 账号权益。
-
-1. 分别为 `special.antigravity` 与 `special.agy` Provider 显式绑定一个对应类型 Account；另建未绑定账号。调用 `POST /api/providers/:id/fetch-models`，抓包确认 `loadCodeAssist` 与 `fetchAvailableModels` 只使用各自绑定账号的 Bearer、project 和 Antigravity identity，未绑定账号请求数为零，Agy 不借 Antigravity 的 credential 或 cache。
-2. `fetchAvailableModels.models` 同时返回 Gemini、Claude、GPT、未知安全 model id、0% remaining、reset time、thinking/image、thinking budget、max token、MIME 与 `deprecatedModelIds`。响应应逐模型保留明确字段并标记 family；未知字段不得自动扩大能力，非法 model id 应丢弃。
-3. 成功空 `models` 是权威空目录。网络、408、429、5xx 只能返回精确匹配 Provider type、Account id/incarnation、`authIdentityGeneration`、`tokenRefreshGeneration`、project id 与 source URL 的旧目录，且 `source=same_identity_cached_fetch_available_models`、`stale=true`；Agy、其他账号、删除后复用同 ID 的账号、旧 token/项目或旧代际缓存均不得命中。并发 A/B 请求倒序返回时，旧响应不得覆盖新目录或新代际的 capability evidence。
-4. 模拟首次 401 后原账号 refresh/replay 成功，再模拟第二次 401、403、坏 JSON、缺 `models`、Provider revision/runtime/binding 变化、Account generation 变化，以及代际不变但 Bearer 凭据更换后旧目录遇到 5xx；这些终态必须失败关闭，不得合并静态目录、复用旧凭据的 stale 目录或切换账号。成功 fresh 目录应写入当前代际和请求凭据的 model-catalog、Gemini/Claude/GPT family 与 capacity capability evidence；stale 结果不得刷新证据时间。
-5. 用目录中的低成本 Gemini 与 Claude 模型分别完成 non-stream、stream、mixed Google Search + function tool、thought signature、图片输入、429 retry-delay、畸形 stream 与 terminal reason 验收。receipt 只保存 rail、model、目标 commit/harness revision、generation/binding digest、请求形状标签、终态/usage 判定和脱敏 body hash，不保存账号原值、project、prompt、token 或 raw body。没有独立可复现的 weekly quota endpoint 时必须记录 `unavailable`，不得从 5h/reset time 猜测周额度；完成真实账号验收前保持 `live_pending`。
+1. 使用全新 Client 数据目录，从发行包启动 Server。在本地管理页以及 Router 的签名 Client 控制台，确认认证中心各显示一个 Antigravity 入口。
+2. 生成授权链接。确认 Google 同意页在用户点选后打开，回调为 `https://antigravity.google/oauth-callback`。把官方网页显示的授权码粘回原管理页。提交成功后核对账号身份。提交同一完成会话应返回同一个账号。
+3. 重启 Client 确认账号读取成功。用原账号执行 token 刷新，可在本地管理 API 调用 `POST /api/accounts/:id/refresh` 或观察后台提前刷新。撤销 Google 授权后，认证中心应提示重新授权。
+4. 用含历史 `gemini_cli`、`agy_oauth` 和 `antigravity_oauth` 记录的数据目录验证旧账号和 Share 可查，原 ID 与用量归属稳定。调用已退役的模型绑定应在访问上游前失败。
+5. 回执记录发行提交、架构、授权入口、首绑、重启和刷新结果，用脱敏 ID 关联同一账号。授权码、verifier、客户端密钥和 token 同时通过响应、日志和回执的泄漏检查。真实 Google 的同意、换码与刷新在完成上述步骤前保留 `live_pending`。本地 TLS fixture 覆盖协议合同。
 
 Grok OAuth 单账号专项补充：
 

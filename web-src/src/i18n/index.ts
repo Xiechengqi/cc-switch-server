@@ -63,7 +63,6 @@ const getInitialLanguage = (): Language => {
 };
 
 const ACCOUNT_TRANSLATION_NAMESPACES = [
-  "antigravityOauth",
   "claudeOauth",
   "codexOauth",
   "copilot",

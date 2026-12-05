@@ -89,8 +89,6 @@ mod tests {
         "github_copilot",
         "deepseek_account",
         "kiro_oauth",
-        "antigravity_oauth",
-        "agy_oauth",
         "ollama_cloud",
     ];
 

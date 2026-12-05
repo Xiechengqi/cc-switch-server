@@ -413,7 +413,12 @@ impl RequestAuditLifecycle {
         let outcome = event.outcome.as_deref().unwrap_or("-").to_string();
         let stage = event.stage.as_deref().unwrap_or("-").to_string();
         let error_code = event.error_code.as_deref().unwrap_or("-").to_string();
-        if status != StatusCode::SWITCHING_PROTOCOLS && self.operation != "count_tokens" {
+        // An inactive binding has no inference to settle, even if the caller drops the 410 body.
+        if status != StatusCode::SWITCHING_PROTOCOLS
+            && self.operation != "count_tokens"
+            && self.error_code.as_deref()
+                != Some(crate::proxy::ProxyError::ANTIGRAVITY_RETIRED_CODE)
+        {
             if let (Some(request_id), Some(app)) =
                 (self.request_id.clone(), usage_app_kind(self.app))
             {

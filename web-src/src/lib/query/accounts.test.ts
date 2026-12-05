@@ -109,6 +109,13 @@ describe("account capability normalization", () => {
 });
 
 describe("account capability selectors", () => {
+  it("shows Antigravity authentication only when this Server can start the hosted code flow", () => {
+    const authOnly = capability({ providerType: "agy_oauth", inferenceBindingSupported: false, deprecatedForInference: true, supportsImport: false, supportsStartLogin: true });
+    expect(accountCapabilitySupportsAuthCenter(authOnly)).toBe(true);
+    expect(accountCapabilitySupportsManagedBinding(authOnly)).toBe(false);
+    expect(accountCapabilitySupportsAuthCenter({ ...authOnly, supportsStartLogin: false })).toBe(false);
+  });
+
   it("finds providers and fails missing or metadata-only bindings closed", () => {
     const managed = capability({ providerType: "deepseek_account" });
     const metadataOnly = capability({
@@ -171,7 +178,6 @@ describe("account capability selectors", () => {
     expect(liveQuotaQueryRoots(capabilities)).toEqual([
       "claude_oauth",
       "google_gemini_oauth",
-      "agy_oauth",
       "qoder_cosy",
       "codebuddy_oauth",
       "workbuddy_oauth",

@@ -631,7 +631,6 @@ pub fn app_router(state: ServerState) -> Router {
         .route("/api/accounts/:id/refresh", post(refresh_account))
         .route("/api/accounts/:id/refresh-plan", get(account_refresh_plan))
         .route("/api/accounts/:id/quota", get(account_quota))
-        .route("/api/accounts/:id/antigravity/access/reset", post(reset_antigravity_service))
         .route(
             "/api/accounts/:id/checkin",
             get(account_checkin)
@@ -1556,7 +1555,7 @@ pub(super) async fn validate_router_share_surface(
         .providers
         .iter()
         .find(|p| p.app == app && p.provider.id == provider_id);
-    if let Some(error) = stored.and_then(|p| proxy::ProxyError::retired_cursor(p.provider_type)) {
+    if let Some(error) = stored.and_then(|p| proxy::ProxyError::retired_provider(p.provider_type)) {
         return Err(error);
     }
     let provider_enabled = stored.is_some_and(|p| {
@@ -1618,14 +1617,9 @@ async fn proxy_models_in_store(
     if let Some(provider) = providers.providers.iter().find(|p| {
         app == Some(p.app)
             && provider_id == Some(p.provider.id.as_str())
-            && (matches!(
-                p.provider_type,
-                ProviderType::GitHubCopilot
-                    | ProviderType::AntigravityOAuth
-                    | ProviderType::AgyOAuth
-            ) || p
-                .gemini_ingress()
-                .is_some_and(|binding| binding.driver_id == "http.gemini_native"))
+            && (p.provider_type == ProviderType::GitHubCopilot
+                || p.gemini_ingress()
+                    .is_some_and(|binding| binding.driver_id == "http.gemini_native"))
     }) {
         return models::discovered_share_models(state, providers, provider)
             .await
@@ -3497,6 +3491,44 @@ mod grok_catalog_provider_tests {
             }
             let shares = state.shares.read().await;
             assert_eq!(shares.get(id).unwrap().bindings[0].provider_type, kind);
+        }
+    }
+
+    #[tokio::test]
+    async fn signed_claude_shares_cannot_forward_with_retired_antigravity_bindings() {
+        let state = catalog_test_state("retired-antigravity-claude");
+        configure_test_router(&state).await;
+        let app = app_router(state.clone());
+        for kind in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
+            let id = kind.as_str();
+            configure_test_share_with_provider_type(&state, id, AppKind::Claude, kind).await;
+            for (method, path) in [
+                (Method::GET, "/v1/models?app=claude"),
+                (Method::POST, "/v1/messages"),
+                (Method::POST, "/v1/messages/count_tokens"),
+            ] {
+                let req = router_ingress_request(
+                    Request::builder()
+                        .method(method)
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from(r#"{"model":"prior-model","max_tokens":8,"messages":[{"role":"user","content":"test"}]}"#))
+                        .unwrap(),
+                    "retired-claude",
+                    Some(id),
+                )
+                .await;
+                let resp = app.clone().oneshot(req).await.unwrap();
+                assert_eq!(resp.status(), StatusCode::GONE, "{id} {path}");
+                assert_eq!(
+                    resp.headers()["x-tokenswitch-error-code"],
+                    proxy::ProxyError::ANTIGRAVITY_RETIRED_CODE
+                );
+                if kind == ProviderType::AntigravityOAuth {
+                    axum::body::to_bytes(resp.into_body(), 8192).await.unwrap();
+                }
+            }
+            assert!(state.usage_snapshot().await.logs.is_empty());
         }
     }
 
@@ -6718,9 +6750,8 @@ fn oauth_login_api_error(error: OAuthLoginError) -> ApiError {
             ApiError::not_implemented(message)
         }
         OAuthLoginError::PrincipalMismatch => ApiError::forbidden(error.to_string()),
-        error @ (OAuthLoginError::ClientConfiguration(_)
+        error @ (OAuthLoginError::InvalidWebCodeInput(_)
         | OAuthLoginError::MissingCode
-        | OAuthLoginError::InvalidPasteCode
         | OAuthLoginError::StateMismatch
         | OAuthLoginError::ProviderMismatch) => ApiError::bad_request(error),
         error @ (OAuthLoginError::Expired

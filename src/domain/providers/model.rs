@@ -161,10 +161,14 @@ pub enum ProviderType {
 }
 
 impl ProviderType {
-    pub const fn retirement(self) -> Option<(&'static str, &'static str)> {
+    pub(crate) const ANTIGRAVITY_RETIREMENT_REASON: &'static str =
+        "Antigravity OAuth is retired; existing records are read-only";
+
+    pub const fn retirement(self) -> Option<(Option<&'static str>, &'static str)> {
         match self {
-            Self::GeminiCli => Some(("agy_oauth", "gemini_cli is retired; create an agy_oauth account and bind it explicitly")),
-            Self::CursorOAuth | Self::CursorApiKey => Some(("grok_oauth", "Cursor is retired; select a separately authorized Grok Build OAuth account and model")),
+            Self::GeminiCli => Some((None, "gemini_cli is retired")),
+            Self::AntigravityOAuth | Self::AgyOAuth => Some((None, Self::ANTIGRAVITY_RETIREMENT_REASON)),
+            Self::CursorOAuth | Self::CursorApiKey => Some((Some("grok_oauth"), "Cursor is retired; select a separately authorized Grok Build OAuth account and model")),
             _ => None,
         }
     }

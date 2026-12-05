@@ -7,7 +7,7 @@ describe("ManagedAccountSection", () => {
   it("provides an authentication entry for every managed account profile", () => {
     const providerTypes = new Set(
       providerRegistry.profiles.flatMap((profile) =>
-        profile.credentialPolicy.mode === "managed_account"
+        profile.creationPolicy === "create_allowed" && profile.credentialPolicy.mode === "managed_account"
           ? [profile.credentialPolicy.accountProviderType]
           : [],
       ),
@@ -19,6 +19,10 @@ describe("ManagedAccountSection", () => {
         providerType,
       ).toBe(providerType);
     }
+  });
+
+  it.each(["antigravity_oauth", "agy_oauth"])("has no login entry for retired %s accounts", (type) => {
+    expect(resolveManagedAccountSectionProviderType(type)).toBeNull();
   });
 
   it("rejects unknown managed account types", () => {

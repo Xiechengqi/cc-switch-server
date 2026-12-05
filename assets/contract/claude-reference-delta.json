@@ -1113,7 +1113,7 @@
         },
         {
           "path": "src/proxy/forwarder.rs",
-          "anchors": ["request_memory_scope_is_exact_to_codex_antigravity_and_claude_oauth", "claude_oauth_share_and_pinned_provider_test_fail_before_network_on_memory_exhaustion", "claude_oauth_compressed_sse_expansion_exhaustion_is_sticky_and_not_retried", "claude_oauth_retained_tool_json_exhaustion_terminates_committed_stream_without_retry", "claude_streaming_decoder_budgets_wire_and_decoded_bytes_until_last_view_drop"]
+          "anchors": ["request_memory_scope_excludes_retired_google_providers", "claude_oauth_share_and_pinned_provider_test_fail_before_network_on_memory_exhaustion", "claude_oauth_compressed_sse_expansion_exhaustion_is_sticky_and_not_retried", "claude_oauth_retained_tool_json_exhaustion_terminates_committed_stream_without_retry", "claude_streaming_decoder_budgets_wire_and_decoded_bytes_until_last_view_drop"]
         },
         {
           "path": "src/proxy/anthropic_semantics.rs",

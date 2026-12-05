@@ -5,10 +5,6 @@ pub mod adapters;
 mod anthropic_cache_control;
 mod anthropic_dateline;
 mod anthropic_semantics;
-mod antigravity_compaction;
-pub(crate) mod antigravity_replay;
-mod antigravity_retry;
-pub(crate) mod antigravity_transport;
 mod bedrock;
 mod buddy_schema;
 mod buddy_wire;
@@ -185,16 +181,20 @@ impl std::fmt::Display for ProxyError {
 impl std::error::Error for ProxyError {}
 
 impl ProxyError {
-    pub(crate) fn retired_cursor(
+    pub(crate) const ANTIGRAVITY_RETIRED_CODE: &'static str =
+        "tokenswitch_antigravity_oauth_retired";
+
+    pub(crate) fn retired_provider(
         provider_type: crate::domain::providers::model::ProviderType,
     ) -> Option<Self> {
-        provider_type
-            .retirement()
-            .filter(|_| provider_type.is_retired_cursor())
-            .map(|(_, reason)| Self {
-                status: axum::http::StatusCode::GONE,
-                message: reason.to_owned(),
-            })
+        provider_type.retirement().map(|(_, reason)| Self {
+            status: if provider_type == crate::domain::providers::model::ProviderType::GeminiCli {
+                axum::http::StatusCode::BAD_REQUEST
+            } else {
+                axum::http::StatusCode::GONE
+            },
+            message: reason.to_owned(),
+        })
     }
 
     const TOOL_JSON_INVALID_PREFIX: &'static str = "[TOOL_JSON_INVALID] ";
@@ -544,6 +544,12 @@ impl ProxyError {
 
     pub fn error_code(&self) -> &'static str {
         let message = self.message_without_retry_metadata();
+        if self.status == axum::http::StatusCode::GONE
+            && message
+                == crate::domain::providers::model::ProviderType::ANTIGRAVITY_RETIREMENT_REASON
+        {
+            return Self::ANTIGRAVITY_RETIRED_CODE;
+        }
         if let Some(code) = message
             .strip_prefix(Self::CODEX_LIMIT_PREFIX)
             .and_then(|m| m.split_once(": "))

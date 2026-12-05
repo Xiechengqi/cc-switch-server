@@ -38,8 +38,8 @@
       "driverId": "special.antigravity",
       "operations": {
         "forward": {
-          "verificationLevel": "fixture_verified",
-          "liveState": "live_pending",
+          "verificationLevel": "unsupported",
+          "liveState": "not_applicable",
           "receipts": []
         },
         "test": {
@@ -48,8 +48,8 @@
           "receipts": []
         },
         "discovery": {
-          "verificationLevel": "fixture_verified",
-          "liveState": "live_pending",
+          "verificationLevel": "unsupported",
+          "liveState": "not_applicable",
           "receipts": []
         }
       }
@@ -58,8 +58,8 @@
       "driverId": "special.agy",
       "operations": {
         "forward": {
-          "verificationLevel": "fixture_verified",
-          "liveState": "live_pending",
+          "verificationLevel": "unsupported",
+          "liveState": "not_applicable",
           "receipts": []
         },
         "test": {
@@ -68,8 +68,8 @@
           "receipts": []
         },
         "discovery": {
-          "verificationLevel": "fixture_verified",
-          "liveState": "live_pending",
+          "verificationLevel": "unsupported",
+          "liveState": "not_applicable",
           "receipts": []
         }
       }

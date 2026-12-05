@@ -170,6 +170,17 @@ describe("isOpenAiCliOAuthOriginAllowed", () => {
     );
   });
 
+  it("submits the Agy code with the session ID and OAuth state", async () => {
+    await authSubmitOauthCode("agy_oauth", "oauth-state", "4/once", "oauth-session");
+
+    expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_submit_oauth_code", {
+      authProvider: "agy_oauth",
+      sessionId: "oauth-session",
+      state: "oauth-state",
+      code: "4/once",
+    });
+  });
+
   it("imports Qoder PAT through the dedicated secret-bearing command", async () => {
     runtimeMocks.invokeCommand.mockResolvedValue({
       ok: true,
@@ -184,26 +195,3 @@ describe("isOpenAiCliOAuthOriginAllowed", () => {
     );
   });
 });
-
-it.each(["https://client.example", "http://127.0.0.1:15721"])(
-  "starts Agy by default and submits the originating state and code at %s", async (origin) => {
-    vi.stubGlobal("window", { location: new URL(origin) });
-    try {
-      await authStartLogin("agy_oauth");
-      await authSubmitOauthCode("agy_oauth", "s1", "4/one-time", "session1");
-      expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_start_login", expect.objectContaining({ authProvider: "agy_oauth" }));
-      expect(runtimeMocks.invokeCommand.mock.calls[0][1]).not.toHaveProperty("agyOAuthClient");
-      expect(runtimeMocks.invokeCommand).toHaveBeenCalledWith("auth_submit_oauth_code", {
-        authProvider: "agy_oauth", deviceCode: "s1", state: "s1", code: "4/one-time", sessionId: "session1",
-      });
-      if (origin.startsWith("https:")) {
-        await expect(authStartLogin("agy_oauth", undefined, "localhost")).rejects.toThrow("localhost");
-        await expect(authStartLogin("antigravity_oauth")).rejects.toThrow("localhost");
-        expect(runtimeMocks.invokeCommand).toHaveBeenCalledTimes(2);
-      } else {
-        await authStartLogin("agy_oauth", undefined, "localhost");
-        expect(runtimeMocks.invokeCommand).toHaveBeenLastCalledWith("auth_start_login", expect.objectContaining({ oauthFlowMode: "localhost" }));
-      }
-    } finally { vi.unstubAllGlobals(); }
-  },
-);

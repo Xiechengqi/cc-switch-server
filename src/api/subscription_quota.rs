@@ -584,38 +584,6 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_ide_card_separates_partial_model_readings_from_numeric_tiers() {
-        use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
-        let mut account = sample_account(AccountQuota {
-            success: true,
-            extra_usage: Some(json!({})),
-            ..Default::default()
-        });
-        account.provider_type = ProviderType::AntigravityOAuth;
-        for valid in [false, true] {
-            let mut buckets =
-                vec![json!({"modelId":"gemini-pro-unknown", "resetTime":"2027-01-01T00:00:00Z"})];
-            if valid {
-                buckets.push(json!({"modelId":"gemini-pro-known","remainingFraction":0.25}));
-            }
-            let response: IdeQuotaResponse =
-                serde_json::from_value(json!({"buckets":buckets})).unwrap();
-            response.apply(account.quota.as_mut().unwrap());
-            let card = subscription_quota_from_account(&account, "antigravity_oauth");
-            assert_eq!(card["quotaStatus"], "partial");
-            let tiers = card["tiers"].as_array().unwrap();
-            assert_eq!(tiers.len(), usize::from(valid));
-            if valid {
-                assert_eq!(tiers[0]["utilization"], 75.0);
-            }
-            let hints = card["unobservedTiers"].as_array().unwrap();
-            assert_eq!(hints.len(), 1);
-            assert_eq!(hints[0]["name"], "gemini-pro-unknown");
-            assert!(hints[0].get("utilization").is_none());
-        }
-    }
-
-    #[test]
     fn subscription_quota_exposes_unobserved_fable_pool_without_zero_usage() {
         let account = claude_max_account(
             false,

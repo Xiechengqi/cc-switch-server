@@ -1,4 +1,19 @@
 {
+  "agyCode": {
+    "generate": "產生 Google 授權連結",
+    "regenerate": "重新產生授權連結",
+    "invalidLink": "Google 授權連結無效。",
+    "copyFailed": "複製失敗，請選取連結複製。",
+    "code": "一次性授權碼",
+    "add": "新增帳戶",
+    "reauthorize": "請重新授權",
+    "description": "在 Google 完成授權後，將一次性授權碼貼到這裡。"
+  },
+  "providerRetirement": {
+    "status": "供應商已退役",
+    "details": "歷史紀錄",
+    "instructions": "可查看舊帳號與 Share 引用。刪除供應商前請先解除 Share 綁定，歷史用量仍歸屬原帳號。"
+  },
   "cursorRetirement": {
     "status": "Cursor 已退役",
     "preview": "遷移預覽",
@@ -94,23 +109,6 @@
     "loginWithAmazonQ": "使用 Amazon Q Developer 登入",
     "title": "Amazon Q Developer",
     "userCodeHint": "Amazon Q Developer 裝置驗證碼："
-  },
-  "antigravityOauth": {
-    "serverSetupRequired": "此 Server 缺少 Agy 換碼憑證。請管理員安裝內含 Agy 憑證的發行版，或在伺服器上設定相符的應用程式密鑰，然後重試。",
-    "invalidLink": "未收到有效的 Google 授權連結。請取消後重試。",
-    "authMethod": "授權類型",
-    "webPaste": "Agy 瀏覽器授權（貼上一次性授權碼）",
-    "hub": "IDE / Hub 授權（本機回呼）",
-    "code": "一次性授權碼",
-    "codeOnly": "請只貼上 Google 顯示的一次性授權碼。",
-    "addAccount": "新增帳號",
-    "restart": "重新產生授權連結",
-    "local": "Agy 授權（本機回呼）",
-    "localOnly": "此方式需要 Server 本機回呼。你可以在此選擇現有帳號，或在 Server 本機管理頁面新增帳號。",
-    "openGoogle": "開啟 Google 授權頁面",
-    "waitLocal": "請在瀏覽器完成授權，等待 Server 收到本機回呼。",
-    "authStatus": "Antigravity 認證",
-    "loginWithGoogle": "產生 Google 授權連結"
   },
   "apiKeyInput": {
     "hide": "隱藏 API Key",
@@ -934,9 +932,6 @@
     "authCenter": {
       "codeBuddyOauthDescription": "管理 CodeBuddy 帳號，支援中國站和國際站",
       "workBuddyOauthDescription": "管理 WorkBuddy 帳號，支援中國站和國際站",
-      "agyOauthDescription": "管理 Agy 訂閱帳號",
-      "agyOauthTitle": "Agy OAuth",
-      "antigravityOauthDescription": "管理 Antigravity 訂閱帳號",
       "capabilityLoadFailed": "無法載入帳號能力，認證操作已暫停。",
       "capabilityLoading": "正在載入帳號能力...",
       "claudeOauthDescription": "管理 Claude 官方訂閱帳號",

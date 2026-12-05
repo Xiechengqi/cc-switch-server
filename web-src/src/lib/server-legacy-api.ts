@@ -267,7 +267,7 @@ export interface AccountCapabilitiesResponse {
 }
 
 export interface AccountLoginFlowCapability {
-  kind: "browser_oauth" | "web_paste" | "device_code" | "cli_manual_callback";
+  kind: "browser_oauth" | "device_code" | "cli_manual_callback";
   supportsCallback: boolean;
   supportsPoll: boolean;
   supportsCancel: boolean;
@@ -283,8 +283,6 @@ const LEGACY_MANAGED_ACCOUNT_PROVIDER_TYPES = new Set([
   "kiro_oauth",
   "amazon_q_oauth",
   "cursor_oauth",
-  "antigravity_oauth",
-  "agy_oauth",
 ]);
 
 const LEGACY_LIVE_QUOTA_PROVIDER_TYPES = new Set([
@@ -294,8 +292,6 @@ const LEGACY_LIVE_QUOTA_PROVIDER_TYPES = new Set([
   "gemini_cli",
   "kiro_oauth",
   "amazon_q_oauth",
-  "antigravity_oauth",
-  "agy_oauth",
   "ollama_cloud",
 ]);
 

@@ -1211,10 +1211,14 @@ pub fn descriptor_for_share_with_accounts_and_usage(
 ) -> ShareDescriptor {
     let mut bindings = BTreeMap::new();
     if share.bindings.is_empty() {
-        bindings.insert(share.app, share.provider_id.clone());
+        if !share.provider_type.is_retired() {
+            bindings.insert(share.app, share.provider_id.clone());
+        }
     } else {
         for binding in &share.bindings {
-            bindings.insert(binding.app, binding.provider_id.clone());
+            if !binding.provider_type.is_retired() {
+                bindings.insert(binding.app, binding.provider_id.clone());
+            }
         }
     }
 
@@ -3469,45 +3473,6 @@ mod tests {
         assert_eq!(fable.relative_weekly_capacity, Some(0.5));
         assert_eq!(fable.source.as_deref(), Some("anthropic_ratelimit_7d_oi"));
         assert!(quota.unobserved_tiers.is_empty());
-    }
-
-    #[test]
-    fn antigravity_ide_share_quota_retains_unknown_models_beside_measured_groups() {
-        use crate::domain::accounts::antigravity_quota::IdeQuotaResponse;
-        let share = test_share(ProviderType::AntigravityOAuth, None);
-        let mut account = test_account(ProviderType::AntigravityOAuth);
-        let mut quota = AccountQuota {
-            success: true,
-            extra_usage: Some(json!({})),
-            ..Default::default()
-        };
-        let response: IdeQuotaResponse = serde_json::from_value(json!({"buckets":[
-            {"modelId":"gemini-flash", "remainingFraction":1},
-            {"modelId":"gemini-pro-a", "remainingFraction":0},
-            {"modelId":"gemini-pro-b", "remainingFraction":1.25}
-        ]}))
-        .unwrap();
-        response.apply(&mut quota);
-        account.quota = Some(quota);
-        let exported = upstream_quota_from_account(&account, &share).unwrap();
-        assert_eq!(
-            exported
-                .tiers
-                .iter()
-                .map(|t| t.utilization)
-                .collect::<Vec<_>>(),
-            [100.0, 0.0]
-        );
-        assert_eq!(exported.unobserved_tiers.len(), 1);
-        let hint = &exported.unobserved_tiers[0];
-        assert_eq!(
-            (&*hint.name, &*hint.source),
-            ("gemini-pro-b", "retrieve_user_quota")
-        );
-        assert!(serde_json::to_value(hint)
-            .unwrap()
-            .get("utilization")
-            .is_none());
     }
 
     #[test]

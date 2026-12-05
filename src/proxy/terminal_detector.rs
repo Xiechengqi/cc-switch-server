@@ -87,15 +87,8 @@ impl UpstreamTerminalDetector {
         self.terminal
     }
 
-    pub(super) fn observe_gemini_candidates(
-        &mut self,
-        v1internal_route: Option<super::ProxyRoute>,
-    ) {
-        self.gemini_candidates = Some(
-            v1internal_route
-                .map(super::gemini_semantics::GeminiTerminal::for_v1internal_route)
-                .unwrap_or_default(),
-        );
+    pub(super) fn observe_gemini_candidates(&mut self) {
+        self.gemini_candidates = Some(Default::default());
     }
 
     pub(super) fn generation_failure(&self) -> Option<&str> {

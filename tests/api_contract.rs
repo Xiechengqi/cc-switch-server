@@ -1,8 +1,9 @@
 // Integration tests for the HTTP API contract.
 // Extracted from src/api/mod.rs as part of R3.6/R3.7.
 
-include!("api_contract/buddy_login_site.rs");
+include!("api_contract/antigravity_retirement.rs");
 include!("api_contract/agy_oauth.rs");
+include!("api_contract/buddy_login_site.rs");
 include!("api_contract/workbuddy_checkin.rs");
 include!("api_contract/opencode_zen.rs");
 include!("api_contract/grok_media_policy.rs");

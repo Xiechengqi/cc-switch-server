@@ -190,7 +190,7 @@ export function validateServerProviderContracts(
   assertUnique(providerTypes, "id", "Server Provider requirements");
   for (const entry of providerTypes) {
     if (entry.coverageClass === "legacy_reader") {
-      if (!["gemini_cli", "cursor_oauth", "cursor_apikey"].includes(entry.id) || !Array.isArray(entry.apps) || entry.apps.length !== 0) {
+      if (!["gemini_cli", "cursor_oauth", "cursor_apikey", "antigravity_oauth", "agy_oauth"].includes(entry.id) || !Array.isArray(entry.apps) || entry.apps.length !== 0) {
         throw new Error(`invalid retired Provider reader: ${entry.id}`);
       }
       continue;

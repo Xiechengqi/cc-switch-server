@@ -276,106 +276,6 @@ static CLAUDE_AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
 pub const CLAUDE_WEB_PASTE_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
 pub const CLAUDE_API_TOKEN_URL: &str = "https://api.anthropic.com/v1/oauth/token";
 pub const CLAUDE_PLATFORM_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
-static GOOGLE_AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-pub const AGY_WEB_PASTE_REDIRECT_URI: &str = "https://antigravity.google/oauth-callback";
-// Public client_id displayed by the Agy 1.5.23 Google sign-in prompt.
-pub const AGY_OAUTH_CLIENT_ID: &str =
-    "1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com";
-const AGY_ID_ENV: &str = "TOKENSWITCH_CLIENT_AGY_CLIENT_ID";
-const AGY_SECRET_ENV: &str = "TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET";
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct AgyOAuthClient {
-    client_id: String,
-    client_secret: Option<String>,
-}
-
-impl std::fmt::Debug for AgyOAuthClient {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AgyOAuthClient").finish_non_exhaustive()
-    }
-}
-
-impl AgyOAuthClient {
-    pub(super) fn configured() -> Self {
-        Self::resolve(None, None)
-    }
-
-    fn for_refresh(account: &Account) -> Self {
-        let raw = account.raw.as_ref().unwrap_or(&Value::Null);
-        Self::resolve(
-            string_at(raw, &["/clientId"]),
-            string_at(raw, &["/clientSecret"]),
-        )
-    }
-
-    fn resolve(issued_id: Option<String>, mut secret: Option<String>) -> Self {
-        let configured_id = nonempty_env(AGY_ID_ENV);
-        let configured_id = configured_id.as_deref().unwrap_or(AGY_OAUTH_CLIENT_ID);
-        let client_id = issued_id.unwrap_or_else(|| configured_id.to_owned());
-        if secret.is_none() && client_id == configured_id {
-            secret = nonempty_env(AGY_SECRET_ENV);
-        }
-        if secret.is_none() && client_id == AGY_OAUTH_CLIENT_ID {
-            if nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID").as_deref()
-                == Some(AGY_OAUTH_CLIENT_ID)
-            {
-                secret = nonempty_env("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET");
-            }
-            // This registration may be distributed with the binary. Deployment secrets are runtime-only.
-            secret = secret.or_else(|| {
-                option_env!("TOKENSWITCH_BUNDLED_AGY_CLIENT_SECRET")
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
-            });
-        }
-        Self {
-            client_id,
-            client_secret: secret,
-        }
-    }
-
-    pub(super) fn validate_upload(&self) -> Result<(), &'static str> {
-        let valid_field =
-            |s: &str| !s.is_empty() && s.len() <= 1024 && s.bytes().all(|b| b.is_ascii_graphic());
-        if !valid_field(&self.client_id) || !self.client_secret.as_deref().is_some_and(valid_field)
-        {
-            return Err(
-                "Agy OAuth client configuration requires a valid client_id and client_secret",
-            );
-        }
-        Ok(())
-    }
-
-    pub(super) fn needs_secret(&self) -> bool {
-        self.client_id == AGY_OAUTH_CLIENT_ID && self.client_secret.is_none()
-    }
-
-    pub(super) fn supplies_missing_secret_for(&self, issued: &Self) -> bool {
-        issued.needs_secret() && self.client_id == issued.client_id
-    }
-
-    fn token_credentials(&self) -> Result<(String, Option<String>), OAuthErrorClassification> {
-        if self.needs_secret() {
-            return Err(missing_credential(
-                "Configure the matching OAuth application secret on the server with TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET.",
-            ));
-        }
-        Ok((self.client_id.clone(), self.client_secret.clone()))
-    }
-}
-
-fn nonempty_env(name: &str) -> Option<String> {
-    std::env::var(name)
-        .ok()
-        .map(|s| s.trim().to_owned())
-        .filter(|s| !s.is_empty())
-}
-static ANTIGRAVITY_TOKEN_URLS: &[&str] = &["https://oauth2.googleapis.com/token"];
-static ANTIGRAVITY_AUTHORIZE_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs";
-static AGY_AUTHORIZE_SCOPE: &str = "openid https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/cclog https://www.googleapis.com/auth/experimentsandconfigs https://www.googleapis.com/auth/aicode";
 static XAI_TOKEN_URLS: &[&str] = &["https://auth.x.ai/oauth2/token"];
 static XAI_AUTHORIZE_URL: &str = "https://auth.x.ai/oauth2/authorize";
 static XAI_AUTHORIZE_SCOPE: &str =
@@ -654,8 +554,21 @@ pub fn oauth_quota_auth_provider_label(provider_type: ProviderType) -> &'static 
     }
 }
 
+pub(crate) fn ensure_oauth_available(kind: ProviderType) -> anyhow::Result<()> {
+    if kind == ProviderType::AgyOAuth {
+        anyhow::ensure!(
+            super::agy::client_id().is_some(),
+            super::agy::MISSING_REGISTRATION
+        );
+        Ok(())
+    } else {
+        kind.ensure_active()
+    }
+}
+
 pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderSpec> {
     match provider_type {
+        ProviderType::AgyOAuth => super::agy::spec(),
         ProviderType::CodexOAuth => Some(OAuthProviderSpec {
             provider_type,
             stage: OAuthSupportStage::NativeRefreshProfile,
@@ -721,26 +634,6 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
             quota_capability: OAuthQuotaCapability::CachedOnly,
         }),
         ProviderType::CursorOAuth | ProviderType::CursorApiKey => None,
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => Some(OAuthProviderSpec {
-            provider_type,
-            stage: OAuthSupportStage::NativeRefreshProfile,
-            authorize_url: Some(GOOGLE_AUTHORIZE_URL),
-            authorize_flow: if provider_type == ProviderType::AgyOAuth { OAuthAuthorizeFlow::AuthorizationCodePkce } else { OAuthAuthorizeFlow::AuthorizationCode },
-            authorize_scope: Some(if provider_type == ProviderType::AgyOAuth { AGY_AUTHORIZE_SCOPE } else { ANTIGRAVITY_AUTHORIZE_SCOPE }),
-            token_urls: ANTIGRAVITY_TOKEN_URLS,
-            token_body_format: OAuthRequestBodyFormat::Form,
-            client_id: (provider_type == ProviderType::AgyOAuth).then_some(AGY_OAUTH_CLIENT_ID),
-            client_id_env: Some(if provider_type == ProviderType::AgyOAuth { AGY_ID_ENV } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID" }),
-            client_secret: None,
-            client_secret_env: Some(if provider_type == ProviderType::AgyOAuth { AGY_SECRET_ENV } else { "TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET" }),
-            refresh_scope: if provider_type == ProviderType::AgyOAuth { None } else { Some("https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile") },
-            user_agent: Some(if provider_type == ProviderType::AgyOAuth { "tokenswitch-client-agy-oauth" } else { "tokenswitch-client-antigravity-oauth" }),
-            profile_url: Some("https://www.googleapis.com/oauth2/v1/userinfo"),
-            profile_strategy: OAuthProfileStrategy::UserInfoEndpoint,
-            quota_strategy: OAuthQuotaStrategy::ProviderSpecific,
-            refresh_capability: OAuthRefreshCapability::OAuthRequest,
-            quota_capability: OAuthQuotaCapability::LiveRefresh,
-        }),
         ProviderType::GrokOAuth => Some(OAuthProviderSpec {
             provider_type,
             stage: OAuthSupportStage::NativeRefreshProfile,
@@ -946,6 +839,7 @@ pub fn oauth_provider_spec(provider_type: ProviderType) -> Option<OAuthProviderS
 
 pub fn oauth_specs() -> Vec<OAuthProviderSpec> {
     [
+        ProviderType::AgyOAuth,
         ProviderType::CodexOAuth,
         ProviderType::ClaudeOAuth,
         ProviderType::GeminiCli,
@@ -962,8 +856,6 @@ pub fn oauth_specs() -> Vec<OAuthProviderSpec> {
         ProviderType::TraeRaw,
         ProviderType::TraeIntl,
         ProviderType::CursorApiKey,
-        ProviderType::AntigravityOAuth,
-        ProviderType::AgyOAuth,
         ProviderType::OllamaCloud,
         ProviderType::AwsBedrock,
         ProviderType::Nvidia,
@@ -982,49 +874,12 @@ pub fn provider_login_request_shape_available(provider_type: ProviderType) -> bo
     })
 }
 
-pub fn agy_login_redirect_uri(
-    mode: Option<&str>,
-    requested: Option<&str>,
-    localhost_default: &str,
-) -> Result<String, &'static str> {
-    let requested = requested.map(str::trim).filter(|uri| !uri.is_empty());
-    match (mode, requested) {
-        (None | Some("web_paste"), None | Some(AGY_WEB_PASTE_REDIRECT_URI)) => {
-            Ok(AGY_WEB_PASTE_REDIRECT_URI.to_string())
-        }
-        (None | Some("localhost"), uri) => {
-            let uri = uri.unwrap_or(localhost_default);
-            let loopback = url::Url::parse(uri).ok().is_some_and(|url| {
-                let local_host = match url.host() {
-                    Some(url::Host::Domain(name)) => name.eq_ignore_ascii_case("localhost"),
-                    Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-                    Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-                    None => false,
-                };
-                local_host
-                    && matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.fragment().is_none()
-            });
-            loopback
-                .then(|| uri.to_string())
-                .ok_or("Agy localhost login requires a loopback redirect URI")
-        }
-        (Some("web_paste"), _) => Err("Agy web paste requires the official Google redirect URI"),
-        _ => Err("Unsupported Agy OAuth login mode"),
-    }
-}
-
 pub fn provider_token_exchange_available(provider_type: ProviderType) -> bool {
-    matches!(
-        provider_type,
-        ProviderType::CodexOAuth
-            | ProviderType::ClaudeOAuth
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth
-            | ProviderType::GrokOAuth
-    )
+    match provider_type {
+        ProviderType::AgyOAuth => super::agy::client_id().is_some(),
+        ProviderType::CodexOAuth | ProviderType::ClaudeOAuth | ProviderType::GrokOAuth => true,
+        _ => false,
+    }
 }
 
 pub fn build_authorize_url(
@@ -1033,16 +888,9 @@ pub fn build_authorize_url(
     code_challenge: Option<&str>,
     state: &str,
 ) -> Result<String, OAuthErrorClassification> {
-    build_authorize_url_for_client(provider_type, redirect_uri, code_challenge, state, None)
-}
-
-pub(super) fn build_authorize_url_for_client(
-    provider_type: ProviderType,
-    redirect_uri: Option<&str>,
-    code_challenge: Option<&str>,
-    state: &str,
-    agy_client: Option<&AgyOAuthClient>,
-) -> Result<String, OAuthErrorClassification> {
+    if provider_type == ProviderType::AgyOAuth && redirect_uri != Some(super::agy::CALLBACK) {
+        return Err(unsupported_login(provider_type));
+    }
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     let authorize_url = spec
         .authorize_url
@@ -1055,10 +903,7 @@ pub(super) fn build_authorize_url_for_client(
         authorize_url
     };
     validate_oauth_endpoint_url(provider_type, authorize_url)?;
-    let client_id = match agy_client {
-        Some(client) => client.client_id.clone(),
-        None => resolve_spec_client_id(&spec)?,
-    };
+    let client_id = resolve_spec_client_id(&spec)?;
 
     match spec.authorize_flow {
         OAuthAuthorizeFlow::AuthorizationCodePkce => {
@@ -1079,6 +924,10 @@ pub(super) fn build_authorize_url_for_client(
                 ("state", state.to_string()),
             ];
             match provider_type {
+                ProviderType::AgyOAuth => {
+                    params.push(("access_type", "offline".to_string()));
+                    params.push(("prompt", "consent".to_string()));
+                }
                 ProviderType::CodexOAuth => {
                     params.push(("id_token_add_organizations", "true".to_string()));
                     params.push(("codex_cli_simplified_flow", "true".to_string()));
@@ -1093,10 +942,6 @@ pub(super) fn build_authorize_url_for_client(
                     params.push(("plan", "generic".to_string()));
                     params.push(("referrer", "tokenswitch-client".to_string()));
                     params.push(("nonce", state.to_string()));
-                }
-                ProviderType::AgyOAuth => {
-                    params.push(("access_type", "offline".to_string()));
-                    params.push(("prompt", "consent".to_string()));
                 }
                 _ => {}
             }
@@ -1132,24 +977,9 @@ pub fn build_authorization_code_request(
     code_verifier: Option<&str>,
     state: &str,
 ) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
-    build_code_request_for_client(
-        provider_type,
-        code,
-        redirect_uri,
-        code_verifier,
-        state,
-        None,
-    )
-}
-
-pub(super) fn build_code_request_for_client(
-    provider_type: ProviderType,
-    code: &str,
-    redirect_uri: &str,
-    code_verifier: Option<&str>,
-    state: &str,
-    agy_client: Option<&AgyOAuthClient>,
-) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
+    if provider_type == ProviderType::AgyOAuth && redirect_uri != super::agy::CALLBACK {
+        return Err(unsupported_login(provider_type));
+    }
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     if !matches!(
         spec.authorize_flow,
@@ -1180,15 +1010,15 @@ pub(super) fn build_code_request_for_client(
             .ok_or_else(|| unsupported(provider_type))?
     };
     validate_oauth_endpoint_url(provider_type, token_url)?;
-    let (client_id, client_secret) = match agy_client {
-        Some(client) => client.token_credentials()?,
-        None if provider_type == ProviderType::AgyOAuth => {
-            AgyOAuthClient::configured().token_credentials()?
-        }
-        None => (
+    let (client_id, client_secret) = if provider_type == ProviderType::AgyOAuth {
+        let (client_id, client_secret) = super::agy::registration()
+            .ok_or_else(|| missing_credential(super::agy::MISSING_REGISTRATION))?;
+        (client_id.to_owned(), Some(client_secret.to_owned()))
+    } else {
+        (
             resolve_spec_client_id(&spec)?,
             resolve_spec_client_secret(&spec),
-        ),
+        )
     };
 
     let mut headers = vec![
@@ -1261,9 +1091,7 @@ pub fn build_refresh_request_for_token_url(
     account: &Account,
     token_url: &str,
 ) -> Result<OAuthHttpRequest, OAuthErrorClassification> {
-    if let Some((_, reason)) = provider_type.retirement() {
-        return Err(missing_credential(reason));
-    }
+    ensure_oauth_available(provider_type).map_err(|error| missing_credential(error.to_string()))?;
     let spec = oauth_provider_spec(provider_type).ok_or_else(|| unsupported(provider_type))?;
     validate_oauth_endpoint_url(provider_type, token_url)?;
     let refresh_token = account
@@ -1272,8 +1100,14 @@ pub fn build_refresh_request_for_token_url(
         .filter(|value| !value.trim().is_empty())
         .ok_or_else(|| missing_credential("refresh token is required"))?;
     let (client_id, client_secret) = if provider_type == ProviderType::AgyOAuth {
-        let (id, secret) = AgyOAuthClient::for_refresh(account).token_credentials()?;
-        (Some(id), secret)
+        if token_url != super::agy::TOKEN_URL || !super::agy::issued_to_this_client(account) {
+            return Err(missing_credential(
+                "Antigravity account requires a new web authorization",
+            ));
+        }
+        let (client_id, client_secret) = super::agy::registration()
+            .ok_or_else(|| missing_credential(super::agy::MISSING_REGISTRATION))?;
+        (Some(client_id.to_owned()), Some(client_secret.to_owned()))
     } else {
         (
             resolve_client_id(&spec, account)?,
@@ -1363,32 +1197,21 @@ pub fn build_profile_request(
 pub fn refresh_update_from_token_response(
     provider_type: ProviderType,
     response: &OAuthTokenResponse,
-    mut raw: Value,
+    raw: Value,
     now_ms: i64,
     quota_refresh_interval_ms: i64,
 ) -> AccountRefreshUpdate {
-    // A token response cannot change the registration that issued this account's grant.
-    if provider_type == ProviderType::AgyOAuth {
-        if let Some(fields) = raw.as_object_mut() {
-            fields.remove("clientId");
-            fields.remove("clientSecret");
-        }
-    }
-    // OpenAI identity is populated only by callers that completed JWKS
-    // verification. Token material still needs to be persisted here.
-    let mut identity = if matches!(
+    // Identity for these providers is established separately from token parsing.
+    let verified_identity_required = matches!(
         provider_type,
-        ProviderType::CodexOAuth | ProviderType::GrokOAuth
-    ) {
+        ProviderType::AgyOAuth | ProviderType::CodexOAuth | ProviderType::GrokOAuth
+    );
+    let mut identity = if verified_identity_required {
         OAuthIdentity::default()
     } else {
         unverified_identity_from_token_response(provider_type, response)
     };
-    if !matches!(
-        provider_type,
-        ProviderType::CodexOAuth | ProviderType::GrokOAuth
-    ) && identity == OAuthIdentity::default()
-    {
+    if !verified_identity_required && identity == OAuthIdentity::default() {
         identity = identity_from_provider_value(&raw).unwrap_or_default();
     }
     let quota = quota_from_provider_snapshot(provider_type, &raw);
@@ -1406,7 +1229,7 @@ pub fn refresh_update_from_token_response(
         token_type: response.token_type.clone(),
         scopes: response.scope.as_deref().map(split_scopes),
         profile: profile_value(provider_type, &identity, &raw),
-        raw: Some(raw),
+        raw: (provider_type != ProviderType::AgyOAuth).then_some(raw),
         subscription_level: identity.plan_type.clone(),
         quota_percent,
         quota,
@@ -1687,9 +1510,7 @@ fn upsert_input_from_login_response_inner(
     quota_refresh_interval_ms: i64,
     verified_identity: Option<&OAuthIdentity>,
 ) -> Result<UpsertAccountInput, OAuthErrorClassification> {
-    if let Some((_, reason)) = provider_type.retirement() {
-        return Err(missing_credential(reason));
-    }
+    ensure_oauth_available(provider_type).map_err(|error| missing_credential(error.to_string()))?;
     if provider_type == ProviderType::ClaudeOAuth
         && claude_scope_is_inference_only(response.scope.as_deref())
         && response
@@ -1718,6 +1539,19 @@ fn upsert_input_from_login_response_inner(
     let claude_access_only =
         claude_credential_capability == Some(ClaudeCredentialCapability::AccessOnlySetupToken);
     let identity = match provider_type {
+        ProviderType::AgyOAuth => {
+            let profile = profile_raw
+                .as_ref()
+                .ok_or_else(|| missing_credential("Google userinfo is required"))?;
+            let subject = string_at(profile, &["/id", "/sub"])
+                .ok_or_else(|| missing_credential("Google userinfo is missing its account ID"))?;
+            OAuthIdentity {
+                account_id: Some(format!("agy:{subject}")),
+                subject: Some(subject),
+                email: string_at(profile, &["/email"]),
+                ..Default::default()
+            }
+        }
         ProviderType::CodexOAuth => verified_identity.cloned().ok_or_else(|| {
             missing_credential("codex_oauth account import requires verified OpenAI identity")
         })?,
@@ -1809,6 +1643,11 @@ fn upsert_input_from_login_response_inner(
     update.profile =
         login_profile_value(provider_type, &identity, &token_raw, profile_raw.as_ref())
             .or(update.profile);
+    if provider_type == ProviderType::AgyOAuth {
+        let client_id = super::agy::client_id()
+            .ok_or_else(|| missing_credential(super::agy::MISSING_REGISTRATION))?;
+        update.profile.get_or_insert_with(|| json!({}))["agyWebClientId"] = json!(client_id);
+    }
     if let Some(capability) = claude_credential_capability {
         set_claude_credential_capability(&mut update.profile, capability);
     }
@@ -1818,7 +1657,8 @@ fn upsert_input_from_login_response_inner(
             Some(canonical_grok_claims(&identity)),
         );
     }
-    update.raw = Some(login_raw_value(token_raw, profile_raw));
+    update.raw =
+        (provider_type != ProviderType::AgyOAuth).then(|| login_raw_value(token_raw, profile_raw));
 
     Ok(UpsertAccountInput {
         id: Some(account_id),
@@ -2381,13 +2221,6 @@ fn login_identity(
             )
         });
     }
-    if matches!(
-        provider_type,
-        ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    ) && identity.account_id.is_none()
-    {
-        identity.account_id = identity.email.clone();
-    }
     identity
 }
 
@@ -2440,13 +2273,6 @@ fn login_profile_value(
                 }
             }
         }
-    }
-    if matches!(
-        provider_type,
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    ) {
-        value["postExchangeEnrichment"] =
-            Value::String("project_and_tier_deferred_to_quota_refresh".to_string());
     }
     Some(value)
 }
@@ -2707,9 +2533,16 @@ fn quota_percent_from_value(value: &Value) -> Option<f64> {
 }
 
 fn resolve_spec_client_id(spec: &OAuthProviderSpec) -> Result<String, OAuthErrorClassification> {
-    spec.client_id_env
-        .and_then(nonempty_env)
-        .or_else(|| spec.client_id.map(str::to_string))
+    if let Some(env_name) = spec.client_id_env {
+        if let Some(value) = std::env::var(env_name)
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+        {
+            return Ok(value);
+        }
+    }
+    spec.client_id
+        .map(str::to_string)
         .ok_or_else(|| missing_credential("client_id is required"))
 }
 
@@ -2968,33 +2801,6 @@ mod tests {
     }
 
     #[test]
-    fn agy_defaults_only_the_public_client_id_and_hub_keeps_its_own_configuration() {
-        let gemini = oauth_provider_spec(ProviderType::AgyOAuth).unwrap();
-        assert_eq!(gemini.client_id, Some(AGY_OAUTH_CLIENT_ID));
-        assert_eq!(
-            gemini.client_id_env,
-            Some("TOKENSWITCH_CLIENT_AGY_CLIENT_ID")
-        );
-        assert_eq!(gemini.client_secret, None);
-        assert_eq!(
-            gemini.client_secret_env,
-            Some("TOKENSWITCH_CLIENT_AGY_CLIENT_SECRET")
-        );
-
-        let antigravity = oauth_provider_spec(ProviderType::AntigravityOAuth).unwrap();
-        assert_eq!(antigravity.client_id, None);
-        assert_eq!(
-            antigravity.client_id_env,
-            Some("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_ID")
-        );
-        assert_eq!(antigravity.client_secret, None);
-        assert_eq!(
-            antigravity.client_secret_env,
-            Some("TOKENSWITCH_CLIENT_ANTIGRAVITY_CLIENT_SECRET")
-        );
-    }
-
-    #[test]
     fn retired_gemini_cli_has_no_login_import_refresh_or_profile_requests() {
         let legacy = account(ProviderType::GeminiCli);
         assert!(build_refresh_request(ProviderType::GeminiCli, &legacy).is_err());
@@ -3020,69 +2826,6 @@ mod tests {
         assert_eq!(spec.stage, OAuthSupportStage::ManualImportOnly);
         assert!(spec.authorize_url.is_none());
         assert!(!provider_token_exchange_available(ProviderType::GeminiCli));
-    }
-
-    #[test]
-    fn agy_redirect_defaults_to_official_page_and_preserves_explicit_loopback() {
-        let local = "http://localhost:15721/api/accounts/login/callback";
-        for mode in [None, Some("web_paste")] {
-            assert_eq!(
-                agy_login_redirect_uri(mode, None, local).unwrap(),
-                AGY_WEB_PASTE_REDIRECT_URI
-            );
-            assert!(
-                agy_login_redirect_uri(mode, Some("https://client.example/callback"), local)
-                    .is_err()
-            );
-        }
-        assert_eq!(
-            agy_login_redirect_uri(Some("localhost"), None, local).unwrap(),
-            local
-        );
-        assert_eq!(
-            agy_login_redirect_uri(None, Some(local), local).unwrap(),
-            local
-        );
-        assert!(
-            agy_login_redirect_uri(Some("localhost"), Some(AGY_WEB_PASTE_REDIRECT_URI), local)
-                .is_err()
-        );
-        assert!(agy_login_redirect_uri(
-            Some("localhost"),
-            Some("http://localhost.example/callback"),
-            local
-        )
-        .is_err());
-        assert!(agy_login_redirect_uri(Some("web_paste"), Some(local), local).is_err());
-        assert!(agy_login_redirect_uri(Some("unknown"), None, local).is_err());
-    }
-
-    #[test]
-    fn agy_pkce_scopes_and_credentials_are_independent_from_hub() {
-        let cli = oauth_provider_spec(ProviderType::AgyOAuth).unwrap();
-        let hub = oauth_provider_spec(ProviderType::AntigravityOAuth).unwrap();
-        assert_eq!(
-            cli.authorize_flow,
-            OAuthAuthorizeFlow::AuthorizationCodePkce
-        );
-        assert_eq!(hub.authorize_flow, OAuthAuthorizeFlow::AuthorizationCode);
-        assert_eq!(cli.authorize_scope.unwrap().split_whitespace().count(), 7);
-        assert!(cli
-            .authorize_scope
-            .unwrap()
-            .split_whitespace()
-            .any(|scope| scope == "openid"));
-        assert_ne!(cli.client_id_env, hub.client_id_env);
-        assert_ne!(cli.client_secret_env, hub.client_secret_env);
-        assert!(cli.refresh_scope.is_none());
-        assert!(build_authorization_code_request(
-            ProviderType::AgyOAuth,
-            "code",
-            "http://localhost/callback",
-            None,
-            "state"
-        )
-        .is_err());
     }
 
     #[test]
@@ -3603,76 +3346,6 @@ mod tests {
     }
 
     #[test]
-    fn agy_login_import_uses_userinfo_email() {
-        let raw = json!({
-            "access_token": "access-new",
-            "refresh_token": "refresh-new",
-            "expires_in": 3600
-        });
-        let profile = json!({
-            "email": "gemini@example.com",
-            "name": "Gemini Owner",
-            "picture": "https://example.com/avatar.png"
-        });
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::AgyOAuth,
-            &response,
-            raw,
-            Some(profile.clone()),
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(input.id.as_deref(), Some("gemini@example.com"));
-        assert_eq!(input.email.as_deref(), Some("gemini@example.com"));
-        assert_eq!(
-            input
-                .profile
-                .as_ref()
-                .and_then(|value| value["profileRaw"]["name"].as_str()),
-            Some("Gemini Owner")
-        );
-        assert_eq!(
-            input
-                .raw
-                .as_ref()
-                .and_then(|value| value["profile"]["email"].as_str()),
-            Some("gemini@example.com")
-        );
-    }
-
-    #[test]
-    fn antigravity_login_import_marks_project_enrichment_deferred() {
-        let raw = json!({
-            "access_token": "access-new",
-            "refresh_token": "refresh-new",
-            "expires_in": 3600
-        });
-        let profile = json!({"email": "agy@example.com", "name": "Agy Owner"});
-        let response: OAuthTokenResponse = serde_json::from_value(raw.clone()).unwrap();
-        let input = upsert_input_from_login_response(
-            ProviderType::AntigravityOAuth,
-            &response,
-            raw,
-            Some(profile),
-            1_000,
-            30 * 60 * 1000,
-        )
-        .expect("account input");
-
-        assert_eq!(input.id.as_deref(), Some("agy@example.com"));
-        assert_eq!(
-            input
-                .profile
-                .as_ref()
-                .and_then(|value| value["postExchangeEnrichment"].as_str()),
-            Some("project_and_tier_deferred_to_quota_refresh")
-        );
-    }
-
-    #[test]
     fn parses_camel_case_token_response_and_access_token_identity() {
         let access_token = jwt(
             r#"{"sub":"subject-123","https://api.openai.com/auth":{"chatgpt_account_id":"workspace-123","chatgpt_plan_type":"team"},"https://api.openai.com/profile":{"email":"owner@example.com"}}"#,
@@ -3755,40 +3428,18 @@ mod tests {
     }
 
     #[test]
-    fn ac6_ac7_refresh_requests_are_server_native_refresh_ready() {
-        let gemini = build_refresh_request(
-            ProviderType::AgyOAuth,
-            &account_with_raw(
-                ProviderType::AgyOAuth,
-                json!({"clientId":"gemini-client-fixture","clientSecret":"gemini-secret-fixture"}),
-            ),
-        )
-        .expect("gemini request");
-        assert_eq!(gemini.url, "https://oauth2.googleapis.com/token");
-        assert_eq!(gemini.body_format, OAuthRequestBodyFormat::Form);
-        assert_eq!(gemini.body["client_id"], "gemini-client-fixture");
-        assert_eq!(gemini.body["client_secret"], "gemini-secret-fixture");
-
-        assert!(build_refresh_request(
-            ProviderType::CursorOAuth,
-            &account_with_raw(ProviderType::CursorOAuth, json!({}))
-        )
-        .is_err());
-
-        let antigravity = build_refresh_request(
-            ProviderType::AntigravityOAuth,
-            &account_with_raw(
-                ProviderType::AntigravityOAuth,
-                json!({"clientId":"antigravity-client-fixture","clientSecret":"antigravity-secret-fixture"}),
-            ),
-        )
-        .expect("antigravity request");
-        assert_eq!(antigravity.url, "https://oauth2.googleapis.com/token");
-        assert_eq!(antigravity.body_format, OAuthRequestBodyFormat::Form);
-        assert_eq!(
-            antigravity.body["client_secret"],
-            "antigravity-secret-fixture"
-        );
+    fn historical_google_grants_cannot_be_refreshed_with_the_bundled_client() {
+        for kind in [ProviderType::AgyOAuth, ProviderType::AntigravityOAuth] {
+            let account =
+                account_with_raw(kind, json!({"clientId":"fixture","clientSecret":"fixture"}));
+            let enabled =
+                kind == ProviderType::AgyOAuth && super::super::agy::client_id().is_some();
+            assert_eq!(oauth_provider_spec(kind).is_some(), enabled);
+            assert_eq!(provider_login_request_shape_available(kind), enabled);
+            assert_eq!(provider_token_exchange_available(kind), enabled);
+            assert!(build_refresh_request(kind, &account).is_err());
+            assert_eq!(build_profile_request(kind, "token").is_some(), enabled);
+        }
     }
 
     #[test]
@@ -3796,15 +3447,9 @@ mod tests {
         let codex = oauth_provider_spec(ProviderType::CodexOAuth).unwrap();
         assert_eq!(codex.stage, OAuthSupportStage::NativeRefreshProfile);
 
-        for provider_type in [
-            ProviderType::ClaudeOAuth,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
-        ] {
-            let spec = oauth_provider_spec(provider_type).unwrap();
-            assert_eq!(spec.stage, OAuthSupportStage::NativeRefreshProfile);
-            assert!(!spec.token_urls.is_empty());
-        }
+        let claude = oauth_provider_spec(ProviderType::ClaudeOAuth).unwrap();
+        assert_eq!(claude.stage, OAuthSupportStage::NativeRefreshProfile);
+        assert!(!claude.token_urls.is_empty());
 
         for provider_type in [
             ProviderType::GeminiCli,
@@ -3877,16 +3522,6 @@ mod tests {
                 OAuthQuotaCapability::LiveRefresh,
             ),
             (
-                ProviderType::AntigravityOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::LiveRefresh,
-            ),
-            (
-                ProviderType::AgyOAuth,
-                OAuthRefreshCapability::OAuthRequest,
-                OAuthQuotaCapability::LiveRefresh,
-            ),
-            (
                 ProviderType::OllamaCloud,
                 OAuthRefreshCapability::Unavailable,
                 OAuthQuotaCapability::LiveRefresh,
@@ -3908,7 +3543,7 @@ mod tests {
             ),
         ];
 
-        assert_eq!(cases.len(), 14);
+        assert_eq!(cases.len(), 12);
         for (provider_type, refresh_capability, quota_capability) in cases {
             let spec = oauth_provider_spec(provider_type).expect("provider spec");
             assert_eq!(

@@ -697,8 +697,6 @@ export const SubscriptionQuotaView: React.FC<SubscriptionQuotaViewProps> = ({
 
   // 成功获取数据
   const allowUnknownTierNames =
-    appIdForExpiredHint === "antigravity_oauth" ||
-    appIdForExpiredHint === "agy_oauth" ||
     appIdForExpiredHint === "kimi_code" ||
     appIdForExpiredHint === "grok_oauth";
   const buddy = appIdForExpiredHint === "workbuddy_oauth" || appIdForExpiredHint === "codebuddy_oauth";

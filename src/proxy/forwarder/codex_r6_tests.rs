@@ -305,7 +305,7 @@ impl CodexR6Fixture {
             ProviderExecution::from_store(&providers, execution.stored.clone()).unwrap();
         state.replace_provider_store_for_test(providers).await;
         let share_id = format!("{name}-share");
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             &share_id,
             AppKind::Codex,

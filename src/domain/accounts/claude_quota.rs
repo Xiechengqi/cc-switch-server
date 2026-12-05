@@ -306,16 +306,6 @@ pub fn project_account_quota_presentation(
     now_ms: i64,
 ) -> AccountQuotaProjection {
     let mut quota = project_account_quota(account, quota, now_ms);
-    if account.provider_type == ProviderType::AntigravityOAuth {
-        let unobserved_tiers = quota
-            .as_mut()
-            .map(super::antigravity_quota::project_hints)
-            .unwrap_or_default();
-        return AccountQuotaProjection {
-            quota,
-            unobserved_tiers,
-        };
-    }
     if account.provider_type == ProviderType::GitHubCopilot {
         let unobserved_tiers = quota
             .as_mut()

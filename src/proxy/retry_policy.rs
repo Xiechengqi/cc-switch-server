@@ -30,8 +30,6 @@ pub(super) fn supports_unauthorized_recovery(provider_type: ProviderType) -> boo
             | ProviderType::CodexOAuth
             | ProviderType::GrokOAuth
             | ProviderType::GeminiCli
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth
             | ProviderType::KiroOAuth
             | ProviderType::AmazonQOAuth
             | ProviderType::GitHubCopilot
@@ -52,8 +50,6 @@ mod tests {
             ProviderType::CodexOAuth,
             ProviderType::GrokOAuth,
             ProviderType::GeminiCli,
-            ProviderType::AntigravityOAuth,
-            ProviderType::AgyOAuth,
             ProviderType::KiroOAuth,
             ProviderType::AmazonQOAuth,
             ProviderType::GitHubCopilot,

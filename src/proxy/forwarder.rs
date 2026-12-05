@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade};
-#[cfg(test)]
-use axum::http::header::RETRY_AFTER;
 use axum::http::header::{
     ACCEPT, CACHE_CONTROL, CONNECTION, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE,
 };
@@ -109,8 +107,8 @@ use super::providers::claude::{
     RateLimitScope as ClaudeRateLimitScope,
 };
 use super::providers::{
-    antigravity, claude, codebuddy as codebuddy_provider, codex, grok as grok_provider,
-    kiro as kiro_provider, qoder as qoder_provider,
+    claude, codebuddy as codebuddy_provider, codex, grok as grok_provider, kiro as kiro_provider,
+    qoder as qoder_provider,
 };
 use super::request_governance::{
     content_encoding_value, decode_request_body_for_proxy_with_limit,
@@ -138,9 +136,8 @@ use super::router::{
     ProxyRoute,
 };
 use super::streaming::{
-    ClaudeSseError, ClaudeSseErrorDetector, GeminiV1InternalSseAggregator,
-    ResponsesSseAggregationError, ResponsesSseAggregationErrorKind, ResponsesSseAggregator,
-    StreamUsageAccumulator,
+    ClaudeSseError, ClaudeSseErrorDetector, ResponsesSseAggregationError,
+    ResponsesSseAggregationErrorKind, ResponsesSseAggregator, StreamUsageAccumulator,
 };
 use super::terminal_detector::{UpstreamTerminal, UpstreamTerminalDetector};
 use super::transforms::{self, StreamPayload};
@@ -896,9 +893,6 @@ struct ForwardAttemptContext {
     binding_snapshot: Option<BindingSnapshot>,
     body_retry_stage: Option<ClaudeBodyRetryStage>,
     execution: Option<ProviderExecution>,
-    antigravity_retry_attempted: bool,
-    antigravity_session_rollover_attempted: bool,
-    antigravity_session_generation: u64,
     codex_overflow_compact_attempted: bool,
     codex_body_override: Option<Bytes>,
     grok_session_id: Option<String>,
@@ -935,9 +929,6 @@ impl Default for ForwardAttemptContext {
             binding_snapshot: None,
             body_retry_stage: None,
             execution: None,
-            antigravity_retry_attempted: false,
-            antigravity_session_rollover_attempted: false,
-            antigravity_session_generation: 0,
             codex_overflow_compact_attempted: false,
             codex_body_override: None,
             grok_session_id: None,
@@ -1110,37 +1101,6 @@ impl ForwardAttemptContext {
             binding.advance_token_generation(execution, accounts)?;
         }
         Ok(())
-    }
-
-    fn after_antigravity_retry(
-        &self,
-        execution: &ProviderExecution,
-        source: &'static str,
-    ) -> Option<Self> {
-        let mut next = self.next_for(
-            execution,
-            self.body_retry_stage,
-            "capacity",
-            source,
-            RecoveryStage::Capacity,
-            DelaySource::ProviderHint,
-        )?;
-        next.antigravity_retry_attempted = true;
-        Some(next)
-    }
-
-    fn after_antigravity_session_rollover(&self, execution: &ProviderExecution) -> Option<Self> {
-        let mut next = self.next_for(
-            execution,
-            self.body_retry_stage,
-            "body",
-            "session_accumulation_exceeded",
-            RecoveryStage::SessionRollover,
-            DelaySource::Immediate,
-        )?;
-        next.antigravity_session_rollover_attempted = true;
-        next.antigravity_session_generation = self.antigravity_session_generation.saturating_add(1);
-        Some(next)
     }
 
     fn after_codex_overflow_compact(
@@ -1560,7 +1520,7 @@ async fn materialize_codex_auth_context(
     execution.finalize_outbound_identity(&mut headers)?;
     Ok(CodexAuthContext {
         execution: execution.clone(),
-        http_client: forward_http_client(state, execution).await?,
+        http_client: state.http_client().await,
         stored,
         headers,
         url,
@@ -2509,7 +2469,6 @@ fn request_memory_enabled_for_provider(app: AppKind, provider_type: Option<Provi
     app == AppKind::Codex
         || provider_type.is_some_and(|provider_type| {
             provider_type == ProviderType::ClaudeOAuth
-                || antigravity::is_provider(provider_type)
                 || matches!(
                     provider_type,
                     ProviderType::CursorOAuth
@@ -2665,8 +2624,10 @@ async fn forward_with_attempt_inner(
                 )
                 .await
                 .map_err(share_rejection_to_proxy_error)?;
-            let share_name = invocation.share_name;
-            request_context.share_name = Some(share_name);
+            if let Some(error) = ProxyError::retired_provider(invocation.provider_type) {
+                return Err(error);
+            }
+            request_context.share_name = Some(invocation.share_name);
             if route != ProxyRoute::Gemini {
                 begin_share_quota_usage(&state, app, &mut request_context).await?;
             }
@@ -2785,21 +2746,7 @@ async fn forward_with_attempt_inner(
                 attempt_context.timing.track_unbudgeted_owners();
             }
         }
-        if antigravity::is_provider(execution.stored.provider_type) {
-            // Service restrictions precede credential-validity admission, so
-            // an expired token cannot hide the block or trigger a refresh.
-            let count_tokens = route == ProxyRoute::Gemini
-                && gemini_path
-                    .as_deref()
-                    .is_some_and(|path| adapters::gemini_action(path) == Some("countTokens"));
-            antigravity::service_access(&execution, &accounts_for_selection, count_tokens)?;
-        }
-        if execution.driver_is("oauth.claude_messages")
-            || antigravity::is_provider(execution.stored.provider_type)
-        {
-            // Refresh the fixed account before the lease's auth validation;
-            // otherwise an already-expired Agy/Hub token is rejected before
-            // the later preparation refresh can run.
+        if execution.driver_is("oauth.claude_messages") {
             refresh_execution_managed_account_if_needed(&state, &execution).await?;
         }
         let accounts_for_lease = revalidate_execution_before_account_lease(
@@ -2820,11 +2767,6 @@ async fn forward_with_attempt_inner(
         }
         let mut stored = execution.runtime_stored_view();
         audit_forward_attempt(&state, route, &request_context, &stored, &attempt_context);
-        super::antigravity_compaction::enforce_disabled_contract(
-            stored.provider_type,
-            route,
-            &body,
-        )?;
         kiro_provider::enforce_disabled_compaction_contract(stored.provider_type, route, &body)?;
         let codex_request_intent = if execution.driver_is("oauth.openai_codex") {
             super::codex_request_policy::extract_intent_from_bytes(&body)
@@ -3303,7 +3245,6 @@ async fn forward_with_attempt_inner(
         let mut claude_thread_mode = None;
         let mut claude_thread_declared_betas = Vec::new();
         let explicit_claude_session_id = request_context.session_id.clone();
-        let mut antigravity_service_access = None;
         let mut kimi_replay_credential = None;
         let (mut adapter_request, url, mut target_headers) = if execution
             .driver_is("oauth.claude_messages")
@@ -3372,9 +3313,6 @@ async fn forward_with_attempt_inner(
                 url = super::codex_compaction::responses_url(&url);
             }
             refresh_execution_managed_account_if_needed(&state, &execution).await?;
-            if !adapter_request.is_gemini_count_tokens() {
-                ensure_execution_gemini_v1internal_project(&state, &execution).await?;
-            }
             let accounts = accounts_snapshot_for_execution_auth(&state, &execution).await?;
             if route == ProxyRoute::ClaudeMessages && execution.driver_is("oauth.kimi_code") {
                 if let Some((ProviderType::KimiCode, account_id, _)) =
@@ -3454,13 +3392,6 @@ async fn forward_with_attempt_inner(
                 &mut adapter_request,
                 &mut url,
                 &mut target_headers,
-            )?;
-            // Bind later TOS evidence to the same post-refresh account
-            // snapshot used to materialize the actual outbound credentials.
-            antigravity_service_access = antigravity::service_access(
-                &execution,
-                &accounts,
-                adapter_request.is_gemini_count_tokens(),
             )?;
             if execution.driver_is("oauth.openai_codex") {
                 if let Some(scope) = codex_metadata_scope(&execution, &accounts) {
@@ -3628,24 +3559,6 @@ async fn forward_with_attempt_inner(
             }
         }
 
-        antigravity::apply_session_contract(
-            &execution,
-            route,
-            &request_context,
-            attempt_context.antigravity_session_generation,
-            &mut adapter_request.body,
-        );
-        let antigravity_reasoning_replay = antigravity::prepare_reasoning_replay(
-            &state,
-            &execution,
-            route,
-            &request_context,
-            &url,
-            &mut adapter_request.body,
-            attempt_context.request_memory(),
-        )
-        .await?;
-
         let grok_reasoning_replay = grok_provider::prepare_http_replay(
             adapter_request.actual_model.as_deref(),
             &state,
@@ -3694,7 +3607,7 @@ async fn forward_with_attempt_inner(
             adapter_request.body = reservation.retain_bytes(adapter_request.body);
         }
 
-        let http_client = forward_http_client(&state, &execution).await?;
+        let http_client = state.http_client().await;
         // Tier handling is value-quota only: the raw tier stays raw in the
         // context/usage log, and one shared function canonicalizes it.
         let value_facts = value_metering.then(|| {
@@ -3797,11 +3710,6 @@ async fn forward_with_attempt_inner(
             .upstream_stream_requested
             .then(|| execution.stream_first_byte_timeout())
             .flatten()
-            .or_else(|| {
-                (adapter_request.upstream_stream_requested
-                    && antigravity::is_provider(stored.provider_type))
-                .then_some(Duration::from_secs(120))
-            })
             .map(|timeout| tokio::time::Instant::now() + timeout);
 
         let send_timing = attempt_context.timing.get();
@@ -4399,40 +4307,7 @@ async fn forward_with_attempt_inner(
                 &decoded.body,
                 &mut request_context,
             );
-            let antigravity_limit = antigravity::limit_info(&execution, status, &decoded.body);
-            if let Some(limit) = antigravity_limit.as_ref() {
-                antigravity::install_retry_after(&mut response_headers, limit);
-                antigravity::record_limit_evidence(&state, &execution, &accounts_for_lease, limit)
-                    .await;
-                if let Some(next_attempt) =
-                    next_antigravity_limit_attempt(route, &attempt_context, &execution, limit)
-                {
-                    record_provider_outcome(
-                        &state,
-                        &stored,
-                        provider_outcome_from_status(status_code),
-                    )
-                    .await;
-                    attempt_context = next_attempt;
-                    drop(upstream);
-                    drop(account_in_flight_guard);
-                    drop(share_invocation_guard);
-                    let wait = attempt_context
-                        .timing
-                        .get()
-                        .map(|timing| timing.wait(WaitKind::Retry));
-                    tokio::time::sleep(Duration::from_millis(limit.retry_delay_ms)).await;
-                    drop(wait);
-                    settle_value_attempt_before_retry(&mut value_attempt_guard).await;
-                    continue 'attempt;
-                }
-                antigravity::mark_limit_cooldown(
-                    &state,
-                    &execution,
-                    request_context.share_id.as_deref(),
-                    limit,
-                );
-            } else if let Some(limit) = maybe_mark_upstream_rate_limited(
+            if let Some(limit) = maybe_mark_upstream_rate_limited(
                 &state,
                 &execution,
                 status,
@@ -4735,70 +4610,6 @@ async fn forward_with_attempt_inner(
                 gemini_action,
                 Some("generateContent" | "streamGenerateContent")
             );
-        if adapters::is_gemini_v1internal_provider_type(stored.provider_type)
-            && adapter_request.upstream_stream_requested
-            && !adapter_request.stream_requested
-            && status.is_success()
-            && buffered_upstream_body.is_none()
-        {
-            let response = match aggregate_gemini_v1internal_upstream(
-                &mut upstream,
-                route,
-                execution.request_timeout(),
-                attempt_context.timing.get(),
-                antigravity_service_access
-                    .as_ref()
-                    .map(|context| (&state, context)),
-            )
-            .await
-            {
-                Ok(response) => response,
-                Err((error, usage)) => {
-                    record_gemini_failed_usage(
-                        &state,
-                        &stored,
-                        &adapter_request,
-                        &request_context,
-                        started,
-                        &error,
-                        usage,
-                    )
-                    .await;
-                    record_provider_outcome(
-                        &state,
-                        &stored,
-                        ProviderOutcome::Failure {
-                            status_code: error.status.as_u16(),
-                        },
-                    )
-                    .await;
-                    return Err(error);
-                }
-            };
-            let body = match serde_json::to_vec(&response).map(Bytes::from) {
-                Ok(body) => body,
-                Err(error) => {
-                    record_provider_outcome(
-                        &state,
-                        &stored,
-                        ProviderOutcome::Failure { status_code: 502 },
-                    )
-                    .await;
-                    return Err(ProxyError::bad_gateway(format!(
-                        "encode aggregated Gemini v1internal response: {error}"
-                    )));
-                }
-            };
-            buffered_upstream_body = Some(ResponseDecodeResult {
-                body,
-                preserve_content_encoding: false,
-            });
-            content_type = Some("application/json".to_string());
-            content_encoding = None;
-            response_headers.remove(CONTENT_ENCODING);
-            response_headers.remove(CONTENT_LENGTH);
-            response_headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        }
 
         if adapter_request.stream_requested
             && status.is_success()
@@ -4899,106 +4710,7 @@ async fn forward_with_attempt_inner(
             } else {
                 inner.map_err(StreamReadError::Upstream).boxed()
             };
-            let antigravity_prelude_memory = if antigravity::is_provider(stored.provider_type) {
-                attempt_context
-                    .request_memory()
-                    .map(|budget| {
-                        budget
-                            .reserve(RequestMemoryComponent::SemanticPrelude, 0)
-                            .map_err(|error| error.into_proxy_error())
-                    })
-                    .transpose()?
-            } else {
-                None
-            };
-            let mut pending_chunk = if antigravity::is_provider(stored.provider_type) {
-                let mut inspector = super::streaming::GeminiPreludeInspector::new(route);
-                let mut prelude = Vec::new();
-                let deadline = stream_first_event_deadline.unwrap_or_else(|| {
-                    tokio::time::Instant::now()
-                        + timeouts.first_byte.unwrap_or(Duration::from_secs(120))
-                });
-                let result =
-                    async {
-                        while !inspector.ready() {
-                            let wait = attempt_context
-                                .timing
-                                .get()
-                                .map(|timing| timing.wait(WaitKind::UpstreamRead));
-                            let next = tokio::time::timeout_at(deadline, inner.try_next()).await;
-                            drop(wait);
-                            let chunk =
-                                match next {
-                                    Ok(Ok(Some(chunk))) => chunk,
-                                    Ok(Ok(None)) => {
-                                        inspector.finish()?;
-                                        break;
-                                    }
-                                    Ok(Err(_)) => return Err(ProxyError::bad_gateway(
-                                        "Antigravity stream interrupted before generated output",
-                                    )),
-                                    Err(_) => return Err(ProxyError {
-                                        status: StatusCode::GATEWAY_TIMEOUT,
-                                        message:
-                                            "Antigravity stream timed out before generated output"
-                                                .to_string(),
-                                    }),
-                                };
-                            if prelude.len().saturating_add(chunk.len()) > 1024 * 1024 {
-                                return Err(ProxyError::bad_gateway(
-                                    "Antigravity semantic prelude exceeds 1 MiB",
-                                ));
-                            }
-                            if let Some(reservation) = &antigravity_prelude_memory {
-                                reservation
-                                    .resize(
-                                        prelude
-                                            .len()
-                                            .saturating_add(chunk.len())
-                                            .saturating_mul(256)
-                                            .saturating_add(64 * 1024)
-                                            .saturating_add(inspector.retained_bytes()),
-                                    )
-                                    .map_err(|error| error.into_proxy_error())?;
-                            }
-                            inspector.push(&chunk)?;
-                            prelude.extend_from_slice(&chunk);
-                        }
-                        Ok::<_, ProxyError>(Bytes::from(prelude))
-                    }
-                    .await;
-                match result {
-                    Ok(bytes) => Some(bytes),
-                    Err(error) => {
-                        record_gemini_failed_usage(
-                            &state,
-                            &stored,
-                            &adapter_request,
-                            &request_context,
-                            started,
-                            &error,
-                            inspector.usage(),
-                        )
-                        .await;
-                        if inspector.tos_violation() {
-                            if let Some(context) = &antigravity_service_access {
-                                context.record_tos(&state).await;
-                            }
-                        }
-                        record_provider_outcome(
-                            &state,
-                            &stored,
-                            ProviderOutcome::Failure {
-                                status_code: error.status.as_u16(),
-                            },
-                        )
-                        .await;
-                        return Err(error);
-                    }
-                }
-            } else {
-                None
-            };
+            let mut pending_chunk: Option<Bytes> = None;
             let mut sse_error_detector = claude_sse_error_detector_for(&stored, route);
             let mut sse_error_outcome_recorded = false;
             let upstream_format =
@@ -5041,10 +4753,8 @@ async fn forward_with_attempt_inner(
                         responses_image_transport,
                         mandatory_semantic_contract,
                     ));
-            if public_gemini_generation || antigravity::is_provider(stored.provider_type) {
-                terminal_detector.observe_gemini_candidates(
-                    antigravity::is_provider(stored.provider_type).then_some(route),
-                );
+            if public_gemini_generation {
+                terminal_detector.observe_gemini_candidates();
             }
             let prime_generation = public_gemini_generation
                 || (status.is_success()
@@ -5836,9 +5546,6 @@ async fn forward_with_attempt_inner(
                         .map_err(|error| error.into_proxy_error())
                 })
                 .transpose()?;
-            // The raw prelude remains owned until its pending-chunk owner is
-            // admitted. Never leave retained bytes unaccounted between stages.
-            drop(antigravity_prelude_memory);
             let mut stream_transform =
                 super::stream_transforms::StreamEventTransformer::new_with_downstream_usage(
                     &stored,
@@ -5849,9 +5556,7 @@ async fn forward_with_attempt_inner(
             if public_gemini_generation {
                 stream_transform.validate_public_gemini();
             }
-            let transform_component = if antigravity::is_provider(stored.provider_type) {
-                Some(RequestMemoryComponent::GroundingCitation)
-            } else if (public_gemini_generation
+            let transform_component = if (public_gemini_generation
                 || stream_transform.bridges_chat()
                 || (stored.provider_type == ProviderType::GitHubCopilot
                     && route == ProxyRoute::CodexResponses))
@@ -5951,13 +5656,6 @@ async fn forward_with_attempt_inner(
                     .clone()
                     .map(grok_provider::ReplayStreamWrite::new)
                     .transpose()?,
-                antigravity_reasoning_replay: antigravity_reasoning_replay
-                    .clone()
-                    .map(|context| {
-                        antigravity::ReplayStreamWrite::new(context, adapter_request.body.clone())
-                    })
-                    .transpose()?,
-                antigravity_service_access: antigravity_service_access.clone(),
                 kimi_thinking_replay: kimi_thinking_replay.clone().map(|context| {
                     KimiThinkingReplayStreamWrite {
                         context,
@@ -6278,15 +5976,6 @@ async fn forward_with_attempt_inner(
                                         .await;
                                 }
                             }
-                            if let Err(error) =
-                                stream_state.inspect_antigravity_reasoning_replay_chunk(&chunk)
-                            {
-                                // Replay validation precedes transformation. Preserve
-                                // structured service restrictions before discarding
-                                // the raw event on this failure path.
-                                let _ = stream_state.transform_stream_chunk(chunk.clone());
-                                return stream_state.terminate_transform_error(error).await;
-                            }
                             stream_state.inspect_grok_reasoning_replay_chunk(&chunk);
                             stream_state.inspect_kimi_thinking_replay_chunk(&chunk);
                             let chunk = stream_state.codex_completed_output_patcher.push(chunk);
@@ -6502,12 +6191,6 @@ async fn forward_with_attempt_inner(
                                 stream_state.commit_text_downstream();
                             }
                             stream_state.record_image_transport_emit(&transformed, false);
-                            if let Err(error) = stream_state
-                                .commit_antigravity_reasoning_replay_stream()
-                                .await
-                            {
-                                return stream_state.terminate_transform_error(error).await;
-                            }
                             stream_state.commit_kimi_thinking_replay_stream().await;
                             if let Err(error) = stream_state.finalize_terminal_usage(false).await {
                                 return stream_state.terminate_transform_error(error).await;
@@ -6731,12 +6414,6 @@ async fn forward_with_attempt_inner(
                                 }
                                 let transformed = join_bytes(transformed, synthesized);
                                 stream_state.record_image_transport_emit(&transformed, false);
-                                if let Err(error) = stream_state
-                                    .commit_antigravity_reasoning_replay_stream()
-                                    .await
-                                {
-                                    return stream_state.terminate_transform_error(error).await;
-                                }
                                 if let Err(error) =
                                     stream_state.finish_grok_reasoning_replay_stream().await
                                 {
@@ -6839,12 +6516,6 @@ async fn forward_with_attempt_inner(
                                 stream_state.codex_custom_tool_stream_patcher.finish(),
                             );
                             if let Err(error) = stream_state.resize_tool_argument_memory() {
-                                return stream_state.terminate_transform_error(error).await;
-                            }
-                            if let Err(error) = stream_state
-                                .commit_antigravity_reasoning_replay_stream()
-                                .await
-                            {
                                 return stream_state.terminate_transform_error(error).await;
                             }
                             if let Err(error) =
@@ -7066,89 +6737,6 @@ async fn forward_with_attempt_inner(
         );
         let mut preserve_content_encoding = decoded.preserve_content_encoding;
         let mut bytes = decoded.body;
-        if let Some(context) = &antigravity_service_access {
-            context.observe_http(&state, status, &bytes).await;
-            if (status == StatusCode::FORBIDDEN || status.is_success())
-                && serde_json::from_slice::<Value>(&bytes).is_ok_and(|value| {
-                    crate::domain::accounts::antigravity_access::is_tos_violation(&value)
-                })
-            {
-                status = StatusCode::FORBIDDEN;
-                status_code = status.as_u16();
-                bytes = Bytes::from_static(br#"{"error":{"code":403,"status":"PERMISSION_DENIED","message":"Antigravity service restricted: TOS_VIOLATION","details":[{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"TOS_VIOLATION"}]}}"#);
-                content_type = Some("application/json".to_string());
-                preserve_content_encoding = false;
-                response_headers.remove(CONTENT_ENCODING);
-                response_headers.remove(CONTENT_LENGTH);
-            }
-        }
-        if let Some(limit) = antigravity::limit_info(&execution, status, &bytes) {
-            antigravity::install_retry_after(&mut response_headers, &limit);
-            antigravity::record_limit_evidence(&state, &execution, &accounts_for_lease, &limit)
-                .await;
-            if let Some(next_attempt) =
-                next_antigravity_limit_attempt(route, &attempt_context, &execution, &limit)
-            {
-                record_provider_outcome(&state, &stored, provider_outcome_from_status(status_code))
-                    .await;
-                attempt_context = next_attempt;
-                drop(account_in_flight_guard);
-                drop(share_invocation_guard);
-                let wait = attempt_context
-                    .timing
-                    .get()
-                    .map(|timing| timing.wait(WaitKind::Retry));
-                tokio::time::sleep(Duration::from_millis(limit.retry_delay_ms)).await;
-                drop(wait);
-                settle_value_attempt_before_retry(&mut value_attempt_guard).await;
-                continue 'attempt;
-            }
-            antigravity::mark_limit_cooldown(
-                &state,
-                &execution,
-                request_context.share_id.as_deref(),
-                &limit,
-            );
-        }
-        if let Some(source) = antigravity::session_rollover_source(
-            &execution,
-            status,
-            &bytes,
-            attempt_context.antigravity_session_rollover_attempted,
-            attempt_context.retry_allowed(),
-            request_context.session_id.is_some(),
-        ) {
-            record_forward_retry(route, "body", source);
-            if let Some(next_attempt) =
-                attempt_context.after_antigravity_session_rollover(&execution)
-            {
-                attempt_context = next_attempt;
-                drop(account_in_flight_guard);
-                drop(share_invocation_guard);
-                settle_value_attempt_before_retry(&mut value_attempt_guard).await;
-                continue 'attempt;
-            }
-        }
-        if antigravity::is_signature_rejection(status, &bytes) {
-            antigravity::clear_rejected_reasoning_replay(
-                &state,
-                antigravity_reasoning_replay.as_ref(),
-            )
-            .await;
-        }
-        if status.is_success() && adapters::is_gemini_v1internal_provider_type(stored.provider_type)
-        {
-            if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
-                if adapters::google_embedded_error(&value).is_some() {
-                    status = StatusCode::BAD_GATEWAY;
-                    status_code = status.as_u16();
-                }
-                if let Some(timing) = attempt_context.timing.get() {
-                    timing
-                        .observe_gemini_document(&value, adapter_request.is_gemini_count_tokens());
-                }
-            }
-        }
         let next_body_retry_stage = if route == ProxyRoute::ClaudeMessages
             && execution.driver_is("oauth.claude_messages")
         {
@@ -7403,10 +6991,7 @@ async fn forward_with_attempt_inner(
         let gemini_count_tokens = adapter_request.is_gemini_count_tokens()
             || (route == ProxyRoute::Gemini && gemini_action == Some("countTokens"));
         let is_count_tokens_request = route == ProxyRoute::ClaudeCountTokens || gemini_count_tokens;
-        if status.is_success()
-            && gemini_count_tokens
-            && !adapters::is_gemini_v1internal_provider_type(stored.provider_type)
-        {
+        if status.is_success() && gemini_count_tokens {
             if let (Some(timing), Ok(value)) = (
                 attempt_context.timing.get(),
                 serde_json::from_slice::<Value>(&bytes),
@@ -7432,12 +7017,6 @@ async fn forward_with_attempt_inner(
             .is_success()
             .then(|| kimi_thinking_replay_content_from_response(&bytes))
             .flatten();
-        let antigravity_replay_capture = antigravity::capture_response(
-            antigravity_reasoning_replay.as_ref(),
-            &adapter_request.body,
-            &bytes,
-            status.is_success(),
-        )?;
         let grok_replay_capture = grok_provider::capture_response(
             grok_reasoning_replay.as_ref(),
             &bytes,
@@ -7453,21 +7032,10 @@ async fn forward_with_attempt_inner(
                 if status.is_success() && semantic_upstream_format == UpstreamFormat::OpenAiChat {
                     chat_failure = super::transforms::chat_choice_failure(value);
                 }
-                if status.is_success()
-                    && (public_gemini_generation || antigravity::is_provider(stored.provider_type))
-                {
-                    let mut terminal = if public_gemini_generation {
-                        Default::default()
-                    } else {
-                        super::gemini_semantics::GeminiTerminal::for_v1internal_route(route)
-                    };
-                    let document = value.get("response").unwrap_or(value);
-                    let result = terminal
-                        .observe(document)
-                        .and_then(|()| terminal.validate());
-                    if public_gemini_generation || terminal.incomplete() || result.is_err() {
-                        native_gemini_result = Some((result, terminal.incomplete()));
-                    }
+                if status.is_success() && public_gemini_generation {
+                    let mut terminal = super::gemini_semantics::GeminiTerminal::default();
+                    let result = terminal.observe(value).and_then(|()| terminal.validate());
+                    native_gemini_result = Some((result, terminal.incomplete()));
                 }
                 if value_text_capable {
                     response_model_evidence.observe(value);
@@ -7579,12 +7147,6 @@ async fn forward_with_attempt_inner(
             None
         };
         if status.is_success() {
-            antigravity::commit_captured_response(
-                &state,
-                antigravity_reasoning_replay.as_ref(),
-                antigravity_replay_capture,
-            )
-            .await;
             commit_kimi_thinking_replay(
                 &state,
                 kimi_thinking_replay.as_ref(),
@@ -8014,10 +7576,7 @@ async fn codex_previous_response_cache_scope(
 ) -> Option<PreviousResponseCacheScope> {
     use sha2::{Digest, Sha256};
 
-    if !matches!(
-        execution.stored.provider_type,
-        ProviderType::CodexOAuth | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-    ) {
+    if execution.stored.provider_type != ProviderType::CodexOAuth {
         return None;
     }
     let share_id = request_context.share_id.as_deref()?.trim();
@@ -8498,10 +8057,7 @@ async fn ensure_share_model_available(
     }
     if !matches!(
         execution.stored.provider_type,
-        ProviderType::ClaudeOAuth
-            | ProviderType::CodexOAuth
-            | ProviderType::AntigravityOAuth
-            | ProviderType::AgyOAuth
+        ProviderType::ClaudeOAuth | ProviderType::CodexOAuth
     ) {
         return Ok(());
     }
@@ -9247,7 +8803,7 @@ async fn forward_grok_media_with_execution_inner(
         return Err(error);
     }
     let media_model = grok_media_usage_model(&body);
-    let http_client = forward_http_client(&state, &execution).await?;
+    let http_client = state.http_client().await;
     let mut upstream = loop {
         ensure_managed_credential_persistence_available(&state, &execution)?;
         let accounts = accounts_snapshot_for_execution_auth(&state, &execution).await?;
@@ -11064,7 +10620,7 @@ async fn send_codex_images_attempt(
     target_headers.retain(|(name, _)| !name.eq_ignore_ascii_case(ACCEPT.as_str()));
     target_headers.push((ACCEPT.as_str().to_string(), "text/event-stream".to_string()));
     let access_token = bearer_token_from_owned_headers(&target_headers).map(str::to_string);
-    let http_client = forward_http_client(state, execution).await?;
+    let http_client = state.http_client().await;
     let mut request = http_client
         .post(&url)
         .header(CONTENT_TYPE, "application/json")
@@ -18318,7 +17874,7 @@ async fn prepare_codex_http_fallback_target_with_client_headers(
     execution.guard_coding_plan_request(ProxyRoute::CodexResponses, &adapter_request, &url)?;
 
     Ok(PreparedCodexHttpFallbackTarget {
-        http_client: forward_http_client(state, execution).await?,
+        http_client: state.http_client().await,
         url,
         headers,
         body: adapter_request.body,
@@ -20803,22 +20359,6 @@ fn next_codex_capacity_retry_attempt(
     let source = capacity_shed_retry_source(failure);
     record_forward_retry(route, "capacity", source);
     attempt_context.after_codex_capacity_retry(execution, source, delay)
-}
-
-fn next_antigravity_limit_attempt(
-    route: ProxyRoute,
-    attempt_context: &ForwardAttemptContext,
-    execution: &ProviderExecution,
-    limit: &super::antigravity_retry::AntigravityRetryInfo,
-) -> Option<ForwardAttemptContext> {
-    let source = antigravity::limit_retry_source(
-        attempt_context.antigravity_retry_attempted,
-        attempt_context.retry_allowed(),
-        execution,
-        limit,
-    )?;
-    record_forward_retry(route, "capacity", source);
-    attempt_context.after_antigravity_retry(execution, source)
 }
 
 async fn mark_managed_account_auth_cooldown(
@@ -26913,7 +26453,7 @@ async fn forward_claude_kiro_inner_metered(
     audit_attempt
         .ensure_binding(&execution, &binding_accounts)
         .map_err(binding_snapshot_error_to_proxy_error)?;
-    let http_client = forward_http_client(&state, &execution).await?;
+    let http_client = state.http_client().await;
     let ide_version = kiro_provider::runtime_client_version(&state, expected_provider_type).await;
     let (mut upstream, prepared, prepared_memory, first_frame_deadline) = loop {
         let accounts = accounts_snapshot_for_execution_auth(&state, &execution).await?;
@@ -28598,28 +28138,6 @@ async fn refresh_execution_managed_account_if_needed(
     ensure_managed_credential_persistence_available(state, execution)
 }
 
-async fn ensure_execution_gemini_v1internal_project(
-    state: &ServerState,
-    execution: &ProviderExecution,
-) -> Result<(), ProxyError> {
-    let Some((provider_type, account_id, expected_generation)) =
-        execution.managed_account_identity_target()
-    else {
-        return Ok(());
-    };
-    if !adapters::is_gemini_v1internal_provider_type(provider_type) {
-        return Ok(());
-    }
-    state
-        .ensure_gemini_v1internal_project_for_generation(
-            provider_type,
-            account_id,
-            expected_generation,
-        )
-        .await
-        .map_err(managed_account_refresh_error_to_proxy_error)
-}
-
 fn ensure_managed_credential_persistence_available(
     state: &ServerState,
     execution: &ProviderExecution,
@@ -28870,7 +28388,6 @@ async fn record_grok_media_capability_observation(
                 state: observation_state,
                 source: "media_response",
                 reason: Some(reason),
-                expires_at_ms: None,
             },
         )
         .await
@@ -30555,66 +30072,6 @@ async fn record_gemini_failed_usage(
     }
 }
 
-async fn aggregate_gemini_v1internal_upstream(
-    response: &mut reqwest::Response,
-    route: ProxyRoute,
-    timeout: Duration,
-    timing: Option<ForwardTiming>,
-    access: Option<(&ServerState, &antigravity::ServiceAccessContext)>,
-) -> Result<Value, (ProxyError, TokenUsage)> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut aggregator = GeminiV1InternalSseAggregator::new(route);
-    aggregator.set_timing(timing.clone());
-    let result = async {
-        loop {
-            let wait = timing
-                .as_ref()
-                .map(|timing| timing.wait(WaitKind::UpstreamRead));
-            let chunk = tokio::time::timeout_at(deadline, response.chunk()).await;
-            drop(wait);
-            let chunk = match chunk {
-                Ok(Ok(chunk)) => chunk,
-                Ok(Err(error)) => return Err(ProxyError::bad_gateway(error)),
-                Err(_) => {
-                    return Err(ProxyError {
-                        status: StatusCode::GATEWAY_TIMEOUT,
-                        message: format!(
-                            "Gemini v1internal aggregation timed out after {}ms",
-                            timeout.as_millis()
-                        ),
-                    })
-                }
-            };
-            let Some(chunk) = chunk else {
-                break;
-            };
-            if let Err(error) = aggregator.push(&chunk) {
-                if aggregator.tos_violation() {
-                    if let Some((state, context)) = access {
-                        context.record_tos(state).await;
-                    }
-                }
-                return Err(error);
-            }
-        }
-        let result = aggregator.finish();
-        if aggregator.tos_violation() {
-            if let Some((state, context)) = access {
-                context.record_tos(state).await;
-            }
-        }
-        result
-    }
-    .await;
-    if let Some(timing) = timing {
-        match &result {
-            Ok(value) => timing.observe_gemini_document(value, false),
-            Err(_) => timing.observe_terminal(TimingResult::Failed),
-        }
-    }
-    result.map_err(|error| (error, aggregator.usage()))
-}
-
 fn codex_oauth_session_id_from_request(headers: &HeaderMap, body: &[u8]) -> Option<String> {
     codex_oauth_session_id_from_body(body)
         .or_else(|| optional_header(headers, "x-session-affinity"))
@@ -31794,8 +31251,6 @@ struct StreamForwardState {
     grok_search_observed: bool,
     grok_search_evidence_recorded: bool,
     grok_reasoning_replay: Option<grok_provider::ReplayStreamWrite>,
-    antigravity_reasoning_replay: Option<antigravity::ReplayStreamWrite>,
-    antigravity_service_access: Option<antigravity::ServiceAccessContext>,
     kimi_thinking_replay: Option<KimiThinkingReplayStreamWrite>,
     stream_transform: super::stream_transforms::StreamEventTransformer,
     terminal_detector: UpstreamTerminalDetector,
@@ -32357,16 +31812,6 @@ impl StreamForwardState {
         }
     }
 
-    fn inspect_antigravity_reasoning_replay_chunk(
-        &mut self,
-        chunk: &[u8],
-    ) -> Result<(), ProxyError> {
-        if let Some(replay) = self.antigravity_reasoning_replay.as_mut() {
-            replay.inspect(chunk)?;
-        }
-        Ok(())
-    }
-
     fn inspect_grok_reasoning_replay_chunk(&mut self, chunk: &[u8]) {
         if let Some(replay) = self.grok_reasoning_replay.as_mut() {
             if let Err(error) = replay.inspect(chunk) {
@@ -32380,11 +31825,6 @@ impl StreamForwardState {
             return Ok(());
         };
         replay.commit(&self.state).await
-    }
-
-    async fn commit_antigravity_reasoning_replay_stream(&mut self) -> Result<(), ProxyError> {
-        antigravity::commit_complete_stream(&self.state, &mut self.antigravity_reasoning_replay)
-            .await
     }
 
     async fn commit_kimi_thinking_replay_stream(&mut self) {
@@ -32807,11 +32247,6 @@ impl StreamForwardState {
         mut self: Box<Self>,
         error: ProxyError,
     ) -> Result<Option<(Bytes, Box<Self>)>, std::io::Error> {
-        if self.stream_transform.tos_violation() {
-            if let Some(context) = self.antigravity_service_access.take() {
-                context.record_tos(&self.state).await;
-            }
-        }
         if let Some(timing) = self.terminal_detector.timing() {
             timing.observe_terminal(TimingResult::Failed);
         }
@@ -33876,16 +33311,6 @@ fn optional_header(headers: &HeaderMap, name: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-async fn forward_http_client(
-    state: &ServerState,
-    execution: &ProviderExecution,
-) -> Result<reqwest::Client, ProxyError> {
-    if let Some(client) = antigravity::http_client(state, execution).await? {
-        return Ok(client);
-    }
-    Ok(state.http_client().await)
-}
-
 fn strip_hop_by_hop_response_headers(headers: &mut HeaderMap) {
     const HOP_BY_HOP_HEADERS: &[&str] = &[
         "connection",
@@ -34087,7 +33512,7 @@ fn select_share_provider<'a>(
         .ok_or_else(|| {
             ProxyError::not_found(format!("enabled Share provider not found: {provider_id}"))
         })?;
-    if let Some(error) = ProxyError::retired_cursor(stored.provider_type) {
+    if let Some(error) = ProxyError::retired_provider(stored.provider_type) {
         return Err(error);
     }
     Ok((
@@ -34417,9 +33842,6 @@ mod tests {
     include!("forwarder/claude_r5_tests.rs");
     include!("forwarder/claude_effort_tests.rs");
     include!("forwarder/claude_thinking_history_tests.rs");
-    include!("forwarder/antigravity_timing_tests.rs");
-    include!("forwarder/antigravity_r5_tests.rs");
-    include!("forwarder/antigravity_native_tests.rs");
     include!("forwarder/grok_r4_tests.rs");
     include!("forwarder/grok_r5_tests.rs");
     include!("forwarder/grok_r6_tests.rs");
@@ -34431,7 +33853,6 @@ mod tests {
     include!("forwarder/kimi_r7_tests.rs");
     include!("forwarder/trae_r7_tests.rs");
     include!("forwarder/web_r7_tests.rs");
-    include!("forwarder/gemini_onboarding_tests.rs");
     include!("forwarder/ollama_r5_tests.rs");
     include!("forwarder/bedrock_r5_tests.rs");
     include!("forwarder/value_quota_tests.rs");
@@ -37217,13 +36638,13 @@ mod tests {
     }
 
     #[test]
-    fn request_memory_scope_is_exact_to_codex_antigravity_and_claude_oauth() {
+    fn request_memory_scope_excludes_retired_google_providers() {
         assert!(request_memory_enabled_for_provider(AppKind::Codex, None));
-        assert!(request_memory_enabled_for_provider(
+        assert!(!request_memory_enabled_for_provider(
             AppKind::Claude,
             Some(ProviderType::AntigravityOAuth)
         ));
-        assert!(request_memory_enabled_for_provider(
+        assert!(!request_memory_enabled_for_provider(
             AppKind::Gemini,
             Some(ProviderType::AgyOAuth)
         ));
@@ -37405,7 +36826,7 @@ mod tests {
         )
         .await;
         let share_id = "grok-request-memory-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -37466,7 +36887,7 @@ mod tests {
         )
         .await;
         let share_id = "cursor-request-memory-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &share_state,
             share_id,
             AppKind::Claude,
@@ -37550,7 +36971,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-request-memory-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &share_state,
             share_id,
             AppKind::Claude,
@@ -37665,117 +37086,6 @@ mod tests {
         assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
         assert_eq!(requests.load(Ordering::SeqCst), 0);
         server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_share_and_pinned_provider_test_fail_before_network_on_memory_exhaustion() {
-        let gemini_body =
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"memory-bound share"}]}]}"#);
-        let mut share_state = forwarder_test_state("antigravity-share-request-memory");
-        share_state = crate::state::ServerStateInner::configure_test_state(share_state, |state| {
-            state.request_body_limits.memory_budget_bytes = gemini_body.len() + 1;
-        });
-        let (share_provider_id, _, _) = install_antigravity_test_provider(
-            &share_state,
-            "share-request-memory",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            "http://127.0.0.1:9".to_string(),
-        )
-        .await;
-        let share_id = "antigravity-request-memory-share";
-        install_antigravity_test_share(
-            &share_state,
-            share_id,
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            &share_provider_id,
-        )
-        .await;
-
-        let share_error = forward(
-            share_state,
-            ProxyRoute::Gemini,
-            Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-            antigravity_share_headers(share_id),
-            gemini_body,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            share_error.error_code(),
-            "tokenswitch_request_memory_exhausted"
-        );
-
-        let claude_body = Bytes::from_static(
-            br#"{"model":"claude-sonnet-4-6","max_tokens":64,"messages":[{"role":"user","content":"memory-bound provider test"}]}"#,
-        );
-        let mut pinned_state = forwarder_test_state("agy-pinned-request-memory");
-        pinned_state =
-            crate::state::ServerStateInner::configure_test_state(pinned_state, |state| {
-                state.request_body_limits.memory_budget_bytes = claude_body.len() + 1;
-            });
-        let (pinned_provider_id, _, _) = install_antigravity_test_provider(
-            &pinned_state,
-            "pinned-request-memory",
-            AppKind::Claude,
-            ProviderType::AgyOAuth,
-            "http://127.0.0.1:9".to_string(),
-        )
-        .await;
-
-        let pinned_error = forward_for_test_surface(
-            pinned_state,
-            ProxyRoute::ClaudeMessages,
-            pinned_provider_id,
-            None,
-            gemini_v1internal_downstream_headers(),
-            claude_body,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            pinned_error.error_code(),
-            "tokenswitch_request_memory_exhausted"
-        );
-    }
-
-    #[tokio::test]
-    async fn antigravity_request_memory_combines_raw_decoded_and_normalized_bodies() {
-        let plain = Bytes::from(
-            json!({
-                "contents": [{"parts": [{"text": "z".repeat(2 * 1024)}]}]
-            })
-            .to_string(),
-        );
-        let compressed = Bytes::from(gzip_bytes(&plain));
-        let mut state = forwarder_test_state("antigravity-compressed-request-memory");
-        state = crate::state::ServerStateInner::configure_test_state(state, |state| {
-            state.request_body_limits.memory_budget_bytes = compressed.len() + plain.len() + 1;
-        });
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "compressed-request-memory",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            "http://127.0.0.1:9".to_string(),
-        )
-        .await;
-        let mut headers = gemini_v1internal_downstream_headers();
-        headers.insert(CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-
-        let error = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-            headers,
-            compressed,
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(error.error_code(), "tokenswitch_request_memory_exhausted");
     }
 
     #[test]
@@ -38486,7 +37796,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-alias-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -38727,7 +38037,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-partial-tools-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -38843,7 +38153,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-alias-id-conflict-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -38939,7 +38249,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-alias-tool-addition-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -39071,7 +38381,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-alias-stream-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -39144,7 +38454,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-nonstream-persistence-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -39219,7 +38529,7 @@ mod tests {
             )
             .await;
             let share_id = "claude-thread-terminal-share";
-            install_antigravity_test_share(
+            install_bound_test_share(
                 &state,
                 share_id,
                 AppKind::Claude,
@@ -39300,7 +38610,7 @@ mod tests {
         )
         .await;
         let share_id = "claude-thread-alias-error-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -40112,7 +39422,7 @@ mod tests {
             codex_bridge_test_context("previous-response-credential", "http://127.0.0.1:9".into())
                 .await;
         let share_id = "previous-response-credential-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -41202,7 +40512,7 @@ mod tests {
         )
         .await;
         let share_id = "kimi-non-stream-replay-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -41300,7 +40610,7 @@ mod tests {
         )
         .await;
         let share_id = "kimi-stream-replay-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -41363,7 +40673,7 @@ mod tests {
             )
             .await;
             let share_id = format!("kimi-replay-{drift}-drift-share");
-            install_antigravity_test_share(
+            install_bound_test_share(
                 &state,
                 &share_id,
                 AppKind::Claude,
@@ -41471,789 +40781,7 @@ mod tests {
         }
     }
 
-    #[derive(Debug, Clone)]
-    struct GeminiV1InternalObservation {
-        authorization: String,
-        uri: String,
-        body: Value,
-    }
-
-    #[derive(Clone)]
-    struct AntigravityReplayFixtureState {
-        observations: Arc<StdMutex<Vec<GeminiV1InternalObservation>>>,
-        requests: Arc<AtomicUsize>,
-        stream_first: bool,
-        reject_request: Option<usize>,
-        accumulation_responses: usize,
-    }
-
-    async fn spawn_antigravity_replay_upstream(
-        stream_first: bool,
-        reject_request: Option<usize>,
-        accumulation_responses: usize,
-    ) -> (
-        std::net::SocketAddr,
-        Arc<StdMutex<Vec<GeminiV1InternalObservation>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        async fn inference(
-            axum::extract::State(state): axum::extract::State<AntigravityReplayFixtureState>,
-            headers: HeaderMap,
-            uri: axum::http::Uri,
-            body: Bytes,
-        ) -> Response {
-            let body = serde_json::from_slice(&body).unwrap();
-            state
-                .observations
-                .lock()
-                .unwrap()
-                .push(GeminiV1InternalObservation {
-                    authorization: headers
-                        .get("authorization")
-                        .and_then(|value| value.to_str().ok())
-                        .unwrap_or_default()
-                        .to_string(),
-                    uri: uri.to_string(),
-                    body,
-                });
-            let request = state.requests.fetch_add(1, Ordering::SeqCst);
-            if request < state.accumulation_responses {
-                return Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        r#"{"error":{"code":400,"message":"The input token count exceeds the maximum number of tokens allowed 1048576"}}"#,
-                    ))
-                    .unwrap();
-            }
-            if state.reject_request == Some(request) {
-                return Response::builder()
-                    .status(StatusCode::BAD_REQUEST)
-                    .header(CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        r#"{"error":{"code":400,"message":"invalid thoughtSignature in function call history"}}"#,
-                    ))
-                    .unwrap();
-            }
-            let signed = request == 0;
-            let event = if signed {
-                "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"functionCall\":{\"id\":\"call-a\",\"name\":\"lookup\",\"args\":{\"q\":1}},\"thoughtSignature\":\"opaque-antigravity-signature-a\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
-            } else {
-                "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"done\"}]},\"finishReason\":\"STOP\"}]}}\n\n"
-            };
-            if state.stream_first && signed {
-                let chunks = stream::once(async move {
-                    Ok::<_, std::convert::Infallible>(Bytes::from_static(event.as_bytes()))
-                })
-                .chain(stream::pending());
-                return Response::builder()
-                    .status(StatusCode::OK)
-                    .header(CONTENT_TYPE, "text/event-stream")
-                    .body(Body::from_stream(chunks))
-                    .unwrap();
-            }
-            Response::builder()
-                .status(StatusCode::OK)
-                .header(CONTENT_TYPE, "text/event-stream")
-                .body(Body::from(event))
-                .unwrap()
-        }
-
-        let state = AntigravityReplayFixtureState {
-            observations: Default::default(),
-            requests: Default::default(),
-            stream_first,
-            reject_request,
-            accumulation_responses,
-        };
-        let observations = Arc::clone(&state.observations);
-        let app = axum::Router::new()
-            .fallback(axum::routing::post(inference))
-            .with_state(state);
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, observations, server)
-    }
-
-    async fn spawn_antigravity_memory_stream_upstream() -> (
-        std::net::SocketAddr,
-        Arc<AtomicUsize>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let requests = Arc::new(AtomicUsize::new(0));
-        let requests_for_route = Arc::clone(&requests);
-        let app = axum::Router::new().fallback(axum::routing::post(move || {
-            let requests = Arc::clone(&requests_for_route);
-            async move {
-                requests.fetch_add(1, Ordering::SeqCst);
-                let chunks = (0..128).map(|index| {
-                    let text = if index == 0 {
-                        "hello".to_string()
-                    } else {
-                        format!("{index:03}-{}", "x".repeat(4096))
-                    };
-                    Ok::<_, std::convert::Infallible>(Bytes::from(format!(
-                        "data: {}\n\n",
-                        json!({
-                            "response": {
-                                "candidates": [{
-                                    "index": 0,
-                                    "content": {
-                                        "role": "model",
-                                        "parts": [{"text": text}]
-                                    }
-                                }]
-                            }
-                        })
-                    )))
-                });
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header(CONTENT_TYPE, "text/event-stream")
-                    .body(Body::from_stream(stream::iter(chunks).then(
-                        |chunk| async move {
-                            tokio::time::sleep(Duration::from_millis(20)).await;
-                            chunk
-                        },
-                    )))
-                    .unwrap()
-            }
-        }));
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, requests, server)
-    }
-
-    fn antigravity_replay_headers(share_id: &str, session_id: &str) -> HeaderMap {
-        let mut headers = antigravity_share_headers(share_id);
-        headers.insert(
-            "x-tokenswitch-session-id",
-            HeaderValue::from_str(session_id).unwrap(),
-        );
-        headers
-    }
-
-    fn antigravity_replay_seed_request(streaming: bool) -> Bytes {
-        Bytes::from(
-            json!({
-                "contents": [{"role": "user", "parts": [{"text": "look up"}]}],
-                "stream": streaming
-            })
-            .to_string(),
-        )
-    }
-
-    fn antigravity_replay_continuation_request(streaming: bool) -> Bytes {
-        Bytes::from(
-            json!({
-                "contents": [
-                    {"role": "user", "parts": [{"text": "look up"}]},
-                    {"role": "user", "parts": [{"functionResponse": {
-                        "id": "call-a",
-                        "name": "lookup",
-                        "response": {"ok": true}
-                    }}]}
-                ],
-                "stream": streaming
-            })
-            .to_string(),
-        )
-    }
-
-    fn antigravity_replay_mixed_continuation_request(streaming: bool) -> Bytes {
-        Bytes::from(
-            json!({
-                "contents": [
-                    {"role": "user", "parts": [{"text": "look up"}]},
-                    {"role": "user", "parts": [
-                        {"text": "keep this after the tool result"},
-                        {"functionResponse": {
-                            "id": "call-a",
-                            "name": "lookup",
-                            "response": {"ok": true}
-                        }}
-                    ]}
-                ],
-                "stream": streaming
-            })
-            .to_string(),
-        )
-    }
-
-    fn request_has_antigravity_replay(body: &Value) -> bool {
-        body.pointer("/request/contents/1/parts/0/thoughtSignature")
-            .and_then(Value::as_str)
-            == Some("opaque-antigravity-signature-a")
-            && body.pointer("/request/contents/2/parts/0/functionResponse/id")
-                == Some(&json!("call-a"))
-    }
-
-    #[derive(Debug, Clone, Copy)]
-    enum AntigravityLimitFixture {
-        RateLimit,
-        ModelCapacity,
-    }
-
-    impl AntigravityLimitFixture {
-        fn status(self) -> StatusCode {
-            match self {
-                Self::RateLimit => StatusCode::TOO_MANY_REQUESTS,
-                Self::ModelCapacity => StatusCode::SERVICE_UNAVAILABLE,
-            }
-        }
-
-        fn rpc_status(self) -> &'static str {
-            match self {
-                Self::RateLimit => "RESOURCE_EXHAUSTED",
-                Self::ModelCapacity => "UNAVAILABLE",
-            }
-        }
-
-        fn reason(self) -> &'static str {
-            match self {
-                Self::RateLimit => "RATE_LIMIT_EXCEEDED",
-                Self::ModelCapacity => "MODEL_CAPACITY_EXHAUSTED",
-            }
-        }
-    }
-
-    async fn spawn_antigravity_limit_upstream(
-        limit: AntigravityLimitFixture,
-        limited_responses: usize,
-        model: &'static str,
-        retry_delay: &'static str,
-    ) -> (
-        std::net::SocketAddr,
-        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let authorizations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let authorizations_for_route = std::sync::Arc::clone(&authorizations);
-        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let requests_for_route = std::sync::Arc::clone(&requests);
-        let app = axum::Router::new().fallback(axum::routing::post(
-            move |headers: HeaderMap, uri: axum::http::Uri| {
-                let authorizations = std::sync::Arc::clone(&authorizations_for_route);
-                let requests = std::sync::Arc::clone(&requests_for_route);
-                async move {
-                    assert_eq!(uri.path(), "/v1internal:streamGenerateContent");
-                    authorizations.lock().unwrap().push(
-                        headers
-                            .get("authorization")
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or_default()
-                            .to_string(),
-                    );
-                    let request = requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    if request < limited_responses {
-                        let body = json!({
-                            "error": {
-                                "code": limit.status().as_u16(),
-                                "status": limit.rpc_status(),
-                                "message": "structured Antigravity fixture limit",
-                                "details": [
-                                    {
-                                        "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                                        "reason": limit.reason(),
-                                        "metadata": {"model": model}
-                                    },
-                                    {
-                                        "@type": "type.googleapis.com/google.rpc.RetryInfo",
-                                        "retryDelay": retry_delay
-                                    }
-                                ]
-                            }
-                        });
-                        return Response::builder()
-                            .status(limit.status())
-                            .header(CONTENT_TYPE, "application/json")
-                            .body(Body::from(body.to_string()))
-                            .unwrap();
-                    }
-                    Response::builder()
-                        .status(StatusCode::OK)
-                        .header(CONTENT_TYPE, "text/event-stream")
-                        .body(Body::from(
-                            "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"recovered\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":1,\"candidatesTokenCount\":1,\"totalTokenCount\":2}}}\n\n",
-                        ))
-                        .unwrap()
-                }
-            },
-        ));
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, authorizations, server)
-    }
-
-    async fn spawn_gemini_v1internal_upstream(
-        unauthorized_responses: usize,
-    ) -> (
-        std::net::SocketAddr,
-        std::sync::Arc<std::sync::Mutex<Vec<GeminiV1InternalObservation>>>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let observations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let observations_for_route = std::sync::Arc::clone(&observations);
-        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let requests_for_route = std::sync::Arc::clone(&requests);
-        let app = axum::Router::new().route(
-            "/v1internal:streamGenerateContent",
-            axum::routing::post(
-                move |headers: HeaderMap, uri: axum::http::Uri, body: Bytes| {
-                    let observations = std::sync::Arc::clone(&observations_for_route);
-                    let requests = std::sync::Arc::clone(&requests_for_route);
-                    async move {
-                        let authorization = headers
-                            .get("authorization")
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or_default()
-                            .to_string();
-                        let body: Value = serde_json::from_slice(&body).unwrap();
-                        observations.lock().unwrap().push(GeminiV1InternalObservation {
-                            authorization,
-                            uri: uri.to_string(),
-                            body,
-                        });
-                        let request = requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        if request < unauthorized_responses {
-                            return Response::builder()
-                                .status(StatusCode::UNAUTHORIZED)
-                                .header(CONTENT_TYPE, "application/json")
-                                .body(Body::from(
-                                    r#"{"error":{"code":401,"message":"expired token"}}"#,
-                                ))
-                                .unwrap();
-                        }
-                        let chunks = [
-                            Ok::<_, std::convert::Infallible>(Bytes::from_static(
-                                b"data: {\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Hello \"}]}}]}}\n\n",
-                            )),
-                            Ok::<_, std::convert::Infallible>(Bytes::from_static(
-                                b"data: {\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"Gemini\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":1,\"totalTokenCount\":3}}}\n\n",
-                            )),
-                        ];
-                        Response::builder()
-                            .status(StatusCode::OK)
-                            .header(CONTENT_TYPE, "text/event-stream")
-                            .body(Body::from_stream(futures_util::stream::iter(chunks)))
-                            .unwrap()
-                    }
-                },
-            ),
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, observations, server)
-    }
-
-    async fn spawn_gemini_count_tokens_upstream(
-        unauthorized_responses: usize,
-        embedded_error: bool,
-    ) -> (
-        std::net::SocketAddr,
-        std::sync::Arc<std::sync::Mutex<Vec<GeminiV1InternalObservation>>>,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let observations = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let observations_for_route = std::sync::Arc::clone(&observations);
-        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let requests_for_route = std::sync::Arc::clone(&requests);
-        let load_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let load_requests_for_route = std::sync::Arc::clone(&load_requests);
-        let app = axum::Router::new()
-            .route(
-                "/v1beta/models/gemini-2.5-pro:countTokens",
-                axum::routing::post(
-                    move |headers: HeaderMap, uri: axum::http::Uri, body: Bytes| {
-                        let observations = std::sync::Arc::clone(&observations_for_route);
-                        let requests = std::sync::Arc::clone(&requests_for_route);
-                        async move {
-                            let authorization = headers
-                                .get("authorization")
-                                .and_then(|value| value.to_str().ok())
-                                .unwrap_or_default()
-                                .to_string();
-                            let body: Value = serde_json::from_slice(&body).unwrap();
-                            observations.lock().unwrap().push(GeminiV1InternalObservation {
-                                authorization,
-                                uri: uri.to_string(),
-                                body,
-                            });
-                            let request =
-                                requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                            if request < unauthorized_responses {
-                                return Response::builder()
-                                    .status(StatusCode::UNAUTHORIZED)
-                                    .header(CONTENT_TYPE, "application/json")
-                                    .body(Body::from(
-                                        r#"{"error":{"code":401,"status":"UNAUTHENTICATED","message":"expired token"}}"#,
-                                    ))
-                                    .unwrap();
-                            }
-                            if embedded_error {
-                                return Response::builder()
-                                    .status(StatusCode::OK)
-                                    .header(CONTENT_TYPE, "application/json")
-                                    .body(Body::from(
-                                        r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"embedded count failure"}}"#,
-                                    ))
-                                    .unwrap();
-                            }
-                            Response::builder()
-                                .status(StatusCode::OK)
-                                .header(CONTENT_TYPE, "application/json")
-                                .body(Body::from(r#"{"totalTokens":7}"#))
-                                .unwrap()
-                        }
-                    },
-                ),
-            )
-            .route(
-                "/v1internal:loadCodeAssist",
-                axum::routing::post(move || {
-                    let load_requests = std::sync::Arc::clone(&load_requests_for_route);
-                    async move {
-                        load_requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        Response::builder()
-                            .status(StatusCode::INTERNAL_SERVER_ERROR)
-                            .body(Body::from("countTokens must not discover projects"))
-                            .unwrap()
-                    }
-                }),
-            );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, observations, load_requests, server)
-    }
-
-    async fn spawn_gemini_embedded_error_upstream(
-    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let app = axum::Router::new().route(
-            "/v1internal:streamGenerateContent",
-            axum::routing::post(|| async {
-                Response::builder()
-                    .status(StatusCode::OK)
-                    .header(CONTENT_TYPE, "text/event-stream")
-                    .body(Body::from(
-                        "data: {\"response\":{\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"embedded stream failure\"}}}\n\n",
-                    ))
-                    .unwrap()
-            }),
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, server)
-    }
-
-    async fn spawn_gemini_refresh_server() -> (
-        String,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let requests_for_route = std::sync::Arc::clone(&requests);
-        let app = axum::Router::new().route(
-            "/token",
-            axum::routing::post(move || {
-                let requests = std::sync::Arc::clone(&requests_for_route);
-                async move {
-                    requests.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    axum::Json(json!({
-                        "access_token": "gemini-refreshed-access",
-                        "refresh_token": "gemini-refreshed-refresh",
-                        "token_type": "Bearer",
-                        "expires_in": 3600
-                    }))
-                }
-            }),
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (format!("http://{address}/token"), requests, server)
-    }
-
-    async fn spawn_gemini_project_discovery_upstream(
-        unauthorized_load_responses: usize,
-    ) -> (
-        std::net::SocketAddr,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        tokio::task::JoinHandle<()>,
-    ) {
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let load_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let inference_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let load_requests_for_route = std::sync::Arc::clone(&load_requests);
-        let inference_requests_for_route = std::sync::Arc::clone(&inference_requests);
-        let app = axum::Router::new().fallback(
-            move |uri: axum::http::Uri, body: Bytes| {
-                    let load_requests = std::sync::Arc::clone(&load_requests_for_route);
-                    let inference_requests =
-                        std::sync::Arc::clone(&inference_requests_for_route);
-                    async move {
-                        match uri.path() {
-                            "/v1internal:loadCodeAssist" => {
-                                let request = load_requests
-                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                if request < unauthorized_load_responses {
-                                    return Response::builder()
-                                        .status(StatusCode::UNAUTHORIZED)
-                                        .header(CONTENT_TYPE, "application/json")
-                                        .body(Body::from(
-                                            r#"{"error":{"code":401,"message":"expired token"}}"#,
-                                        ))
-                                        .unwrap();
-                                }
-                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                                Response::builder()
-                                    .status(StatusCode::OK)
-                                    .header(CONTENT_TYPE, "application/json")
-                                    .body(Body::from(
-                                        json!({
-                                            "cloudaicompanionProject": "gemini-discovered-project",
-                                            "currentTier": {"id": "standard-tier", "name": "Standard"}
-                                        })
-                                        .to_string(),
-                                    ))
-                                    .unwrap()
-                            }
-                            "/v1internal:streamGenerateContent" => {
-                                let body: Value = serde_json::from_slice(&body).unwrap();
-                                if body.get("project").and_then(Value::as_str)
-                                    != Some("gemini-discovered-project")
-                                {
-                                    return Response::builder()
-                                        .status(StatusCode::BAD_REQUEST)
-                                        .header(CONTENT_TYPE, "application/json")
-                                        .body(Body::from(
-                                            r#"{"error":"missing discovered project"}"#,
-                                        ))
-                                        .unwrap();
-                                }
-                                inference_requests
-                                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                                Response::builder()
-                                    .status(StatusCode::OK)
-                                    .header(CONTENT_TYPE, "text/event-stream")
-                                    .body(Body::from(
-                                        "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"ready\"}]},\"finishReason\":\"STOP\"}]}}\n\n",
-                                    ))
-                                    .unwrap()
-                            }
-                            _ => Response::builder()
-                                .status(StatusCode::NOT_FOUND)
-                                .body(Body::empty())
-                                .unwrap(),
-                        }
-                    }
-                },
-        );
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        (address, load_requests, inference_requests, server)
-    }
-
-    async fn install_gemini_v1internal_test_provider(
-        state: &ServerState,
-        fixture: &str,
-        endpoint: String,
-        token_url: String,
-        include_project: bool,
-    ) -> (String, String) {
-        let account_id = format!("gemini-v1internal-{fixture}-account");
-        let account_id_for_state = account_id.clone();
-        let refresh_token = format!("gemini-v1internal-{fixture}-refresh-token");
-        let profile = if include_project {
-            json!({
-                "projectId": "gemini-v1internal-project",
-                "email": "gemini@example.com"
-            })
-        } else {
-            json!({"email": "gemini@example.com"})
-        };
-        let code_assist_base_url = endpoint.clone();
-        let ai_studio_base_url = endpoint.clone();
-        state
-            .mutate_accounts_immediate(move |accounts| {
-                accounts.upsert(
-                    serde_json::from_value(json!({
-                        "id": account_id_for_state,
-                        "providerType": "agy_oauth",
-                        "authIdentityGeneration": 1,
-                        "accessToken": "gemini-initial-access",
-                        "refreshToken": refresh_token,
-                        "tokenType": "Bearer",
-                        "expiresAt": i64::MAX / 2,
-                        "profile": profile,
-                        "raw": {
-                            "clientId": "gemini-test-client",
-                            "clientSecret": "gemini-test-secret",
-                            "testOAuthTokenUrl": token_url,
-                            "testGeminiCodeAssistBaseUrl": code_assist_base_url,
-                            "testGeminiAiStudioBaseUrl": ai_studio_base_url
-                        }
-                    }))
-                    .unwrap(),
-                );
-            })
-            .await
-            .unwrap();
-
-        let provider_id = format!("gemini-v1internal-{fixture}-provider");
-        let mut stored = stored_provider(
-            AppKind::Gemini,
-            ProviderType::AgyOAuth,
-            json!({"modelMapping":{"mode":"passthrough"}}),
-            Some(&account_id),
-        );
-        stored.provider.id = provider_id.clone();
-        stored.resource.profile_id = Some(
-            crate::domain::providers::registry::ProfileId::parse("gemini.antigravity_cli").unwrap(),
-        );
-        stored.resource.profile_schema_revision = Some(1);
-        let accounts = state.accounts_snapshot().await;
-        let mut providers = ProviderStore {
-            providers: vec![stored],
-            ..ProviderStore::default()
-        };
-        providers.rebuild_runtime_index(&accounts).unwrap();
-        let mut plan = providers
-            .runtime_plan(AppKind::Gemini, &provider_id)
-            .unwrap()
-            .as_ref()
-            .clone();
-        plan.endpoint = endpoint;
-        plan.runtime_fingerprint = format!("gemini-v1internal-{fixture}-runtime");
-        std::sync::Arc::make_mut(&mut providers.runtime_index).insert_plan_for_test(plan);
-        state.replace_provider_store_for_test(providers).await;
-        (provider_id, account_id)
-    }
-
-    async fn install_antigravity_test_provider(
-        state: &ServerState,
-        fixture: &str,
-        app: AppKind,
-        provider_type: ProviderType,
-        endpoint: String,
-    ) -> (String, String, String) {
-        assert!(matches!(
-            provider_type,
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-        ));
-        let account_id = format!("antigravity-{fixture}-account");
-        let account_id_for_state = account_id.clone();
-        let provider_type_id = provider_type.as_str();
-        state
-            .mutate_accounts_immediate(move |accounts| {
-                accounts.upsert(
-                    serde_json::from_value(json!({
-                        "id": account_id_for_state,
-                        "providerType": provider_type_id,
-                        "authIdentityGeneration": 1,
-                        "accessToken": "antigravity-access",
-                        "tokenType": "Bearer",
-                        "expiresAt": i64::MAX / 2,
-                        "profile": {
-                            "projectId": "antigravity-stream-project",
-                            "email": "antigravity@example.com"
-                        }
-                    }))
-                    .unwrap(),
-                );
-            })
-            .await
-            .unwrap();
-
-        let provider_id = format!("antigravity-{fixture}-provider");
-        let mut stored = stored_provider(
-            app,
-            provider_type,
-            json!({"testRuntimeEndpoint": endpoint}),
-            Some(&account_id),
-        );
-        stored.provider.id = provider_id.clone();
-        let profile_id = match (app, provider_type) {
-            (AppKind::Claude, ProviderType::AntigravityOAuth) => "claude.antigravity_oauth",
-            (AppKind::Claude, ProviderType::AgyOAuth) => "claude.antigravity_cli",
-            (AppKind::Gemini, ProviderType::AntigravityOAuth) => "gemini.antigravity_oauth",
-            (AppKind::Gemini, ProviderType::AgyOAuth) => "gemini.antigravity_cli",
-            _ => unreachable!(),
-        };
-        stored.resource.profile_id =
-            Some(crate::domain::providers::registry::ProfileId::parse(profile_id).unwrap());
-        stored.resource.profile_schema_revision = Some(1);
-        let accounts = state.accounts_snapshot().await;
-        let mut providers = ProviderStore {
-            providers: vec![stored],
-            ..ProviderStore::default()
-        };
-        providers.rebuild_runtime_index(&accounts).unwrap();
-        let runtime_fingerprint = providers
-            .runtime_plan(app, &provider_id)
-            .unwrap()
-            .runtime_fingerprint
-            .clone();
-        state.replace_provider_store_for_test(providers).await;
-        (provider_id, account_id, runtime_fingerprint)
-    }
-
-    async fn install_antigravity_claude_test_provider(
-        state: &ServerState,
-        fixture: &str,
-        endpoint: String,
-    ) -> String {
-        install_antigravity_test_provider(
-            state,
-            fixture,
-            AppKind::Claude,
-            ProviderType::AntigravityOAuth,
-            endpoint,
-        )
-        .await
-        .0
-    }
-
-    async fn install_antigravity_test_share(
+    async fn install_bound_test_share(
         state: &ServerState,
         share_id: &str,
         app: AppKind,
@@ -42293,8 +40821,9 @@ mod tests {
             .unwrap();
     }
 
-    fn antigravity_share_headers(share_id: &str) -> HeaderMap {
-        let mut headers = gemini_v1internal_downstream_headers();
+    fn test_share_headers(share_id: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
         headers.insert(
             "x-tokenswitch-share-id",
             HeaderValue::from_str(share_id).unwrap(),
@@ -42306,1163 +40835,6 @@ mod tests {
         headers
     }
 
-    fn gemini_v1internal_downstream_headers() -> HeaderMap {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers
-    }
-
-    #[tokio::test]
-    async fn antigravity_r4_two_turn_final_wire_preserves_preceding_signature() {
-        const SIGNATURE: &str = "opaque-r4-preceding-tool-signature";
-        let delta: Value = serde_json::from_str(include_str!(
-            "../../assets/contract/antigravity-r4-wire-delta.json"
-        ))
-        .unwrap();
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            for surface in [AppKind::Gemini, AppKind::Claude] {
-                for shape in [
-                    "thought",
-                    "carrier",
-                    "call_text_call",
-                    "split_results",
-                    "joined_results",
-                    "model_split",
-                ] {
-                    let omit_model = matches!(shape, "split_results" | "joined_results");
-                    let split_results = matches!(shape, "split_results" | "model_split");
-                    let observed = Arc::new(StdMutex::new(Vec::<Value>::new()));
-                    let observed_for_server = Arc::clone(&observed);
-                    let app = axum::Router::new().fallback(axum::routing::post(move |body: Bytes| {
-                let observed = Arc::clone(&observed_for_server);
-                async move {
-                    let first = {
-                        let mut requests = observed.lock().unwrap();
-                        requests.push(serde_json::from_slice(&body).unwrap());
-                        requests.len() == 1
-                    };
-                    let parts = if first && shape == "call_text_call" {
-                        json!([
-                            {"functionCall":{"id":"call-a","name":"lookup","args":{"q":1}},"thoughtSignature":SIGNATURE},
-                            {"text":"visible separator"},
-                            {"functionCall":{"id":"call-b","name":"lookup","args":{"q":2}},"thoughtSignature":"opaque-r4-second-tool-signature"}
-                        ])
-                    } else if first {
-                        json!([
-                            {"thought":true,"text":if shape == "carrier" {""} else {"private plan"},"thoughtSignature":SIGNATURE},
-                            {"functionCall":{"id":"call-a","name":"lookup","args":{"q":1}}},
-                            {"functionCall":{"id":"call-b","name":"lookup","args":{"q":2}}}
-                        ])
-                    } else {
-                        json!([{"text":"done"}])
-                    };
-                    let parts = parts.as_array().unwrap();
-                    let events = parts.iter().enumerate().map(|(index,part)| {
-                        let mut candidate = json!({"content":{"role":"model","parts":[part]}});
-                        if index + 1 == parts.len() { candidate["finishReason"] = json!("STOP"); }
-                        format!("data: {}\n\n",json!({"response":{"candidates":[candidate]}}))
-                    }).collect::<String>();
-                    Response::builder()
-                        .header(CONTENT_TYPE, "text/event-stream")
-                        .body(Body::from(events))
-                        .unwrap()
-                }
-            }));
-                    let listener =
-                        tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-                            .await
-                            .unwrap();
-                    let address = listener.local_addr().unwrap();
-                    let server =
-                        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-                    let fixture =
-                        format!("r4-two-turn-{}-{surface:?}-{shape}", provider_type.as_str());
-                    let state = forwarder_test_state(&fixture);
-                    let (provider_id, _, _) = install_antigravity_test_provider(
-                        &state,
-                        &fixture,
-                        surface,
-                        provider_type,
-                        format!("http://{address}"),
-                    )
-                    .await;
-                    if surface == AppKind::Claude {
-                        let mut providers = state.providers_snapshot().await;
-                        providers.providers[0].provider.settings_config["modelMapping"] = json!({
-                            "mode":"single", "upstreamModel":"gemini-3.5-flash-medium"
-                        });
-                        let accounts = state.accounts_snapshot().await;
-                        providers.rebuild_runtime_index(&accounts).unwrap();
-                        state.replace_provider_store_for_test(providers).await;
-                    }
-                    let share_id = format!("{fixture}-share");
-                    install_antigravity_test_share(
-                        &state,
-                        &share_id,
-                        surface,
-                        provider_type,
-                        &provider_id,
-                    )
-                    .await;
-                    let route = if surface == AppKind::Gemini {
-                        ProxyRoute::Gemini
-                    } else {
-                        ProxyRoute::ClaudeMessages
-                    };
-                    let path = (surface == AppKind::Gemini)
-                        .then(|| "models/gemini-3.5-flash-medium:generateContent".to_string());
-                    let seed_body = if surface == AppKind::Gemini {
-                        antigravity_replay_seed_request(false)
-                    } else {
-                        Bytes::from(json!({"model":"gemini-3.5-flash-medium","max_tokens":65536,"messages":[{"role":"user","content":"look up"}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}]}).to_string())
-                    };
-                    let seed = forward_for_test_surface(
-                        state.clone(),
-                        route,
-                        provider_id.clone(),
-                        path.clone(),
-                        antigravity_replay_headers(&share_id, "r4-session"),
-                        seed_body,
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(seed.status(), StatusCode::OK);
-                    let seed_response = collect_response_body(seed).await;
-                    if surface == AppKind::Claude {
-                        let response: Value = serde_json::from_slice(&seed_response).unwrap();
-                        let calls = response["content"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .filter(|block| block["type"] == "tool_use")
-                            .collect::<Vec<_>>();
-                        assert_eq!(calls.len(), 2);
-                        assert_eq!(calls[0]["id"], "call-a");
-                        assert_eq!(calls[1]["id"], "call-b");
-                    }
-                    let mut continuation = json!({
-                        "contents":[
-                            {"role":"user","parts":[{"text":"look up"}]},
-                            {"role":"model","parts":[
-                                {"functionCall":{"id":"call-a","name":"lookup","args":{"q":1}}},
-                                {"functionCall":{"id":"call-b","name":"lookup","args":{"q":2}}}
-                            ]},
-                            {"role":"user","parts":[
-                                {"functionResponse":{"id":"call-a","name":"lookup","response":{"ok":1}}},
-                                {"functionResponse":{"id":"call-b","name":"lookup","response":{"ok":2}}}
-                            ]}
-                        ],
-                        "tools":[{"functionDeclarations":[{"name":"lookup","parameters":{"type":"object"}}]}],
-                        "toolConfig":{"functionCallingConfig":{"mode":"NONE"}},"stream":true
-                    });
-                    if shape == "call_text_call" {
-                        continuation["contents"][1]["parts"]
-                            .as_array_mut()
-                            .unwrap()
-                            .insert(1, json!({"text":"visible separator"}));
-                    }
-                    if surface == AppKind::Claude {
-                        let mut history = vec![
-                            json!({"type":"tool_use","id":"call-a","name":"lookup","input":{"q":1}}),
-                        ];
-                        if shape == "call_text_call" {
-                            history.push(json!({"type":"text","text":"visible separator"}));
-                        }
-                        history.push(json!({"type":"tool_use","id":"call-b","name":"lookup","input":{"q":2}}));
-                        continuation = json!({"model":"gemini-3.5-flash-medium","max_tokens":65536,"stream":true,
-                            "messages":[{"role":"user","content":"look up"},{"role":"assistant","content":history},{"role":"user","content":[
-                                {"type":"tool_result","tool_use_id":"call-a","content":"one"},{"type":"tool_result","tool_use_id":"call-b","content":"two"}
-                            ]}],"tools":[{"name":"lookup","input_schema":{"type":"object"}}],"tool_choice":{"type":"none"}
-                        });
-                    }
-                    if omit_model || split_results {
-                        let (messages, parts) = if surface == AppKind::Claude {
-                            ("messages", "content")
-                        } else {
-                            ("contents", "parts")
-                        };
-                        let rows = continuation[messages].as_array_mut().unwrap();
-                        if omit_model {
-                            rows.remove(1);
-                        }
-                        if split_results {
-                            let group = rows.last_mut().unwrap();
-                            let second = group[parts].as_array_mut().unwrap().pop().unwrap();
-                            rows.push(json!({"role":"user", (parts):[second]}));
-                        }
-                    }
-                    let next = forward_for_test_surface(
-                        state,
-                        route,
-                        provider_id,
-                        path,
-                        antigravity_replay_headers(&share_id, "r4-session"),
-                        Bytes::from(continuation.to_string()),
-                    )
-                    .await
-                    .unwrap();
-                    assert_eq!(next.status(), StatusCode::OK);
-                    let _ = collect_response_body(next).await;
-                    let requests = observed.lock().unwrap();
-                    assert_eq!(requests.len(), 2);
-                    for request in requests.iter() {
-                        assert_eq!(request["model"], "gemini-3.5-flash-medium", "{fixture}");
-                    }
-                    assert_eq!(
-                        requests[1]["request"]["toolConfig"]["functionCallingConfig"]["mode"],
-                        "NONE"
-                    );
-                    assert_eq!(
-                        requests[1]["request"]["tools"][0]["functionDeclarations"][0]["name"],
-                        "lookup"
-                    );
-                    assert_eq!(
-                        requests[1]["request"]["contents"][1]["parts"][0]["thoughtSignature"],
-                        SIGNATURE,
-                        "{fixture}: seed_response={}, upstream_requests={requests:?}",
-                        String::from_utf8_lossy(&seed_response)
-                    );
-                    let calls = requests[1]["request"]["contents"][1]["parts"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .filter(|part| part.get("functionCall").is_some())
-                        .collect::<Vec<_>>();
-                    assert_eq!(calls.len(), 2);
-                    assert_eq!(calls[0]["functionCall"]["id"], "call-a");
-                    assert_eq!(calls[1]["functionCall"]["id"], "call-b");
-                    assert_eq!(
-                        Value::Array(calls.iter().map(|part| (*part).clone()).collect()),
-                        delta["cases"][if omit_model || split_results {
-                            "thought"
-                        } else {
-                            shape
-                        }]["expectedFunctionCalls"]
-                    );
-                    if shape == "call_text_call" {
-                        assert_eq!(
-                            calls[1]["thoughtSignature"],
-                            "opaque-r4-second-tool-signature"
-                        );
-                        assert_eq!(
-                            requests[1]["request"]["contents"][1]["parts"][1]["text"],
-                            "visible separator"
-                        );
-                    } else {
-                        assert!(calls[1].get("thoughtSignature").is_none());
-                    }
-                    if omit_model || split_results {
-                        assert_eq!(
-                            requests[1]["request"]["contents"][1]["parts"]
-                                .as_array()
-                                .unwrap()
-                                .len(),
-                            2,
-                            "{fixture}"
-                        );
-                        let results = requests[1]["request"]["contents"][2]["parts"]
-                            .as_array()
-                            .unwrap();
-                        assert_eq!(results.len(), 2, "{fixture}");
-                        for (result, id) in results.iter().zip(["call-a", "call-b"]) {
-                            assert_eq!(result["functionResponse"]["id"], id);
-                            assert_eq!(result["functionResponse"]["name"], "lookup");
-                        }
-                    }
-                    drop(requests);
-                    server.abort();
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_non_stream_reasoning_replay_is_session_scoped_and_cas_invalidated() {
-        let (address, observations, server) =
-            spawn_antigravity_replay_upstream(false, Some(2), 0).await;
-        let state = forwarder_test_state("antigravity-non-stream-replay-lifecycle");
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "non-stream-replay",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-        let share_id = "antigravity-non-stream-replay-share";
-        install_antigravity_test_share(
-            &state,
-            share_id,
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            &provider_id,
-        )
-        .await;
-        let path = Some("models/gemini-3.5-flash-medium:generateContent".to_string());
-
-        let seed = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id.clone(),
-            path.clone(),
-            antigravity_replay_headers(share_id, "session-a"),
-            antigravity_replay_seed_request(false),
-        )
-        .await
-        .unwrap();
-        assert_eq!(seed.status(), StatusCode::OK);
-        let _ = collect_response_body(seed).await;
-
-        let other_session = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id.clone(),
-            path.clone(),
-            antigravity_replay_headers(share_id, "session-b"),
-            antigravity_replay_continuation_request(false),
-        )
-        .await
-        .unwrap();
-        assert_eq!(other_session.status(), StatusCode::OK);
-        let _ = collect_response_body(other_session).await;
-
-        let rejected = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id.clone(),
-            path.clone(),
-            antigravity_replay_headers(share_id, "session-a"),
-            antigravity_replay_continuation_request(false),
-        )
-        .await
-        .unwrap();
-        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
-        let _ = collect_response_body(rejected).await;
-
-        let after_rejection = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            path,
-            antigravity_replay_headers(share_id, "session-a"),
-            antigravity_replay_continuation_request(false),
-        )
-        .await
-        .unwrap();
-        assert_eq!(after_rejection.status(), StatusCode::OK);
-        let _ = collect_response_body(after_rejection).await;
-
-        let observations = observations.lock().unwrap();
-        assert_eq!(observations.len(), 4);
-        assert!(!request_has_antigravity_replay(&observations[1].body));
-        assert!(request_has_antigravity_replay(&observations[2].body));
-        assert!(!request_has_antigravity_replay(&observations[3].body));
-        assert!(observations
-            .iter()
-            .all(|observation| observation.authorization == "Bearer antigravity-access"));
-        drop(observations);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_both_rails_reject_reused_tool_id_with_changed_arguments() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let fixture = format!("reused-tool-id-{}", provider_type.as_str());
-            let (address, observations, server) =
-                spawn_antigravity_replay_upstream(false, None, 0).await;
-            let state = forwarder_test_state(&fixture);
-            let (provider_id, _, _) = install_antigravity_test_provider(
-                &state,
-                &fixture,
-                AppKind::Gemini,
-                provider_type,
-                format!("http://{address}"),
-            )
-            .await;
-            let share_id = format!("{fixture}-share");
-            install_antigravity_test_share(
-                &state,
-                &share_id,
-                AppKind::Gemini,
-                provider_type,
-                &provider_id,
-            )
-            .await;
-            let path = Some("models/gemini-3.5-flash-medium:generateContent".to_string());
-            let seed = forward_for_test_surface(
-                state.clone(),
-                ProxyRoute::Gemini,
-                provider_id.clone(),
-                path.clone(),
-                antigravity_replay_headers(&share_id, "same-session"),
-                antigravity_replay_seed_request(false),
-            )
-            .await
-            .unwrap();
-            assert_eq!(seed.status(), StatusCode::OK, "{fixture}");
-            let _ = collect_response_body(seed).await;
-
-            let continuation = Bytes::from(
-                json!({
-                    "contents": [
-                        {"role":"user","parts":[{"text":"look up"}]},
-                        {"role":"model","parts":[
-                            {"functionCall":{"id":"call-a","name":"lookup","args":{"q":2}}},
-                            {"functionCall":{"id":"call-b","name":"lookup","args":{"q":1}}}
-                        ]},
-                        {"role":"user","parts":[
-                            {"functionResponse":{"id":"call-a","name":"lookup","response":{"ok":true}}},
-                            {"functionResponse":{"id":"call-b","name":"lookup","response":{"ok":true}}}
-                        ]}
-                    ],
-                    "stream":false
-                })
-                .to_string(),
-            );
-            let next = forward_for_test_surface(
-                state,
-                ProxyRoute::Gemini,
-                provider_id,
-                path,
-                antigravity_replay_headers(&share_id, "same-session"),
-                continuation,
-            )
-            .await
-            .unwrap();
-            assert_eq!(next.status(), StatusCode::OK, "{fixture}");
-            let _ = collect_response_body(next).await;
-
-            let observed = observations.lock().unwrap();
-            assert_eq!(observed.len(), 2, "{fixture}");
-            assert_eq!(
-                observed[1]
-                    .body
-                    .pointer("/request/contents/1/parts/0/functionCall/args/q"),
-                Some(&json!(2)),
-                "{fixture}"
-            );
-            assert!(
-                !observed[1]
-                    .body
-                    .to_string()
-                    .contains("opaque-antigravity-signature-a"),
-                "{fixture}: changed tool identity must not receive cached signature"
-            );
-            assert!(observed
-                .iter()
-                .all(|request| { request.authorization == "Bearer antigravity-access" }));
-            drop(observed);
-            server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_both_rails_reject_reused_result_id_with_changed_name() {
-        for provider_type in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let fixture = format!("reused-result-id-{}", provider_type.as_str());
-            let (address, observations, server) =
-                spawn_antigravity_replay_upstream(false, None, 0).await;
-            let state = forwarder_test_state(&fixture);
-            let (provider_id, _, _) = install_antigravity_test_provider(
-                &state,
-                &fixture,
-                AppKind::Gemini,
-                provider_type,
-                format!("http://{address}"),
-            )
-            .await;
-            let share_id = format!("{fixture}-share");
-            install_antigravity_test_share(
-                &state,
-                &share_id,
-                AppKind::Gemini,
-                provider_type,
-                &provider_id,
-            )
-            .await;
-            let path = Some("models/gemini-3.5-flash-medium:generateContent".to_string());
-            let seed = forward_for_test_surface(
-                state.clone(),
-                ProxyRoute::Gemini,
-                provider_id.clone(),
-                path.clone(),
-                antigravity_replay_headers(&share_id, "same-session"),
-                antigravity_replay_seed_request(false),
-            )
-            .await
-            .unwrap();
-            assert_eq!(seed.status(), StatusCode::OK, "{fixture}");
-            let _ = collect_response_body(seed).await;
-
-            let continuation = Bytes::from(
-                json!({
-                    "contents": [
-                        {"role":"user","parts":[{"text":"look up"}]},
-                        {"role":"user","parts":[{"functionResponse":{
-                            "id":"call-a","name":"other_tool","response":{"ok":true}
-                        }}]}
-                    ],
-                    "stream":false
-                })
-                .to_string(),
-            );
-            let next = forward_for_test_surface(
-                state,
-                ProxyRoute::Gemini,
-                provider_id,
-                path,
-                antigravity_replay_headers(&share_id, "same-session"),
-                continuation,
-            )
-            .await
-            .unwrap();
-            assert_eq!(next.status(), StatusCode::OK, "{fixture}");
-            let _ = collect_response_body(next).await;
-
-            let observed = observations.lock().unwrap();
-            assert_eq!(observed.len(), 2, "{fixture}");
-            assert_eq!(
-                observed[1]
-                    .body
-                    .pointer("/request/contents/1/parts/0/functionResponse/name"),
-                Some(&json!("other_tool")),
-                "{fixture}"
-            );
-            assert!(
-                !observed[1]
-                    .body
-                    .to_string()
-                    .contains("opaque-antigravity-signature-a"),
-                "{fixture}: changed result name must not receive cached call"
-            );
-            assert!(observed
-                .iter()
-                .all(|request| request.authorization == "Bearer antigravity-access"));
-            drop(observed);
-            server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_stream_commits_replay_at_terminal_before_upstream_eof() {
-        let (address, observations, server) =
-            spawn_antigravity_replay_upstream(true, None, 0).await;
-        let state = forwarder_test_state("antigravity-stream-replay-terminal");
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "stream-replay",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-        let share_id = "antigravity-stream-replay-share";
-        install_antigravity_test_share(
-            &state,
-            share_id,
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            &provider_id,
-        )
-        .await;
-        let path = Some("models/gemini-3.5-flash-medium:streamGenerateContent".to_string());
-
-        let response = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id.clone(),
-            path.clone(),
-            antigravity_replay_headers(share_id, "stream-session"),
-            antigravity_replay_seed_request(true),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let mut body = response.into_body().into_data_stream();
-        let mut downstream = Vec::new();
-        while !String::from_utf8_lossy(&downstream).contains("finishReason") {
-            let chunk = tokio::time::timeout(Duration::from_secs(2), body.next())
-                .await
-                .expect("Antigravity terminal chunk must arrive before EOF")
-                .expect("Antigravity stream must remain open through terminal")
-                .unwrap();
-            downstream.extend_from_slice(&chunk);
-        }
-        drop(body);
-
-        let continuation = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            path,
-            antigravity_replay_headers(share_id, "stream-session"),
-            antigravity_replay_mixed_continuation_request(true),
-        )
-        .await
-        .unwrap();
-        assert_eq!(continuation.status(), StatusCode::OK);
-        let _ = collect_response_body(continuation).await;
-
-        let observations = observations.lock().unwrap();
-        assert_eq!(observations.len(), 2);
-        assert!(request_has_antigravity_replay(&observations[1].body));
-        assert_eq!(
-            observations[1]
-                .body
-                .pointer("/request/contents/3/parts/0/text"),
-            Some(&json!("keep this after the tool result"))
-        );
-        assert_eq!(
-            observations[1]
-                .body
-                .pointer("/request/contents/2/parts/0/functionResponse/id"),
-            Some(&json!("call-a"))
-        );
-        drop(observations);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_semantic_prelude_memory_exhaustion_rejects_before_commit_without_retry() {
-        let (address, requests, server) = spawn_antigravity_memory_stream_upstream().await;
-        let mut state = forwarder_test_state("antigravity-grounding-request-memory");
-        state = crate::state::ServerStateInner::configure_test_state(state, |state| {
-            state.request_body_limits.memory_budget_bytes = 16 * 1024;
-        });
-        let provider_id = install_antigravity_claude_test_provider(
-            &state,
-            "grounding-request-memory",
-            format!("http://{address}"),
-        )
-        .await;
-        let share_id = "antigravity-grounding-request-memory-share";
-        install_antigravity_test_share(
-            &state,
-            share_id,
-            AppKind::Claude,
-            ProviderType::AntigravityOAuth,
-            &provider_id,
-        )
-        .await;
-        let error = forward(
-            state,
-            ProxyRoute::ClaudeMessages,
-            None,
-            antigravity_share_headers(share_id),
-            Bytes::from_static(
-                br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"search with bounded memory"}],"tools":[{"type":"web_search_20250305","name":"web_search"}]}"#,
-            ),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
-        assert!(error.message.contains("CC_REQUEST_MEMORY_EXHAUSTED"));
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_grounding_state_exhaustion_terminates_stream_without_retry() {
-        let (address, requests, server) = spawn_antigravity_memory_stream_upstream().await;
-        let mut state = forwarder_test_state("antigravity-grounding-request-memory");
-        state = crate::state::ServerStateInner::configure_test_state(state, |state| {
-            state.request_body_limits.memory_budget_bytes = 256 * 1024;
-        });
-        let provider_id = install_antigravity_claude_test_provider(
-            &state,
-            "grounding-request-memory",
-            format!("http://{address}"),
-        )
-        .await;
-        let share_id = "antigravity-grounding-request-memory-share";
-        install_antigravity_test_share(
-            &state,
-            share_id,
-            AppKind::Claude,
-            ProviderType::AntigravityOAuth,
-            &provider_id,
-        )
-        .await;
-        let response = forward(
-            state,
-            ProxyRoute::ClaudeMessages,
-            None,
-            antigravity_share_headers(share_id),
-            Bytes::from_static(
-                br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"search with bounded memory"}],"tools":[{"type":"web_search_20250305","name":"web_search"}]}"#,
-            ),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let downstream = collect_response_body(response).await;
-        let downstream = String::from_utf8_lossy(&downstream);
-        assert!(
-            downstream.contains("tokenswitch_request_memory_exhausted"),
-            "{downstream}"
-        );
-        assert!(downstream.contains("\"status\":503"));
-        assert!(!downstream.contains("event: message_stop"));
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_session_accumulation_rolls_over_once_on_the_same_binding() {
-        for accumulation_responses in [1, usize::MAX] {
-            let (address, observations, server) =
-                spawn_antigravity_replay_upstream(false, None, accumulation_responses).await;
-            let state = forwarder_test_state(&format!(
-                "antigravity-session-rollover-{accumulation_responses}"
-            ));
-            let (provider_id, _, _) = install_antigravity_test_provider(
-                &state,
-                &format!("session-rollover-{accumulation_responses}"),
-                AppKind::Gemini,
-                ProviderType::AntigravityOAuth,
-                format!("http://{address}"),
-            )
-            .await;
-            let share_id = format!("antigravity-session-rollover-{accumulation_responses}");
-            install_antigravity_test_share(
-                &state,
-                &share_id,
-                AppKind::Gemini,
-                ProviderType::AntigravityOAuth,
-                &provider_id,
-            )
-            .await;
-
-            let response = forward_for_test_surface(
-                state,
-                ProxyRoute::Gemini,
-                provider_id,
-                Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-                antigravity_replay_headers(&share_id, "rollover-session"),
-                antigravity_replay_seed_request(false),
-            )
-            .await
-            .unwrap();
-            if accumulation_responses == 1 {
-                assert_eq!(response.status(), StatusCode::OK);
-            } else {
-                assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-            }
-            let _ = collect_response_body(response).await;
-
-            let observations = observations.lock().unwrap();
-            assert_eq!(observations.len(), 2, "rollover may retry only once");
-            assert!(observations
-                .iter()
-                .all(|observation| observation.authorization == "Bearer antigravity-access"));
-            let first = observations[0]
-                .body
-                .pointer("/request/sessionId")
-                .and_then(Value::as_str)
-                .unwrap();
-            let second = observations[1]
-                .body
-                .pointer("/request/sessionId")
-                .and_then(Value::as_str)
-                .unwrap();
-            assert_ne!(first, second);
-            drop(observations);
-            server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_session_contract_skips_count_tokens_and_web_search() {
-        let state = forwarder_test_state("antigravity-session-contract-exclusions");
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "session-contract-exclusions",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            "http://127.0.0.1:9".to_string(),
-        )
-        .await;
-        let execution = {
-            let providers = state.providers.read().await;
-            ProviderExecution::from_store(&providers, providers.providers[0].clone()).unwrap()
-        };
-        assert_eq!(execution.stored.provider.id, provider_id);
-        let request_context = UsageLogContext {
-            session_id: Some("contract-session".to_string()),
-            ..UsageLogContext::default()
-        };
-        let original =
-            Bytes::from_static(br#"{"model":"gemini-3.5-flash-medium","request":{"contents":[]}}"#);
-
-        let mut count_tokens = original.clone();
-        antigravity::apply_session_contract(
-            &execution,
-            ProxyRoute::ClaudeCountTokens,
-            &request_context,
-            0,
-            &mut count_tokens,
-        );
-        assert_eq!(count_tokens, original);
-
-        let mut search = Bytes::from_static(
-            br#"{"model":"gemini-3.5-flash-medium","requestType":"web_search","request":{"contents":[]}}"#,
-        );
-        let search_original = search.clone();
-        antigravity::apply_session_contract(
-            &execution,
-            ProxyRoute::Gemini,
-            &request_context,
-            0,
-            &mut search,
-        );
-        assert_eq!(search, search_original);
-
-        let mut inference = original;
-        antigravity::apply_session_contract(
-            &execution,
-            ProxyRoute::Gemini,
-            &request_context,
-            0,
-            &mut inference,
-        );
-        assert!(serde_json::from_slice::<Value>(&inference)
-            .unwrap()
-            .pointer("/request/sessionId")
-            .is_some());
-    }
-
-    #[test]
-    fn antigravity_retry_after_is_rounded_up_bounded_and_preserves_upstream() {
-        let limit = super::super::antigravity_retry::AntigravityRetryInfo {
-            kind: super::super::antigravity_retry::AntigravityLimitKind::RateLimit,
-            retry_delay_ms: 1_001,
-            model: "gemini-3.5-flash-medium".to_string(),
-        };
-        let mut headers = HeaderMap::new();
-        antigravity::install_retry_after(&mut headers, &limit);
-        assert_eq!(headers.get(RETRY_AFTER).unwrap(), "2");
-
-        headers.insert(RETRY_AFTER, HeaderValue::from_static("30"));
-        antigravity::install_retry_after(&mut headers, &limit);
-        assert_eq!(headers.get(RETRY_AFTER).unwrap(), "30");
-    }
-
-    #[tokio::test]
-    async fn gemini_v1internal_non_stream_wraps_and_aggregates_sse() {
-        let (address, observations, upstream_server) = spawn_gemini_v1internal_upstream(0).await;
-        let state = forwarder_test_state("gemini-v1internal-non-stream");
-        let (provider_id, _) = install_gemini_v1internal_test_provider(
-            &state,
-            "non-stream",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            true,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-pro:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(
-                br#"{"contents":[{"role":"user","parts":[{"text":"ping"}]}],"safetySettings":[{"category":"HARM_CATEGORY_HATE_SPEECH","threshold":"BLOCK_NONE"}]}"#,
-            ),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(
-            response
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok()),
-            Some("application/json")
-        );
-        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let body: Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(
-            body.pointer("/candidates/0/content/parts"),
-            Some(&json!([{"text": "Hello Gemini"}]))
-        );
-        assert_eq!(
-            body.pointer("/candidates/0/finishReason"),
-            Some(&json!("STOP"))
-        );
-        assert_eq!(
-            body.pointer("/usageMetadata/totalTokenCount"),
-            Some(&json!(3))
-        );
-        assert!(body.get("response").is_none());
-
-        let observations = observations.lock().unwrap().clone();
-        assert_eq!(observations.len(), 1);
-        let observation = &observations[0];
-        assert_eq!(observation.authorization, "Bearer gemini-initial-access");
-        assert_eq!(observation.uri, "/v1internal:streamGenerateContent?alt=sse");
-        assert_eq!(observation.body["project"], "gemini-v1internal-project");
-        assert_eq!(observation.body["model"], "gemini-2.5-pro");
-        assert_eq!(observation.body.as_object().unwrap().len(), 6);
-        assert!(observation.body.get("requestId").is_some());
-        assert_eq!(observation.body["userAgent"], "antigravity");
-        assert_eq!(observation.body["requestType"], "agent");
-        // Agy uses the existing Antigravity request contract, not the retired
-        // Gemini CLI passthrough contract: client safety overrides are removed.
-        assert!(observation
-            .body
-            .pointer("/request/safetySettings")
-            .is_none());
-        assert_eq!(
-            observation.body.pointer("/request/contents/0/parts/0/text"),
-            Some(&json!("ping"))
-        );
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_count_tokens_uses_ai_studio_oauth_without_project_discovery() {
-        let (address, observations, load_requests, upstream_server) =
-            spawn_gemini_count_tokens_upstream(0, false).await;
-        let state = forwarder_test_state("gemini-count-tokens-direct");
-        let (provider_id, _) = install_gemini_v1internal_test_provider(
-            &state,
-            "count-tokens-direct",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            false,
-        )
-        .await;
-        let share_id = "gemini-count-tokens-share".to_string();
-        let share_id_for_state = share_id.clone();
-        let provider_id_for_share = provider_id.clone();
-        state
-            .mutate_shares_immediate(move |shares| {
-                shares.shares.push(
-                    serde_json::from_value(json!({
-                        "id": share_id_for_state,
-                        "app": "gemini",
-                        "providerId": provider_id_for_share,
-                        "providerType": "agy_oauth",
-                        "ownerEmail": "owner@example.com",
-                        "enabled": true,
-                        "status": "active",
-                        "tokenLimit": 7,
-                        "bindings": [{
-                            "app": "gemini",
-                            "providerId": provider_id_for_share,
-                            "providerType": "agy_oauth"
-                        }],
-                        "userGrants": {
-                            "owner@example.com": {
-                                "email": "owner@example.com",
-                                "role": "owner",
-                                "active": true
-                            }
-                        }
-                    }))
-                    .unwrap(),
-                );
-            })
-            .await
-            .unwrap();
-        let mut headers = gemini_v1internal_downstream_headers();
-        headers.insert(
-            "x-tokenswitch-share-id",
-            HeaderValue::from_str(&share_id).unwrap(),
-        );
-        headers.insert(
-            "x-tokenswitch-user-email",
-            HeaderValue::from_static("owner@example.com"),
-        );
-        let response = forward(
-            state.clone(),
-            ProxyRoute::Gemini,
-            Some("models/gemini-2.5-pro:countTokens".to_string()),
-            headers,
-            Bytes::from_static(br#"{"contents":[{"role":"user","parts":[{"text":"count me"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let response_body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&response_body).unwrap(),
-            json!({"totalTokens": 7})
-        );
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let observations = observations.lock().unwrap().clone();
-        assert_eq!(observations.len(), 1);
-        assert_eq!(
-            observations[0].authorization,
-            "Bearer gemini-initial-access"
-        );
-        assert_eq!(
-            observations[0].uri,
-            "/v1beta/models/gemini-2.5-pro:countTokens"
-        );
-        assert_eq!(
-            observations[0].body.pointer("/contents/0/parts/0/text"),
-            Some(&json!("count me"))
-        );
-        assert!(observations[0].body.get("request").is_none());
-        assert!(observations[0].body.get("project").is_none());
-        assert!(state.usage_snapshot().await.logs.is_empty());
-        let shares = state.shares.read().await;
-        let share = shares
-            .shares
-            .iter()
-            .find(|candidate| candidate.id == share_id)
-            .unwrap();
-        assert_eq!(share.tokens_used, 0);
-        assert_eq!(share.requests_count, 0);
-        drop(shares);
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_count_tokens_embedded_error_returns_failure_status_and_outcome() {
-        let _ = crate::metrics::init();
-        let (address, observations, load_requests, upstream_server) =
-            spawn_gemini_count_tokens_upstream(0, true).await;
-        let state = forwarder_test_state("gemini-count-tokens-embedded-error");
-        let (provider_id, _) = install_gemini_v1internal_test_provider(
-            &state,
-            "count-tokens-embedded-error",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            false,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id.clone(),
-            Some("models/gemini-2.5-pro:countTokens".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"fail"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
-        let response_body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let response_body: Value = serde_json::from_slice(&response_body).unwrap();
-        assert_eq!(response_body.pointer("/error/code"), Some(&json!(429)));
-        assert_eq!(
-            response_body.pointer("/error/status"),
-            Some(&json!("RESOURCE_EXHAUSTED"))
-        );
-        assert_eq!(observations.lock().unwrap().len(), 1);
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
-        let metrics = crate::metrics::render();
-        let outcome = metrics
-            .lines()
-            .find(|line| {
-                line.starts_with("tokenswitch_provider_outcome_total")
-                    && line.contains("app=\"gemini\"")
-                    && line.contains("provider_type=\"agy_oauth\"")
-                    && line.contains("outcome=\"failure\"")
-            })
-            .unwrap_or_default();
-        assert!(outcome.contains("outcome=\"failure\""), "{metrics}");
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_count_tokens_401_refreshes_and_replays_same_account_once() {
-        let (token_url, token_requests, token_server) = spawn_gemini_refresh_server().await;
-        let (address, observations, load_requests, upstream_server) =
-            spawn_gemini_count_tokens_upstream(1, false).await;
-        let state = forwarder_test_state("gemini-count-tokens-401");
-        let (provider_id, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "count-tokens-401",
-            format!("http://{address}"),
-            token_url,
-            false,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-pro:countTokens".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"retry"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 0);
-        {
-            let observations = observations.lock().unwrap();
-            assert_eq!(observations.len(), 2);
-            assert_eq!(
-                observations
-                    .iter()
-                    .map(|observation| observation.authorization.as_str())
-                    .collect::<Vec<_>>(),
-                [
-                    "Bearer gemini-initial-access",
-                    "Bearer gemini-refreshed-access"
-                ]
-            );
-            assert!(observations.iter().all(|observation| {
-                observation.uri == "/v1beta/models/gemini-2.5-pro:countTokens"
-                    && observation.body.get("request").is_none()
-                    && observation.body.get("project").is_none()
-            }));
-        }
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        assert_eq!(
-            account.access_token.as_deref(),
-            Some("gemini-refreshed-access")
-        );
-        token_server.abort();
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_v1internal_stream_unwraps_response_frames() {
-        let (address, observations, upstream_server) = spawn_gemini_v1internal_upstream(0).await;
-        let state = forwarder_test_state("gemini-v1internal-stream");
-        let (provider_id, _) = install_gemini_v1internal_test_provider(
-            &state,
-            "stream",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            true,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-flash:streamGenerateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"role":"user","parts":[{"text":"ping"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let body = String::from_utf8(body.to_vec()).unwrap();
-        assert!(body.contains("\"text\":\"Hello \""));
-        assert!(body.contains("\"text\":\"Gemini\""));
-        assert!(body.contains("\"finishReason\":\"STOP\""));
-        assert!(!body.contains("\"response\":"), "{body}");
-        assert_eq!(observations.lock().unwrap().len(), 1);
-        upstream_server.abort();
-    }
-
     #[tokio::test]
     async fn cross_protocol_streaming_non_success_preserves_status_and_body() {
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
@@ -43472,7 +40844,7 @@ mod tests {
         let error_body =
             r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"quota exhausted"}}"#;
         let upstream = axum::Router::new().route(
-            "/v1internal:streamGenerateContent",
+            "/v1beta/models/fixture-model:streamGenerateContent",
             axum::routing::post(move || async move {
                 Response::builder()
                     .status(StatusCode::TOO_MANY_REQUESTS)
@@ -43485,23 +40857,20 @@ mod tests {
             axum::serve(listener, upstream).await.unwrap();
         });
         let state = forwarder_test_state("cross-protocol-stream-non-success");
-        let provider_id = install_antigravity_claude_test_provider(
-            &state,
-            "stream-non-success",
-            format!("http://{address}"),
-        )
-        .await;
+        let provider_id =
+            install_native_gemini_fixture(&state, format!("http://{address}"), true).await;
         let mut headers = HeaderMap::new();
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        let response = forward_for_test_surface(
+        let attempt = claude_timing_attempt(&state, ProxyRoute::Gemini, &provider_id).await;
+        let response = forward_with_attempt(
             state,
             ProxyRoute::ClaudeMessages,
-            provider_id,
             None,
             headers,
             Bytes::from_static(
-                br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"fail"}]}"#,
+                br#"{"model":"fixture-model","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"fail"}]}"#,
             ),
+            attempt,
         )
         .await
         .unwrap();
@@ -43511,699 +40880,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(body.as_ref(), error_body.as_bytes());
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_gemini_short_429_replays_once_on_the_same_account() {
-        let (address, authorizations, upstream_server) = spawn_antigravity_limit_upstream(
-            AntigravityLimitFixture::RateLimit,
-            1,
-            "models/gemini-3.5-flash-medium",
-            "0.001s",
-        )
-        .await;
-        let state = forwarder_test_state("antigravity-gemini-short-429");
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "gemini-short-429",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"retry"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let _ = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        assert_eq!(
-            authorizations.lock().unwrap().as_slice(),
-            ["Bearer antigravity-access", "Bearer antigravity-access"]
-        );
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_agy_claude_short_503_replays_once_on_the_same_account() {
-        let (address, authorizations, upstream_server) = spawn_antigravity_limit_upstream(
-            AntigravityLimitFixture::ModelCapacity,
-            1,
-            "publishers/anthropic/models/claude-sonnet-4-6",
-            "0.001s",
-        )
-        .await;
-        let state = forwarder_test_state("agy-claude-short-503");
-        let (provider_id, _, _) = install_antigravity_test_provider(
-            &state,
-            "agy-claude-short-503",
-            AppKind::Claude,
-            ProviderType::AgyOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::ClaudeMessages,
-            provider_id,
-            None,
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(
-                br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":false,"messages":[{"role":"user","content":"retry"}]}"#,
-            ),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let _ = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        assert_eq!(
-            authorizations.lock().unwrap().as_slice(),
-            ["Bearer antigravity-access", "Bearer antigravity-access"]
-        );
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_second_structured_limit_stops_after_one_replay() {
-        for (limit, provider_type, app, route, path, body, model) in [
-            (
-                AntigravityLimitFixture::RateLimit,
-                ProviderType::AntigravityOAuth,
-                AppKind::Gemini,
-                ProxyRoute::Gemini,
-                Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-                Bytes::from_static(br#"{"contents":[{"parts":[{"text":"reject"}]}]}"#),
-                "models/gemini-3.5-flash-medium",
-            ),
-            (
-                AntigravityLimitFixture::ModelCapacity,
-                ProviderType::AgyOAuth,
-                AppKind::Claude,
-                ProxyRoute::ClaudeMessages,
-                None,
-                Bytes::from_static(
-                    br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":false,"messages":[{"role":"user","content":"reject"}]}"#,
-                ),
-                "publishers/anthropic/models/claude-sonnet-4-6",
-            ),
-        ] {
-            let (address, authorizations, upstream_server) =
-                spawn_antigravity_limit_upstream(limit, usize::MAX, model, "0.001s").await;
-            let state = forwarder_test_state(&format!(
-                "antigravity-persistent-{}",
-                provider_type.as_str()
-            ));
-            let (provider_id, _, _) = install_antigravity_test_provider(
-                &state,
-                &format!("persistent-{}", provider_type.as_str()),
-                app,
-                provider_type,
-                format!("http://{address}"),
-            )
-            .await;
-            let response = forward_for_test_surface(
-                state,
-                route,
-                provider_id,
-                path,
-                gemini_v1internal_downstream_headers(),
-                body,
-            )
-            .await
-            .unwrap();
-            assert_eq!(response.status(), limit.status());
-            assert_eq!(authorizations.lock().unwrap().len(), 2);
-            upstream_server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_long_limit_cools_only_the_structured_share_runtime_model() {
-        let (address, authorizations, upstream_server) = spawn_antigravity_limit_upstream(
-            AntigravityLimitFixture::RateLimit,
-            usize::MAX,
-            "models/gemini-3.5-flash-medium",
-            "60s",
-        )
-        .await;
-        let state = forwarder_test_state("antigravity-long-share-model-cooldown");
-        let (provider_id, account_id, runtime_fingerprint) = install_antigravity_test_provider(
-            &state,
-            "long-share-model-cooldown",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-        let share_id = "antigravity-long-share";
-        install_antigravity_test_share(
-            &state,
-            share_id,
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            &provider_id,
-        )
-        .await;
-        let request = || {
-            forward(
-                state.clone(),
-                ProxyRoute::Gemini,
-                Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-                antigravity_share_headers(share_id),
-                Bytes::from_static(br#"{"contents":[{"parts":[{"text":"limited"}]}]}"#),
-            )
-        };
-        let first = request().await.unwrap();
-        assert_eq!(first.status(), StatusCode::TOO_MANY_REQUESTS);
-        assert_eq!(authorizations.lock().unwrap().len(), 1);
-
-        let now = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        let cooldown = state
-            .share_model_cooldown(
-                share_id,
-                &runtime_fingerprint,
-                "gemini-3.5-flash-medium",
-                now,
-            )
-            .expect("structured model scope must be cooled down");
-        assert_eq!(cooldown.reason, "rate_limit_exceeded");
-        assert!(cooldown.until_ms > now);
-        assert!(state
-            .share_model_cooldown(
-                "different-share",
-                &runtime_fingerprint,
-                "gemini-3.5-flash-medium",
-                now,
-            )
-            .is_none());
-        assert!(state
-            .share_model_cooldown(share_id, &runtime_fingerprint, "different-model", now)
-            .is_none());
-        assert!(state
-            .find_account_by_id(&account_id)
-            .await
-            .unwrap()
-            .rate_limited_until
-            .is_none());
-
-        let blocked = request().await.unwrap_err();
-        assert_eq!(blocked.status, StatusCode::TOO_MANY_REQUESTS);
-        assert!(blocked.message.contains("cooling down"));
-        assert_eq!(authorizations.lock().unwrap().len(), 1);
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_retry_rechecks_identity_generation_before_second_send() {
-        let (address, authorizations, upstream_server) = spawn_antigravity_limit_upstream(
-            AntigravityLimitFixture::ModelCapacity,
-            1,
-            "models/gemini-3.5-flash-medium",
-            "0.2s",
-        )
-        .await;
-        let state = forwarder_test_state("antigravity-stale-generation-retry");
-        let (provider_id, account_id, _) = install_antigravity_test_provider(
-            &state,
-            "stale-generation-retry",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-        let request = tokio::spawn(forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"stale"}]}]}"#),
-        ));
-        tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if authorizations.lock().unwrap().len() == 1 {
-                    break;
-                }
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        state
-            .mutate_accounts_immediate(move |accounts| {
-                let account = accounts
-                    .accounts
-                    .iter_mut()
-                    .find(|account| account.id == account_id)
-                    .unwrap();
-                account.auth_identity_generation += 1;
-            })
-            .await
-            .unwrap();
-
-        let error = request.await.unwrap().unwrap_err();
-        assert_eq!(error.status, StatusCode::CONFLICT);
-        assert!(
-            error.message.contains("changed") && error.message.contains("binding"),
-            "{}",
-            error.message
-        );
-        assert_eq!(authorizations.lock().unwrap().len(), 1);
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_late_capacity_response_cannot_write_new_bearer_evidence() {
-        let entered = Arc::new(tokio::sync::Notify::new());
-        let release = Arc::new(tokio::sync::Notify::new());
-        let entered_for_route = Arc::clone(&entered);
-        let release_for_route = Arc::clone(&release);
-        let authorizations = Arc::new(StdMutex::new(Vec::new()));
-        let authorizations_for_route = Arc::clone(&authorizations);
-        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let app = axum::Router::new().fallback(axum::routing::post(move |headers: HeaderMap| {
-            let entered = Arc::clone(&entered_for_route);
-            let release = Arc::clone(&release_for_route);
-            let authorizations = Arc::clone(&authorizations_for_route);
-            async move {
-                authorizations.lock().unwrap().push(
-                    headers
-                        .get("authorization")
-                        .and_then(|value| value.to_str().ok())
-                        .unwrap_or_default()
-                        .to_string(),
-                );
-                entered.notify_one();
-                release.notified().await;
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(json!({
-                        "error": {
-                            "code": 503,
-                            "status": "UNAVAILABLE",
-                            "message": "old bearer capacity response",
-                            "details": [
-                                {
-                                    "@type": "type.googleapis.com/google.rpc.ErrorInfo",
-                                    "reason": "MODEL_CAPACITY_EXHAUSTED",
-                                    "metadata": {"model": "models/gemini-3.5-flash-medium"}
-                                },
-                                {
-                                    "@type": "type.googleapis.com/google.rpc.RetryInfo",
-                                    "retryDelay": "60s"
-                                }
-                            ]
-                        }
-                    })),
-                )
-            }
-        }));
-        let upstream_server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let state = forwarder_test_state("antigravity-late-capacity-evidence");
-        let (provider_id, account_id, _) = install_antigravity_test_provider(
-            &state,
-            "late-capacity-evidence",
-            AppKind::Gemini,
-            ProviderType::AntigravityOAuth,
-            format!("http://{address}"),
-        )
-        .await;
-        let request = tokio::spawn(forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-3.5-flash-medium:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"capacity"}]}]}"#),
-        ));
-        tokio::time::timeout(Duration::from_secs(2), entered.notified())
-            .await
-            .unwrap();
-        state
-            .mutate_accounts_immediate(|accounts| {
-                let account = accounts
-                    .accounts
-                    .iter_mut()
-                    .find(|account| account.id == account_id)
-                    .unwrap();
-                account.access_token = Some("new-bearer".to_string());
-            })
-            .await
-            .unwrap();
-        release.notify_one();
-        let response = request.await.unwrap().unwrap();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            authorizations.lock().unwrap().as_slice(),
-            ["Bearer antigravity-access"]
-        );
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        let key = crate::domain::accounts::capability_evidence::observation_key(
-            crate::domain::accounts::capability_evidence::ANTIGRAVITY_CODE_PLAN_CAPABILITY,
-            crate::domain::accounts::capability_evidence::MODEL_CAPACITY_DIMENSION,
-        );
-        assert!(!account.capability_observations.contains_key(&key));
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn antigravity_embedded_stream_error_terminates_claude_and_records_failure() {
-        let _ = crate::metrics::init();
-        let (address, upstream_server) = spawn_gemini_embedded_error_upstream().await;
-        let state = forwarder_test_state("antigravity-embedded-stream-error");
-        let provider_id = install_antigravity_claude_test_provider(
-            &state,
-            "embedded-stream-error",
-            format!("http://{address}"),
-        )
-        .await;
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        let error = forward_for_test_surface(
-            state,
-            ProxyRoute::ClaudeMessages,
-            provider_id.clone(),
-            None,
-            headers,
-            Bytes::from_static(
-                br#"{"model":"claude-sonnet-4-6","max_tokens":64,"stream":true,"messages":[{"role":"user","content":"fail"}]}"#,
-            ),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.status, StatusCode::BAD_GATEWAY);
-        assert!(error.message.contains("embedded stream failure"));
-        let metrics = crate::metrics::render();
-        let outcome = metrics
-            .lines()
-            .find(|line| {
-                line.starts_with("tokenswitch_provider_outcome_total")
-                    && line.contains("app=\"claude\"")
-                    && line.contains("provider_type=\"antigravity_oauth\"")
-                    && line.contains("outcome=\"failure\"")
-            })
-            .unwrap_or_default();
-        assert!(outcome.contains("outcome=\"failure\""), "{metrics}");
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn concurrent_gemini_first_requests_share_project_discovery_and_persist_it() {
-        let (address, load_requests, inference_requests, upstream_server) =
-            spawn_gemini_project_discovery_upstream(0).await;
-        let state = forwarder_test_state("gemini-v1internal-project-discovery");
-        let (provider_id, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "project-discovery",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            false,
-        )
-        .await;
-        let request = || {
-            forward_for_test_surface(
-                state.clone(),
-                ProxyRoute::Gemini,
-                provider_id.clone(),
-                Some("models/gemini-2.5-pro:generateContent".to_string()),
-                gemini_v1internal_downstream_headers(),
-                Bytes::from_static(br#"{"contents":[{"parts":[{"text":"discover"}]}]}"#),
-            )
-        };
-        let (first, second) = tokio::join!(request(), request());
-        let first = first.unwrap();
-        let second = second.unwrap();
-        assert_eq!(first.status(), StatusCode::OK);
-        assert_eq!(second.status(), StatusCode::OK);
-        let _ = axum::body::to_bytes(first.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let _ = axum::body::to_bytes(second.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(
-            inference_requests.load(std::sync::atomic::Ordering::SeqCst),
-            2
-        );
-
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        assert_eq!(
-            crate::domain::accounts::store::gemini_v1internal_project_id(&account).as_deref(),
-            Some("gemini-discovered-project")
-        );
-        let persisted =
-            crate::domain::accounts::store::AccountStore::load_or_default(&state.config_dir)
-                .unwrap();
-        let persisted = persisted
-            .find_for_provider(ProviderType::AgyOAuth, Some(&account_id))
-            .unwrap();
-        assert_eq!(
-            crate::domain::accounts::store::gemini_v1internal_project_id(persisted).as_deref(),
-            Some("gemini-discovered-project")
-        );
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_project_commit_failure_is_coalesced_and_cooled_down() {
-        let (address, load_requests, _, upstream_server) =
-            spawn_gemini_project_discovery_upstream(0).await;
-        let state = forwarder_test_state("gemini-v1internal-project-commit-failure");
-        let (_, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "project-commit-failure",
-            format!("http://{address}"),
-            "http://127.0.0.1:9/token".to_string(),
-            false,
-        )
-        .await;
-        state.inject_gemini_project_commit_failures(1);
-
-        let first = state.ensure_gemini_v1internal_project(ProviderType::AgyOAuth, &account_id);
-        let second = state.ensure_gemini_v1internal_project(ProviderType::AgyOAuth, &account_id);
-        let (first, second) = tokio::join!(first, second);
-        for result in [first, second] {
-            assert!(matches!(
-                result,
-                Err(ManagedAccountRefreshError::Refresh {
-                    status_code: 500,
-                    retry_after_ms: Some(_),
-                    ..
-                })
-            ));
-        }
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-
-        let cooled_down = state
-            .ensure_gemini_v1internal_project(ProviderType::AgyOAuth, &account_id)
-            .await;
-        assert!(matches!(
-            cooled_down,
-            Err(ManagedAccountRefreshError::Refresh {
-                status_code: 500,
-                retry_after_ms: Some(_),
-                ..
-            })
-        ));
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_project_refresh_commit_failure_is_shared_without_token_reuse() {
-        let (token_url, token_requests, token_server) = spawn_gemini_refresh_server().await;
-        let (address, load_requests, _, upstream_server) =
-            spawn_gemini_project_discovery_upstream(1).await;
-        let state = forwarder_test_state("gemini-v1internal-project-refresh-commit-failure");
-        let (_, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "project-refresh-commit-failure",
-            format!("http://{address}"),
-            token_url,
-            false,
-        )
-        .await;
-        state.inject_account_refresh_persist_failures(1);
-
-        let first = state.ensure_gemini_v1internal_project(ProviderType::AgyOAuth, &account_id);
-        let second = state.ensure_gemini_v1internal_project(ProviderType::AgyOAuth, &account_id);
-        let (first, second) = tokio::join!(first, second);
-        for result in [first, second] {
-            assert!(matches!(
-                result,
-                Err(ManagedAccountRefreshError::CredentialPersistenceDegraded)
-                    | Err(ManagedAccountRefreshError::Refresh {
-                        status_code: 503,
-                        ..
-                    })
-            ));
-        }
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        assert_eq!(
-            account.refresh_token.as_deref(),
-            Some("gemini-refreshed-refresh")
-        );
-        token_server.abort();
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_project_discovery_401_refreshes_same_account_once() {
-        let (token_url, token_requests, token_server) = spawn_gemini_refresh_server().await;
-        let (address, load_requests, inference_requests, upstream_server) =
-            spawn_gemini_project_discovery_upstream(1).await;
-        let state = forwarder_test_state("gemini-v1internal-project-discovery-401");
-        let (provider_id, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "project-discovery-401",
-            format!("http://{address}"),
-            token_url,
-            false,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-pro:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"recover"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let _ = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        assert_eq!(load_requests.load(std::sync::atomic::Ordering::SeqCst), 2);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        assert_eq!(
-            inference_requests.load(std::sync::atomic::Ordering::SeqCst),
-            1
-        );
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        assert_eq!(
-            account.access_token.as_deref(),
-            Some("gemini-refreshed-access")
-        );
-        assert_eq!(
-            crate::domain::accounts::store::gemini_v1internal_project_id(&account).as_deref(),
-            Some("gemini-discovered-project")
-        );
-        token_server.abort();
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_v1internal_401_refreshes_once_and_replays_same_binding() {
-        let (token_url, token_requests, token_server) = spawn_gemini_refresh_server().await;
-        let (address, observations, upstream_server) = spawn_gemini_v1internal_upstream(1).await;
-        let state = forwarder_test_state("gemini-v1internal-401");
-        let (provider_id, account_id) = install_gemini_v1internal_test_provider(
-            &state,
-            "refresh-once",
-            format!("http://{address}"),
-            token_url,
-            true,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state.clone(),
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-pro:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"retry"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        {
-            let observations = observations.lock().unwrap();
-            assert_eq!(observations.len(), 2);
-            assert_eq!(
-                observations
-                    .iter()
-                    .map(|observation| observation.authorization.as_str())
-                    .collect::<Vec<_>>(),
-                [
-                    "Bearer gemini-initial-access",
-                    "Bearer gemini-refreshed-access"
-                ]
-            );
-            assert!(observations
-                .iter()
-                .all(|observation| observation.body["project"] == "gemini-v1internal-project"));
-        }
-        let account = state.find_account_by_id(&account_id).await.unwrap();
-        assert_eq!(
-            account.access_token.as_deref(),
-            Some("gemini-refreshed-access")
-        );
-        token_server.abort();
-        upstream_server.abort();
-    }
-
-    #[tokio::test]
-    async fn gemini_v1internal_second_401_stops_without_another_refresh() {
-        let (token_url, token_requests, token_server) = spawn_gemini_refresh_server().await;
-        let (address, observations, upstream_server) =
-            spawn_gemini_v1internal_upstream(usize::MAX).await;
-        let state = forwarder_test_state("gemini-v1internal-second-401");
-        let (provider_id, _) = install_gemini_v1internal_test_provider(
-            &state,
-            "second-401",
-            format!("http://{address}"),
-            token_url,
-            true,
-        )
-        .await;
-        let response = forward_for_test_surface(
-            state,
-            ProxyRoute::Gemini,
-            provider_id,
-            Some("models/gemini-2.5-pro:generateContent".to_string()),
-            gemini_v1internal_downstream_headers(),
-            Bytes::from_static(br#"{"contents":[{"parts":[{"text":"reject"}]}]}"#),
-        )
-        .await
-        .unwrap();
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        assert_eq!(token_requests.load(std::sync::atomic::Ordering::SeqCst), 1);
-        let observations = observations.lock().unwrap();
-        assert_eq!(observations.len(), 2);
-        assert_eq!(
-            observations[0].authorization,
-            "Bearer gemini-initial-access"
-        );
-        assert_eq!(
-            observations[1].authorization,
-            "Bearer gemini-refreshed-access"
-        );
-        drop(observations);
-        token_server.abort();
         upstream_server.abort();
     }
 
@@ -46330,7 +43006,7 @@ mod tests {
     ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
         let cancellation = Arc::new(StdMutex::new(cancellation));
         let share_id = format!("{}-share", execution.stored.provider.id);
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             &share_id,
             AppKind::Codex,
@@ -46593,7 +43269,6 @@ mod tests {
                 plan,
                 quota_source_fence: None,
                 codex_quota_target: None,
-                antigravity_client_identity: None,
             },
         )
     }
@@ -47460,7 +44135,7 @@ mod tests {
         let (state, execution) = codex_bridge_test_context(name, format!("http://{address}")).await;
         let provider_id = execution.stored.provider.id.clone();
         let share_id = "terminal-without-eof-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -47542,7 +44217,7 @@ mod tests {
             codex_bridge_test_context(name, format!("http://{}", upstream.address)).await;
         let provider_id = execution.stored.provider.id.clone();
         let share_id = "done-without-responses-terminal-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -49769,7 +46444,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         )
         .await;
         let share_id = "deepseek-session-rebuild-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -49844,7 +46519,7 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         )
         .await;
         let share_id = "deepseek-session-401-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Claude,
@@ -54109,7 +50784,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .await;
         let share_id = "grok-shared-image-decode-memory-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -55759,7 +52434,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             codex_bridge_test_context(name, format!("http://{}", upstream.address)).await;
         let provider_id = execution.stored.provider.id.clone();
         let share_id = format!("{name}-share");
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             &share_id,
             AppKind::Codex,
@@ -59827,7 +56502,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .await;
         let share_id = "grok-http-replay-memory-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -59931,7 +56606,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
             state.replace_provider_store_for_test(providers).await;
         }
         let share_id = "grok-http-reasoning-replay-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -60042,7 +56717,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .await;
         let share_id = "grok-replay-bearer-boundary-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -60117,7 +56792,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .await;
         let share_id = "grok-replay-late-bearer-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,
@@ -60229,7 +56904,7 @@ data: {"type":"response.completed","response":{"id":"resp-hydrate","output":[{"i
         )
         .await;
         let share_id = "grok-sse-reasoning-replay-share";
-        install_antigravity_test_share(
+        install_bound_test_share(
             &state,
             share_id,
             AppKind::Codex,

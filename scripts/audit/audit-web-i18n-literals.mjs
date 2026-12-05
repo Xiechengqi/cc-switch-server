@@ -18,7 +18,6 @@ const MAX_TOTAL = Number(process.env.WEB_I18N_MAX_VISIBLE_LITERALS || 49);
 const MAX_PARTIAL_KEYS = Number(process.env.WEB_I18N_MAX_PARTIAL_KEYS || 207);
 const LANGUAGES = ["en", "zh", "zh-TW", "ja"];
 const ACCOUNT_TRANSLATION_NAMESPACES = [
-  "antigravityOauth",
   "claudeOauth",
   "codexOauth",
   "copilot",

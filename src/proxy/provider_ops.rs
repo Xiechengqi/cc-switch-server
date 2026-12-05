@@ -37,8 +37,6 @@ pub(crate) struct ProviderExecution {
     pub plan: Arc<ProviderRuntimePlan>,
     pub quota_source_fence: Option<crate::domain::sharing::quota_cycle::QuotaSourceFence>,
     pub codex_quota_target: Option<(crate::domain::accounts::codex_quota::CodexQuotaTarget, i64)>,
-    pub antigravity_client_identity:
-        Option<crate::domain::antigravity_identity::AntigravityClientIdentity>,
 }
 
 pub(crate) struct PreparedProviderRequest {
@@ -82,7 +80,7 @@ impl ProviderExecution {
         store: &ProviderStore,
         stored: StoredProvider,
     ) -> Result<Self, ProxyError> {
-        if let Some(error) = ProxyError::retired_cursor(stored.provider_type) {
+        if let Some(error) = ProxyError::retired_provider(stored.provider_type) {
             return Err(error);
         }
         stored
@@ -133,15 +131,6 @@ impl ProviderExecution {
                 ),
             })?;
         Ok(Self {
-            antigravity_client_identity: matches!(
-                stored.provider_type,
-                ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-            )
-            .then(|| {
-                crate::domain::antigravity_identity::antigravity_client_identity_for(
-                    stored.provider_type,
-                )
-            }),
             stored,
             plan,
             quota_source_fence: None,
@@ -298,7 +287,6 @@ impl ProviderExecution {
                         AppKind::Codex | AppKind::Gemini => "openai_chat",
                     })
                 }
-                "special.antigravity" | "special.agy" => Some("gemini_native"),
                 "oauth.kimi_code" => Some(match self.plan.provider_key.app {
                     AppKind::Claude => "anthropic",
                     AppKind::Codex | AppKind::Gemini => "openai_chat",
@@ -700,11 +688,7 @@ impl ProviderExecution {
         &self,
         headers: &mut Vec<(String, String)>,
     ) -> Result<(), ProxyError> {
-        super::outbound_identity::finalize_headers_for_antigravity_identity(
-            &self.plan,
-            headers,
-            self.antigravity_client_identity.as_ref(),
-        )
+        super::outbound_identity::finalize_headers(&self.plan, headers)
     }
 
     pub fn enforce_model_policy(&self, request: &mut AdapterRequest) -> Result<(), ProxyError> {
@@ -762,14 +746,13 @@ impl ProviderExecution {
         endpoint: &mut String,
         headers: &mut Vec<(String, String)>,
     ) -> Result<(), ProxyError> {
-        adapters::finalize_runtime_protocol_auth_for_antigravity_identity(
+        adapters::finalize_runtime_protocol_auth(
             &self.plan,
             &self.stored,
             accounts,
             request,
             endpoint,
             headers,
-            self.antigravity_client_identity.as_ref(),
         )
     }
 
@@ -1445,7 +1428,6 @@ mod tests {
         ProviderExecution {
             quota_source_fence: None,
             codex_quota_target: None,
-            antigravity_client_identity: None,
             stored: StoredProvider {
                 app: AppKind::Codex,
                 provider: Provider {
@@ -1532,7 +1514,6 @@ mod tests {
         ProviderExecution {
             quota_source_fence: None,
             codex_quota_target: None,
-            antigravity_client_identity: None,
             stored,
             plan: Arc::new(plan),
         }
@@ -1568,7 +1549,6 @@ mod tests {
         let execution = ProviderExecution {
             quota_source_fence: None,
             codex_quota_target: None,
-            antigravity_client_identity: None,
             stored: StoredProvider {
                 app: AppKind::Codex,
                 provider: Provider {

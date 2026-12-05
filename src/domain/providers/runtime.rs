@@ -607,9 +607,7 @@ pub fn compile_runtime_plan_with_defaults(
     accounts: &AccountStore,
     defaults: &ProviderRuntimeDefaults,
 ) -> anyhow::Result<ProviderRuntimePlan> {
-    if stored.provider_type.is_retired_cursor() {
-        stored.provider_type.ensure_active()?;
-    }
+    stored.provider_type.ensure_active()?;
     anyhow::ensure!(
         stored.has_current_client_profile(),
         "This Provider does not support the Gemini API"
@@ -653,10 +651,6 @@ pub fn compile_runtime_plan_with_defaults(
         )
     };
 
-    if let Some((_, reason)) = stored.provider_type.retirement() {
-        configuration_state = RuntimeConfigurationState::NeedsAttention;
-        warnings.push(reason.to_owned());
-    }
     let driver = provider_registry()
         .drivers
         .iter()
@@ -1574,9 +1568,7 @@ fn default_base_url(provider_type: ProviderType) -> Option<&'static str> {
         ProviderType::CodexOAuth => Some("https://chatgpt.com/backend-api/codex"),
         ProviderType::Gemini => Some("https://generativelanguage.googleapis.com"),
         ProviderType::GeminiCli => Some("https://cloudcode-pa.googleapis.com"),
-        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => {
-            Some("https://daily-cloudcode-pa.googleapis.com")
-        }
+        ProviderType::AntigravityOAuth | ProviderType::AgyOAuth => None,
         ProviderType::OpenRouter => Some("https://openrouter.ai/api"),
         ProviderType::GitHubCopilot => Some("https://api.githubcopilot.com"),
         ProviderType::DeepSeekAccount => Some("https://chat.deepseek.com"),
@@ -2534,14 +2526,10 @@ mod tests {
                     .find(|stored| stored.app == profile.app && stored.provider.id == provider_id)
                     .unwrap();
                 let plan = compile_runtime_plan(stored, &accounts);
-                if stored.provider_type.is_retired_cursor() {
-                    assert!(plan.unwrap_err().to_string().contains("Cursor is retired"));
-                } else {
-                    assert_eq!(
-                        plan.unwrap().configuration_state,
-                        RuntimeConfigurationState::NeedsAttention
-                    );
-                }
+                assert_eq!(
+                    plan.unwrap_err().to_string(),
+                    stored.provider_type.retirement().unwrap().1
+                );
                 continue;
             }
             let plan = index.get(profile.app, &provider_id).unwrap();
@@ -2549,26 +2537,6 @@ mod tests {
             assert!(!plan.runtime_fingerprint.is_empty());
             assert!(plan.transport_policy.direct_connection);
         }
-    }
-
-    #[test]
-    fn antigravity_pool_configuration_is_typed_and_part_of_runtime_fingerprint() {
-        let profile = profile_by_id("gemini.antigravity_oauth").unwrap();
-        let mut accounts = AccountStore::default();
-        let mut stored = provider_for_profile(profile, 77, &mut accounts);
-        stored.provider.settings_config["transport"] = json!({
-            "connectionPoolEnabled": true,
-            "poolIdleTimeoutMs": 30_000,
-            "poolMaxIdlePerHost": 2
-        });
-        let first = compile_runtime_plan(&stored, &accounts).unwrap();
-        assert_eq!(first.transport_policy.connection_pool_enabled, Some(true));
-        assert_eq!(first.transport_policy.pool_idle_timeout_ms, Some(30_000));
-        assert_eq!(first.transport_policy.pool_max_idle_per_host, Some(2));
-
-        stored.provider.settings_config["transport"]["poolIdleTimeoutMs"] = json!(40_000);
-        let changed = compile_runtime_plan(&stored, &accounts).unwrap();
-        assert_ne!(first.runtime_fingerprint, changed.runtime_fingerprint);
     }
 
     #[test]

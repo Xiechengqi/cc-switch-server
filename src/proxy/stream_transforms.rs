@@ -7,7 +7,7 @@ use crate::domain::providers::{model::ProviderType, store::StoredProvider};
 
 use super::adapters::{
     downstream_format_for_route, encode_stream_frames, transform_stream_value,
-    unwrap_gemini_v1internal_value, upstream_format_for_route, UpstreamFormat,
+    upstream_format_for_route, UpstreamFormat,
 };
 use super::gemini_grounding::{scalar_range_for_cited_text, GroundingAccumulator, TextMapping};
 use super::reasoning_bridge::{
@@ -38,9 +38,7 @@ pub(super) struct StreamEventTransformer {
     chat_compat: Option<super::openai_chat_compat::OpenAiChatStreamCanonicalizer>,
     bridged_chat_terminal: Option<super::openai_chat_compat::ChatStreamTerminal>,
     copilot_items: Option<CopilotItemIds>,
-    unwrap_v1internal: bool,
     gemini_terminal: Option<GeminiStreamTerminalState>,
-    tos_violation: bool,
 }
 
 impl StreamEventTransformer {
@@ -64,9 +62,6 @@ impl StreamEventTransformer {
         }
     }
 
-    pub(super) fn tos_violation(&self) -> bool {
-        self.tos_violation
-    }
     pub(super) fn retained_bytes(&self) -> usize {
         let bridge = self
             .bridge
@@ -135,10 +130,6 @@ impl StreamEventTransformer {
         upstream: Option<UpstreamFormat>,
     ) -> Self {
         let downstream = downstream_format_for_route(route);
-        let unwrap_v1internal =
-            super::adapters::is_gemini_v1internal_provider_type(stored.provider_type);
-        let gemini_terminal =
-            unwrap_v1internal.then(|| GeminiStreamTerminalState::for_v1internal_route(route));
         let bridge = match (upstream, downstream) {
             (Some(UpstreamFormat::OpenAiResponses), UpstreamFormat::OpenAiResponses)
                 if stored.provider_type == ProviderType::GrokOAuth
@@ -267,9 +258,7 @@ impl StreamEventTransformer {
                 && route == ProxyRoute::CodexResponses
                 && upstream == Some(UpstreamFormat::OpenAiResponses))
             .then(CopilotItemIds::new),
-            unwrap_v1internal,
-            gemini_terminal,
-            tos_violation: false,
+            gemini_terminal: None,
         }
     }
 
@@ -324,18 +313,12 @@ impl StreamEventTransformer {
         if let Some(items) = &mut self.copilot_items {
             return items.push(chunk);
         }
-        if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
+        if self.gemini_terminal.is_some() {
             return self.native_gemini_bytes(chunk, false);
         }
         let output = match self.upstream {
             None => chunk,
-            Some(upstream)
-                if upstream == self.downstream
-                    && !self.unwrap_v1internal
-                    && self.bridge.is_none() =>
-            {
-                chunk
-            }
+            Some(upstream) if upstream == self.downstream && self.bridge.is_none() => chunk,
             Some(_) => {
                 self.buffer.extend_from_slice(&chunk);
                 self.drain_complete_events(false)?
@@ -351,13 +334,13 @@ impl StreamEventTransformer {
         if let Some(items) = &mut self.copilot_items {
             return items.finish();
         }
-        if self.gemini_terminal.is_some() && !self.unwrap_v1internal {
+        if self.gemini_terminal.is_some() {
             return self.native_gemini_bytes(Bytes::new(), true);
         }
         let passthrough = self.upstream.is_none()
-            || self.upstream.is_some_and(|upstream| {
-                upstream == self.downstream && !self.unwrap_v1internal && self.bridge.is_none()
-            });
+            || self
+                .upstream
+                .is_some_and(|upstream| upstream == self.downstream && self.bridge.is_none());
         let output = if passthrough {
             Bytes::new()
         } else {
@@ -458,21 +441,12 @@ impl StreamEventTransformer {
                 None => encode_stream_frames(&[StreamFrame::done()]),
             });
         }
-        let mut value = serde_json::from_str::<Value>(&payload).map_err(|error| {
+        let value = serde_json::from_str::<Value>(&payload).map_err(|error| {
             crate::metrics::record_stream_transform_protocol_error("invalid_json");
             ProxyError::bad_gateway(format!("upstream SSE data is not valid JSON: {error}"))
         })?;
         if let Some(terminal) = self.bridged_chat_terminal.as_mut() {
             terminal.observe(&value, false)?;
-        }
-        if self.unwrap_v1internal {
-            self.tos_violation |=
-                crate::domain::accounts::antigravity_access::is_tos_violation(&value);
-            if let Some(error) = super::adapters::google_embedded_error(&value) {
-                crate::metrics::record_stream_transform_protocol_error("embedded_google_error");
-                return Err(error);
-            }
-            value = unwrap_gemini_v1internal_value(value);
         }
         if let Some(terminal) = self.gemini_terminal.as_mut() {
             terminal.observe(&value)?;
@@ -6908,7 +6882,7 @@ mod tests {
 
     include!("stream_transforms/gemini_r6_tests.rs");
 
-    fn gemini_v1internal_stored_provider(
+    fn fixture_stored_provider(
         app: crate::domain::providers::model::AppKind,
         provider_type: crate::domain::providers::model::ProviderType,
     ) -> StoredProvider {
@@ -6940,29 +6914,8 @@ mod tests {
             chat_compat: None,
             bridged_chat_terminal: None,
             copilot_items: None,
-            unwrap_v1internal: false,
             gemini_terminal: None,
-            tos_violation: false,
         }
-    }
-
-    #[test]
-    fn antigravity_transform_reports_buffered_web_search_state() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Claude,
-            crate::domain::providers::model::ProviderType::AntigravityOAuth,
-        );
-        let tool_context = transforms::responses_tool_context(&json!({
-            "tools": [{"googleSearch": {}}]
-        }));
-        let mut transformer =
-            StreamEventTransformer::new(&stored, ProxyRoute::ClaudeMessages, tool_context);
-        let chunk = Bytes::from(
-            "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"buffer until grounding arrives\"}]}}]}}\n\n",
-        );
-
-        assert!(transformer.push(chunk).unwrap().is_empty());
-        assert!(transformer.retained_bytes() > 0);
     }
 
     #[test]
@@ -7005,212 +6958,6 @@ mod tests {
     }
 
     #[test]
-    fn gemini_v1internal_gemini_cli_stream_unwraps_at_every_chunk_boundary() {
-        let wire = concat!(
-            "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"hello\"}]},\"finishReason\":\"STOP\"}],",
-            "\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":1}}}\r\n\r\n"
-        );
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Gemini,
-            crate::domain::providers::model::ProviderType::GeminiCli,
-        );
-
-        for split in 1..wire.len() {
-            let mut transformer = StreamEventTransformer::new(
-                &stored,
-                ProxyRoute::Gemini,
-                transforms::ResponsesToolContext::default(),
-            );
-            let mut output = transformer
-                .push(Bytes::copy_from_slice(&wire.as_bytes()[..split]))
-                .unwrap()
-                .to_vec();
-            output.extend_from_slice(
-                &transformer
-                    .push(Bytes::copy_from_slice(&wire.as_bytes()[split..]))
-                    .unwrap(),
-            );
-            output.extend_from_slice(&transformer.finish().unwrap());
-            let output = String::from_utf8(output).unwrap();
-            assert!(output.contains("\"text\":\"hello\""), "split={split}");
-            assert!(
-                output.contains("\"finishReason\":\"STOP\""),
-                "split={split}"
-            );
-            assert!(output.contains("\"promptTokenCount\":2"), "split={split}");
-            assert!(!output.contains("\"response\":"), "split={split}");
-        }
-    }
-
-    #[test]
-    fn gemini_v1internal_same_format_rejects_truncated_eof_and_done() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Gemini,
-            crate::domain::providers::model::ProviderType::GeminiCli,
-        );
-        let partial = Bytes::from_static(
-            b"data: {\"response\":{\"candidates\":[{\"index\":0,\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}}\n\n",
-        );
-
-        let mut eof = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::Gemini,
-            transforms::ResponsesToolContext::default(),
-        );
-        assert!(!eof.push(partial.clone()).unwrap().is_empty());
-        let error = eof.finish().unwrap_err();
-        assert_eq!(error.status, axum::http::StatusCode::BAD_GATEWAY);
-        assert!(error.message.contains("terminal candidate"));
-
-        let mut done = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::Gemini,
-            transforms::ResponsesToolContext::default(),
-        );
-        assert!(!done.push(partial).unwrap().is_empty());
-        let error = done
-            .push(Bytes::from_static(b"data: [DONE]\n\n"))
-            .unwrap_err();
-        assert_eq!(error.status, axum::http::StatusCode::BAD_GATEWAY);
-        assert!(error.message.contains("terminal candidate"));
-    }
-
-    #[test]
-    fn gemini_v1internal_same_format_accepts_blocked_prompt_terminal() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Gemini,
-            crate::domain::providers::model::ProviderType::GeminiCli,
-        );
-        let mut transformer = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::Gemini,
-            transforms::ResponsesToolContext::default(),
-        );
-        let output = transformer
-            .push(Bytes::from_static(
-                b"data: {\"response\":{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}}\n\n",
-            ))
-            .unwrap();
-        assert!(String::from_utf8_lossy(&output).contains("\"blockReason\":\"SAFETY\""));
-        assert!(transformer.finish().unwrap().is_empty());
-    }
-
-    #[test]
-    fn gemini_v1internal_blocked_prompt_bridges_to_claude_refusal() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Claude,
-            crate::domain::providers::model::ProviderType::AntigravityOAuth,
-        );
-        let mut transformer = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::ClaudeMessages,
-            transforms::ResponsesToolContext::default(),
-        );
-        let mut output = transformer
-            .push(Bytes::from_static(
-                b"data: {\"response\":{\"responseId\":\"blocked\",\"modelVersion\":\"gemini-2.5-flash\",\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":0}}}\n\n",
-            ))
-            .unwrap()
-            .to_vec();
-        output.extend_from_slice(&transformer.finish().unwrap());
-        let output = String::from_utf8(output).unwrap();
-
-        assert!(output.contains("event: message_start"));
-        assert!(output.contains("\"stop_reason\":\"refusal\""));
-        assert!(output.contains("event: message_stop"));
-        assert!(output.contains("\"input_tokens\":4"));
-        assert!(!output.contains("event: content_block_start"));
-    }
-
-    #[test]
-    fn gemini_v1internal_candidate_safety_stop_bridges_to_claude_refusal() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Claude,
-            crate::domain::providers::model::ProviderType::AntigravityOAuth,
-        );
-        let mut transformer = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::ClaudeMessages,
-            transforms::ResponsesToolContext::default(),
-        );
-        let mut output = transformer
-            .push(Bytes::from_static(
-                b"data: {\"response\":{\"responseId\":\"candidate-blocked\",\"modelVersion\":\"gemini-2.5-flash\",\"candidates\":[{\"finishReason\":\"SAFETY\"}],\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":0}}}\n\n",
-            ))
-            .unwrap()
-            .to_vec();
-        output.extend_from_slice(&transformer.finish().unwrap());
-        let output = String::from_utf8(output).unwrap();
-
-        assert!(output.contains("event: message_start"));
-        assert!(output.contains("\"stop_reason\":\"refusal\""));
-        assert!(output.contains("event: message_stop"));
-        assert!(output.contains("\"input_tokens\":4"));
-        assert!(!output.contains("\"finishReason\":\"SAFETY\""));
-    }
-
-    #[test]
-    fn antigravity_v1internal_gemini_stream_bridges_to_claude_after_unwrap() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Claude,
-            crate::domain::providers::model::ProviderType::AntigravityOAuth,
-        );
-        let wire = concat!(
-            "data: {\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"bridged\"}]},\"finishReason\":\"STOP\"}],",
-            "\"usageMetadata\":{\"promptTokenCount\":4,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":2}}}\n\n"
-        );
-        let mut transformer = StreamEventTransformer::new(
-            &stored,
-            ProxyRoute::ClaudeMessages,
-            transforms::ResponsesToolContext::default(),
-        );
-        let mut output = Vec::new();
-        for chunk in wire.as_bytes().chunks(11) {
-            output.extend_from_slice(&transformer.push(Bytes::copy_from_slice(chunk)).unwrap());
-        }
-        output.extend_from_slice(&transformer.finish().unwrap());
-        let output = String::from_utf8(output).unwrap();
-
-        let message_start = output.find("event: message_start").unwrap();
-        let content_start = output.find("event: content_block_start").unwrap();
-        let content_delta = output.find("event: content_block_delta").unwrap();
-        let content_stop = output.find("event: content_block_stop").unwrap();
-        let message_delta = output.find("event: message_delta").unwrap();
-        let message_stop = output.find("event: message_stop").unwrap();
-        assert!(message_start < content_start);
-        assert!(content_start < content_delta);
-        assert!(content_delta < content_stop);
-        assert!(content_stop < message_delta);
-        assert!(message_delta < message_stop);
-        assert!(output.contains("\"type\":\"text_delta\""));
-        assert!(output.contains("\"text\":\"bridged\""));
-        assert!(output.contains("\"input_tokens\":4"));
-        assert!(output.contains("\"output_tokens\":5"));
-        assert!(!output.contains("\"response\":"));
-    }
-
-    #[test]
-    fn gemini_v1internal_embedded_errors_fail_before_stream_unwrap() {
-        let stored = gemini_v1internal_stored_provider(
-            crate::domain::providers::model::AppKind::Claude,
-            crate::domain::providers::model::ProviderType::AntigravityOAuth,
-        );
-        for event in [
-            "data: {\"error\":{\"code\":429,\"status\":\"RESOURCE_EXHAUSTED\",\"message\":\"busy\"}}\n\n",
-            "data: {\"response\":{\"error\":{\"code\":403,\"status\":\"PERMISSION_DENIED\",\"message\":\"denied\"}}}\n\n",
-        ] {
-            let mut transformer = StreamEventTransformer::new(
-                &stored,
-                ProxyRoute::ClaudeMessages,
-                transforms::ResponsesToolContext::default(),
-            );
-            let error = transformer.push(Bytes::from(event)).unwrap_err();
-            assert_eq!(error.status, axum::http::StatusCode::BAD_GATEWAY);
-            assert!(error.message.contains("embedded error"));
-        }
-    }
-
-    #[test]
     fn non_gemini_error_events_keep_their_protocol_bridge() {
         let mut transformer = responses_transformer();
         let output = transformer
@@ -7223,75 +6970,6 @@ mod tests {
         assert!(output.contains("\"type\":\"upstream_error\""));
         assert!(output.contains("upstream failed"));
         assert!(!output.contains("Google upstream embedded error"));
-    }
-
-    #[test]
-    fn antigravity_r4_stream_distinct_calls_keep_global_tool_identity() {
-        let mut state = GeminiOpenAiState::chat(transforms::ResponsesToolContext::default(), false);
-        let mut frames = Vec::new();
-        for (id, q) in [("call-a", 1), ("call-b", 2), ("call-c", 3)] {
-            frames.extend(
-                state
-                    .transform(&json!({"candidates":[{"content":{"parts":[{
-                        "functionCall":{"id":id,"name":"lookup","args":{"q":q}}
-                    }]}}]}))
-                    .unwrap(),
-            );
-        }
-        frames.extend(
-            state
-                .transform(&json!({"candidates":[{"finishReason":"STOP"}]}))
-                .unwrap(),
-        );
-        frames.extend(state.finish_stream().unwrap());
-        let values = json_stream_frames(&frames);
-        let calls = values
-            .iter()
-            .filter_map(|value| value.pointer("/choices/0/delta/tool_calls"))
-            .filter_map(Value::as_array)
-            .flatten()
-            .filter(|call| call.get("id").is_some())
-            .collect::<Vec<_>>();
-        assert_eq!(
-            calls.len(),
-            3,
-            "separate Gemini parts must not overwrite the previous call"
-        );
-        for (index, id) in ["call-a", "call-b", "call-c"].into_iter().enumerate() {
-            assert_eq!(calls[index]["index"], index);
-            assert_eq!(calls[index]["id"], id);
-        }
-    }
-
-    #[test]
-    fn antigravity_r4_stream_same_explicit_id_keeps_argument_fragments() {
-        let mut state = GeminiAnthropicState::default();
-        let mut frames = Vec::new();
-        for args in [json!({"q": 1}), json!({"page": 2})] {
-            frames.extend(state.transform(&json!({"candidates":[{"content":{"parts":[{
-                "functionCall":{"id":"call-a","name":"lookup","args":args}
-            }]}}]})));
-        }
-        frames.extend(state.transform(&json!({"candidates":[{"finishReason":"STOP"}]})));
-        frames.extend(state.finish_stream().unwrap());
-        let values = json_stream_frames(&frames);
-        let calls = values
-            .iter()
-            .filter(|value| {
-                value["type"] == "content_block_start"
-                    && value["content_block"]["type"] == "tool_use"
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0]["content_block"]["id"], "call-a");
-        let arguments = values
-            .iter()
-            .filter_map(|value| value.pointer("/delta/partial_json").and_then(Value::as_str))
-            .collect::<String>();
-        assert_eq!(
-            serde_json::from_str::<Value>(&arguments).unwrap(),
-            json!({"q":1,"page":2})
-        );
     }
 
     #[test]
@@ -7775,7 +7453,7 @@ mod tests {
             ),
         ];
         for (app, provider_type, route, expected) in cases {
-            let stored = gemini_v1internal_stored_provider(app, provider_type);
+            let stored = fixture_stored_provider(app, provider_type);
             let transformer = StreamEventTransformer::new(
                 &stored,
                 route,
@@ -8181,7 +7859,7 @@ mod tests {
     fn grok_oauth_responses_chat_stream_has_strict_created() {
         use crate::domain::providers::model::{AppKind, ProviderType};
 
-        let stored = gemini_v1internal_stored_provider(AppKind::Codex, ProviderType::GrokOAuth);
+        let stored = fixture_stored_provider(AppKind::Codex, ProviderType::GrokOAuth);
         let mut transformer = StreamEventTransformer::new(
             &stored,
             ProxyRoute::CodexChatCompletions,
@@ -8238,7 +7916,7 @@ mod tests {
     fn native_chat_passthrough_normalizes_created_across_chunks() {
         use crate::domain::providers::model::{AppKind, ProviderType};
 
-        let stored = gemini_v1internal_stored_provider(AppKind::Codex, ProviderType::OpenRouter);
+        let stored = fixture_stored_provider(AppKind::Codex, ProviderType::OpenRouter);
         let mut transformer = StreamEventTransformer::new(
             &stored,
             ProxyRoute::CodexChatCompletions,
@@ -8359,8 +8037,7 @@ mod tests {
     fn copilot_chat_stream_to_gemini_preserves_tool_usage_and_single_terminal() {
         use crate::domain::providers::model::{AppKind, ProviderType};
 
-        let stored =
-            gemini_v1internal_stored_provider(AppKind::Gemini, ProviderType::GitHubCopilot);
+        let stored = fixture_stored_provider(AppKind::Gemini, ProviderType::GitHubCopilot);
         let mut transformer = StreamEventTransformer::new(
             &stored,
             ProxyRoute::Gemini,
@@ -9130,9 +8807,7 @@ mod tests {
             chat_compat: None,
             bridged_chat_terminal: None,
             copilot_items: None,
-            unwrap_v1internal: false,
             gemini_terminal: None,
-            tos_violation: false,
         };
         let output = transformer
             .push(Bytes::from_static(

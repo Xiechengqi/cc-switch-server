@@ -48,9 +48,6 @@ import { ShareSubheading } from "@/components/providers/ShareSubheading";
 import { ShareUserGrantsEditor } from "@/components/providers/ShareUserGrantsEditor";
 import { CodexBankedResetPanel } from "@/components/providers/forms/CodexBankedResetPanel";
 import { ManagedAccountSection } from "@/components/providers/forms/ManagedAccountSection";
-import {
-  AntigravityAuthMethod, antigravityProviderForMethod, type AntigravityLoginMethod,
-} from "@/components/providers/forms/AntigravityOAuthSection";
 import { CodexReferralPanel } from "@/components/providers/forms/CodexReferralPanel";
 import { SubdomainGeneratorButton } from "@/components/SubdomainGeneratorButton";
 import { Badge } from "@/components/ui/badge";
@@ -199,7 +196,7 @@ import {
   unlockCreateStep,
   type CreateStep,
 } from "./createStepNavigation";
-import { isRetiredCursorBundle } from "./bundleCard";
+import { isRetiredBundle, isRetiredCursorBundle } from "./bundleCard";
 import { readUpstreamModel, readModelPolicy } from "@/server/providers/editor/providerDraft";
 import { APP_LABELS, AppLogo } from "./bundleApps";
 import { ConfigCard } from "./ConfigCard";
@@ -1489,7 +1486,7 @@ function BundleShareEditor({
   );
 }
 
-function CursorMigrationPreview({
+function RetiredProviderPreview({
   bundle,
   onCancel,
   onCreateGrok,
@@ -1504,6 +1501,7 @@ function CursorMigrationPreview({
     queryFn: () => providersApi.getBundleDeletePreview(bundle.id),
     staleTime: 0,
   });
+  const cursor = isRetiredCursorBundle(bundle);
   const shareList = references.isError
     ? t("cursorRetirement.readError")
     : references.data
@@ -1513,9 +1511,9 @@ function CursorMigrationPreview({
   return (
     <section className="space-y-4 rounded-lg border p-5">
       <h2 className="text-lg font-semibold">
-        {bundle.name} · {t("cursorRetirement.preview")}
+        {bundle.name} · {t(cursor ? "cursorRetirement.preview" : "providerRetirement.details")}
       </h2>
-      <p>{t("cursorRetirement.instructions")}</p>
+      <p>{t(cursor ? "cursorRetirement.instructions" : "providerRetirement.instructions")}</p>
       <ul className="space-y-1">
         {Object.values(bundle.surfaces).map((resource) => {
           const settings = { ...resource.provider.settingsConfig };
@@ -1529,25 +1527,25 @@ function CursorMigrationPreview({
             <li key={resource.app}>
               <strong>{APP_LABELS[resource.app]}</strong>
               {" · "}{passthrough ? t("providerBundle.modelPassthrough") : model || "—"}
-              {" · "}{t(fast ? "cursorRetirement.fast" : "cursorRetirement.selectModel")}
+              {cursor && <>{" · "}{t(fast ? "cursorRetirement.fast" : "cursorRetirement.selectModel")}</>}
             </li>
           );
         })}
       </ul>
       <p>{t("cursorRetirement.shares")} · {shareList}</p>
-      <p>{t("cursorRetirement.ledger")}</p>
+      {cursor && <p>{t("cursorRetirement.ledger")}</p>}
       <div className="flex gap-2">
         <Button variant="outline" onClick={onCancel}>{t("common.back")}</Button>
-        {onCreateGrok && <Button onClick={onCreateGrok}>{t("cursorRetirement.create")}</Button>}
+        {cursor && onCreateGrok && <Button onClick={onCreateGrok}>{t("cursorRetirement.create")}</Button>}
       </div>
     </section>
   );
 }
 
 export function ProviderBundleEditor(props: ProviderBundleEditorProps) {
-  if (props.bundle && isRetiredCursorBundle(props.bundle)) {
+  if (props.bundle && isRetiredBundle(props.bundle)) {
     return (
-      <CursorMigrationPreview
+      <RetiredProviderPreview
         bundle={props.bundle}
         onCancel={props.onCancel}
         onCreateGrok={props.onCreateGrok}
@@ -1579,7 +1577,6 @@ function ActiveProviderBundleEditor({
   const persisted =
     (Boolean(bundle) && !duplicate) || draft.expectedRevision !== undefined;
   const family = familyById(draft.familyId) ?? initialFamily;
-  const [agyLoginMethod, setAgyLoginMethod] = useState<Exclude<AntigravityLoginMethod, "hub_localhost">>("web_paste");
   const identityEditable = providerBundleIdentityEditable(family);
   const [activeApp, setActiveApp] = useState<CoreProviderApp>(
     draft.surfaces[0]?.app ?? "claude",
@@ -1920,7 +1917,6 @@ function ActiveProviderBundleEditor({
     const next = familyById(familyId);
     if (!next) return;
     const nextDraft = createDraftForSelectedFamily(next);
-    setAgyLoginMethod("web_paste");
     setDraft(nextDraft);
     setActiveApp(nextDraft.surfaces[0]?.app ?? "claude");
     setShareDraft(createBundleShareDraft());
@@ -1932,38 +1928,6 @@ function ActiveProviderBundleEditor({
   const changeFamily = (familyId: string) => {
     if (persisted || familyId === draft.familyId) return;
     applyFamily(familyId);
-  };
-
-  const changeAntigravityMethod = (method: AntigravityLoginMethod) => {
-    const provider = antigravityProviderForMethod(method);
-    if (provider !== managedProviderType) {
-      if (persisted) return;
-      const target = familyById(provider === "agy_oauth" ? "family.antigravity_cli" : "family.antigravity_oauth");
-      if (!target) return;
-      const defaults = createDraftForSelectedFamily(target);
-      setDraft((current) => ({
-        ...current,
-        familyId: target.familyId,
-        name: defaults.name,
-        websiteUrl: defaults.websiteUrl,
-        endpoint: defaults.endpoint,
-        accountId: "",
-        accountGeneration: undefined,
-        surfaces: defaults.surfaces.map((surface) => {
-          const previous = current.surfaces.find((item) => item.app === surface.app);
-          if (!previous) return surface;
-          return {
-            ...surface,
-            enabled: previous.enabled,
-            modelPolicy: previous.modelPolicy,
-            upstreamModel: previous.upstreamModel,
-            headers: previous.headers,
-          };
-        }),
-      }));
-      setValidation(null);
-    }
-    if (method !== "hub_localhost") setAgyLoginMethod(method);
   };
 
   const validationMessage = (issue: BundleValidationIssue): string =>
@@ -2540,38 +2504,25 @@ function ActiveProviderBundleEditor({
                         "rounded-md border border-destructive p-3",
                     )}
                   >
-                    {(managedProviderType === "agy_oauth" || managedProviderType === "antigravity_oauth") && (
-                      <div className="mb-4">
-                        <AntigravityAuthMethod
-                          value={managedProviderType === "antigravity_oauth" ? "hub_localhost" : agyLoginMethod}
-                          providers={persisted ? [managedProviderType] : undefined}
-                          onChange={changeAntigravityMethod}
-                        />
-                      </div>
-                    )}
                     <ManagedAccountSection
                       providerType={
                         credentialProfile.credentialPolicy.accountProviderType
                       }
                       selectedAccountId={draft.accountId || null}
                       selectedAccountGeneration={draft.accountGeneration}
-                      agyLoginMethod={agyLoginMethod}
                       buddyLoginSite={draft.buddyLoginSite}
                       onBuddyLoginSiteChange={(buddyLoginSite) => {
                         setDraft((current) => ({ ...current, buddyLoginSite }));
                       }}
-                      onAccountSelect={(accountId, generation) => {
+                      onAccountSelect={(accountId) => {
                         const account = accounts.find(
                           (item) => item.id === accountId,
                         );
-                        setDraft((current) => {
-                          if (current.familyId !== family.familyId) return current;
-                          return {
-                            ...current,
-                            accountId: accountId ?? "",
-                            accountGeneration: generation ?? account?.authIdentityGeneration,
-                          };
-                        });
+                        setDraft((current) => ({
+                          ...current,
+                          accountId: accountId ?? "",
+                          accountGeneration: account?.authIdentityGeneration,
+                        }));
                       }}
                     />
                     {matchesBundleValidationIssue(validation, "account") &&

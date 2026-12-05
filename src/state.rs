@@ -46,8 +46,7 @@ use crate::clients::oauth::qoder::{
     PendingQoderDeviceFlow, QoderDeviceFlowStore, QoderDevicePollLease, QoderDevicePollResult,
 };
 use crate::clients::oauth::quota::{
-    load_gemini_v1internal_project, refresh_account_quota, QuotaRefreshResult,
-    QUOTA_FAILURE_COOLDOWN_MS,
+    refresh_account_quota, QuotaRefreshResult, QUOTA_FAILURE_COOLDOWN_MS,
 };
 use crate::clients::oauth::refresh::{
     account_has_refresh_token, account_needs_native_refresh,
@@ -66,10 +65,7 @@ use crate::clients::router::tunnel::{
     TunnelStateFn, TunnelSupervisor,
 };
 use crate::domain::accounts::capability_evidence::{
-    antigravity_model_search_dimension, record_observation_drafts,
-    AccountCapabilityObservationDraft, AccountCapabilityObservationState,
-    CLAUDE_QUOTA_FAMILY_DIMENSION, GEMINI_QUOTA_FAMILY_DIMENSION, GPT_QUOTA_FAMILY_DIMENSION,
-    MODEL_CAPACITY_DIMENSION, MODEL_CATALOG_DIMENSION,
+    AccountCapabilityObservationDraft, AccountCapabilityObservationState, MODEL_CATALOG_DIMENSION,
 };
 use crate::domain::accounts::claude_quota::{
     claude_quota_visual_change_is_urgent, claude_quota_visual_fingerprint,
@@ -85,8 +81,8 @@ use crate::domain::accounts::oauth::oauth_quota_auth_provider_label;
 use crate::domain::accounts::store::{
     account_quota_window_observation_expires_at_ms, active_account_capacity_pool_limit,
     active_account_quota_window_observation, active_account_usage_block,
-    effective_codex_workspace_id, gemini_v1internal_project_id, native_refresh_snapshot_matches,
-    Account, AccountCapacityPoolLimit, AccountQuotaWindowObservationDraft, AccountRefreshUpdate,
+    effective_codex_workspace_id, native_refresh_snapshot_matches, Account,
+    AccountCapacityPoolLimit, AccountQuotaWindowObservationDraft, AccountRefreshUpdate,
     AccountStore, ManualSubscriptionExpiryError, UpsertAccountInput, CLAUDE_FABLE_QUOTA_TIER,
     CLAUDE_FIVE_HOUR_QUOTA_TIER, CLAUDE_SEVEN_DAY_QUOTA_TIER,
 };
@@ -160,8 +156,6 @@ use crate::logging::{
 };
 
 mod account_checkin;
-mod antigravity_access;
-pub(crate) use antigravity_access::AntigravityServiceFence;
 mod account_reset;
 pub use account_checkin::spawn_account_checkin;
 pub(crate) use account_checkin::CheckinControlError;
@@ -358,7 +352,6 @@ pub(crate) struct CurrentAccountCapabilityObservation {
     pub state: crate::domain::accounts::capability_evidence::AccountCapabilityObservationState,
     pub source: &'static str,
     pub reason: Option<&'static str>,
-    pub expires_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1086,7 +1079,6 @@ pub struct ServerStateInner {
     pub(crate) sessions: RwLock<Vec<Session>>,
     pub(crate) oauth_logins: RwLock<OAuthLoginStore>,
     pub(crate) copilot_upstream_auth: RwLock<BTreeMap<String, CachedCopilotUpstreamAuth>>,
-    antigravity_catalog_publications: AsyncMutex<BTreeMap<(String, String, u64), u64>>,
     copilot_token_exchange_generation: std::sync::atomic::AtomicU64,
     pub(crate) copilot_model_catalogs:
         crate::clients::oauth::copilot_models::CopilotModelCatalogCache,
@@ -1113,11 +1105,7 @@ pub struct ServerStateInner {
     device_flow_principals: RwLock<DeviceFlowPrincipalStore>,
     pub(crate) kimi_model_catalogs: crate::proxy::kimi_runtime::KimiModelCatalogCache,
     pub(crate) kimi_thinking_replays: crate::proxy::kimi_runtime::KimiThinkingReplayCache,
-    pub(crate) antigravity_reasoning_replays:
-        crate::proxy::antigravity_replay::AntigravityReplayCache,
     pub(crate) grok_reasoning_replays: crate::proxy::grok_replay::GrokReplayCache,
-    pub(crate) antigravity_transports:
-        crate::proxy::antigravity_transport::AntigravityTransportCache,
     pub(crate) qoder_runtime: crate::proxy::qoder_runtime::QoderRuntimeCache,
     pub(crate) codebuddy_runtime: crate::proxy::codebuddy_runtime::CodeBuddyRuntimeCache,
     pub(crate) trae_runtime: crate::proxy::trae_runtime::TraeRuntimeCache,
@@ -1126,7 +1114,6 @@ pub struct ServerStateInner {
     web_session_http_client: RwLock<reqwest::Client>,
     managed_account_refreshes: ManagedAccountRefreshCoordinator,
     pub account_refresh_locks: AccountRefreshLocks,
-    gemini_project_locks: AccountRefreshLocks,
     codex_banked_reset_locks: AccountRefreshLocks,
     buddy_checkin_locks: AccountRefreshLocks,
     native_refresh_receipt_journal: Mutex<NativeRefreshReceiptJournal>,
@@ -1166,8 +1153,6 @@ pub struct ServerStateInner {
     account_refresh_persist_failures: std::sync::atomic::AtomicU64,
     #[cfg(test)]
     account_refresh_commit_state_failures: std::sync::atomic::AtomicU64,
-    #[cfg(test)]
-    gemini_project_commit_failures: std::sync::atomic::AtomicU64,
     #[cfg(test)]
     managed_account_refresh_panics: std::sync::atomic::AtomicU64,
     #[cfg(test)]
@@ -1708,12 +1693,6 @@ impl ManagedAccountRefreshCoordinator {
         };
         tokio::time::timeout(deadline, wait).await.is_ok()
     }
-}
-
-#[derive(Debug)]
-enum GeminiProjectCommitSkip {
-    NotFound,
-    Stale(Box<Account>),
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -4201,10 +4180,10 @@ fn provider_bundle_views_from_store(
 ) -> anyhow::Result<Vec<ProviderBundleView>> {
     let mut grouped = BTreeMap::<String, Vec<ProviderView>>::new();
     for stored in store.list(None) {
-        // A retired Cursor preview includes every stored interface, including
+        // A retired provider preview includes every stored interface, including
         // a Gemini sibling that was removed from the active family earlier.
         if !is_explicit_bundle_surface(&stored.provider)
-            || (!stored.has_current_client_profile() && !stored.provider_type.is_retired_cursor())
+            || (!stored.has_current_client_profile() && !stored.provider_type.is_retired())
         {
             continue;
         }
@@ -6759,194 +6738,6 @@ impl ServerStateInner {
         }
     }
 
-    pub(crate) async fn record_antigravity_model_catalog_observations_for_generation(
-        &self,
-        snapshot: &Account,
-        account_incarnation: u64,
-        catalog: &crate::clients::oauth::antigravity_models::AntigravityModelCatalog,
-    ) -> anyhow::Result<bool> {
-        let provider_type = snapshot.provider_type;
-        if !matches!(
-            provider_type,
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-        ) {
-            anyhow::bail!("model catalog observations require Antigravity or Agy");
-        }
-        if !catalog.client_identity.is_current_for(provider_type) {
-            return Ok(false);
-        }
-        let account_id = snapshot.id.as_str();
-        let auth_identity_generation = snapshot.auth_identity_generation;
-        let token_refresh_generation = snapshot.token_refresh_generation;
-        let request_identity_fingerprint =
-            crate::clients::oauth::antigravity_models::request_identity_fingerprint(snapshot)
-                .ok_or_else(|| anyhow::anyhow!("bound Antigravity request identity disappeared"))?;
-        let project_id = gemini_v1internal_project_id(snapshot)
-            .ok_or_else(|| anyhow::anyhow!("bound Antigravity project disappeared"))?;
-        if catalog.stale {
-            let accounts = self.accounts.read().await;
-            let current = accounts.find_for_provider(provider_type, Some(account_id));
-            return Ok(
-                accounts.account_incarnation(account_id) == Some(account_incarnation)
-                    && catalog.client_identity.is_current_for(provider_type)
-                    && current.is_some_and(|current| {
-                        current.auth_identity_generation == auth_identity_generation
-                            && current.token_refresh_generation == token_refresh_generation
-                            && crate::clients::oauth::antigravity_models::request_identity_fingerprint(current)
-                                == Some(request_identity_fingerprint)
-                            && gemini_v1internal_project_id(current).as_deref()
-                                == Some(project_id.as_str())
-                    }),
-            );
-        }
-        let observed_at_ms = catalog.fetched_at_ms;
-        let expires_at_ms = observed_at_ms.saturating_add(
-            crate::domain::accounts::capability_evidence::ANTIGRAVITY_CAPABILITY_EVIDENCE_TTL_MS,
-        );
-        let catalog_state = if catalog.descriptors.is_empty() {
-            AccountCapabilityObservationState::Unsupported
-        } else {
-            AccountCapabilityObservationState::Supported
-        };
-        let family_observation = |dimension: &'static str, family: &'static str| {
-            let supported = catalog
-                .descriptors
-                .iter()
-                .any(|descriptor| descriptor.family == family);
-            AccountCapabilityObservationDraft::antigravity_feature(
-                dimension,
-                if supported {
-                    AccountCapabilityObservationState::Supported
-                } else {
-                    AccountCapabilityObservationState::Unknown
-                },
-                "fetch_available_models",
-                (!supported).then_some("catalog_has_no_explicit_family"),
-                observed_at_ms,
-                Some(expires_at_ms),
-            )
-        };
-        let has_capacity = catalog.descriptors.iter().any(|descriptor| {
-            descriptor.remaining_fraction.is_some() || descriptor.reset_time.is_some()
-        });
-        let mut observations = vec![
-            AccountCapabilityObservationDraft::antigravity_feature(
-                MODEL_CATALOG_DIMENSION,
-                catalog_state,
-                "fetch_available_models",
-                catalog
-                    .descriptors
-                    .is_empty()
-                    .then_some("authoritative_empty_catalog"),
-                observed_at_ms,
-                Some(expires_at_ms),
-            ),
-            family_observation(GEMINI_QUOTA_FAMILY_DIMENSION, "gemini"),
-            family_observation(CLAUDE_QUOTA_FAMILY_DIMENSION, "claude"),
-            family_observation(GPT_QUOTA_FAMILY_DIMENSION, "gpt"),
-            AccountCapabilityObservationDraft::antigravity_feature(
-                MODEL_CAPACITY_DIMENSION,
-                if has_capacity {
-                    AccountCapabilityObservationState::Supported
-                } else {
-                    AccountCapabilityObservationState::Unknown
-                },
-                "fetch_available_models",
-                (!has_capacity).then_some("catalog_has_no_model_quota_info"),
-                observed_at_ms,
-                Some(expires_at_ms),
-            ),
-        ];
-        for descriptor in &catalog.descriptors {
-            let (state, reason) = match descriptor.supports_web_search {
-                Some(true) => (AccountCapabilityObservationState::Supported, None),
-                Some(false) => (
-                    AccountCapabilityObservationState::Unsupported,
-                    Some("catalog_explicitly_disables_web_search"),
-                ),
-                None => (
-                    AccountCapabilityObservationState::Unknown,
-                    Some("catalog_has_no_explicit_web_search_capability"),
-                ),
-            };
-            for model_id in
-                std::iter::once(&descriptor.model_id).chain(descriptor.deprecated_aliases.iter())
-            {
-                observations.push(AccountCapabilityObservationDraft::antigravity_feature(
-                    &antigravity_model_search_dimension(model_id),
-                    state,
-                    "fetch_available_models",
-                    reason,
-                    observed_at_ms,
-                    Some(expires_at_ms),
-                ));
-            }
-        }
-        for observation in &mut observations {
-            observation.antigravity_client_identity = Some(catalog.client_identity.clone());
-        }
-        let account_id = account_id.to_string();
-        let client_identity = catalog.client_identity.clone();
-        let publication_key = (
-            provider_type.as_str().to_string(),
-            account_id.clone(),
-            account_incarnation,
-        );
-        let mut publications = self.antigravity_catalog_publications.lock().await;
-        if publications
-            .get(&publication_key)
-            .is_some_and(|revision| *revision > catalog.request_revision)
-        {
-            return Ok(false);
-        }
-        let applied = self.try_mutate_accounts_immediate(move |accounts| {
-            if !client_identity.is_current_for(provider_type) {
-                return Err("bound Antigravity client identity changed");
-            }
-            if accounts.account_incarnation(&account_id) != Some(account_incarnation) {
-                return Err("bound Antigravity account incarnation changed");
-            }
-            let account = accounts
-                .accounts
-                .iter_mut()
-                .find(|account| account.id == account_id && account.provider_type == provider_type)
-                .ok_or("bound Antigravity account disappeared")?;
-            if account.auth_identity_generation != auth_identity_generation
-                || account.token_refresh_generation != token_refresh_generation
-                || crate::clients::oauth::antigravity_models::request_identity_fingerprint(account)
-                    != Some(request_identity_fingerprint)
-                || gemini_v1internal_project_id(account).as_deref() != Some(project_id.as_str())
-            {
-                return Err("bound Antigravity account scope changed");
-            }
-            account.capability_observations.retain(|_, observation| {
-                observation.capability
-                    != crate::domain::accounts::capability_evidence::ANTIGRAVITY_CODE_PLAN_CAPABILITY
-                    || !observation.dimension.starts_with(
-                        crate::domain::accounts::capability_evidence::ANTIGRAVITY_MODEL_SEARCH_DIMENSION_PREFIX,
-                    )
-            });
-            record_observation_drafts(account, observations);
-            Ok(())
-        })
-        .await?
-        .map_err(anyhow::Error::msg);
-        if !catalog.client_identity.is_current_for(provider_type) {
-            return Ok(false);
-        }
-        if applied.is_ok() {
-            let active_incarnations = self.accounts.read().await.account_incarnations.clone();
-            publications.retain(|(stored_provider, stored_account, stored_incarnation), _| {
-                active_incarnations.get(stored_account) == Some(stored_incarnation)
-                    && (stored_provider != &publication_key.0
-                        || stored_account != &publication_key.1
-                        || *stored_incarnation == publication_key.2)
-            });
-            publications.insert(publication_key, catalog.request_revision);
-        }
-        applied.map(|()| catalog.client_identity.is_current_for(provider_type))
-    }
-
     pub(crate) async fn refresh_codex_quota_for_account(
         self: &Arc<Self>,
         account_id: &str,
@@ -7496,7 +7287,6 @@ impl ServerStateInner {
             sessions: RwLock::new(Vec::new()),
             oauth_logins: RwLock::new(OAuthLoginStore::default()),
             copilot_upstream_auth: RwLock::new(BTreeMap::new()),
-            antigravity_catalog_publications: AsyncMutex::new(BTreeMap::new()),
             copilot_token_exchange_generation: std::sync::atomic::AtomicU64::new(1),
             copilot_model_catalogs:
                 crate::clients::oauth::copilot_models::CopilotModelCatalogCache::default(),
@@ -7522,11 +7312,7 @@ impl ServerStateInner {
             device_flow_principals: RwLock::new(DeviceFlowPrincipalStore::default()),
             kimi_model_catalogs: crate::proxy::kimi_runtime::KimiModelCatalogCache::default(),
             kimi_thinking_replays: crate::proxy::kimi_runtime::KimiThinkingReplayCache::default(),
-            antigravity_reasoning_replays:
-                crate::proxy::antigravity_replay::AntigravityReplayCache::default(),
             grok_reasoning_replays: crate::proxy::grok_replay::GrokReplayCache::default(),
-            antigravity_transports:
-                crate::proxy::antigravity_transport::AntigravityTransportCache::default(),
             qoder_runtime: crate::proxy::qoder_runtime::QoderRuntimeCache::default(),
             codebuddy_runtime: crate::proxy::codebuddy_runtime::CodeBuddyRuntimeCache::default(),
             trae_runtime: crate::proxy::trae_runtime::TraeRuntimeCache::default(),
@@ -7537,7 +7323,6 @@ impl ServerStateInner {
             web_session_http_client: RwLock::new(web_session_http_client),
             managed_account_refreshes: ManagedAccountRefreshCoordinator::default(),
             account_refresh_locks: AccountRefreshLocks::default(),
-            gemini_project_locks: AccountRefreshLocks::default(),
             codex_banked_reset_locks: AccountRefreshLocks::default(),
             buddy_checkin_locks: AccountRefreshLocks::default(),
             native_refresh_receipt_journal: Mutex::new(NativeRefreshReceiptJournal::default()),
@@ -7577,8 +7362,6 @@ impl ServerStateInner {
             account_refresh_persist_failures: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             account_refresh_commit_state_failures: std::sync::atomic::AtomicU64::new(0),
-            #[cfg(test)]
-            gemini_project_commit_failures: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
             managed_account_refresh_panics: std::sync::atomic::AtomicU64::new(0),
             #[cfg(test)]
@@ -10241,7 +10024,9 @@ impl ServerStateInner {
         store
             .list(app)
             .iter()
-            .filter(|stored| stored.has_current_client_profile())
+            .filter(|stored| {
+                stored.has_current_client_profile() || stored.provider_type.is_retired()
+            })
             .map(|stored| {
                 ProviderView::from_stored_with_order_and_runtime(
                     stored,
@@ -12095,12 +11880,6 @@ impl ServerStateInner {
     }
 
     #[cfg(test)]
-    pub(crate) fn inject_gemini_project_commit_failures(&self, count: u64) {
-        self.gemini_project_commit_failures
-            .store(count, std::sync::atomic::Ordering::Release);
-    }
-
-    #[cfg(test)]
     fn inject_managed_account_refresh_panics(&self, count: u64) {
         self.managed_account_refresh_panics
             .store(count, std::sync::atomic::Ordering::Release);
@@ -12159,15 +11938,6 @@ impl ServerStateInner {
             .find_for_provider(provider_type, Some(account_id))
             .cloned()?;
         Some((account, accounts.account_incarnation(account_id)?))
-    }
-
-    pub(crate) async fn find_antigravity_account_with_incarnation(
-        &self,
-        provider_type: ProviderType,
-        account_id: &str,
-    ) -> Option<(Account, u64)> {
-        self.find_account_for_provider_with_incarnation(provider_type, account_id)
-            .await
     }
 
     pub(crate) async fn grok_replay_identity_snapshot(
@@ -13985,13 +13755,13 @@ impl ServerStateInner {
             provider_type,
             expected_auth_identity_generation,
         )?;
-        provider_type
-            .ensure_active()
-            .map_err(|error| ManagedAccountRefreshError::Refresh {
+        crate::domain::accounts::oauth::ensure_oauth_available(provider_type).map_err(|error| {
+            ManagedAccountRefreshError::Refresh {
                 status_code: 400,
                 message: error.to_string(),
                 retry_after_ms: None,
-            })?;
+            }
+        })?;
         if !force && !account_needs_native_refresh(&account, now) {
             return Ok(());
         }
@@ -14461,334 +14231,6 @@ impl ServerStateInner {
         Ok(())
     }
 
-    pub async fn ensure_gemini_v1internal_project(
-        self: &Arc<Self>,
-        provider_type: ProviderType,
-        account_id: &str,
-    ) -> Result<(), ManagedAccountRefreshError> {
-        self.ensure_gemini_v1internal_project_inner(provider_type, account_id, None)
-            .await
-    }
-
-    pub async fn ensure_gemini_v1internal_project_for_generation(
-        self: &Arc<Self>,
-        provider_type: ProviderType,
-        account_id: &str,
-        expected_auth_identity_generation: u64,
-    ) -> Result<(), ManagedAccountRefreshError> {
-        self.ensure_gemini_v1internal_project_inner(
-            provider_type,
-            account_id,
-            Some(expected_auth_identity_generation),
-        )
-        .await
-    }
-
-    async fn ensure_gemini_v1internal_project_inner(
-        self: &Arc<Self>,
-        provider_type: ProviderType,
-        account_id: &str,
-        expected_auth_identity_generation: Option<u64>,
-    ) -> Result<(), ManagedAccountRefreshError> {
-        if !matches!(
-            provider_type,
-            ProviderType::GeminiCli | ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-        ) {
-            return Ok(());
-        }
-
-        let initial = self
-            .find_account_for_provider(provider_type, account_id)
-            .await
-            .ok_or(ManagedAccountRefreshError::NotFound)?;
-        ensure_account_identity_generation(
-            &initial,
-            provider_type,
-            expected_auth_identity_generation,
-        )?;
-        provider_type
-            .ensure_active()
-            .map_err(|error| ManagedAccountRefreshError::Refresh {
-                status_code: 400,
-                message: error.to_string(),
-                retry_after_ms: None,
-            })?;
-        if gemini_v1internal_project_id(&initial).is_some() {
-            return Ok(());
-        }
-
-        let mut project_guard = self
-            .gemini_project_locks
-            .lock(provider_type, account_id)
-            .await;
-        let mut refresh_guard = self
-            .account_refresh_locks
-            .lock(provider_type, account_id)
-            .await;
-        let mut account = self
-            .find_account_for_provider(provider_type, account_id)
-            .await
-            .ok_or(ManagedAccountRefreshError::NotFound)?;
-        ensure_account_identity_generation(
-            &account,
-            provider_type,
-            expected_auth_identity_generation,
-        )?;
-        if gemini_v1internal_project_id(&account).is_some() {
-            return Ok(());
-        }
-        if let Some(failure) = project_guard
-            .coalesced_gemini_project_failure_for(&account)
-            .or_else(|| refresh_guard.coalesced_native_failure_for(&account))
-        {
-            return Err(ManagedAccountRefreshError::Refresh {
-                status_code: failure.status_code,
-                message: failure
-                    .public_message
-                    .clone()
-                    .unwrap_or_else(|| "Gemini Code Assist project discovery failed".to_string()),
-                retry_after_ms: failure.retry_after_ms,
-            });
-        }
-        if self.credential_persistence_degraded() {
-            return Err(ManagedAccountRefreshError::CredentialPersistenceDegraded);
-        }
-        if account.needs_relogin {
-            return Err(ManagedAccountRefreshError::Refresh {
-                status_code: 401,
-                message: "managed account must sign in again before project discovery".to_string(),
-                retry_after_ms: None,
-            });
-        }
-
-        let now = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        if account.last_refresh_error.is_some() {
-            if let Some(next_refresh_at) = account.quota_next_refresh_at {
-                if next_refresh_at > now {
-                    return Err(ManagedAccountRefreshError::Refresh {
-                        status_code: 429,
-                        message: "Gemini Code Assist project discovery is cooling down after a failed request"
-                            .to_string(),
-                        retry_after_ms: Some(next_refresh_at.saturating_sub(now)),
-                    });
-                }
-            }
-        }
-
-        let http_client = self.http_client().await;
-        let timeout_ms = self.oauth_quota_refresh_timeout_ms().await;
-        let mut retried_after_unauthorized = false;
-        loop {
-            match load_gemini_v1internal_project(&http_client, &account, now, timeout_ms).await {
-                Ok(update) => {
-                    let updated = match self.commit_gemini_project_update(&account, update).await {
-                        Ok(Ok(updated)) => updated,
-                        Ok(Err(GeminiProjectCommitSkip::Stale(live)))
-                            if expected_auth_identity_generation.is_none_or(|expected| {
-                                live.auth_identity_generation == expected
-                            }) && gemini_v1internal_project_id(&live).is_some() =>
-                        {
-                            return Ok(());
-                        }
-                        Ok(Err(GeminiProjectCommitSkip::Stale(_))) => {
-                            return Err(ManagedAccountRefreshError::Refresh {
-                                status_code: 409,
-                                message: "managed account changed during project discovery"
-                                    .to_string(),
-                                retry_after_ms: None,
-                            });
-                        }
-                        Ok(Err(GeminiProjectCommitSkip::NotFound)) => {
-                            return Err(ManagedAccountRefreshError::NotFound);
-                        }
-                        Err(error) => {
-                            let retry_after_ms = QUOTA_FAILURE_COOLDOWN_MS;
-                            let public_message =
-                                "Gemini Code Assist project metadata could not be persisted"
-                                    .to_string();
-                            tracing::error!(
-                                account_id = %account.id,
-                                provider_type = %account.provider_type.as_str(),
-                                %error,
-                                "persisting Gemini Code Assist project metadata failed"
-                            );
-                            project_guard.record_failure(AccountRefreshFlightFailure::for_account(
-                                &account,
-                                AccountRefreshFlightStage::GeminiProjectDiscovery,
-                                AccountRefreshFlightFailureDetails {
-                                    status_code: 500,
-                                    upstream_status: None,
-                                    message: error.to_string(),
-                                    public_message: Some(public_message.clone()),
-                                    kind: crate::domain::accounts::oauth::OAuthErrorKind::Unknown,
-                                    retryable: true,
-                                    retry_after_ms: Some(retry_after_ms),
-                                    immediate_relogin: false,
-                                },
-                            ));
-                            return Err(ManagedAccountRefreshError::Refresh {
-                                status_code: 500,
-                                message: public_message,
-                                retry_after_ms: Some(retry_after_ms),
-                            });
-                        }
-                    };
-                    if gemini_v1internal_project_id(&updated).is_none() {
-                        return Err(ManagedAccountRefreshError::Refresh {
-                            status_code: 502,
-                            message: "loadCodeAssist returned no usable projectId".to_string(),
-                            retry_after_ms: None,
-                        });
-                    }
-                    if let Err(error) = self
-                        .refresh_account_subscription_metadata(
-                            updated.provider_type,
-                            Some(&updated.id),
-                        )
-                        .await
-                    {
-                        tracing::warn!(
-                            account_id = %updated.id,
-                            %error,
-                            "Gemini project discovery Share metadata sync remains pending"
-                        );
-                    }
-                    return Ok(());
-                }
-                Err(error)
-                    if error.upstream_status == Some(401)
-                        && !retried_after_unauthorized
-                        && !account.needs_relogin
-                        && account
-                            .refresh_token
-                            .as_deref()
-                            .is_some_and(|token| !token.trim().is_empty()) =>
-                {
-                    retried_after_unauthorized = true;
-                    let recovery_auth_identity_generation = account.auth_identity_generation;
-                    refresh_guard.release();
-                    let refresh_result = self
-                        .refresh_managed_account_now_for_generation(
-                            provider_type,
-                            account_id,
-                            recovery_auth_identity_generation,
-                        )
-                        .await;
-                    if let Err(error) = refresh_result {
-                        let failure_account = self
-                            .find_account_for_provider(provider_type, account_id)
-                            .await
-                            .unwrap_or_else(|| account.clone());
-                        project_guard.record_failure(AccountRefreshFlightFailure::for_account(
-                            &failure_account,
-                            AccountRefreshFlightStage::NativeRefresh,
-                            managed_refresh_flight_failure_details(&error),
-                        ));
-                        return Err(error);
-                    }
-                    refresh_guard = self
-                        .account_refresh_locks
-                        .lock(provider_type, account_id)
-                        .await;
-                    account = self
-                        .find_account_for_provider(provider_type, account_id)
-                        .await
-                        .ok_or(ManagedAccountRefreshError::NotFound)?;
-                    ensure_account_identity_generation(
-                        &account,
-                        provider_type,
-                        Some(recovery_auth_identity_generation),
-                    )?;
-                    if gemini_v1internal_project_id(&account).is_some() {
-                        return Ok(());
-                    }
-                }
-                Err(error) => {
-                    let next_refresh_at = error
-                        .next_refresh_at
-                        .unwrap_or_else(|| now.saturating_add(QUOTA_FAILURE_COOLDOWN_MS));
-                    let diagnostic = redact_account_error_for_log(&account, &error.message);
-                    let mut update = error
-                        .partial_update
-                        .map(|update| *update)
-                        .unwrap_or_default();
-                    update.quota_next_refresh_at = Some(next_refresh_at);
-                    update.last_refresh_error = Some(diagnostic.clone());
-                    let commit = self.commit_gemini_project_update(&account, update).await;
-                    if let Err(commit_error) = &commit {
-                        tracing::error!(
-                            account_id = %account.id,
-                            provider_type = %account.provider_type.as_str(),
-                            error = %commit_error,
-                            "persisting Gemini project discovery failure cooldown failed"
-                        );
-                    }
-                    let public_message = "Gemini Code Assist project discovery failed".to_string();
-                    let retry_after_ms = Some(next_refresh_at.saturating_sub(now));
-                    project_guard.record_failure(AccountRefreshFlightFailure::for_account(
-                        &account,
-                        AccountRefreshFlightStage::GeminiProjectDiscovery,
-                        AccountRefreshFlightFailureDetails {
-                            status_code: error.status_code,
-                            upstream_status: error.upstream_status,
-                            message: diagnostic,
-                            public_message: Some(public_message.clone()),
-                            kind: crate::domain::accounts::oauth::OAuthErrorKind::Unknown,
-                            retryable: error.retryable,
-                            retry_after_ms,
-                            immediate_relogin: false,
-                        },
-                    ));
-                    return Err(ManagedAccountRefreshError::Refresh {
-                        status_code: error.status_code,
-                        message: public_message,
-                        retry_after_ms,
-                    });
-                }
-            }
-        }
-    }
-
-    async fn commit_gemini_project_update(
-        self: &Arc<Self>,
-        expected: &Account,
-        update: AccountRefreshUpdate,
-    ) -> anyhow::Result<Result<Account, GeminiProjectCommitSkip>> {
-        #[cfg(test)]
-        if self
-            .gemini_project_commit_failures
-            .fetch_update(
-                std::sync::atomic::Ordering::AcqRel,
-                std::sync::atomic::Ordering::Acquire,
-                |remaining| remaining.checked_sub(1),
-            )
-            .is_ok()
-        {
-            anyhow::bail!("injected Gemini project metadata persistence failure");
-        }
-        let expected = expected.clone();
-        self.try_mutate_accounts_immediate(move |accounts| {
-            let current = accounts
-                .accounts
-                .iter()
-                .find(|account| {
-                    account.id == expected.id && account.provider_type == expected.provider_type
-                })
-                .cloned()
-                .ok_or(GeminiProjectCommitSkip::NotFound)?;
-            if !native_refresh_snapshot_matches(&current, &expected)
-                || current.profile != expected.profile
-                || current.subscription_level != expected.subscription_level
-            {
-                return Err(GeminiProjectCommitSkip::Stale(Box::new(current)));
-            }
-            accounts
-                .mark_refresh_success(&expected.id, update)
-                .ok_or(GeminiProjectCommitSkip::NotFound)
-        })
-        .await
-    }
-
     pub(crate) async fn commit_account_quota_refresh_update(
         self: &Arc<Self>,
         expected: &Account,
@@ -14842,54 +14284,6 @@ impl ServerStateInner {
             Ok(updated)
         })
         .await
-    }
-
-    pub fn schedule_gemini_v1internal_project_enrichment(
-        self: &Arc<Self>,
-        provider_type: ProviderType,
-        account_id: &str,
-    ) {
-        if !matches!(
-            provider_type,
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-        ) {
-            return;
-        }
-        let state = Arc::clone(self);
-        let account_id = account_id.to_string();
-        tokio::spawn(async move {
-            #[cfg(test)]
-            {
-                let explicitly_mocked = state
-                    .find_account_for_provider(provider_type, &account_id)
-                    .await
-                    .and_then(|account| account.raw)
-                    .and_then(|raw| raw.get("testGeminiCodeAssistBaseUrl").cloned())
-                    .and_then(|value| value.as_str().map(str::to_string))
-                    .is_some();
-                if !explicitly_mocked {
-                    return;
-                }
-            }
-            if state
-                .refresh_managed_account_if_needed(provider_type, &account_id)
-                .await
-                .is_err()
-            {
-                return;
-            }
-            if state
-                .ensure_gemini_v1internal_project(provider_type, &account_id)
-                .await
-                .is_err()
-            {
-                tracing::debug!(
-                    account_id,
-                    provider_type = %provider_type.as_str(),
-                    "best-effort Gemini project enrichment remains pending"
-                );
-            }
-        });
     }
 
     pub(crate) async fn record_claude_quota_window_observations_if_current(
@@ -15615,92 +15009,6 @@ impl ServerStateInner {
                 source,
                 reason,
                 observed_at_ms,
-            )
-        })
-        .await
-    }
-
-    #[cfg(test)]
-    pub(crate) async fn record_antigravity_capability_observation_if_current(
-        &self,
-        snapshot: &Account,
-        account_incarnation: u64,
-        dimension: &'static str,
-        observation: CurrentAccountCapabilityObservation,
-    ) -> anyhow::Result<bool> {
-        let identity = crate::domain::antigravity_identity::antigravity_client_identity_for(
-            snapshot.provider_type,
-        );
-        self.record_antigravity_capability_observation_for_client_if_current(
-            snapshot,
-            account_incarnation,
-            dimension,
-            observation,
-            &identity,
-        )
-        .await
-    }
-
-    pub(crate) async fn record_antigravity_capability_observation_for_client_if_current(
-        &self,
-        snapshot: &Account,
-        account_incarnation: u64,
-        dimension: &'static str,
-        observation: CurrentAccountCapabilityObservation,
-        client_identity: &crate::domain::antigravity_identity::AntigravityClientIdentity,
-    ) -> anyhow::Result<bool> {
-        if !client_identity.is_current_for(observation.provider_type) {
-            return Ok(false);
-        }
-        let provider_type = observation.provider_type;
-        if !matches!(
-            provider_type,
-            ProviderType::AntigravityOAuth | ProviderType::AgyOAuth
-        ) || snapshot.provider_type != provider_type
-            || snapshot.auth_identity_generation != observation.auth_identity_generation
-        {
-            return Ok(false);
-        }
-        let Some(request_identity_fingerprint) =
-            crate::clients::oauth::antigravity_models::request_identity_fingerprint(snapshot)
-        else {
-            return Ok(false);
-        };
-        let Some(project_id) = gemini_v1internal_project_id(snapshot) else {
-            return Ok(false);
-        };
-        let observed_at_ms = crate::infra::time::now_ms().min(i64::MAX as u128) as i64;
-        let account_id = snapshot.id.clone();
-        let token_refresh_generation = snapshot.token_refresh_generation;
-        let client_identity = client_identity.clone();
-        self.mutate_accounts_immediate(move |accounts| {
-            if !client_identity.is_current_for(provider_type) {
-                return false;
-            }
-            let current = accounts.find_for_provider(provider_type, Some(&account_id));
-            if accounts.account_incarnation(&account_id) != Some(account_incarnation)
-                || current.is_none_or(|account| {
-                    account.auth_identity_generation != observation.auth_identity_generation
-                        || account.token_refresh_generation != token_refresh_generation
-                        || crate::clients::oauth::antigravity_models::request_identity_fingerprint(
-                            account,
-                        ) != Some(request_identity_fingerprint)
-                        || gemini_v1internal_project_id(account).as_deref()
-                            != Some(project_id.as_str())
-                })
-            {
-                return false;
-            }
-            accounts.record_account_capability_observations(
-                &account_id,
-                [crate::domain::accounts::capability_evidence::AccountCapabilityObservationDraft::antigravity_feature(
-                    dimension,
-                    observation.state,
-                    observation.source,
-                    observation.reason,
-                    observed_at_ms,
-                    observation.expires_at_ms,
-                ).with_antigravity_client_identity(&client_identity)],
             )
         })
         .await
@@ -21504,51 +20812,6 @@ fn managed_account_refresh_public_message(
         OAuthErrorKind::Parse => "OAuth provider returned an invalid response",
         OAuthErrorKind::Unsupported => "OAuth operation is not supported for this account",
         OAuthErrorKind::Unknown => "OAuth request failed",
-    }
-}
-
-fn managed_refresh_flight_failure_details(
-    error: &ManagedAccountRefreshError,
-) -> AccountRefreshFlightFailureDetails {
-    let (status_code, message, retry_after_ms) = match error {
-        ManagedAccountRefreshError::Conflict { .. } => (
-            409,
-            "managed account refresh is already in progress".to_string(),
-            None,
-        ),
-        ManagedAccountRefreshError::InactiveCodexAccount => (
-            409,
-            "Codex OAuth account is no longer active".to_string(),
-            None,
-        ),
-        ManagedAccountRefreshError::IdentityChanged { .. } => (
-            409,
-            "managed account identity changed during OAuth refresh".to_string(),
-            None,
-        ),
-        ManagedAccountRefreshError::NotFound => {
-            (404, "managed account not found".to_string(), None)
-        }
-        ManagedAccountRefreshError::CredentialPersistenceDegraded => (
-            503,
-            "managed account credentials are waiting for durable persistence".to_string(),
-            None,
-        ),
-        ManagedAccountRefreshError::Refresh {
-            status_code,
-            message,
-            retry_after_ms,
-        } => (*status_code, message.clone(), *retry_after_ms),
-    };
-    AccountRefreshFlightFailureDetails {
-        status_code,
-        upstream_status: None,
-        public_message: Some(message.clone()),
-        message,
-        kind: crate::domain::accounts::oauth::OAuthErrorKind::Unknown,
-        retryable: status_code == 429 || status_code >= 500,
-        retry_after_ms,
-        immediate_relogin: false,
     }
 }
 
@@ -32703,26 +31966,16 @@ mod tests {
             })
             .await
             .unwrap();
-        for result in [
-            state
-                .refresh_managed_account_if_needed_for_generation(
-                    ProviderType::GeminiCli,
-                    &account.id,
-                    account.auth_identity_generation,
-                )
-                .await,
-            state
-                .ensure_gemini_v1internal_project_for_generation(
-                    ProviderType::GeminiCli,
-                    &account.id,
-                    account.auth_identity_generation,
-                )
-                .await,
-        ] {
-            assert!(
-                matches!(result, Err(ManagedAccountRefreshError::Refresh { status_code:400, ref message, .. }) if message.contains("retired"))
-            );
-        }
+        let result = state
+            .refresh_managed_account_if_needed_for_generation(
+                ProviderType::GeminiCli,
+                &account.id,
+                account.auth_identity_generation,
+            )
+            .await;
+        assert!(
+            matches!(result, Err(ManagedAccountRefreshError::Refresh { status_code:400, ref message, .. }) if message.contains("retired"))
+        );
         let after = state.find_account_by_id(&account.id).await.unwrap();
         assert_eq!(after.access_token, account.access_token);
         assert_eq!(after.refresh_token, account.refresh_token);
@@ -32779,21 +32032,6 @@ mod tests {
             .unwrap_err();
         assert!(matches!(
             refresh_error,
-            ManagedAccountRefreshError::IdentityChanged {
-                provider_type: ProviderType::GeminiCli
-            }
-        ));
-
-        let project_error = state
-            .ensure_gemini_v1internal_project_for_generation(
-                ProviderType::GeminiCli,
-                "generation-bound-gemini",
-                1,
-            )
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            project_error,
             ManagedAccountRefreshError::IdentityChanged {
                 provider_type: ProviderType::GeminiCli
             }
@@ -36593,142 +35831,6 @@ mod tests {
             .is_none());
     }
 
-    #[tokio::test]
-    async fn antigravity_service_blocks_are_scoped_durable_and_explicitly_reset() {
-        use crate::domain::accounts::antigravity_access::{
-            service_blocked, AntigravityService as Service,
-        };
-        let state = test_state();
-        for rail in [ProviderType::AntigravityOAuth, ProviderType::AgyOAuth] {
-            let account = state.mutate_accounts_immediate(|accounts| accounts.upsert(
-                serde_json::from_value(json!({"id":rail.as_str(),"providerType":rail.as_str(),"accessToken":"bearer","refreshToken":"refresh"})).unwrap()
-            )).await.unwrap();
-            let incarnation = state
-                .accounts_snapshot()
-                .await
-                .account_incarnation(&account.id)
-                .unwrap();
-            let fence = AntigravityServiceFence::capture(
-                &account,
-                incarnation,
-                crate::domain::antigravity_identity::antigravity_client_identity_for(rail),
-            )
-            .unwrap();
-            assert!(state
-                .block_antigravity_service(&fence, Service::Inference)
-                .await
-                .unwrap());
-            let persisted = AccountStore::load_or_default(&state.config_dir).unwrap();
-            let current = persisted
-                .find_for_provider(rail, Some(&account.id))
-                .unwrap();
-            assert!(service_blocked(current, Service::Inference));
-            assert!(!service_blocked(current, Service::CountTokens));
-            assert!(!current.needs_relogin);
-            assert_eq!(current.refresh_token.as_deref(), Some("refresh"));
-            state
-                .mutate_accounts_immediate(|accounts| {
-                    let current = accounts
-                        .accounts
-                        .iter_mut()
-                        .find(|a| a.id == account.id)
-                        .unwrap();
-                    current.token_refresh_generation += 1;
-                    current.access_token = Some("refreshed-bearer".into());
-                })
-                .await
-                .unwrap();
-            let current = state.find_account_by_id(&account.id).await.unwrap();
-            assert!(service_blocked(&current, Service::Inference));
-            assert!(!state
-                .block_antigravity_service(&fence, Service::CountTokens)
-                .await
-                .unwrap());
-            let fresh = AntigravityServiceFence::capture(
-                &current,
-                incarnation,
-                crate::domain::antigravity_identity::antigravity_client_identity_for(rail),
-            )
-            .unwrap();
-            assert!(state
-                .block_antigravity_service(&fresh, Service::CountTokens)
-                .await
-                .unwrap());
-            assert!(state
-                .reset_antigravity_service(
-                    &account.id,
-                    account.auth_identity_generation,
-                    Service::Inference
-                )
-                .await
-                .unwrap());
-            assert!(
-                !state
-                    .block_antigravity_service(&fresh, Service::Inference)
-                    .await
-                    .unwrap(),
-                "late responses cannot undo an explicit retry"
-            );
-            let current = state.find_account_by_id(&account.id).await.unwrap();
-            assert!(!service_blocked(&current, Service::Inference));
-            assert!(service_blocked(&current, Service::CountTokens));
-            assert!(state
-                .reset_antigravity_service(
-                    &account.id,
-                    account.auth_identity_generation + 1,
-                    Service::CountTokens
-                )
-                .await
-                .is_err());
-            assert_eq!(
-                current
-                    .antigravity_access_generations
-                    .get(Service::Inference.dimension()),
-                Some(&1)
-            );
-            let persisted = AccountStore::load_or_default(&state.config_dir).unwrap();
-            assert_eq!(
-                persisted
-                    .find_for_provider(rail, Some(&account.id))
-                    .unwrap()
-                    .antigravity_access_generations,
-                current.antigravity_access_generations
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_service_restriction_fences_identity_incarnation_and_client() {
-        use crate::domain::accounts::antigravity_access::AntigravityService as Service;
-        use crate::domain::antigravity_identity::{
-            antigravity_client_identity_for, TestAntigravityIdentity,
-        };
-        let versions = TestAntigravityIdentity::new("2.2.1");
-        versions.scope(async {
-            for mutation in ["bearer", "auth", "refresh", "recreate", "client"] {
-                let state = test_state();
-                let input = || serde_json::from_value(json!({"id":"tos-fence","providerType":"agy_oauth","accessToken":"same-bearer"})).unwrap();
-                let account = state.mutate_accounts_immediate(|accounts| accounts.upsert(input())).await.unwrap();
-                let incarnation = state.accounts_snapshot().await.account_incarnation(&account.id).unwrap();
-                let fence = AntigravityServiceFence::capture(&account, incarnation, antigravity_client_identity_for(account.provider_type)).unwrap();
-                if mutation == "client" { assert!(versions.update("2.3.0")); }
-                else {
-                    state.mutate_accounts_immediate(|accounts| {
-                        if mutation == "recreate" { accounts.delete(&account.id); accounts.upsert(input()); return; }
-                        let current = accounts.accounts.iter_mut().find(|a| a.id == account.id).unwrap();
-                        match mutation {
-                            "bearer" => current.access_token = Some("different-bearer".into()),
-                            "auth" => current.auth_identity_generation += 1,
-                            "refresh" => current.token_refresh_generation += 1,
-                            _ => unreachable!(),
-                        }
-                    }).await.unwrap();
-                }
-                assert!(!state.block_antigravity_service(&fence, Service::Inference).await.unwrap(), "{mutation}");
-            }
-        }).await;
-    }
-
     fn test_state() -> ServerState {
         // Restart tests keep this directory after dropping the first state and its lock.
         test_state_at(create_test_config_dir("state-test"))
@@ -37795,7 +36897,6 @@ mod tests {
                     state: crate::domain::accounts::capability_evidence::AccountCapabilityObservationState::Unsupported,
                     source: "stale_response",
                     reason: Some("endpoint_not_supported"),
-                    expires_at_ms: None,
                 },
             )
             .await
@@ -37876,7 +36977,6 @@ mod tests {
                     state: unsupported,
                     source: "media_response",
                     reason: Some("endpoint_not_supported"),
-                    expires_at_ms: None,
                 },
             )
             .await
@@ -37891,7 +36991,6 @@ mod tests {
                     state: unsupported,
                     source: "media_response",
                     reason: Some("endpoint_not_supported"),
-                    expires_at_ms: None,
                 },
             )
             .await
@@ -37918,168 +37017,6 @@ mod tests {
         );
         assert_eq!(observation.source, "upstream_success");
         assert!(observation.reason.is_none());
-    }
-
-    #[tokio::test]
-    async fn antigravity_late_limit_evidence_cannot_cross_same_generation_bearer() {
-        let state = test_state();
-        let account = state
-            .mutate_accounts_immediate(|accounts| {
-                accounts.upsert(
-                    serde_json::from_value(json!({
-                        "id": "antigravity-limit-evidence-fence",
-                        "providerType": "antigravity_oauth",
-                        "accessToken": "old-bearer",
-                        "raw": {"projectId": "same-project"}
-                    }))
-                    .unwrap(),
-                )
-            })
-            .await
-            .unwrap();
-        let account_incarnation = state
-            .accounts
-            .read()
-            .await
-            .account_incarnation(&account.id)
-            .unwrap();
-        state
-            .mutate_accounts_immediate(|accounts| {
-                let current = accounts
-                    .accounts
-                    .iter_mut()
-                    .find(|current| current.id == account.id)
-                    .unwrap();
-                current.access_token = Some("new-bearer".to_string());
-            })
-            .await
-            .unwrap();
-
-        assert!(!state
-            .record_antigravity_capability_observation_if_current(
-                &account,
-                account_incarnation,
-                MODEL_CAPACITY_DIMENSION,
-                CurrentAccountCapabilityObservation {
-                    provider_type: account.provider_type,
-                    auth_identity_generation: account.auth_identity_generation,
-                    state: AccountCapabilityObservationState::Unsupported,
-                    source: "google_rpc_error",
-                    reason: Some("model_capacity"),
-                    expires_at_ms: Some(i64::MAX),
-                },
-            )
-            .await
-            .unwrap());
-        let current = state.find_account_by_id(&account.id).await.unwrap();
-        assert!(!current.capability_observations.contains_key(
-            &crate::domain::accounts::capability_evidence::observation_key(
-                crate::domain::accounts::capability_evidence::ANTIGRAVITY_CODE_PLAN_CAPABILITY,
-                MODEL_CAPACITY_DIMENSION,
-            )
-        ));
-
-        let observation = || CurrentAccountCapabilityObservation {
-            provider_type: account.provider_type,
-            auth_identity_generation: account.auth_identity_generation,
-            state: AccountCapabilityObservationState::Unsupported,
-            source: "google_rpc_error",
-            reason: Some("model_capacity"),
-            expires_at_ms: Some(i64::MAX),
-        };
-        assert!(state
-            .record_antigravity_capability_observation_if_current(
-                &current,
-                account_incarnation,
-                MODEL_CAPACITY_DIMENSION,
-                observation(),
-            )
-            .await
-            .unwrap());
-
-        let account_id = account.id.clone();
-        let recreated = state
-            .mutate_accounts_immediate(move |accounts| {
-                assert!(accounts.delete(&account_id));
-                accounts.upsert(
-                    serde_json::from_value(json!({
-                        "id": account_id,
-                        "providerType": "antigravity_oauth",
-                        "accessToken": "new-bearer",
-                        "raw": {"projectId": "same-project"}
-                    }))
-                    .unwrap(),
-                )
-            })
-            .await
-            .unwrap();
-        let recreated_incarnation = state
-            .accounts
-            .read()
-            .await
-            .account_incarnation(&recreated.id)
-            .unwrap();
-        assert_ne!(recreated_incarnation, account_incarnation);
-        assert_eq!(
-            recreated.auth_identity_generation,
-            current.auth_identity_generation
-        );
-        assert_eq!(
-            recreated.token_refresh_generation,
-            current.token_refresh_generation
-        );
-        assert!(!state
-            .record_antigravity_capability_observation_if_current(
-                &current,
-                account_incarnation,
-                MODEL_CAPACITY_DIMENSION,
-                observation(),
-            )
-            .await
-            .unwrap());
-
-        state
-            .mutate_accounts_immediate(|accounts| {
-                let current = accounts
-                    .accounts
-                    .iter_mut()
-                    .find(|current| current.id == recreated.id)
-                    .unwrap();
-                current.token_refresh_generation += 1;
-            })
-            .await
-            .unwrap();
-        assert!(!state
-            .record_antigravity_capability_observation_if_current(
-                &recreated,
-                recreated_incarnation,
-                MODEL_CAPACITY_DIMENSION,
-                observation(),
-            )
-            .await
-            .unwrap());
-
-        let rotated = state.find_account_by_id(&recreated.id).await.unwrap();
-        state
-            .mutate_accounts_immediate(|accounts| {
-                let current = accounts
-                    .accounts
-                    .iter_mut()
-                    .find(|current| current.id == recreated.id)
-                    .unwrap();
-                current.raw = Some(json!({"projectId": "new-project"}));
-            })
-            .await
-            .unwrap();
-        assert!(!state
-            .record_antigravity_capability_observation_if_current(
-                &rotated,
-                recreated_incarnation,
-                MODEL_CAPACITY_DIMENSION,
-                observation(),
-            )
-            .await
-            .unwrap());
     }
 
     #[tokio::test]

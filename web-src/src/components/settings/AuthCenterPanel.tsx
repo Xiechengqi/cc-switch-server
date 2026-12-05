@@ -198,10 +198,11 @@ export function AuthCenterPanel({
   }
 
   const canShowAccountProvider = (providerType: string) =>
-    !serverMode ||
-    accountCapabilitySupportsAuthCenter(
-      findAccountCapability(capabilityQuery.data, providerType),
-    );
+    serverMode
+      ? accountCapabilitySupportsAuthCenter(
+          findAccountCapability(capabilityQuery.data, providerType),
+        )
+      : providerType !== "agy_oauth";
   const showQuotaRefreshSettings =
     !serverMode || hasLiveQuotaRefreshCapability(capabilityQuery.data);
 
@@ -218,8 +219,6 @@ export function AuthCenterPanel({
           "qoder_cosy",
           "codebuddy_oauth",
           "workbuddy_oauth",
-          "antigravity_oauth",
-          "agy_oauth",
           "ollama",
         ];
     await Promise.all([
@@ -425,7 +424,7 @@ export function AuthCenterPanel({
           sites: buddyLoginSites,
           onSiteChange: (product, site) =>
             setBuddyLoginSites((current) => ({ ...current, [product]: site })),
-        }, canShowAccountProvider)
+        })
           .filter((entry) => canShowAccountProvider(entry.providerType))
           .map((entry) => (
             <AuthProviderAccordionItem

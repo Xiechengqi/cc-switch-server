@@ -20,11 +20,6 @@ import {
 } from "./familyCatalog";
 
 describe("familyCatalog", () => {
-  it.each(["antigravity", "agy", "ide / hub", "antigravity_oauth"])("finds the single Antigravity card for %s", (query) => {
-    const cards = filterFamilies(providerRegistry.families, query);
-    expect(cards.map((f) => f.familyId)).toEqual(["family.antigravity_cli"]);
-    expect(cards[0].label).toBe("Antigravity");
-  });
   it("recommends Custom as the default Family", () => {
     expect(recommendedFamilyId()).toBe("family.custom_http");
     expect(recommendedFamily().familyId).toBe("family.custom_http");
@@ -117,7 +112,9 @@ describe("familyCatalog", () => {
     );
     expect(familyCategoryId("family.deepseek_account")).toBe("api_key");
     expect(familyIsExperimental(familyById("family.kiro_oauth")!)).toBe(true);
-    expect(filterFamilies(providerRegistry.families, "cursor")).toEqual([]);
+    for (const query of ["cursor", "antigravity", "agy"]) {
+      expect(filterFamilies(providerRegistry.families, query)).toEqual([]);
+    }
     expect(familySupportedApps(familyById("family.openai_oauth")!)).toEqual([
       "codex",
       "claude",

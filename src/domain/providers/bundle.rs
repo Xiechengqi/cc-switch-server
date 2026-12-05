@@ -216,9 +216,7 @@ pub struct ProviderTransportWriteDraft {
     pub stream_first_byte_timeout_ms: Option<u64>,
     #[serde(default)]
     pub stream_idle_timeout_ms: Option<u64>,
-    /// Antigravity only: opt in to credential-scoped HTTP/1.1 connection reuse.
-    /// The default remains short-lived connections because long-lived GFE
-    /// sockets have produced stale-pool failures in mature implementations.
+    // Preserve legacy connection settings when reading stored bundles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection_pool_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1041,9 +1039,9 @@ impl ProviderBundleView {
         let id = bundle_id(&first.provider)
             .context("Provider Bundle Surface has no explicit Bundle identity")?
             .to_string();
-        let retired_cursor = first.provider_type.is_retired_cursor();
+        let retired = first.provider_type.is_retired();
         // The retained Gemini row can predate edits to the other interfaces.
-        let first = if retired_cursor {
+        let first = if retired {
             surface_views
                 .iter()
                 .find(|view| view.app != AppKind::Gemini)
@@ -1072,8 +1070,8 @@ impl ProviderBundleView {
         for view in surface_views {
             if bundle_id(&view.provider) != Some(id.as_str())
                 || family_id_for_view(&view)? != family_id
-                || (retired_cursor && view.provider_type != primary_type)
-                || (!retired_cursor
+                || (retired && view.provider_type != primary_type)
+                || (!retired
                     && (view.provider.name != name
                         || bundle_model_policy_scope(&view.provider)? != Some(model_policy_scope)
                         || bundle_test_model_override(&view.provider) != test_model.as_deref()
@@ -1100,7 +1098,7 @@ impl ProviderBundleView {
             .iter()
             .map(|surface| surface.app)
             .collect::<BTreeSet<_>>();
-        if !retired_cursor && actual_apps != expected_apps {
+        if !retired && actual_apps != expected_apps {
             bail!("Provider Bundle does not contain its complete Surface set");
         }
         let test_app = automatic_probe_app(|app| {
@@ -1116,12 +1114,12 @@ impl ProviderBundleView {
             })
         })
         .or_else(|| automatic_probe_app(|app| enabled_apps.contains(&app)))
-        .or_else(|| retired_cursor.then_some(primary_app))
+        .or_else(|| retired.then_some(primary_app))
         .context("Provider Bundle has no enabled Surface")?;
         let test_model = (legacy_test_app == Some(test_app))
             .then_some(test_model)
             .flatten();
-        let supported_apps = if retired_cursor {
+        let supported_apps = if retired {
             Vec::new()
         } else {
             family.surfaces.iter().map(|surface| surface.app).collect()
@@ -1152,7 +1150,7 @@ impl ProviderBundleView {
                         .all(|configured| configured)
             }
         };
-        let primary = if retired_cursor {
+        let primary = if retired {
             &surfaces[&primary_app]
         } else {
             surfaces.values().next().expect("surfaces is non-empty")

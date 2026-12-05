@@ -424,55 +424,6 @@ fn claude_quota_window_observation_is_active(
         })
 }
 
-pub fn gemini_v1internal_project_id(account: &Account) -> Option<String> {
-    account
-        .profile
-        .as_ref()
-        .and_then(gemini_v1internal_project_id_from_value)
-        .or_else(|| {
-            account
-                .raw
-                .as_ref()
-                .and_then(gemini_v1internal_project_id_from_value)
-        })
-        .or_else(|| {
-            account
-                .quota
-                .as_ref()
-                .and_then(|quota| quota.extra_usage.as_ref())
-                .and_then(gemini_v1internal_project_id_from_value)
-        })
-}
-
-pub fn gemini_v1internal_project_id_from_value(value: &Value) -> Option<String> {
-    const POINTERS: &[&str] = &[
-        "/projectId",
-        "/project_id",
-        "/project",
-        "/cloudaicompanionProject",
-        "/cloudaicompanion_project",
-        "/loadCodeAssist/cloudaicompanionProject",
-        "/loadCodeAssist/cloudaicompanion_project",
-        "/profile/projectId",
-        "/profile/project_id",
-        "/profile/cloudaicompanionProject",
-    ];
-    POINTERS.iter().find_map(|pointer| {
-        let candidate = value.pointer(pointer)?;
-        let project_id = match candidate {
-            Value::String(project_id) => Some(project_id.as_str()),
-            Value::Object(object) => object
-                .get("id")
-                .or_else(|| object.get("projectId"))
-                .or_else(|| object.get("project_id"))
-                .and_then(Value::as_str),
-            _ => None,
-        }?;
-        let project_id = project_id.trim();
-        (!project_id.is_empty()).then(|| project_id.to_string())
-    })
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountUsageBlockKind {
     RateLimited,
@@ -1041,9 +992,6 @@ impl AccountStore {
             if account.provider_type == ProviderType::KimiCode {
                 crate::domain::providers::coding_plan::kimi::repair_legacy_snapshot(account);
             }
-            if account.provider_type == ProviderType::AntigravityOAuth {
-                super::antigravity_quota::repair_legacy_snapshot(account);
-            }
             if account.provider_type == ProviderType::CodexOAuth {
                 super::codex_quota::restore_active_session_percent(account);
             }
@@ -1547,6 +1495,15 @@ impl AccountStore {
         }
         if let Some(mut value) = update.profile {
             match account.provider_type {
+                ProviderType::AgyOAuth if value.is_object() => {
+                    if let Some(registration) = account
+                        .profile
+                        .as_ref()
+                        .and_then(|p| p.get("agyWebClientId"))
+                    {
+                        value["agyWebClientId"] = registration.clone();
+                    }
+                }
                 ProviderType::CodexOAuth => {
                     preserve_codex_profile_state(account.profile.as_ref(), &mut value)
                 }
@@ -3468,44 +3425,6 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_ide_reload_repairs_only_the_matching_quota_and_capacity_observation() {
-        let dir = account_store_test_dir("ide-quota-capacity");
-        fs::create_dir_all(&dir).unwrap();
-        let current = json!({"id":"ide","providerType":"antigravity_oauth","authIdentityGeneration":1,
-            "quotaPercent":100,"quotaRefreshedAt":1000,"quota":{"success":true,"tiers":[{"name":"gemini_pro","utilization":1}],
-            "extraUsage":{"queriedAt":1000,"retrieveUserQuota":{"buckets":[{"modelId":"gemini-pro","remainingFraction":-0.25}]}}},
-            "capabilityObservations":{"antigravity_code_plan:model_capacity":{"capability":"antigravity_code_plan",
-            "dimension":"model_capacity","source":"retrieve_user_quota","state":"unsupported",
-            "observedAtMs":1000,"expiresAtMs":2000,"authIdentityGeneration":1}}});
-        let mut newer = current.clone();
-        newer["id"] = json!("newer");
-        newer["capabilityObservations"]["antigravity_code_plan:model_capacity"]["observedAtMs"] =
-            json!(1500);
-        fs::write(
-            accounts_path(&dir),
-            serde_json::to_vec(&json!({"accounts":[current,newer]})).unwrap(),
-        )
-        .unwrap();
-        for _ in 0..2 {
-            let store = AccountStore::load_or_default(&dir).unwrap();
-            for (account, expected_state) in store.accounts.iter().zip(["unknown", "unsupported"]) {
-                assert_eq!(account.quota_percent, None);
-                let tier = &account.quota.as_ref().unwrap().tiers[0];
-                assert_eq!((&*tier.name, tier.utilization), ("gemini-pro", None));
-                let evidence =
-                    &account.capability_observations["antigravity_code_plan:model_capacity"];
-                assert_eq!(
-                    serde_json::to_value(evidence.state).unwrap(),
-                    expected_state
-                );
-                assert_eq!(evidence.expires_at_ms, 2000);
-            }
-            store.save(&dir).unwrap();
-        }
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
     fn codex_active_percent_restores_only_the_matching_wham_snapshot() {
         let dir = account_store_test_dir("codex-active-percent");
         fs::create_dir_all(&dir).unwrap();
@@ -3589,49 +3508,6 @@ mod tests {
         input.quota_refreshed_at = Some(now_ms - 5 * 60 * 1000);
         input.quota_next_refresh_at = Some(now_ms + 25 * 60 * 1000);
         AccountStore::default().upsert(input)
-    }
-
-    #[test]
-    fn gemini_v1internal_project_id_reads_profile_and_nested_raw_shapes() {
-        let mut profile_input = fixture_input(ProviderType::GeminiCli);
-        profile_input.profile = Some(json!({"projectId": " profile-project "}));
-        let profile_account = AccountStore::default().upsert(profile_input);
-        assert_eq!(
-            gemini_v1internal_project_id(&profile_account).as_deref(),
-            Some("profile-project")
-        );
-
-        let mut raw_input = fixture_input(ProviderType::AntigravityOAuth);
-        raw_input.raw = Some(json!({"project": {"id": "raw-project"}}));
-        let raw_account = AccountStore::default().upsert(raw_input);
-        assert_eq!(
-            gemini_v1internal_project_id(&raw_account).as_deref(),
-            Some("raw-project")
-        );
-    }
-
-    #[test]
-    fn gemini_v1internal_project_id_reads_quota_and_rejects_blank_values() {
-        let quota_account = quota_account(
-            ProviderType::AgyOAuth,
-            1_000_000_000,
-            json!({
-                "loadCodeAssist": {
-                    "cloudaicompanionProject": {"projectId": "quota-project"}
-                }
-            }),
-            Vec::new(),
-        );
-        assert_eq!(
-            gemini_v1internal_project_id(&quota_account).as_deref(),
-            Some("quota-project")
-        );
-
-        assert!(gemini_v1internal_project_id_from_value(&json!({
-            "projectId": "   ",
-            "project": {"id": ""}
-        }))
-        .is_none());
     }
 
     #[test]

@@ -1875,14 +1875,19 @@ impl ShareStore {
             });
         };
 
-        if !share.bindings.iter().any(|binding| binding.app == app) {
+        let Some(provider_type) = share
+            .bindings
+            .iter()
+            .find(|binding| binding.app == app)
+            .map(|binding| binding.provider_type)
+        else {
             return Err(ShareInvocationRejection {
                 reason: ShareRejectReason::UnsupportedApp,
                 message: format!("Share does not provide the {} API format.", app.as_str()),
                 status_changed: false,
                 concurrency: None,
             });
-        }
+        };
         if !share_app_api_enabled(share, app) {
             return Err(ShareInvocationRejection {
                 reason: ShareRejectReason::UnsupportedApp,
@@ -2055,6 +2060,7 @@ impl ShareStore {
         }
 
         Ok(ShareInvocation {
+            provider_type,
             share_id: share.id.clone(),
             share_name: share
                 .display_name
@@ -4149,6 +4155,7 @@ pub enum ShareUpdateError {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShareInvocation {
+    pub provider_type: ProviderType,
     pub share_id: String,
     pub share_name: String,
     pub parallel_limit: Option<u32>,

@@ -49,6 +49,7 @@ pub struct PasswordLoginResponse {
 pub struct WebPrincipal {
     pub user_email: String,
     pub role: String,
+    pub(crate) session_id: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -193,7 +194,6 @@ impl WebAuthStore {
             .map_err(|_| WebAuthError::message("web auth session lock poisoned"))?;
         let access_hash = hash_token(access_token.trim());
         let now = Utc::now();
-        let mut matched = false;
         for session in sessions.iter_mut() {
             if session.revoked_at.is_some() || session.access_token_hash != access_hash {
                 continue;
@@ -202,14 +202,12 @@ impl WebAuthStore {
                 continue;
             }
             session.last_used_at = now.to_rfc3339();
-            matched = true;
-            break;
-        }
-        if matched {
+            let session_id = session.id.clone();
             self.persist(&sessions)?;
             return Ok(Some(WebPrincipal {
                 user_email: LOCAL_ADMIN_EMAIL.to_string(),
                 role: "admin".to_string(),
+                session_id,
             }));
         }
         Ok(None)

@@ -1,6 +1,5 @@
 pub mod amazon_q_device;
 pub mod amazon_q_runtime;
-pub mod antigravity_models;
 pub mod claude_models;
 pub mod codebuddy;
 pub mod codex_device;

@@ -1,4 +1,3 @@
-pub(crate) mod antigravity;
 pub(crate) mod claude;
 pub(crate) mod codebuddy;
 pub(crate) mod codex;

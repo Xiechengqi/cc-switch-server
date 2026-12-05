@@ -53,7 +53,7 @@ async fn deepseek_settlement_request(
     let state = forwarder_test_state(&name);
     let (id, _) =
         install_deepseek_forwarder_test_provider(&state, &name, format!("http://{address}")).await;
-    install_antigravity_test_share(
+    install_bound_test_share(
         &state,
         &name,
         AppKind::Claude,

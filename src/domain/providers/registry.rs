@@ -1890,7 +1890,7 @@ mod tests {
                 ));
             }
         }
-        assert_eq!(required.len(), 45);
+        assert_eq!(required.len(), 41);
 
         for (provider_type, app) in required {
             let profiles = provider_registry()

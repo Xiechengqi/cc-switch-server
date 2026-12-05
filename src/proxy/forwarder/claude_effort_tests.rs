@@ -1,7 +1,7 @@
 async fn claude_effort_share(share_id: &str, url: String) -> ServerState {
     let state = forwarder_test_state(share_id);
     let provider = install_claude_oauth_forwarder_test_provider(&state, share_id, url).await;
-    install_antigravity_test_share(
+    install_bound_test_share(
         &state,
         share_id,
         AppKind::Claude,
@@ -20,7 +20,7 @@ async fn assert_claude_share_effort(
     requested: Option<&str>,
     effective: Option<&str>,
 ) -> u32 {
-    let mut headers = antigravity_share_headers(share_id);
+    let mut headers = test_share_headers(share_id);
     headers.extend(claude_r5_native_headers());
     headers.insert(
         "x-tokenswitch-request-id",

@@ -72,6 +72,7 @@ export function resolveManagedAccountCapabilityState(
 export function accountCapabilitySupportsAuthCenter(
   capability: AccountManagerCapability | undefined,
 ): boolean {
+  if (capability?.providerType === "agy_oauth") return capability.supportsStartLogin;
   return Boolean(
     accountCapabilitySupportsManagedBinding(capability) &&
     (capability?.supportsStartLogin || capability?.supportsImport),
@@ -120,8 +121,6 @@ function quotaQueryRoot(providerType: string): string | null {
     case "qoder_cosy":
     case "codebuddy_oauth":
     case "workbuddy_oauth":
-    case "antigravity_oauth":
-    case "agy_oauth":
       return resolveOauthQuotaQueryRoot(providerType);
     default:
       return null;

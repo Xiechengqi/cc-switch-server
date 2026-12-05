@@ -1,22 +1,11 @@
-use crate::domain::providers::registry::{
-    ManagedIdentityFamily, ManagedVersionFamily, OutboundIdentityPolicy,
-};
+use crate::domain::providers::registry::{ManagedIdentityFamily, OutboundIdentityPolicy};
 use crate::domain::providers::runtime::ProviderRuntimePlan;
 
 use super::ProxyError;
 
-#[cfg(test)]
 pub(super) fn finalize_headers(
     plan: &ProviderRuntimePlan,
     headers: &mut Vec<(String, String)>,
-) -> Result<(), ProxyError> {
-    finalize_headers_for_antigravity_identity(plan, headers, None)
-}
-
-pub(super) fn finalize_headers_for_antigravity_identity(
-    plan: &ProviderRuntimePlan,
-    headers: &mut Vec<(String, String)>,
-    identity: Option<&crate::domain::antigravity_identity::AntigravityClientIdentity>,
 ) -> Result<(), ProxyError> {
     match plan.outbound_identity_policy {
         OutboundIdentityPolicy::ServerIdentity => {
@@ -42,77 +31,12 @@ pub(super) fn finalize_headers_for_antigravity_identity(
             }
             finalize_managed_identity(family, headers);
         }
-        OutboundIdentityPolicy::ManagedVersion {
-            family: ManagedVersionFamily::Antigravity,
-        } => {
-            scrub_antigravity_headers(headers);
-            set_user_agent(
-                headers,
-                identity
-                    .map(|identity| identity.user_agent.clone())
-                    .unwrap_or_else(|| {
-                        crate::domain::antigravity_identity::antigravity_client_identity_for(
-                            if plan.driver_id.as_str() == "special.agy" {
-                                crate::domain::providers::model::ProviderType::AgyOAuth
-                            } else {
-                                crate::domain::providers::model::ProviderType::AntigravityOAuth
-                            },
-                        )
-                        .user_agent
-                    }),
-            );
-            replace_header(
-                headers,
-                "client-metadata",
-                crate::provider_identity::antigravity_client_metadata_for(
-                    if plan.driver_id.as_str() == "special.agy" {
-                        crate::domain::providers::model::ProviderType::AgyOAuth
-                    } else {
-                        crate::domain::providers::model::ProviderType::AntigravityOAuth
-                    },
-                )
-                .to_string(),
-            );
+        OutboundIdentityPolicy::ManagedVersion { .. } => {
+            return Err(ProxyError::bad_request("Antigravity OAuth is retired"))
         }
         OutboundIdentityPolicy::LegacyFrozen => {}
     }
     Ok(())
-}
-
-const ANTIGRAVITY_SCRUBBED_HEADERS: &[&str] = &[
-    "x-forwarded-for",
-    "x-forwarded-host",
-    "x-forwarded-proto",
-    "x-forwarded-port",
-    "x-real-ip",
-    "forwarded",
-    "via",
-    "x-title",
-    "http-referer",
-    "referer",
-    "origin",
-    "sec-ch-ua",
-    "sec-ch-ua-mobile",
-    "sec-ch-ua-platform",
-    "sec-fetch-mode",
-    "sec-fetch-site",
-    "sec-fetch-dest",
-    "priority",
-    "accept-encoding",
-    "x-goog-api-client",
-    "x-client-name",
-    "x-client-version",
-    "x-machine-id",
-    "x-vscode-sessionid",
-];
-
-fn scrub_antigravity_headers(headers: &mut Vec<(String, String)>) {
-    headers.retain(|(name, _)| {
-        let name = name.to_ascii_lowercase();
-        !name.starts_with("x-stainless-")
-            && !name.starts_with("x-tokenswitch-")
-            && !ANTIGRAVITY_SCRUBBED_HEADERS.contains(&name.as_str())
-    });
 }
 
 fn finalize_managed_identity(family: ManagedIdentityFamily, headers: &mut Vec<(String, String)>) {
@@ -337,96 +261,6 @@ mod tests {
                     .count(),
                 1
             );
-        }
-    }
-
-    #[tokio::test]
-    async fn antigravity_r4_outbound_headers_keep_the_captured_client_generation() {
-        use crate::domain::antigravity_identity::{
-            antigravity_client_identity, TestAntigravityIdentity,
-        };
-        let versions = TestAntigravityIdentity::new("2.2.1");
-        versions
-            .scope(async {
-                let captured = antigravity_client_identity();
-                versions.update("2.3.4");
-                let mut headers = vec![("User-Agent".to_string(), "untrusted".to_string())];
-                finalize_headers_for_antigravity_identity(
-                    &plan(OutboundIdentityPolicy::ManagedVersion {
-                        family: ManagedVersionFamily::Antigravity,
-                    }),
-                    &mut headers,
-                    Some(&captured),
-                )
-                .unwrap();
-                assert_eq!(
-                    headers
-                        .iter()
-                        .filter(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
-                        .count(),
-                    1
-                );
-                assert_eq!(
-                    headers
-                        .iter()
-                        .find(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
-                        .unwrap()
-                        .1,
-                    captured.user_agent
-                );
-            })
-            .await;
-    }
-
-    #[test]
-    fn antigravity_identity_replaces_the_full_managed_tuple() {
-        let mut headers = vec![
-            ("User-Agent".to_string(), "untrusted/1".to_string()),
-            ("client-metadata".to_string(), "untrusted".to_string()),
-            (
-                "Authorization".to_string(),
-                "Bearer bound-account".to_string(),
-            ),
-            ("X-Forwarded-For".to_string(), "203.0.113.2".to_string()),
-            ("X-Stainless-Lang".to_string(), "js".to_string()),
-            ("Sec-Fetch-Site".to_string(), "cross-site".to_string()),
-            ("X-Goog-Api-Client".to_string(), "spoofed".to_string()),
-            ("X-TokenSwitch-Trace".to_string(), "internal".to_string()),
-            ("Accept-Encoding".to_string(), "zstd".to_string()),
-        ];
-        finalize_headers(
-            &plan(OutboundIdentityPolicy::ManagedVersion {
-                family: ManagedVersionFamily::Antigravity,
-            }),
-            &mut headers,
-        )
-        .unwrap();
-
-        assert_eq!(
-            header(&headers, "user-agent"),
-            Some(crate::provider_identity::antigravity_user_agent().as_str())
-        );
-        assert_eq!(
-            header(&headers, "client-metadata"),
-            Some(
-                crate::provider_identity::antigravity_client_metadata()
-                    .to_string()
-                    .as_str()
-            )
-        );
-        assert_eq!(
-            header(&headers, "authorization"),
-            Some("Bearer bound-account")
-        );
-        for scrubbed in [
-            "x-forwarded-for",
-            "x-stainless-lang",
-            "sec-fetch-site",
-            "x-goog-api-client",
-            "x-tokenswitch-trace",
-            "accept-encoding",
-        ] {
-            assert_eq!(header(&headers, scrubbed), None, "{scrubbed} survived");
         }
     }
 

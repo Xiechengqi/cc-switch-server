@@ -2,13 +2,12 @@ import { invokeCommand } from "@/lib/runtime";
 import { isTenantHost } from "@/lib/embeddedAuth";
 
 export type ManagedAuthProvider =
+  | "agy_oauth"
   | "github_copilot"
   | "codex_oauth"
   | "grok_oauth"
   | "claude_oauth"
   | "google_gemini_oauth"
-  | "antigravity_oauth"
-  | "agy_oauth"
   | "cursor_oauth"
   | "kiro_oauth"
   | "amazon_q_oauth"
@@ -74,6 +73,7 @@ export interface ManagedAuthAccount {
   authenticated_at: number;
   is_default: boolean;
   github_domain: string;
+  requiresReauthorization?: boolean;
   workspaces?: Array<{ id: string; name: string }>;
   selected_workspace_id?: string | null;
   qoder?: {
@@ -138,7 +138,6 @@ export interface ManagedAuthDeviceCodeResponse {
   provider: ManagedAuthProvider;
   flow?: "device" | "browser" | "cli_manual" | "web_paste";
   session_id?: string | null;
-  requires_agy_client_config?: boolean;
   device_code: string;
   user_code: string;
   verification_uri: string;
@@ -165,18 +164,21 @@ export interface ImportQoderPatResponse {
   account: ManagedAuthAccount;
 }
 
+/**
+ * `claude_oauth` / `grok_oauth` 在 Client URL 模式下走手动粘贴回调，
+ * 用户复制授权码或 callback URL 后调用 `authSubmitOauthCode` 提交。其它 provider 缺乏对应的 out-of-band 回调端点，
+ * 维持原来的"web 模式禁用"行为。
+ */
 const WEB_PASTE_CAPABLE_PROVIDERS = new Set<ManagedAuthProvider>([
+  "agy_oauth",
   "claude_oauth",
   "grok_oauth",
-  "agy_oauth",
 ]);
 
 const LOCAL_CALLBACK_AUTH_PROVIDERS = new Set<ManagedAuthProvider>([
   "claude_oauth",
   "grok_oauth",
   "google_gemini_oauth",
-  "antigravity_oauth",
-  "agy_oauth",
 ]);
 
 function isLoopbackHostname(hostname: string): boolean {
@@ -281,6 +283,11 @@ export function isRemoteWebMode(): boolean {
   return !isDirectServerWebAccess();
 }
 
+/**
+ * Provider 是否支持 web-paste 流程（手动粘贴 platform.claude.com 上的授权码）。
+ * 不支持的 provider 在 web 模式下继续被 `shouldBlockLocalCallbackAuthInClientWeb`
+ * 拦截。
+ */
 export function supportsWebPasteFlow(
   authProvider: ManagedAuthProvider,
 ): boolean {
@@ -289,7 +296,6 @@ export function supportsWebPasteFlow(
 
 export function shouldBlockLocalCallbackAuthInClientWeb(
   authProvider: ManagedAuthProvider,
-  mode?: string,
 ): boolean {
   if (!isLocalCallbackAuthProvider(authProvider)) {
     return false;
@@ -300,7 +306,8 @@ export function shouldBlockLocalCallbackAuthInClientWeb(
   if (!isRemoteWebMode()) {
     return false;
   }
-  return (authProvider === "agy_oauth" && mode === "localhost") || !supportsWebPasteFlow(authProvider);
+  // claude_oauth 在 web 模式下走 web-paste 流程，不再拦截。
+  return !supportsWebPasteFlow(authProvider);
 }
 
 export function localCallbackAuthBlockedMessage(): string {
@@ -310,13 +317,18 @@ export function localCallbackAuthBlockedMessage(): string {
 export async function authStartLogin(
   authProvider: ManagedAuthProvider,
   githubDomain?: string,
+  /**
+   * `"web_paste"` only meaningful for `claude_oauth` and only in remote web mode.
+   * Backend treats anything else (including undefined) as the classic localhost
+   * callback flow.
+   */
   oauthFlowMode?: "web_paste" | "localhost" | "cli" | "cli_manual" | "device",
   kiroLoginProvider?: "google" | "github" | null,
   qoderSite?: QoderSite | null,
   codeBuddySite?: CodeBuddySite | null,
   accountId?: string | null,
 ): Promise<ManagedAuthDeviceCodeResponse> {
-  if (shouldBlockLocalCallbackAuthInClientWeb(authProvider, oauthFlowMode)) {
+  if (shouldBlockLocalCallbackAuthInClientWeb(authProvider)) {
     throw new Error(localCallbackAuthBlockedMessage());
   }
   return invokeCommand<ManagedAuthDeviceCodeResponse>("auth_start_login", {
@@ -330,6 +342,10 @@ export async function authStartLogin(
   });
 }
 
+/**
+ * Completes a hosted authorization-code flow. The legacy deviceCode field
+ * carries the OAuth state. New Agy sessions also send their session ID.
+ */
 export async function authSubmitOauthCode(
   authProvider: ManagedAuthProvider,
   deviceCode: string,
@@ -338,9 +354,8 @@ export async function authSubmitOauthCode(
 ): Promise<ManagedAuthAccount> {
   return invokeCommand<ManagedAuthAccount>("auth_submit_oauth_code", {
     authProvider,
-    deviceCode,
+    ...(sessionId ? { sessionId, state: deviceCode } : { deviceCode }),
     code,
-    ...(sessionId ? { sessionId, state: deviceCode } : {}),
   });
 }
 

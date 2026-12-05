@@ -45,7 +45,8 @@ pub fn provider_capability(provider: ProviderType) -> AccountResetCapability {
         CodexOAuth | ClaudeOAuth => ("supported", "identity_unverified"),
         GrokOAuth | KiroOAuth | AmazonQOAuth | CursorOAuth | GitHubCopilot | KimiCode
         | QoderCosy => ("conditional", "quota_boundary_unavailable"),
-        AntigravityOAuth | AgyOAuth | GeminiCli => ("conditional", "multiple_quota_scopes"),
+        GeminiCli => ("conditional", "multiple_quota_scopes"),
+        AntigravityOAuth | AgyOAuth => ("unsupported", "profile_unsupported"),
         CodeBuddyOAuth | WorkBuddyOAuth | TraeSolo | TraeRaw | TraeIntl => {
             ("conditional", "non_recurring_package")
         }
@@ -137,9 +138,7 @@ pub fn resolve_share_source_with_coding(
                 ProviderType::GitHubCopilot => "premium_monthly",
                 _ => {
                     return Err(match account.provider_type {
-                        ProviderType::AntigravityOAuth
-                        | ProviderType::AgyOAuth
-                        | ProviderType::GeminiCli => "multiple_quota_scopes",
+                        ProviderType::GeminiCli => "multiple_quota_scopes",
                         ProviderType::CodeBuddyOAuth
                         | ProviderType::WorkBuddyOAuth
                         | ProviderType::TraeSolo

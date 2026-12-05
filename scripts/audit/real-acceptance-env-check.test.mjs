@@ -132,20 +132,6 @@ function runEnvCheck(overrides) {
       TOKENSWITCH_CLAUDE_FABLE_5_2_SHARE_ID: "",
       TOKENSWITCH_CLAUDE_FABLE_5_2_MODEL: "",
       CLAUDE_FABLE_5_2_REAL_RECEIPT_FILE: "",
-      ANTIGRAVITY_OAUTH_TEST_ACCOUNT: "",
-      TOKENSWITCH_ANTIGRAVITY_OAUTH_SHARE_ID: "",
-      TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID: "",
-      TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID: "",
-      TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL: "",
-      TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL: "",
-      ANTIGRAVITY_OAUTH_REAL_RECEIPT_FILE: "",
-      AGY_OAUTH_TEST_ACCOUNT: "",
-      TOKENSWITCH_AGY_OAUTH_SHARE_ID: "",
-      TOKENSWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID: "",
-      TOKENSWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID: "",
-      TOKENSWITCH_AGY_OAUTH_CLAUDE_MODEL: "",
-      TOKENSWITCH_AGY_OAUTH_GEMINI_MODEL: "",
-      AGY_OAUTH_REAL_RECEIPT_FILE: "",
       TOKENSWITCH_CODEX_IMAGES_SMOKE: "0",
       CODEX_OAUTH_TEST_ACCOUNT: "",
       TOKENSWITCH_CODEX_GPT_IMAGE_2_5_PROVIDER_ID: "",
@@ -373,40 +359,6 @@ test("Kiro auth-kind and region receipt gates remain independently scoped", () =
   );
 });
 
-test("Antigravity and Agy external gates require independent bindings and receipts", () => {
-  const common = {
-    STAGE: "AB6",
-    SERVER_URL: "https://server.example.test",
-    TOKENSWITCH_CLIENT_TOKEN: "server-token",
-    TOKENSWITCH_SHARE_URL: "https://share.example.test",
-    ROUTER_API_TOKEN: "router-token",
-  };
-  const antigravity = runEnvCheck({
-    ...common,
-    ANTIGRAVITY_OAUTH_TEST_ACCOUNT: "antigravity-account",
-    TOKENSWITCH_ANTIGRAVITY_OAUTH_SHARE_ID: "antigravity-share",
-    TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_PROVIDER_ID: "antigravity-claude",
-    TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_PROVIDER_ID: "antigravity-gemini",
-    TOKENSWITCH_ANTIGRAVITY_OAUTH_CLAUDE_MODEL: "claude-sonnet-4-6",
-    TOKENSWITCH_ANTIGRAVITY_OAUTH_GEMINI_MODEL: "gemini-3.5-flash-medium",
-    ANTIGRAVITY_OAUTH_REAL_RECEIPT_FILE: "/tmp/antigravity-receipt.json",
-  });
-  assert.equal(antigravity.checks.antigravityOauthGateStatus, "inputs-ready");
-  assert.equal(antigravity.checks.agyOauthGateStatus, "blocked-inputs");
-
-  const agy = runEnvCheck({
-    ...common,
-    AGY_OAUTH_TEST_ACCOUNT: "agy-account",
-    TOKENSWITCH_AGY_OAUTH_SHARE_ID: "agy-share",
-    TOKENSWITCH_AGY_OAUTH_CLAUDE_PROVIDER_ID: "agy-claude",
-    TOKENSWITCH_AGY_OAUTH_GEMINI_PROVIDER_ID: "agy-gemini",
-    TOKENSWITCH_AGY_OAUTH_CLAUDE_MODEL: "claude-sonnet-4-6",
-    TOKENSWITCH_AGY_OAUTH_GEMINI_MODEL: "gemini-3.5-flash-medium",
-    AGY_OAUTH_REAL_RECEIPT_FILE: "/tmp/agy-receipt.json",
-  });
-  assert.equal(agy.checks.antigravityOauthGateStatus, "blocked-inputs");
-  assert.equal(agy.checks.agyOauthGateStatus, "inputs-ready");
-});
 
 test("Codex Images gate distinguishes disabled, blocked, and input-ready states", () => {
   const disabled = runEnvCheck({ STAGE: "AB5" });
