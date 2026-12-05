@@ -83,8 +83,8 @@ let raw = "";
 process.stdin.on("data", (chunk) => raw += chunk);
 process.stdin.on("end", () => {
   const capability = JSON.parse(raw).capabilities.find((entry) => entry.providerType === "agy_oauth");
-  if (!capability?.supportsStartLogin || !capability.supportsRefresh || capability.inferenceBindingSupported !== false) {
-    throw new Error("release asset did not advertise the built-in Antigravity account login and refresh");
+  if (!capability?.supportsStartLogin || !capability.supportsRefresh || capability.inferenceBindingSupported !== true) {
+    throw new Error("release asset did not advertise Antigravity one-time code login, token refresh, and inference binding");
   }
 });
 '
